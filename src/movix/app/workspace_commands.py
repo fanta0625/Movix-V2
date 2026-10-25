@@ -57,6 +57,7 @@ from movix.editing import (
     SetClipEffectEnabledEdit,
     SetClipEffectMaskEdit,
     SetClipEffectParamsEdit,
+    SetClipEffectRangeEdit,
     SetClipKeyframeInterpolationEdit,
     ImportMediaAssetsEdit,
     ProjectEditRequest,
@@ -327,6 +328,7 @@ class CommandId(str, Enum):
     EDIT_RESET_CLIP_COMPOSITING = "edit.reset_clip_compositing"
     EDIT_ADD_CLIP_EFFECT = "edit.add_clip_effect"
     EDIT_SET_CLIP_EFFECT_PARAMS = "edit.set_clip_effect_params"
+    EDIT_SET_CLIP_EFFECT_RANGE = "edit.set_clip_effect_range"
     EDIT_SET_CLIP_EFFECT_ENABLED = "edit.set_clip_effect_enabled"
     EDIT_MOVE_CLIP_EFFECT = "edit.move_clip_effect"
     EDIT_SET_CLIP_EFFECT_MASK = "edit.set_clip_effect_mask"
@@ -1253,6 +1255,21 @@ class SetClipEffectParamsCommandPayload:
             (CropEffectParams, BlurEffectParams, SharpenEffectParams),
         ):
             raise TypeError("params must be an effect parameter value")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectRangeCommandPayload:
+    """Set the half-open Clip-local interval of one effect overlay."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    active_range: TimeRange
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+        if not isinstance(self.active_range, TimeRange):
+            raise TypeError("active_range must be a TimeRange")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2627,6 +2644,20 @@ _COMMAND_DEFINITIONS = (
         (SetClipEffectParamsCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_effect_params",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_EFFECT_RANGE,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipEffectRangeCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_effect_range",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -5536,6 +5567,7 @@ class WorkspaceCommandRouter:
         if invocation.command_id in {
             CommandId.EDIT_ADD_CLIP_EFFECT,
             CommandId.EDIT_SET_CLIP_EFFECT_PARAMS,
+            CommandId.EDIT_SET_CLIP_EFFECT_RANGE,
             CommandId.EDIT_SET_CLIP_EFFECT_ENABLED,
             CommandId.EDIT_MOVE_CLIP_EFFECT,
             CommandId.EDIT_SET_CLIP_EFFECT_MASK,
@@ -7924,7 +7956,7 @@ def _composite_split_result_selection(
         return None
     if right is None:
         return None
-    return (operation.clip_id, right.id), operation.clip_id
+    return (right.id,), right.id
 
 
 def _composite_timeline_edit_request(
@@ -8304,7 +8336,10 @@ def _clip_effect_edit_request(
     if not clip.has_effect(effect_id):
         return "clip_effect_target_invalid"
     effect = clip.effect(effect_id)
-    if isinstance(payload, SetClipEffectParamsCommandPayload):
+    if isinstance(payload, SetClipEffectRangeCommandPayload):
+        operation = SetClipEffectRangeEdit(clip.id, effect_id, payload.active_range)
+        name = "Set effect range"
+    elif isinstance(payload, SetClipEffectParamsCommandPayload):
         operation = SetClipEffectParamsEdit(clip.id, effect_id, payload.params)
         name = "Set effect params"
     elif isinstance(payload, SetClipEffectEnabledCommandPayload):
@@ -8772,7 +8807,7 @@ def _split_result_selection(
     project,
     operation: SplitClipEdit,
 ) -> tuple[tuple[EntityId, ...], EntityId] | None:
-    """Return the post-Split selection: both sides with the left as primary."""
+    """Select the right-hand result for the next editing action."""
     if project is None:
         return None
     if not isinstance(operation, SplitClipEdit):
@@ -8842,6 +8877,7 @@ __all__ = [
     "SetClipMuteCommandPayload",
     "AddClipEffectCommandPayload",
     "SetClipEffectParamsCommandPayload",
+    "SetClipEffectRangeCommandPayload",
     "SetClipEffectEnabledCommandPayload",
     "MoveClipEffectCommandPayload",
     "SetClipEffectMaskCommandPayload",

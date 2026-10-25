@@ -268,15 +268,12 @@ def test_blade_single_clip_click_splits_at_the_hit_frame(
         assert after.editing.history.cursor == 1
         assert after.state.project_revision == before.state.project_revision + 1
         assert after.state.is_dirty is True
-        # TE-REQ-051: the left keeps the original identity as primary and the
-        # new right-side result is jointly highlighted.
-        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
+        # TE-REQ-051: only the right-side result is selected.
+        assert timeline.root._selected_clip_ids == (right.id,)
         tokens = timeline.selected_card_tokens()
-        assert tokens[timeline.card_key_for_clip("clip-v1")] == frozenset(
-            {"selected", "primary"}
-        )
+        assert timeline.card_key_for_clip("clip-v1") not in tokens
         assert tokens[timeline.card_key_for_clip(right.id)] == frozenset(
-            {"selected"}
+            {"selected", "primary"}
         )
         assert timeline.playhead() == Time.seconds(3)
         assert timeline.viewport_scale() == scale
@@ -352,13 +349,11 @@ def test_blade_linked_composite_card_splits_the_pair_once(
         # One card per side: the linked companion never becomes a second card.
         assert len(timeline.rendered_card_keys()) == 2
         assert session.observe().editing.history.entry_count == 1
-        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
+        assert timeline.root._selected_clip_ids == (right.id,)
         tokens = timeline.selected_card_tokens()
-        assert tokens[timeline.card_key_for_clip("clip-v1")] == frozenset(
-            {"selected", "primary"}
-        )
+        assert timeline.card_key_for_clip("clip-v1") not in tokens
         assert tokens[timeline.card_key_for_clip(right.id)] == (
-            frozenset({"selected"})
+            frozenset({"selected", "primary"})
         )
     finally:
         _dispose(window, qt_application)
@@ -593,8 +588,8 @@ def test_blade_does_not_split_the_playhead_or_duplicate_the_audio_card(
         # Exactly one split of the pair, never a second Audio-only card.
         assert len(timeline.rendered_card_keys()) == 2
         selected = timeline.root._selected_clip_ids
-        assert len(selected) == 2
-        assert selected[0] == "clip-v1"
+        assert len(selected) == 1
+        assert selected[0] != "clip-v1"
         video_card_keys = {
             timeline.card_key_for_clip(clip.id)
             for clip in timeline_after.clips
@@ -1005,6 +1000,6 @@ def test_blade_razor_matches_the_normalized_split_point(
         timeline_after = session.observe().project.timeline
         right = _right_sibling(timeline_after, "clip-v1", expected_at)
         assert right.timeline_range.start == expected_at
-        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
+        assert timeline.root._selected_clip_ids == (right.id,)
     finally:
         _dispose(window, qt_application)

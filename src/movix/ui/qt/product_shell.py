@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable
@@ -141,6 +141,7 @@ from movix.app import (
     SetClipEffectEnabledCommandPayload,
     SetClipEffectMaskCommandPayload,
     SetClipEffectParamsCommandPayload,
+    SetClipEffectRangeCommandPayload,
     DetachClipCommandPayload,
     SetMainMediaTrackCommandPayload,
     SetTrackLockCommandPayload,
@@ -196,6 +197,7 @@ from movix.core import (
     PositionValue,
     Time,
     TimeRange,
+    TransitionAlignment,
     TrackKind,
     VideoColorInterpretation,
     VideoStream,
@@ -226,17 +228,20 @@ _MARKER_COLOR_ACTIONS: dict[str, MarkerColor] = {
     "color_violet": MarkerColor.VIOLET,
     "color_magenta": MarkerColor.MAGENTA,
 }
+from movix.ui.viewmodel.timeline import _effect_overlay_identity
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineViewportProposal,
 )
 from ._timeline_quick_adapter import (
+    TIMELINE_FOCUS_SHORTCUTS,
     _BladeSplitRequest,
     _CaptionCueEditRequest,
     _TimelineQuickAdapter,
     _TrackHeaderAction,
     _TrackHeaderIntent,
 )
+from ._shortcut_reference import _ShortcutRow, _open_shortcut_reference
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from .source_monitor_panel import SourceMonitorPanel
@@ -889,6 +894,12 @@ if set(_COMMAND_REASON_USER_TEXT) != set(CommandReasonCode):
     raise RuntimeError("CommandReasonCode requires a Qt user-text mapping")
 
 
+def _action_display_text(action: QAction) -> str:
+    """Return one action's user-visible name without mnemonic or ellipsis."""
+
+    return action.text().replace("&", "").replace("…", "").strip()
+
+
 def _command_feedback_text(
     action: QAction,
     reason_code: CommandReasonCode | None,
@@ -903,14 +914,17 @@ def _command_feedback_text(
     return f"{label} - {reason}"
 
 
-# The two explicit Timeline edit entries own their command context: activating
-# one moves focus into the Timeline, so the reasons that merely report "input is
+# Explicit Timeline toolbar entries own their command context: activating one
+# moves focus into the Timeline, so the reasons that merely report "input is
 # owned elsewhere" must not disable the button (the activation transfers that
 # ownership). Every other reason still disables it, and the shared QAction keeps
 # its own strict focus-local state for the shortcut and the Product menu.
 _TIMELINE_EDIT_TOOL_COMMANDS: tuple[tuple[str, CommandId], ...] = (
     ("split", CommandId.EDIT_SPLIT),
     ("delete", CommandId.EDIT_DELETE),
+    ("copy", CommandId.EDIT_COPY),
+    ("paste", CommandId.EDIT_PASTE),
+    ("duplicate", CommandId.EDIT_DUPLICATE),
 )
 _TIMELINE_EDIT_TOOL_OWNERSHIP_REASONS: frozenset[CommandReasonCode] = frozenset({
     CommandReasonCode.FOCUS_OUTSIDE_SCOPE,
@@ -918,7 +932,7 @@ _TIMELINE_EDIT_TOOL_OWNERSHIP_REASONS: frozenset[CommandReasonCode] = frozenset(
 })
 
 
-def _timeline_edit_tool_projection(
+def _timeline_tool_projection(
     action: QAction,
     state: CommandState,
 ) -> tuple[bool, str]:
@@ -976,12 +990,17 @@ class _TabRuntime:
     # it and the Timeline highlight reads it. It never enters Project/history/
     # dirty/revision.
     graphics_selected_object_id: str = ""
+    selected_overlay_id: str = ""
+    effect_overlay_targets: dict[str, tuple[str, str]] = field(default_factory=dict)
     # Per-tab session-only caption import correlation: the exact request id of
     # the SRT candidate the Inspector is waiting for. A late result whose id no
     # longer matches is discarded and can never reach the Project.
     caption_import_request_id: str | None = None
     caption_import_owner: CaptionImportOwner | None = None
     caption_selected_cue_id: str | None = None
+    # One pending Media-card quick add: it only lets a refusal be reported back
+    # on the Media Panel instead of staying silent. Session-only.
+    media_card_append_pending: bool = False
 
 
 @dataclass(slots=True)
@@ -1069,6 +1088,7 @@ class WorkspaceWindow(QMainWindow):
         # True while one explicit library Add is being dispatched, so a duplicate
         # or late delivery of the same intent cannot add a second object.
         self._library_add_in_flight = False
+        self._library_drag: tuple[_TabRuntime, object, str, str] | None = None
         # Last (playback_status, requested_playing) published per tab so a
         # position-only playback observation does not rebuild every command
         # state on each scheduler tick.
@@ -1194,8 +1214,24 @@ class WorkspaceWindow(QMainWindow):
         self._recovery_timer.setObjectName("movix-recovery-protection-timer")
         self._recovery_timer.setInterval(1_000)
         self._recovery_timer.timeout.connect(self._advance_project_recovery)
-        self._window_chrome = _WindowChrome(self, self._actions, self)
+        self._window_chrome = _WindowChrome(
+            self,
+            self._actions,
+            self,
+            shortcut_reference=self._shortcut_reference_action,
+        )
         self.setMenuWidget(self._window_chrome)
+        # One coalescing timer for the uncommitted graphics draft echo. Only the
+        # current tab can produce a draft, so a single pending slot is enough.
+        self._pending_graphics_draft: tuple[_TabRuntime, object] | None = None
+        self._graphics_draft_flushing = False
+        self._graphics_draft_timer = QTimer(self)
+        self._graphics_draft_timer.setObjectName("movix-graphics-draft-timer")
+        self._graphics_draft_timer.setSingleShot(True)
+        self._graphics_draft_timer.setInterval(120)
+        self._graphics_draft_timer.timeout.connect(
+            self._flush_graphics_draft_preview
+        )
         window_ref = ref(self)
 
         def publish_interaction() -> None:
@@ -1384,6 +1420,141 @@ class WorkspaceWindow(QMainWindow):
         if chosen is not None:
             runtime.source_runtime.load_asset_stream(asset, chosen)
             runtime.workspace_layout.show_source_monitor()
+
+    def _append_media_asset(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> None:
+        """Quick-add one Media card through the existing Append command.
+
+        The card never becomes a second placement path: this activation loads
+        exactly the Stream the card browse path loads into the Source Monitor and
+        then runs the same Source -> Timeline Append command with its patch
+        target track, source range, ordered audio selection and blockers. No
+        Track is guessed or created here, and a refused placement reports the
+        owner's structured reason back on the Media Panel.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime is not self._current_runtime():
+            return
+        source_runtime = runtime.source_runtime
+        panel = (
+            None if runtime.media_panel_runtime is None
+            else runtime.media_panel_runtime.panel
+        )
+        if source_runtime is None or panel is None:
+            return
+        panel.clear_feedback()
+        self._open_source_monitor(runtime, asset_id)
+        asset = source_runtime.current_asset
+        if asset is None or asset.id != asset_id:
+            panel.show_feedback(
+                self.tr(
+                    "This media has no confirmed Stream to add. Confirm or "
+                    "reselect its Streams first."
+                )
+            )
+            return
+        # The Append admission runs its own fresh observation probe and then
+        # re-evaluates the patch target, so no readiness guess happens here.
+        runtime.media_card_append_pending = True
+        self._dispatch_append(runtime)
+
+    def _append_blocker_text(
+        self,
+        runtime: _TabRuntime,
+        evaluation: object,
+    ) -> str:
+        """Return one translated sentence for a refused quick add."""
+
+        blockers = getattr(evaluation, "blockers", ())
+        if blockers and runtime.source_panel is not None:
+            return runtime.source_panel.blocker_message(blockers[0])
+        return self.tr(
+            "No legal target Track for this media. Choose a Media Track "
+            "target in the Source Monitor first."
+        )
+
+    def _report_media_card_append(
+        self,
+        runtime: _TabRuntime,
+        evaluation: object = None,
+    ) -> None:
+        """Mirror one Append refusal onto the Media Panel that started it."""
+
+        if not runtime.media_card_append_pending:
+            return
+        runtime.media_card_append_pending = False
+        panel = (
+            None if runtime.media_panel_runtime is None
+            else runtime.media_panel_runtime.panel
+        )
+        if panel is None:
+            return
+        message = self.statusBar().currentMessage()
+        if not message and evaluation is not None:
+            message = self._append_blocker_text(runtime, evaluation)
+        if message:
+            panel.show_feedback(message)
+
+    def _preview_graphics_draft(
+        self,
+        runtime: _TabRuntime,
+        draft: object,
+    ) -> None:
+        """Echo one uncommitted graphics draft into the Program monitor.
+
+        The draft stays owned by the Inspector panel; this only forwards it to
+        the session-only monitor projection so the typed text is visible before
+        Apply. It never writes Project, history, dirty, revision or Export, and
+        a cleared draft restores the persisted object. Rapid keystrokes are
+        coalesced so one refresh follows a short idle moment instead of one per
+        character.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None or preview_runtime.is_closed:
+            return
+        self._pending_graphics_draft = (runtime, draft)
+        if draft is None:
+            self._flush_graphics_draft_preview()
+            return
+        self._graphics_draft_timer.start()
+
+    def _flush_graphics_draft_preview(self) -> None:
+        """Apply the newest pending graphics draft echo, if any."""
+
+        pending = self._pending_graphics_draft
+        self._pending_graphics_draft = None
+        self._graphics_draft_timer.stop()
+        if pending is None or self._graphics_draft_flushing:
+            return
+        runtime, draft = pending
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None or preview_runtime.is_closed:
+            return
+        self._graphics_draft_flushing = True
+        try:
+            preview_runtime.set_monitor_graphics_draft(draft)
+        finally:
+            self._graphics_draft_flushing = False
+
+    def _clear_graphics_draft_preview(self, runtime: _TabRuntime) -> None:
+        """Drop any graphics draft echo for one tab (switch, close, commit)."""
+
+        self._pending_graphics_draft = None
+        self._graphics_draft_timer.stop()
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None or preview_runtime.is_closed:
+            return
+        preview_runtime.set_monitor_graphics_draft(None)
 
     def _import_media(self) -> WorkspaceCommandResult | None:
         """Run the modal media review and submit one exact Project mutation."""
@@ -2424,6 +2595,15 @@ class WorkspaceWindow(QMainWindow):
         for key, command_id, label, shortcut, callback in definitions:
             action = QAction(label, self)
             action.setShortcut(shortcut)
+            aliases = {
+                "redo": ("Ctrl+Shift+Z",),
+                "timeline_zoom_out": ("Ctrl+-",),
+                "timeline_zoom_in": ("Ctrl++", "Ctrl+="),
+            }.get(key, ())
+            if aliases:
+                action.setShortcuts([
+                    shortcut, *(QKeySequence(value) for value in aliases),
+                ])
             action.setToolTip(label.replace("&", "").replace("…", ""))
             action.setStatusTip(label.replace("&", "").replace("…", ""))
             if command_id in {
@@ -2440,6 +2620,89 @@ class WorkspaceWindow(QMainWindow):
             action.triggered.connect(lambda _checked=False, fn=callback: fn())
             self._actions[key] = action
             self._action_commands[key] = command_id
+        # The keyboard reference is presentation only: it owns no CommandId and
+        # no Project effect, so it stays outside the command-projected action
+        # table while reading that table for its content.
+        self._shortcut_reference_action = QAction(
+            self.tr("Keyboard Shortcuts…"), self
+        )
+        self._shortcut_reference_action.setObjectName(
+            "movix-shortcut-reference-action"
+        )
+        self._shortcut_reference_action.setShortcut(QKeySequence("F1"))
+        self._shortcut_reference_action.setToolTip(
+            self.tr("Show every implemented shortcut")
+        )
+        self._shortcut_reference_action.setStatusTip(
+            self.tr("Show every implemented shortcut")
+        )
+        self._shortcut_reference_action.triggered.connect(
+            self._show_shortcut_reference
+        )
+        self.addAction(self._shortcut_reference_action)
+
+    def shortcut_reference_rows(self) -> tuple[object, ...]:
+        """Build the reference from the real action bindings plus Timeline keys.
+
+        Window rows come from the registered ``QAction`` objects, so the
+        displayed key sequences (including aliases) cannot drift from what the
+        command bus actually triggers. Timeline-focus rows come from the leaf
+        module that consumes those keys itself.
+        """
+
+        rows: list[object] = []
+        for key, action in self._actions.items():
+            command_id = self._action_commands.get(key)
+            keys = tuple(
+                sequence.toString()
+                for sequence in action.shortcuts()
+                if not sequence.isEmpty()
+            )
+            if not keys or command_id is None:
+                continue
+            rows.append(
+                _ShortcutRow(
+                    group=command_id.value.split(".", 1)[0],
+                    name=_action_display_text(action),
+                    keys=keys,
+                )
+            )
+        for command_value, keys in TIMELINE_FOCUS_SHORTCUTS:
+            name = next(
+                (
+                    _action_display_text(action)
+                    for key, action in self._actions.items()
+                    if self._action_commands.get(key) is not None
+                    and self._action_commands[key].value == command_value
+                ),
+                None,
+            )
+            if name is None:
+                name = {
+                    "timeline.cancel": self.tr("Cancel the current gesture"),
+                    "timeline.suspend_snap": self.tr("Suspend snapping"),
+                }.get(command_value)
+            if name is None:
+                continue
+            rows.append(
+                _ShortcutRow(
+                    group="timeline",
+                    name=name,
+                    keys=keys,
+                    scope=self.tr("Timeline focus"),
+                )
+            )
+        return tuple(rows)
+
+    def _show_shortcut_reference(self) -> None:
+        """Open the keyboard reference and return focus to the caller."""
+
+        previous = QApplication.focusWidget()
+        _open_shortcut_reference(
+            self,
+            self.shortcut_reference_rows(),
+            restore_focus=previous if isValid(previous) else None,
+        )
 
     def _sync_from_workspace(self) -> None:
         state = self._workspace.observe()
@@ -2698,6 +2961,8 @@ class WorkspaceWindow(QMainWindow):
                 ):
                     previous_preview.set_monitor_effect_bypass(frozenset())
                     previous_preview.set_monitor_color_bypass(frozenset())
+                    # A graphics draft echo belongs to the tab that produced it.
+                    previous_preview.set_monitor_graphics_draft(None)
                 self._cancel_runtime_drag(previous_runtime)
                 if previous_runtime.source_runtime is not None:
                     previous_runtime.source_runtime.handle_tab_switch_away()
@@ -2843,7 +3108,11 @@ class WorkspaceWindow(QMainWindow):
         transition_panel.project(project, tab.project_revision, ())
         caption_panel = _CaptionPanel(panel._scroll_content)
         caption_panel.project(project, tab.project_revision)
-        graphics_panel = _GraphicsPanel(panel._scroll_content)
+        graphics_panel = _GraphicsPanel(
+            panel._scroll_content,
+            playhead=lambda: render_owner.projection._playhead
+            if render_owner.projection is not None else Time.zero(),
+        )
         graphics_panel.project(project, tab.project_revision)
         panel.install_inspector({
             "video": (preview_panel.compositing_panel(),),
@@ -2907,6 +3176,10 @@ class WorkspaceWindow(QMainWindow):
             timeline_redo_action=self._actions["redo"],
             timeline_split_action=self._actions["split"],
             timeline_delete_action=self._actions["delete"],
+            timeline_clipboard_actions={
+                key: self._actions[key]
+                for key in ("copy", "paste", "duplicate")
+            },
             timeline_zoom_out_action=self._actions["timeline_zoom_out"],
             timeline_zoom_in_action=self._actions["timeline_zoom_in"],
             timeline_fit_sequence_action=self._actions["timeline_fit_sequence"],
@@ -3004,6 +3277,11 @@ class WorkspaceWindow(QMainWindow):
                 owned, "graphics_selected_object_id", object_id
             )
         )
+        graphics_panel.draft_previewed.connect(
+            lambda draft, owned=runtime: self._preview_graphics_draft(
+                owned, draft
+            )
+        )
         workspace_layout.audio_mix_requested.connect(
             lambda: self._show_audio_mix(runtime)
         )
@@ -3028,10 +3306,32 @@ class WorkspaceWindow(QMainWindow):
                 owned, section, tool
             )
         )
+        workspace_layout.library.drag_started.connect(
+            lambda section, tool, owned=runtime:
+                self._begin_library_drag(owned, section, tool)
+        )
+        workspace_layout.library.drag_moved.connect(
+            lambda position, owned=runtime:
+                self._update_library_drag(owned, position)
+        )
+        workspace_layout.library.drag_released.connect(
+            lambda position, owned=runtime:
+                self._release_library_drag(owned, position)
+        )
+        workspace_layout.library.drag_cancelled.connect(
+            lambda owned=runtime: self._cancel_library_drag(owned)
+        )
+        timeline.library_drag_pointer_moved.connect(
+            lambda position, owned=runtime:
+                self._update_library_drag(owned, position)
+        )
         workspace_layout.timeline_edit_tool_requested.connect(
             lambda key, owned=runtime: self._activate_timeline_edit_tool(
                 owned, key
             )
+        )
+        workspace_layout.timeline_tool_pressed.connect(
+            lambda key, owned=runtime: self._prepare_timeline_tool(owned, key)
         )
         transition_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_transition_request(
@@ -3066,6 +3366,11 @@ class WorkspaceWindow(QMainWindow):
             lambda asset_id, owned_runtime=runtime: self._remove_media_asset(
                 owned_runtime,
                 asset_id,
+            )
+        )
+        media_panel_runtime.panel.add_to_timeline_requested.connect(
+            lambda asset_id, owned_runtime=runtime: (
+                self._append_media_asset(owned_runtime, asset_id)
             )
         )
         media_view = media_panel_runtime.panel.asset_view
@@ -3304,6 +3609,11 @@ class WorkspaceWindow(QMainWindow):
                 self._on_lane_move_committed(
                     owned, clip_id, keyframe_id, at
                 )
+            )
+        )
+        preview_panel.effect_selection_changed.connect(
+            lambda clip_id, effect_id, owned=runtime: (
+                self._on_effect_inspector_selection(owned, clip_id, effect_id)
             )
         )
         preview_panel.effect_add_requested.connect(
@@ -3576,6 +3886,11 @@ class WorkspaceWindow(QMainWindow):
                 owned, clip_id
             )
         )
+        timeline.clip_overlay_selected.connect(
+            lambda kind, identity, owned=runtime: self._on_clip_overlay_selected(
+                owned, kind, identity
+            )
+        )
         timeline.graphics_object_selected.connect(
             lambda object_id, owned=runtime: self._on_graphics_object_selected(
                 owned, object_id
@@ -3593,6 +3908,11 @@ class WorkspaceWindow(QMainWindow):
         )
         timeline.drag_active_changed.connect(
             lambda active, owned=runtime: self._publish_timeline_drag(owned, active)
+        )
+        timeline.selection_gesture_changed.connect(
+            lambda active, owned=runtime: (
+                self._publish_selection_gesture(owned, active)
+            )
         )
         timeline.viewport_proposal.connect(
             lambda proposal, owned=runtime: self._accept_timeline_viewport(
@@ -4994,6 +5314,170 @@ class WorkspaceWindow(QMainWindow):
             }[parameter]
         )
 
+    def _begin_library_drag(
+        self, runtime: _TabRuntime, section: str, tool: str,
+    ) -> None:
+        if runtime is not self._current_runtime():
+            return
+        if section not in ("effects", "transitions", "text"):
+            return
+        self._library_drag = (runtime, runtime.project_revision, section, tool)
+        self._set_timeline_escape_shortcut_enabled(False)
+
+    def _library_drop_selection(
+        self, runtime: _TabRuntime, position: QPointF,
+    ) -> tuple[str, ...]:
+        gesture = self._library_drag
+        if gesture is None or gesture[0] is not runtime:
+            return ()
+        if (runtime is not self._current_runtime()
+                or runtime.project_revision != gesture[1]):
+            return ()
+        project = self._current_project_for(runtime)
+        if project is None:
+            return ()
+        _, _, section, tool = gesture
+        hits = runtime.timeline.library_drop_hits(position)
+        for clip_id, start_distance, end_distance in hits:
+            track = project.timeline.find_track_for_clip(clip_id)
+            if track.locked:
+                continue
+            clip = next(item for item in track.items if item.id == clip_id)
+            if section == "effects":
+                if start_distance >= 0 and end_distance <= 0:
+                    return (clip_id,)
+            elif tool == "cross_dissolve" and abs(end_distance) <= 8:
+                right = next((item for item in track.items
+                              if item.timeline_range.start
+                              == clip.timeline_range.end), None)
+                if right is not None:
+                    return (clip_id, right.id)
+            elif tool == "fade_from_color" and abs(start_distance) <= 8:
+                return (clip_id,)
+            elif tool == "fade_to_color" and abs(end_distance) <= 8:
+                return (clip_id,)
+        return ()
+
+    def _update_library_drag(
+        self, runtime: _TabRuntime, position: QPointF,
+    ) -> None:
+        gesture = self._library_drag
+        if (gesture is None or gesture[0] is not runtime
+                or runtime is not self._current_runtime()
+                or runtime.project_revision != gesture[1]):
+            self._cancel_library_drag(runtime)
+            return
+        runtime.timeline.update_library_drag_pointer(position)
+        if self._media_drag_preview.name_text == "":
+            label = runtime.workspace_layout.library.drag_label(gesture[3])
+            self._media_drag_preview.begin_library(label, position)
+        else:
+            self._media_drag_preview.show_at(position)
+        if gesture[2] == "text":
+            placement = self._graphics_drop_placement(runtime, position)
+            runtime.workspace_layout.library.set_drop_allowed(
+                placement is not None
+            )
+            if placement is None:
+                runtime.timeline.show_library_drop_target(None)
+            else:
+                runtime.timeline.show_graphics_drop_target(*placement)
+                self._media_drag_preview.hide_preview()
+            return
+        selected = self._library_drop_selection(runtime, position)
+        runtime.workspace_layout.library.set_drop_allowed(bool(selected))
+        edge = None
+        if gesture is not None and gesture[2] == "transitions":
+            edge = "start" if gesture[3] == "fade_from_color" else "end"
+        runtime.timeline.show_library_drop_target(
+            selected[0] if selected else None, edge=edge,
+        )
+        if selected:
+            self._media_drag_preview.hide_preview()
+
+    def _cancel_library_drag(self, runtime: _TabRuntime) -> None:
+        if self._library_drag is not None and self._library_drag[0] is runtime:
+            self._library_drag = None
+            self._set_timeline_escape_shortcut_enabled(True)
+            self._media_drag_preview.release()
+        runtime.timeline.update_library_drag_pointer(None)
+        runtime.timeline.show_library_drop_target(None)
+
+    def _graphics_drop_placement(
+        self, runtime: _TabRuntime, position: QPointF,
+    ) -> tuple[str | None, Time, Time] | None:
+        placement = runtime.timeline.graphics_drop_position(position)
+        project = self._current_project_for(runtime)
+        panel = runtime.graphics_panel
+        if placement is None or project is None or panel is None:
+            return None
+        track_id, at = placement
+        duration = panel.creation_duration()
+        if track_id is not None:
+            track = next((item for item in project.timeline.graphics_tracks
+                          if item.id == track_id), None)
+            if track is None or track.locked:
+                return None
+            if any(item.timeline_range.start < at + duration
+                   and item.timeline_range.end > at
+                   for item in track.graphics.objects):
+                return None
+        return track_id, at, duration
+
+    def _release_library_drag(
+        self, runtime: _TabRuntime, position: QPointF,
+    ) -> None:
+        gesture = self._library_drag
+        if gesture is not None and gesture[2] == "text":
+            self._release_graphics_drop(runtime, position, gesture)
+            self._cancel_library_drag(runtime)
+            return
+        selected = self._library_drop_selection(runtime, position)
+        self._cancel_library_drag(runtime)
+        if gesture is None or not selected:
+            return
+        _, _, section, tool = gesture
+        self._publish_timeline_selection(runtime, selected)
+        if section == "effects":
+            self._dispatch_effect_command(
+                runtime, CommandId.EDIT_ADD_CLIP_EFFECT,
+                AddClipEffectCommandPayload(selected[0], ClipEffectKind(tool)),
+            )
+            self._show_library_tool(runtime, section, tool)
+        else:
+            self._show_library_tool(runtime, section, tool)
+            panel = runtime.transition_inspection_panel
+            # Reveal synchronously before starting admission: a later page
+            # switch must not cancel the newly armed media subscription.
+            runtime.program_settings_panel.inspector.reveal(panel.alignment)
+            panel.apply_drop()
+
+    def _release_graphics_drop(
+        self, runtime: _TabRuntime, position: QPointF,
+        gesture: tuple[_TabRuntime, object, str, str],
+    ) -> None:
+        if (gesture[0] is not runtime or runtime is not self._current_runtime()
+                or runtime.project_revision != gesture[1]):
+            return
+        placement = self._graphics_drop_placement(runtime, position)
+        project = self._current_project_for(runtime)
+        if placement is None or project is None:
+            return
+        track_id, at, _ = placement
+        name = None
+        if track_id is None:
+            track_id = f"graphics-{uuid4().hex}"
+            name = f"Graphics {len(project.timeline.graphics_tracks) + 1}"
+        else:
+            track = next((track for track in project.timeline.graphics_tracks
+                          if track.id == track_id), None)
+            if track is None or track.locked:
+                return
+        panel = runtime.graphics_panel
+        if panel is not None:
+            self._show_library_tool(runtime, "text", gesture[3])
+            panel.create_at(gesture[3], track_id, at, new_track_name=name)
+
     def _dispatch_effect_add(
         self,
         runtime: _TabRuntime,
@@ -5443,6 +5927,7 @@ class WorkspaceWindow(QMainWindow):
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
+        runtime.selected_overlay_id = None
         runtime.caption_selected_cue_id = cue_id
         runtime.program_settings_panel.inspector.show_page("captions")
         project = self._current_project_for(runtime)
@@ -5537,6 +6022,8 @@ class WorkspaceWindow(QMainWindow):
         project = self._current_project_for(runtime)
         if project is None:
             return None
+        if request.kind in ("clip_effect", "transition"):
+            return self._dispatch_clip_overlay_edit(runtime, request)
         if getattr(request, "kind", "caption_cue") == "graphics_object":
             return self._dispatch_graphics_object_edit(runtime, request)
         try:
@@ -5565,6 +6052,93 @@ class WorkspaceWindow(QMainWindow):
                 _caption_cue_rejection_code(result) or "caption_cue_rejected",
             )
         return result
+
+    def _on_effect_inspector_selection(
+        self, runtime: _TabRuntime, clip_id: object, effect_id: object,
+    ) -> None:
+        """Project the Inspector's selected effect onto its timeline bar."""
+        if runtime is not self._current_runtime():
+            return
+        if not isinstance(clip_id, str) or not isinstance(effect_id, str):
+            return
+        identity = _effect_overlay_identity(clip_id, effect_id)
+        if identity not in runtime.effect_overlay_targets:
+            return
+        runtime.selected_overlay_id = identity
+        self._publish_timeline_caption_selection(runtime)
+
+    def _on_clip_overlay_selected(
+        self, runtime: _TabRuntime, kind: str, identity: str,
+    ) -> None:
+        project = self._current_project_for(runtime)
+        if project is None:
+            return
+        if kind == "clip_effect":
+            target = runtime.effect_overlay_targets.get(identity)
+            if target is None:
+                return
+            clip = project.timeline.get_clip(target[0])
+            effect_id = target[1]
+            self._publish_timeline_selection(runtime, (clip.id,))
+            runtime.program_settings_panel.inspector.show_page("effects")
+            runtime.preview_panel.effects_panel().select_effect(effect_id)
+        else:
+            transition = next((item for item in project.timeline.transitions
+                               if item.id == identity), None)
+            if transition is None:
+                return
+            selected = (transition.left_clip_id,)
+            if transition.right_clip_id is not None:
+                selected += (transition.right_clip_id,)
+            self._publish_timeline_selection(runtime, selected)
+            runtime.program_settings_panel.inspector.show_page("transitions")
+            panel = runtime.transition_inspection_panel
+            index = panel.kind.findData(transition.kind.value)
+            if index >= 0:
+                panel.kind.setCurrentIndex(index)
+        runtime.selected_overlay_id = identity
+        self._publish_timeline_caption_selection(runtime)
+
+    def _dispatch_clip_overlay_edit(
+        self, runtime: _TabRuntime, request: _CaptionCueEditRequest,
+    ) -> WorkspaceCommandResult | None:
+        project = self._current_project_for(runtime)
+        if project is None:
+            return None
+        if request.kind == "clip_effect":
+            target = runtime.effect_overlay_targets.get(request.cue_id)
+            if target is None:
+                return None
+            clip = project.timeline.get_clip(target[0])
+            return self._dispatch_effect_command(
+                runtime, CommandId.EDIT_SET_CLIP_EFFECT_RANGE,
+                SetClipEffectRangeCommandPayload(
+                    clip.id, target[1],
+                    TimeRange(request.start - clip.timeline_range.start, request.duration),
+                ),
+            )
+        transition = next((item for item in project.timeline.transitions
+                           if item.id == request.cue_id), None)
+        if transition is None:
+            return None
+        rate = project.sequence.program_settings.edit_rate
+        frames = request.duration.to_fraction() / rate.frame_duration.to_fraction()
+        if frames.denominator != 1:
+            return None
+        frames = int(frames)
+        offset = 0
+        if transition.is_two_clip:
+            cut = project.timeline.get_clip(transition.left_clip_id).timeline_range.end
+            pre = int((cut - request.start).to_fraction() / rate.frame_duration.to_fraction())
+            base_pre = (frames if transition.alignment is TransitionAlignment.BEFORE_CUT
+                        else 0 if transition.alignment is TransitionAlignment.AFTER_CUT
+                        else frames // 2)
+            offset = base_pre - pre
+        candidate = replace(transition, duration_frames=frames, offset_frames=offset)
+        panel = runtime.transition_inspection_panel
+        runtime.program_settings_panel.inspector.reveal(panel.alignment)
+        panel.submit_timeline_transition(candidate)
+        return None
 
     def _dispatch_graphics_object_edit(
         self,
@@ -5631,6 +6205,7 @@ class WorkspaceWindow(QMainWindow):
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
+        runtime.selected_overlay_id = ""
         runtime.graphics_selected_object_id = object_id
         runtime.program_settings_panel.inspector.show_page("text")
         panel = runtime.graphics_panel
@@ -7074,13 +7649,22 @@ class WorkspaceWindow(QMainWindow):
             action.setToolTip(feedback)
             if key.startswith("timeline_"):
                 for runtime in self._tabs_by_id.values():
-                    for button in runtime.workspace_layout.timeline_tool_buttons:
-                        if button.defaultAction() is action:
-                            button.setStatusTip(feedback)
-                            button.setToolTip(feedback)
+                    buttons = runtime.workspace_layout.timeline_tool_buttons
+                    for button in buttons:
+                        if button.defaultAction() is not action:
+                            continue
+                        # The press transfers command ownership to the Timeline,
+                        # so "input is owned elsewhere" must not leave this entry
+                        # dead; every other reason still disables it.
+                        tool_enabled, tool_feedback = _timeline_tool_projection(
+                            action, state
+                        )
+                        button.setEnabled(tool_enabled)
+                        button.setStatusTip(tool_feedback)
+                        button.setToolTip(tool_feedback)
         for key, command_id in _TIMELINE_EDIT_TOOL_COMMANDS:
             action = self._actions[key]
-            enabled, tool_feedback = _timeline_edit_tool_projection(
+            enabled, tool_feedback = _timeline_tool_projection(
                 action,
                 snapshot.state_for(command_id),
             )
@@ -7291,6 +7875,27 @@ class WorkspaceWindow(QMainWindow):
             return False
 
         command_snapshot = projection.snapshot
+        project = projection.session.project
+        bounds = {}
+        effect_targets = {}
+        for clip in project.timeline.clips:
+            for effect in clip.effects:
+                identity = _effect_overlay_identity(clip.id, effect.id)
+                effect_targets[identity] = (clip.id, effect.id)
+                bounds[identity] = (
+                    clip.timeline_range.start, clip.timeline_range.end, None, True,
+                )
+        for transition in project.timeline.transitions:
+            left = project.timeline.get_clip(transition.left_clip_id)
+            right = (project.timeline.get_clip(transition.right_clip_id)
+                     if transition.right_clip_id is not None else left)
+            bounds[transition.id] = (
+                left.timeline_range.start, right.timeline_range.end,
+                left.timeline_range.end if transition.is_two_clip else None,
+                transition.is_two_clip,
+            )
+        runtime.timeline._overlay_bounds = bounds
+        runtime.effect_overlay_targets = effect_targets
         selection = projection.interaction.selection
         owner = runtime.render_owner
         if expected_renderer_epoch is None:
@@ -7313,7 +7918,8 @@ class WorkspaceWindow(QMainWindow):
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
             caption_cue_id=(
-                runtime.caption_selected_cue_id
+                runtime.selected_overlay_id
+                or runtime.caption_selected_cue_id
                 or runtime.graphics_selected_object_id
             ),
         )
@@ -7385,6 +7991,7 @@ class WorkspaceWindow(QMainWindow):
     def _publish_timeline_selection(
         self, runtime: _TabRuntime, selection: object
     ) -> None:
+        runtime.selected_overlay_id = ""
         if runtime.drag_binding is not None:
             self._cancel_runtime_drag(runtime)
         tab = next(
@@ -7426,16 +8033,66 @@ class WorkspaceWindow(QMainWindow):
         )
         self._refresh_clip_compositing_editor(runtime, tab)
         inspector = runtime.program_settings_panel.inspector
-        if runtime.preview_panel.clip_compositing_projection() is not None:
+        if self._selection_owns_video_editors(runtime, tab, selected):
+            inspector.set_context("video", len(selected))
             if inspector.current_page() not in (
                 "video", "keyframes", "effects", "color",
             ):
                 inspector.show_page("video")
         elif len(selected) == 1:
+            inspector.set_context("audio", 1)
             inspector.show_page("audio")
         else:
+            inspector.set_context(
+                "multi" if selected else "empty", len(selected)
+            )
             inspector.show_page("program")
         self._project_actions(self._command_router.snapshot())
+
+    def _selection_owns_video_editors(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        selected: tuple[str, ...],
+    ) -> bool:
+        """True when the selection is exactly one Clip with a video Element.
+
+        The property families follow the object the user selected, not the
+        monitor projection that happens to be bound at this moment: a video Clip
+        keeps its Transform/keyframe/effect/color pages even while a refresh is
+        still publishing the compositing editor.
+        """
+
+        if len(selected) != 1:
+            return False
+        if runtime.preview_panel.clip_compositing_projection() is not None:
+            return True
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return False
+        clip = _timeline_clip(project, selected[0])
+        if clip is None:
+            return False
+        return any(
+            getattr(getattr(element, "kind", None), "value", None) == "video"
+            for element in getattr(clip, "elements", ())
+        )
+
+    def _publish_selection_gesture(
+        self, runtime: _TabRuntime, active: bool,
+    ) -> None:
+        """Gate commands during a selection gesture without an edit binding."""
+        self._set_timeline_escape_shortcut_enabled(not active)
+        target = self._command_router.snapshot().current_target
+        if target is None or target.tab_id != runtime.tab_id:
+            return
+        self._command_router.update_interaction(
+            target=target, timeline_drag_active=active,
+        )
+        self._project_actions(self._command_router.snapshot())
+        if not active:
+            self._flush_pending_program_playhead(runtime)
 
     def _publish_timeline_drag(self, runtime: _TabRuntime, active: bool) -> None:
         # The titlebar owns a window Escape shortcut for fullscreen. During a
@@ -7795,12 +8452,46 @@ class WorkspaceWindow(QMainWindow):
         self._accept_command_result(result)
         return result
 
+    def _prepare_timeline_tool(
+        self,
+        runtime: _TabRuntime,
+        key: str,
+    ) -> bool:
+        """Establish the Timeline command context for one toolbar entry.
+
+        One rule covers every Timeline toolbar entry (history, viewport, edit and
+        mode): the press finishes the focused field's own commit boundary, commits
+        any open IME composition, moves the keyboard into the Timeline and
+        re-projects the command state from fresh tab facts. The playhead and the
+        Timeline selection are never touched, and no QAction is force-enabled:
+        each command keeps its own owner, enable state, lock, modal, drag and
+        target checks.
+
+        Returns True when the context was established for the current tab.
+        """
+
+        if not isinstance(key, str) or not key:
+            raise ValueError("Timeline tool key must be a non-empty string")
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return False
+        if runtime is not self._current_runtime():
+            return False
+        # Commit any open IME composition, then let the field that loses focus
+        # apply its own documented boundary before the command reads state.
+        input_method = QApplication.inputMethod()
+        if input_method is not None:
+            input_method.commit()
+        runtime.timeline._focus_input()
+        QApplication.processEvents()
+        self._publish_qt_interaction()
+        return True
+
     def _activate_timeline_edit_tool(
         self,
         runtime: _TabRuntime,
         key: str,
     ) -> WorkspaceCommandResult | None:
-        """Run one explicit Split/Delete through the unique Timeline owner.
+        """Run an explicit edit tool through the unique Timeline owner.
 
         A pointer activation of a Timeline edit entry carries its own context:
         the same click that activates the button moves keyboard focus into the
@@ -7811,20 +8502,12 @@ class WorkspaceWindow(QMainWindow):
         and the Timeline selection are never touched by this step.
         """
 
-        if key not in {"split", "delete"}:
-            raise ValueError("Timeline edit tool must be split or delete")
-        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+        if key not in dict(_TIMELINE_EDIT_TOOL_COMMANDS):
+            raise ValueError("Unknown Timeline edit tool")
+        # The press already prepared the context; this keeps programmatic
+        # activation (a bare ``click()``) equivalent to a pointer activation.
+        if not self._prepare_timeline_tool(runtime, key):
             return None
-        if runtime is not self._current_runtime():
-            return None
-        # Commit any open IME composition, then let the field that loses focus
-        # apply its own documented boundary before the command reads state.
-        input_method = QApplication.inputMethod()
-        if input_method is not None:
-            input_method.commit()
-        runtime.timeline._focus_input()
-        QApplication.processEvents()
-        self._publish_qt_interaction()
         action = self._actions[key]
         if not action.isEnabled():
             message = action.statusTip() or action.text().replace("&", "")
@@ -7875,6 +8558,31 @@ class WorkspaceWindow(QMainWindow):
                     playhead=at,
                 )
                 target = self._target_for_tab(tab)
+        if (command_id is CommandId.EDIT_DELETE and runtime.selected_overlay_id
+                and focus_scope is FocusScope.TIMELINE
+                and not modal_active and not ime_composing):
+            project = self._current_project_for(runtime)
+            identity = runtime.selected_overlay_id
+            if project is not None:
+                effect_target = runtime.effect_overlay_targets.get(identity)
+                if effect_target is not None:
+                    return self._dispatch_effect_command(
+                        runtime, CommandId.EDIT_REMOVE_CLIP_EFFECT,
+                        RemoveClipEffectCommandPayload(*effect_target),
+                    )
+                transition = next((item for item in project.timeline.transitions
+                                   if item.id == identity), None)
+                if transition is not None:
+                    panel = runtime.transition_inspection_panel
+                    expected = panel._expected_version()
+                    if expected is not None:
+                        return self._dispatch_transition_request(
+                            runtime, _TransitionCommitRequest(
+                                action="delete", expected=expected,
+                                transition_id=identity,
+                            ),
+                        )
+            return None
         snapshot = self._command_router.snapshot()
         result = self._command_router.dispatch(
             WorkspaceCommandInvocation(
@@ -7977,10 +8685,12 @@ class WorkspaceWindow(QMainWindow):
                     TargetPatchBlockerCode.SOURCE_NOT_READY
                 )
             source_runtime.show_blocker_hint(blocker)
+            self._report_media_card_append(runtime, evaluation)
             return None
 
         payload = source_runtime.build_append_payload(evaluation)
         if payload is None:
+            self._report_media_card_append(runtime, evaluation)
             return None
 
         self._publish_qt_interaction()
@@ -8024,6 +8734,8 @@ class WorkspaceWindow(QMainWindow):
 
             runtime.timeline._focus_input()
             source_runtime.refresh_project(session.observe().project)
+        else:
+            self._report_media_card_append(runtime)
         return result
 
     def _record_range_for(self, runtime: _TabRuntime) -> RecordRange:

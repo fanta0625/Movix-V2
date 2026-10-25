@@ -24,6 +24,8 @@ from movix.core import (
     Project, TrackKind,
 )
 
+from ._inspector_slider import _InspectorSliderField
+
 
 class _AudioMixPanel(QGroupBox):
     apply_requested = Signal(object)
@@ -82,8 +84,37 @@ class _AudioMixPanel(QGroupBox):
         self.right_channel.setValue(2)
         form.addRow(self.tr("Track"), self.track)
         form.addRow(self.tr("Track level"), self.track_level)
+        # A slider gesture only writes the level editor and asks it to finish
+        # once on release, so the existing scalar commit boundary and its
+        # single-history-entry rule stay the only writers.
+        self.track_level_slider = _InspectorSliderField(
+            self.track_level,
+            minimum=float(AUDIO_LEVEL_MIN_DB),
+            maximum=float(AUDIO_LEVEL_MAX_DB),
+            steps=int(float(AUDIO_LEVEL_MAX_DB) - float(AUDIO_LEVEL_MIN_DB)),
+            parent=self,
+        )
+        self.track_level_slider.slider.setObjectName("audioMixTrackLevelSlider")
+        self.track_level_slider.slider.setAccessibleName(
+            self.tr("Track level slider")
+        )
+        form.addRow("", self.track_level_slider)
         form.addRow(self.tr("Audio element"), self.element)
         form.addRow(self.tr("Element level"), self.element_level)
+        self.element_level_slider = _InspectorSliderField(
+            self.element_level,
+            minimum=float(AUDIO_LEVEL_MIN_DB),
+            maximum=float(AUDIO_LEVEL_MAX_DB),
+            steps=int(float(AUDIO_LEVEL_MAX_DB) - float(AUDIO_LEVEL_MIN_DB)),
+            parent=self,
+        )
+        self.element_level_slider.slider.setObjectName(
+            "audioMixElementLevelSlider"
+        )
+        self.element_level_slider.slider.setAccessibleName(
+            self.tr("Element level slider")
+        )
+        form.addRow("", self.element_level_slider)
         form.addRow(self.tr("Source channels"), self.channels)
         form.addRow(self.tr("Left source channel"), self.left_channel)
         form.addRow(self.tr("Right source channel"), self.right_channel)
@@ -200,6 +231,7 @@ class _AudioMixPanel(QGroupBox):
         track = self._project.timeline.get_track(self.track.currentData())
         self.track_level.setValue(float(track.audio_level_db))
         self._track_display_level = self.track_level.value()
+        self.track_level_slider.sync_from_editor()
         self.apply.setEnabled(not track.locked)
         previous = self.element.currentData()
         self.element.blockSignals(True)
@@ -230,6 +262,7 @@ class _AudioMixPanel(QGroupBox):
     def _load_element(self) -> None:
         target = self.element.currentData()
         self.element_level.setEnabled(target is not None)
+        self.element_level_slider.set_enabled(target is not None)
         self.channels.setEnabled(target is not None)
         self._channels_pending = False
         # Same rule as the Track level: a republished Element projection ends
@@ -244,6 +277,7 @@ class _AudioMixPanel(QGroupBox):
         try:
             self.element_level.setValue(float(mix.level_db))
             self._element_display_level = self.element_level.value()
+            self.element_level_slider.sync_from_editor()
             index = next((i for i in range(self.channels.count())
                           if self._channel_data(i) == mix.channels), -1)
             if index < 0:

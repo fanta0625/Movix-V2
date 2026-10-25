@@ -713,20 +713,25 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.source_title.parent() is layout._source_container
     assert layout.timeline_title.text() == "Timeline"
     assert layout.timeline_title.parent() is layout.timeline_panel
-    # The tool area sizes itself from the real buttons and separators: 10 tool
-    # buttons, 3 separators, 2 logical-px spacing and a 4 px right margin.
-    assert layout.timeline_tools.size() == QSize(271, 24)
+    # The tool area sizes itself from the real buttons and separators instead of
+    # a hardcoded width, and the row keeps the documented 40 px height.
+    assert layout.timeline_tools.size().width() == (
+        layout.timeline_tools.layout().sizeHint().width()
+    )
+    assert layout.timeline_tools.size().height() == 40
     assert len(layout.timeline_tool_buttons) == 6
     assert len(
         layout.timeline_tools.findChildren(QFrame, "timeline-tool-separator")
     ) == 3
-    assert sorted(layout.timeline_edit_tool_buttons) == ["delete", "split"]
+    assert sorted(layout.timeline_edit_tool_buttons) == [
+        "copy", "delete", "duplicate", "paste", "split",
+    ]
     assert tuple(
         layout.timeline_edit_tool_buttons[key].objectName()
         for key in ("split", "delete")
     ) == ("timeline-split-button", "timeline-delete-button")
     assert all(
-        button.size() == QSize(24, 24)
+        button.size() == QSize(28, 28)
         for button in layout.timeline_edit_tool_buttons.values()
     )
     assert all(
@@ -754,6 +759,9 @@ def test_workspace_splitter_topology_defaults_and_visibility(
         "timeline-redo-button",
         "timeline-split-button",
         "timeline-delete-button",
+        "timeline-copy-button",
+        "timeline-paste-button",
+        "timeline-duplicate-button",
         "timeline-zoom-out-button",
         "timeline-zoom-in-button",
         "timeline-fit-sequence-button",
@@ -762,7 +770,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
         "timeline-blade-button",
     )
     assert all(
-        button.size() == QSize(24, 24)
+        button.size() == QSize(28, 28)
         for button in layout.timeline_tool_buttons
     )
     assert all(
@@ -782,11 +790,11 @@ def test_workspace_splitter_topology_defaults_and_visibility(
             "timeline_fit_selection",
         )
     )
-    assert layout.timeline_snap_button.size() == QSize(24, 24)
+    assert layout.timeline_snap_button.size() == QSize(28, 28)
     assert layout.timeline_snap_button.iconSize() == QSize(18, 18)
     assert layout.timeline_snap_button.isCheckable()
     assert layout.timeline_snap_button.focusPolicy() is Qt.FocusPolicy.TabFocus
-    assert layout.timeline_blade_button.size() == QSize(24, 24)
+    assert layout.timeline_blade_button.size() == QSize(28, 28)
     assert layout.timeline_blade_button.iconSize() == QSize(18, 18)
     assert layout.timeline_blade_button.isCheckable()
     assert layout.timeline_blade_button.focusPolicy() is Qt.FocusPolicy.TabFocus

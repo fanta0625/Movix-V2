@@ -10,6 +10,39 @@ Item {
     property string rendererCapability: "unknown"
     property var themeTokens: ({})
     property var rejectionVisual: ({})
+    property var libraryDropTarget: ({})
+    property var selectionMarquee: ({})
+    Rectangle {
+        objectName: "timelineSelectionMarquee"
+        visible: root.selectionMarquee.width !== undefined
+        x: root.selectionMarquee.x || 0
+        y: root.selectionMarquee.y || 0
+        width: root.selectionMarquee.width || 0
+        height: root.selectionMarquee.height || 0
+        color: "transparent"
+        border.width: 1
+        border.color: root.themeColor("playhead")
+        z: 10001
+    }
+    Item {
+        parent: bodyViewport
+        x: root.timelineGutterWidth
+        width: Math.max(0, parent.width - x)
+        height: parent.height
+        clip: true
+        z: 10000
+        Rectangle {
+            objectName: "timelineLibraryDropTarget"
+            visible: root.libraryDropTarget.width !== undefined
+            x: (root.libraryDropTarget.x || 0) - parent.x
+            y: (root.libraryDropTarget.y || 0) - bodyViewport.y
+            width: root.libraryDropTarget.width || 0
+            height: root.libraryDropTarget.height || 0
+            color: "transparent"
+            border.width: 2
+            border.color: root.themeColor("playhead")
+        }
+    }
     property var dragPlacementPreview: []
     property bool snapEnabled: false
     property bool snapInverted: false

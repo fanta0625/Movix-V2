@@ -149,6 +149,14 @@ Transition {
 
 ### 3.6 Clip-owned effect stack 与静态 mask
 
+功能库特效卡片可拖到视频 Clip 正文：命中对象决定效果归属，不使用拖动前的选择，
+不创建独立特效轨。提交仍使用 `EDIT_ADD_CLIP_EFFECT`，一次释放一次事务，
+效果的预览、导出、保存重开与既有效果栈完全同源。
+转场卡片可拖到相邻视频 Clip 接缝；淡入/淡出分别对应 Clip 起点/终点。
+释放只启动既有转场 admission，必须通过当前媒体状态与精确 handles 校验才提交，
+不得用拖放绕过 §3.5。新转场使用现有默认参数，不继承其他目标的未提交草稿。
+锁轨、非法落点、取消与过期手势零编辑；回归入口为 `tests/ui/test_qt_library_drop_semantic.py`。
+
 一个 Clip 的 effect stack 是 **Clip-owned 有序 tuple**；entry 具有稳定 identity、closed kind、参数、持久 enabled 状态，blur/sharpen 至多一个静态 mask。Transform、Opacity 与 blend mode **不是** entry（§3.1/§3.2）。
 
 字段结构：
@@ -158,6 +166,7 @@ Transition {
         id: EntityId                                  # 稳定 identity，不由顺序或类型充当
         kind: crop | blur | sharpen                   # closed token
         params: CropEffectParams | BlurEffectParams | SharpenEffectParams
+        active_range: TimeRange | None  # Clip-local 半开区间；None = 整段
         enabled: bool                                 # 持久停用；默认 true
         mask: EffectMask | None                       # 仅 blur/sharpen
     }
@@ -180,7 +189,7 @@ Transition {
 - **处理顺序**：tuple index 0 先执行，其后依次；顺序变化必须改变物理像素结果。固定阶段为 effect stack → Clip Transform → Opacity/blend compositing（§6.4）。
 - **算法 pin（物理语义由共享 compositor 拥有）**：crop 将区域外像素 alpha 置 0 且不改变几何；blur 是 premultiplied RGBA 的可分整数 box filter，radius 为显示像素并四舍五入；sharpen 是固定 3x3 unsharp mask，amount 为强度；mask 以归一化覆盖率把“该 effect 的结果”与“该 effect 之前的层状态”混合（矩形用 max 归一距离，椭圆用欧氏距离，feather 从 1 线性降到 0，invert 取反）。全部用确定性整数/浮点运算，最后一次 8-bit 舍入仍由 §6.5 统一完成。
 - **disable / bypass / reset / delete 区分**：disable 是持久 enabled=false，保留参数、mask、identity 与顺序并进入 history/dirty；bypass 是 **session-only** 选中 entry 的 Preview 比较状态，不进入 Project/history/dirty/Export；Reset Effect 只重置该 entry 参数并保留 mask；Reset Mask 只恢复 mask 参数并保留 mask 类型/identity 和 effect；Delete Mask 只移除 mask；Delete Effect 在同一事务删除 entry 及其 mask，Undo 完整恢复两者。
-- **结构编辑传播**：move/trim/slip/ripple/roll 原值随 Clip 保留；split 两侧都复制 stack（含 mask），但**右侧使用新的 entry identity**；copy/duplicate 把整条 stack（顺序、enabled、参数、mask）与全部 Clip-local keyframe 复制到新 Clip，效果 entry 与 keyframe 均使用独立 identity 且 local time 不重定基；overwrite residue / detach 中含视频的结果复制 stack（新 Clip 使用新 identity），无视频结果为空；placement/insert/overwrite/append/compiler 新 Clip 默认为空 stack；Delete Clip 随 Clip 删除并由 Undo 恢复。
+- **结构编辑传播**：move/slip 原值随 Clip 保留；trim/ripple/roll 的 head 原点变化按内容重基 active_range；split 两侧都复制 stack（含 mask），但**右侧使用新的 entry identity**；copy/duplicate 把整条 stack（顺序、enabled、参数、mask）与全部 Clip-local keyframe 复制到新 Clip，效果 entry 与 keyframe 均使用独立 identity 且 local time 不重定基；overwrite residue / detach 中含视频的结果复制 stack（新 Clip 使用新 identity），无视频结果为空；placement/insert/overwrite/append/compiler 新 Clip 默认为空 stack；Delete Clip 随 Clip 删除并由 Undo 恢复。
 - **非法值**：Core 构造/codec 在任何 mutation 前结构化拒绝，reason token 为 invalid_clip_effect / invalid_clip_effect_mask；不静默钳制、不猜 kind、不降级 mask。
 
 ### 3.7 Clip-local keyframe 动画
@@ -253,7 +262,7 @@ Transition {
 
 ## 5. Editing、history、dirty 与 revision
 
-- effect stack 与 mask 使用同一 history family 的独立 operation：`AddClipEffectEdit`、`SetClipEffectParamsEdit`、`SetClipEffectEnabledEdit`、`MoveClipEffectEdit`、`SetClipEffectMaskEdit`、`RemoveClipEffectMaskEdit`、`RemoveClipEffectEdit`。每条 entry 以稳定 `effect_id` 定位，不以 list index 代替；非法 kind/参数/mask/未知 effect/无视频 Clip/锁定 Track 在 candidate 构建前结构化拒绝且零副作用。
+- effect stack 与 mask 使用同一 history family 的独立 operation：`AddClipEffectEdit`、`SetClipEffectParamsEdit`, `SetClipEffectRangeEdit`、`SetClipEffectEnabledEdit`、`MoveClipEffectEdit`、`SetClipEffectMaskEdit`、`RemoveClipEffectMaskEdit`、`RemoveClipEffectEdit`。每条 entry 以稳定 `effect_id` 定位，不以 list index 代替；非法 kind/参数/mask/未知 effect/无视频 Clip/锁定 Track 在 candidate 构建前结构化拒绝且零副作用。
 - Reset Effect / Reset Mask 由 app 提交“对应默认值”的同一参数/  mask operation；no-op（值已等于默认）返回 unchanged，不产生 entry、不推进 revision、不改变 dirty。Remove Mask 在没有 mask 时也是 no-op；Delete Effect 删除 entry 与嵌入 mask 是一个 atom operation，Undo/Redo 逐值恢复 identity、顺序、参数、enabled 与 mask。
 - active monitor bypass 不是 Project mutation：它不经过 command/history，不改变 Project、revision、dirty、selection 或 Export；切换 Clip、切标签、删除目标 effect 后必须清理失效 bypass。
 
@@ -546,6 +555,15 @@ PreviewLayerRequest {
   - 拖动过程只更新 UI 草稿并即时预览；**释放时**才发出一次 command；Escape/Cancel/stale 丢弃草稿且零副作用（`FXK-REQ-053B`）。
   - 画布外编辑空间、构图框、手柄、素材越界部分**不进入** Program 像素或 Export；monitor zoom 不改变持久 Transform。
 - **设置面板**：选中 Clip 的 Transform 数值字段（position x/y、scale、rotation）与 opacity 字段，绑定当前 Project revision；提交走同一 command 与同一持久参数。
+  - 数值滑块（2026-10-26）：Transform 四个字段、Opacity、效果栈参数（Crop 四边、Blur radius、
+    Sharpen amount）与静态 Mask 的五个数值各绑定一个滑块，滑块只把候选值写进该字段，提交仍只由字段
+    自己的 `editingFinished`（Mask 为 `Set Mask`）承担。操作边界：拖动 press→preview / release→一次提交；
+    方向键、Home/End、PageUp/PageDown、滚轮与轨道点击按一次操作计，连发静置 350 ms 后合并提交一次；
+    Escape 恢复操作起点且零副作用；失焦提交未结束的离散操作；目标/revision 变化直接丢弃待提交状态，
+    绝不提交给新对象。Transform 的拖动经 `FXK-REQ-053B` 的同一 presentation-only 草稿在构图框上即时预演；
+    其余参数只做数值即时联动，**没有**像素级实时预演：§12 禁止 UI-only 的 transform/opacity/blend 值
+    进入渲染路径，滑块不改变持久参数、history 或 Export。窄面板由布局承担：每个参数独占
+    `标签 / 数值框 / 滑块` 一行，标签不拉伸、数值框固定宽、滑块吸收余量。
 - **静态重置**（`FXK-REQ-043`、`046`）：Reset Transform 将 position x/y、scale、rotation 一次恢复为 `(0, 0, 1, 0)`，保留 Clip Opacity；Reset Clip Opacity 只恢复为 `1`，保留全部 Transform。两者复用已有 edit/command，各至多一个 history 事务；默认值 no-op、locked/stale 拒绝均零副作用。不改变其他 Clip、音频或 monitor zoom。当前没有动画字段，不增加删除 keyframe 或动画确认的假入口。
 - 控件发现 stale（标签/Sequence/Clip/revision 变化）时丢弃草稿并按既有规则刷新，不提交。
 - 相同身份、revision 与值的重复投影不清除未提交草稿；实际 revision / 目标变化、隐藏监看区域或越界拖动取消手势，后续 release 不得提交旧值或部分有效草稿。
@@ -791,3 +809,34 @@ H. 删除旧路线
 - `movix.media` 不得 import `movix.program`；`movix.export` 不得 import `movix.app` 或 `movix._native` 私有实现，只能经 `movix.media` 公共 API 调用共享 compositor；Qt 不成为节目真相。
 - 不允许只有测试 consumer 的 foundation 进入 `src/`；每个新公共名称必须有真实生产 consumer 与 `__all__` 验证。
 - 正式 Windows 人工 smoke 与 Preview 严格 present 门在实施批次后按 Architecture §10.8 标记 `DEFERRED`，不得据 offscreen 通过宣称完成。
+
+
+## 时间线特效与转场覆盖条
+
+用户结果：从库拖特效到视频 Clip 后，以该 Clip 上的覆盖条编辑生效区间；
+从库拖转场到相邻 Clip 的剪切点后，以跨剪切点的覆盖条编辑位置和长度。
+覆盖条不是新轨道或空间 EffectMask，也不移动所属 Clip。
+
+- 长期 owner 不变：ClipEffect 属于 Clip；Transition 属于 Timeline。
+  UI 只发布选中和范围手势，editing 单独写入 Project/history。
+- ClipEffect.active_range 是可选 Clip-local 半开 TimeRange；None 表示整段
+  Clip。显式范围必须非空且按序列帧对齐。用户移动/裁剪只能在所属 Clip 内。
+  多个效果独立区间，仍按 stack 顺序求值。disabled 保留范围但不参与渲染。
+  Clip 移动范围随行；head trim、split、overwrite 残片按内容原点重基，保留
+  当前不可见区间以支持恢复裁剪；slip 不移动节目内的效果。
+- Transition.offset_frames 为相对 alignment 的逐帧偏移；正值右移。
+  pre = alignment_pre - offset_frames，post = duration_frames - pre。
+  Cross Dissolve 必须始终包含原剪切点（0 <= pre <= duration），不自动改绑
+  其他 Clip。句柄与当前源事实、精确采样每次提交重新准入；拒绝零副作用。
+  一侧 Fade 保持边缘锚定，不允许 body move，只裁剪朝 Clip 内的一端。
+- 复用既有 timed-rectangle 手势与过期相关性校验，阈值后显示草稿，release
+  一次事务；Escape、切标签、revision 变化取消。点击选中相应 Inspector。
+- 预览与导出均由 Program 的同一时域选择结果消费，不设第二特效路线。
+- 当前 Project JSON v0.12 的闭合 effect mapping 新增可选 active_range，
+  transition mapping 新增可选 offset_frames（省略=0）。这两个省略值分别是
+  整 Clip 与标准对齐的领域语义，不引入旧 schema reader、migration 或双 writer。
+
+选择区间而非复制视频/独立效果轨：保持 Clip 归属、选中与删除语义，避免
+跨轨合成的新 owner。若未来需求为跨多个 Clip 的全局效果，应另定义领域对象，
+不能让本区间越过所属 Clip。转场以有界 offset 扩展已有 alignment，保留原
+绑定及句柄代数；不以 UI 像素或 metadata 代替时间事实。

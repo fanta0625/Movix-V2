@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 
 try:
     from PySide6.QtCore import (
@@ -26,6 +27,7 @@ try:
         QGridLayout,
         QHBoxLayout,
         QLabel,
+        QSlider,
         QStackedWidget,
         QSplitter,
         QSplitterHandle,
@@ -49,6 +51,10 @@ from ._workspace_layout_preferences import (
 )
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from ._timeline_keyframe_lane import _TimelineKeyframeLane
+from ._timeline_quick_adapter import (
+    _MAX_HORIZONTAL_SCALE,
+    _MIN_HORIZONTAL_SCALE,
+)
 from ._workspace_library import _WorkspaceLibrary
 
 
@@ -119,6 +125,11 @@ class _WorkspaceLayout(QObject):
     # establishes the Timeline command context and then triggers the very same
     # QAction the Product menu and the shortcut use.
     timeline_edit_tool_requested = Signal(str)
+    # Every Timeline toolbar entry reports the press that will activate it. The
+    # shell finishes the focused field's own commit boundary and moves the
+    # keyboard into the Timeline before the entry dispatches, so history,
+    # viewport, edit and mode entries all follow one rule.
+    timeline_tool_pressed = Signal(str)
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -142,8 +153,9 @@ class _WorkspaceLayout(QObject):
     _AI_CONTENT_START_OPACITY = 0.0
     _AI_CONTENT_BASE_OPACITY = 1.0
     _AI_MOTION_DURATION_MS = 180
-    _TIMELINE_TOOL_BUTTON_WIDTH = 24
-    _TIMELINE_TOOL_BUTTON_HEIGHT = 24
+    _TIMELINE_TOOL_BUTTON_WIDTH = 28
+    _TIMELINE_TOOL_BUTTON_HEIGHT = 28
+    _TIMELINE_TOOLBAR_HEIGHT = 40
     _TIMELINE_TOOL_ICON_SIZE = 18
     _TIMELINE_TOOL_SEPARATOR_WIDTH = 1
     _TIMELINE_TOOL_SEPARATOR_HEIGHT = 16
@@ -176,6 +188,7 @@ class _WorkspaceLayout(QObject):
         timeline_redo_action: QAction,
         timeline_split_action: QAction,
         timeline_delete_action: QAction,
+        timeline_clipboard_actions: dict[str, QAction],
         timeline_zoom_out_action: QAction,
         timeline_zoom_in_action: QAction,
         timeline_fit_sequence_action: QAction,
@@ -607,41 +620,62 @@ class _WorkspaceLayout(QObject):
             self.timeline_panel,
         )
         self.timeline_tools = QWidget(self.timeline_panel)
+        self.timeline_title.setFixedHeight(self._TIMELINE_TOOLBAR_HEIGHT)
         self.timeline_tools.setObjectName("movix-timeline-tools")
         timeline_tools_layout = QHBoxLayout(self.timeline_tools)
-        timeline_tools_layout.setContentsMargins(0, 0, 4, 0)
-        timeline_tools_layout.setSpacing(2)
+        timeline_tools_layout.setContentsMargins(0, 0, 10, 0)
+        timeline_tools_layout.setSpacing(4)
         self.timeline_tool_buttons = (
             self._make_timeline_tool_button(
+                "undo",
                 timeline_undo_action,
                 "timeline-undo-button",
                 _TimelineToolIcon.UNDO,
             ),
             self._make_timeline_tool_button(
+                "redo",
                 timeline_redo_action,
                 "timeline-redo-button",
                 _TimelineToolIcon.REDO,
             ),
             self._make_timeline_tool_button(
+                "zoom_out",
                 timeline_zoom_out_action,
                 "timeline-zoom-out-button",
                 _TimelineToolIcon.ZOOM_OUT,
             ),
             self._make_timeline_tool_button(
+                "zoom_in",
                 timeline_zoom_in_action,
                 "timeline-zoom-in-button",
                 _TimelineToolIcon.ZOOM_IN,
             ),
             self._make_timeline_tool_button(
+                "fit_sequence",
                 timeline_fit_sequence_action,
                 "timeline-fit-sequence-button",
                 _TimelineToolIcon.FIT_SEQUENCE,
             ),
             self._make_timeline_tool_button(
+                "fit_selection",
                 timeline_fit_selection_action,
                 "timeline-fit-selection-button",
                 _TimelineToolIcon.FIT_SELECTION,
             ),
+        )
+        self.timeline_tool_button_keys = dict(
+            zip(
+                (
+                    "undo",
+                    "redo",
+                    "zoom_out",
+                    "zoom_in",
+                    "fit_sequence",
+                    "fit_selection",
+                ),
+                self.timeline_tool_buttons,
+                strict=True,
+            )
         )
         self.timeline_edit_tool_buttons = {
             "split": self._make_timeline_edit_tool_button(
@@ -658,7 +692,33 @@ class _WorkspaceLayout(QObject):
             ),
         }
         self.timeline_snap_button = self._make_timeline_snap_button(timeline)
+        for key, icon in (
+            ("copy", _TimelineToolIcon.COPY),
+            ("paste", _TimelineToolIcon.PASTE),
+            ("duplicate", _TimelineToolIcon.DUPLICATE),
+        ):
+            self.timeline_edit_tool_buttons[key] = (
+                self._make_timeline_edit_tool_button(
+                    key, timeline_clipboard_actions[key],
+                    f"timeline-{key}-button", icon,
+                )
+            )
         self.timeline_blade_button = self._make_timeline_blade_button(timeline)
+        self.timeline_zoom_slider = QSlider(
+            Qt.Orientation.Horizontal, self.timeline_tools,
+        )
+        self.timeline_zoom_slider.setObjectName("timeline-zoom-slider")
+        self.timeline_zoom_slider.setRange(
+            round(_MIN_HORIZONTAL_SCALE * 100),
+            round(_MAX_HORIZONTAL_SCALE * 100),
+        )
+        self.timeline_zoom_slider.setValue(100)
+        self.timeline_zoom_slider.setFixedWidth(90)
+        self.timeline_zoom_slider.setAccessibleName(self.tr("Timeline zoom"))
+        self.timeline_zoom_slider.valueChanged.connect(
+            lambda value: self._change_timeline_zoom(timeline, value)
+        )
+        timeline.render_envelope_changed.connect(self._project_timeline_zoom)
         # Histories, then the explicit one-shot edit entries, then the viewport
         # entries, then the two session-only mode toggles. The viewport button
         # tuple keeps its historical order so existing projections stay valid.
@@ -667,8 +727,15 @@ class _WorkspaceLayout(QObject):
             (
                 self.timeline_edit_tool_buttons["split"],
                 self.timeline_edit_tool_buttons["delete"],
+                self.timeline_edit_tool_buttons["copy"],
+                self.timeline_edit_tool_buttons["paste"],
+                self.timeline_edit_tool_buttons["duplicate"],
             ),
-            self.timeline_tool_buttons[2:6],
+            (
+                self.timeline_tool_buttons[2],
+                self.timeline_zoom_slider,
+                *self.timeline_tool_buttons[3:6],
+            ),
             (self.timeline_snap_button, self.timeline_blade_button),
         )
         for group_index, group in enumerate(self._timeline_tool_groups):
@@ -681,7 +748,7 @@ class _WorkspaceLayout(QObject):
         timeline_tools_layout.activate()
         self.timeline_tools.setFixedSize(
             timeline_tools_layout.sizeHint().width(),
-            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+            self._TIMELINE_TOOLBAR_HEIGHT,
         )
         timeline_layout = QGridLayout(self.timeline_panel)
         timeline_layout.setContentsMargins(0, 0, 0, 0)
@@ -758,6 +825,27 @@ class _WorkspaceLayout(QObject):
         )
         self._schedule_layout_refresh()
 
+    def _project_timeline_zoom(self, envelope: object) -> None:
+        scale = envelope.viewport.horizontal_scale
+        slider = self.timeline_zoom_slider
+        slider.blockSignals(True)
+        try:
+            slider.setValue(round(scale * 100))
+        finally:
+            slider.blockSignals(False)
+        slider.setToolTip(
+            self.tr("Timeline zoom: {scale}%").format(
+                scale=round(scale * 100),
+            )
+        )
+
+    def _change_timeline_zoom(self, timeline: QWidget, value: int) -> None:
+        timeline._focus_input()
+        timeline._propose_horizontal_scale(Fraction(value, 100))
+        envelope = timeline._accepted_render_envelope
+        if envelope is not None:
+            self._project_timeline_zoom(envelope)
+
     def _make_timeline_tool_separator(self) -> QFrame:
         separator = QFrame(self.timeline_tools)
         separator.setObjectName("timeline-tool-separator")
@@ -771,6 +859,7 @@ class _WorkspaceLayout(QObject):
 
     def _make_timeline_tool_button(
         self,
+        key: str,
         action: QAction,
         object_name: str,
         icon_kind: _TimelineToolIcon,
@@ -797,6 +886,12 @@ class _WorkspaceLayout(QObject):
         button.setToolTip(label)
         button.setStatusTip(label)
         button.setAccessibleName(label)
+        # The default action still fires on release; the press is the point at
+        # which the shell transfers command ownership to the Timeline, so the
+        # dispatch sees fresh state.
+        button.pressed.connect(
+            lambda _pressed=False, name=key: self.timeline_tool_pressed.emit(name)
+        )
         return button
 
     def _make_timeline_edit_tool_button(
@@ -838,6 +933,9 @@ class _WorkspaceLayout(QObject):
         # The shell projects the real state from fresh tab facts; until then the
         # entry must not look usable.
         button.setEnabled(False)
+        button.pressed.connect(
+            lambda _pressed=False, name=key: self.timeline_tool_pressed.emit(name)
+        )
         button.clicked.connect(
             lambda _checked=False: self.timeline_edit_tool_requested.emit(key)
         )
@@ -868,6 +966,9 @@ class _WorkspaceLayout(QObject):
         button.toggled.connect(timeline.set_snap_enabled)
         timeline.snap_enabled_changed.connect(button.setChecked)
         button.setChecked(timeline.snap_enabled)
+        button.pressed.connect(
+            lambda _pressed=False: self.timeline_tool_pressed.emit("snap")
+        )
         return button
 
     def _make_timeline_blade_button(self, timeline: QWidget) -> QToolButton:
@@ -895,6 +996,9 @@ class _WorkspaceLayout(QObject):
         button.toggled.connect(timeline.set_blade_enabled)
         timeline.blade_enabled_changed.connect(button.setChecked)
         button.setChecked(timeline.blade_enabled)
+        button.pressed.connect(
+            lambda _pressed=False: self.timeline_tool_pressed.emit("blade")
+        )
         return button
 
     def _make_timeline_tool_icon(

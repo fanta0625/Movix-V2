@@ -710,25 +710,24 @@ class QtSemanticDriver:
         """Navigate a property page using its real, keyboard-driven chooser."""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QComboBox
+        from PySide6.QtWidgets import QToolButton
 
         ancestor = widget
         key = None
         while ancestor is not None:
             key = key or ancestor.property("inspectorPage")
             if ancestor.objectName() == "movix-context-inspector":
-                selector = ancestor.findChild(
-                    QComboBox, "movix-inspector-page-selector"
+                if key is None:
+                    return
+                button = ancestor.findChild(
+                    QToolButton, f"movix-inspector-category-{key}"
                 )
-                index = selector.findData(key)
-                if index >= 0 and selector.currentIndex() != index:
-                    QTest.mouseClick(selector, Qt.MouseButton.LeftButton)
-                    view = selector.view()
-                    QTest.keyClick(view, Qt.Key.Key_Home)
-                    for _ in range(index):
-                        QTest.keyClick(view, Qt.Key.Key_Down)
-                    QTest.keyClick(view, Qt.Key.Key_Return)
-                    self.process_events()
+                if button is None or button.isChecked():
+                    return
+                if not button.isVisibleTo(ancestor):
+                    return
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                self.process_events()
                 return
             ancestor = ancestor.parentWidget()
 
@@ -777,6 +776,283 @@ class QtSemanticDriver:
                             f"{other.objectName()} by {overlap.getRect()}"
                         )
         return tuple(findings)
+
+    def slider(self, object_name: str) -> Any:
+        """Return one real slider by its stable object name."""
+
+        from PySide6.QtWidgets import QSlider
+
+        return self.find_child(
+            QSlider, object_name, semantic=f"slider {object_name}"
+        )
+
+    def _slider_handle_rect(self, widget: Any) -> Any:
+        """Return the style's handle rectangle for one slider."""
+
+        return self._slider_sub_control(widget, handle=True)
+
+    def _slider_groove_rect(self, widget: Any) -> Any:
+        """Return the style's groove rectangle for one slider."""
+
+        return self._slider_sub_control(widget, handle=False)
+
+    def _slider_sub_control(self, widget: Any, *, handle: bool) -> Any:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+        option = QStyleOptionSlider()
+        option.initFrom(widget)
+        option.orientation = Qt.Orientation.Horizontal
+        option.minimum = widget.minimum()
+        option.maximum = widget.maximum()
+        option.sliderPosition = widget.sliderPosition()
+        option.sliderValue = widget.value()
+        option.singleStep = widget.singleStep()
+        option.pageStep = widget.pageStep()
+        control = (
+            QStyle.SubControl.SC_SliderHandle
+            if handle
+            else QStyle.SubControl.SC_SliderGroove
+        )
+        return widget.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider, option, control, widget
+        )
+
+    def _slider_point(self, object_name: str, fraction: float) -> Any:
+        """Map one 0..1 fraction onto the real groove, excluding the handle."""
+
+        from PySide6.QtCore import QPoint
+
+        widget = self.slider(object_name)
+        self._reveal_inspector(widget)
+        self._scroll_to_widget(widget, description=object_name)
+        handle = self._slider_handle_rect(widget)
+        groove = self._slider_groove_rect(widget)
+        # Mirror the style's own mapping so a press at the current value lands
+        # exactly on the handle and never becomes a groove page step.
+        span = max(1, groove.width() - handle.width())
+        clamped = max(0.0, min(1.0, fraction))
+        x = groove.left() + handle.width() // 2 + round(clamped * span)
+        return widget, QPoint(x, handle.center().y())
+
+    def press_slider(
+        self, object_name: str, *, fraction: float | None = None,
+    ) -> None:
+        """Begin a real pointer drag on one slider handle.
+
+        Pressing the handle itself (the default) keeps the slider value, so the
+        gesture starts from the accepted value instead of a groove page step.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        widget = self.slider(object_name)
+        if fraction is None:
+            self._reveal_inspector(widget)
+            self._scroll_to_widget(widget, description=object_name)
+            self.process_events()
+            handle = self._slider_handle_rect(widget)
+            if handle.isNull():
+                raise AssertionError(
+                    f"slider {object_name} has no handle geometry"
+                )
+            widget, point = widget, handle.center()
+        else:
+            widget, point = self._slider_point(object_name, fraction)
+        QTest.mousePress(
+            widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def move_slider(self, object_name: str, *, fraction: float) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        widget, point = self._slider_point(object_name, fraction)
+        QTest.mouseMove(widget, point)
+        self.process_events()
+
+    def release_slider(self, object_name: str, *, fraction: float) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        widget, point = self._slider_point(object_name, fraction)
+        QTest.mouseRelease(
+            widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def drag_slider(self, object_name: str, *, fraction: float) -> None:
+        """Press the handle, drag to a fraction and release with real input."""
+
+        self.press_slider(object_name)
+        self.move_slider(object_name, fraction=fraction)
+        self.release_slider(object_name, fraction=fraction)
+
+    def slider_value(self, object_name: str) -> int:
+        return int(self.slider(object_name).value())
+
+    def focus_slider(self, object_name: str) -> None:
+        """Focus one slider through a real pointer press on its handle centre."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        widget = self.slider(object_name)
+        self._reveal_inspector(widget)
+        self._scroll_to_widget(widget, description=object_name)
+        self.process_events()
+        handle = self._slider_handle_rect(widget)
+        if handle.isNull():
+            raise AssertionError(f"slider {object_name} has no handle geometry")
+        center = handle.center()
+        QTest.mousePress(
+            widget, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier, center,
+        )
+        self.process_events()
+        QTest.mouseRelease(
+            widget, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier, center,
+        )
+        self.process_events()
+        if not widget.hasFocus():
+            raise AssertionError(f"slider {object_name} did not take focus")
+
+    def release_slider_current(self, object_name: str) -> None:
+        """Release a slider press without moving it."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        widget = self.slider(object_name)
+        span = widget.maximum() - widget.minimum()
+        fraction = (
+            0.0 if span <= 0
+            else (widget.value() - widget.minimum()) / span
+        )
+        widget, point = self._slider_point(object_name, fraction)
+        QTest.mouseRelease(
+            widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def press_slider_key(
+        self, object_name: str, key: str, *, repeats: int = 1,
+    ) -> None:
+        """Send one real key sequence to a focused slider."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        names = {
+            "left": Qt.Key.Key_Left,
+            "right": Qt.Key.Key_Right,
+            "up": Qt.Key.Key_Up,
+            "down": Qt.Key.Key_Down,
+            "home": Qt.Key.Key_Home,
+            "end": Qt.Key.Key_End,
+            "pageup": Qt.Key.Key_PageUp,
+            "pagedown": Qt.Key.Key_PageDown,
+        }
+        widget = self.slider(object_name)
+        if not widget.hasFocus():
+            self.focus_slider(object_name)
+        for _ in range(repeats):
+            QTest.keyClick(widget, names[key])
+        self.process_events()
+
+    def wheel_slider(
+        self, object_name: str, *, notches: int = 1, up: bool = True,
+    ) -> None:
+        """Send one real wheel event over a slider."""
+
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QApplication
+
+        widget = self.slider(object_name)
+        self._reveal_inspector(widget)
+        self._scroll_to_widget(widget, description=object_name)
+        center = self._slider_handle_rect(widget).center()
+        delta = 120 if up else -120
+        for _ in range(max(1, notches)):
+            event = QWheelEvent(
+                QPointF(center),
+                QPointF(widget.mapToGlobal(center)),
+                QPoint(0, 0),
+                QPoint(0, delta),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(widget, event)
+        self.process_events()
+
+    def click_slider_groove(self, object_name: str, *, forward: bool = True) -> None:
+        """Click the groove just beside the handle so the style pages once."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        widget = self.slider(object_name)
+        self._reveal_inspector(widget)
+        self._scroll_to_widget(widget, description=object_name)
+        self.process_events()
+        handle = self._slider_handle_rect(widget)
+        if handle.isNull():
+            raise AssertionError(f"slider {object_name} has no handle geometry")
+        margin = max(6, handle.width() // 2 + 4)
+        if forward and handle.right() + margin < widget.width() - 1:
+            x = handle.right() + margin
+        elif not forward and handle.left() - margin > 0:
+            x = handle.left() - margin
+        elif handle.left() - margin > 0:
+            x = handle.left() - margin
+        else:
+            x = min(widget.width() - 2, handle.right() + margin)
+        before = widget.value()
+        QTest.mouseClick(
+            widget,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(x, handle.center().y()),
+        )
+        self.process_events()
+        if widget.value() == before:
+            raise AssertionError(
+                f"slider {object_name} groove click at x={x} did not page"
+            )
+
+    def escape_slider(self, object_name: str) -> None:
+        """Cancel a pending slider operation with a real Escape key."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyClick(self.slider(object_name), Qt.Key.Key_Escape)
+        self.process_events()
+
+    def slider_field_state(self, object_name: str) -> tuple[bool, bool]:
+        """Return ``(dragging, pending_discrete)`` for one slider field."""
+
+        field = self.slider(object_name).parentWidget()
+        return bool(field.is_dragging()), bool(field.has_pending_operation())
+
+    def escape_slider_drag(self, object_name: str) -> None:
+        """Cancel an in-flight slider gesture with a real Escape key."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        widget = self.slider(object_name)
+        QTest.keyClick(widget, Qt.Key.Key_Escape)
+        self.process_events()
 
     def _scroll_to_widget(self, widget: Any, *, description: str) -> None:
         """Expose controls through real scrollbar keyboard actions."""
@@ -847,7 +1123,9 @@ class WorkspaceDriver(QtSemanticDriver):
         )
         self.process_events()
 
-    def open_library_section(self, section: str) -> None:
+    def open_library_section(
+        self, section: str, *, keyboard: bool = False,
+    ) -> None:
         """Choose one feature tab through the real horizontal navigation."""
         from PySide6.QtWidgets import QToolButton
 
@@ -856,33 +1134,189 @@ class WorkspaceDriver(QtSemanticDriver):
         )
         if button is None:
             raise AssertionError(f"missing library section: {section}")
-        self._click_widget(button, description=f"{section} library tab")
+        if keyboard:
+            from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
+
+            QTest.keyClick(button, Qt.Key.Key_Space)
+        else:
+            self._click_widget(button, description=f"{section} library tab")
         self.wait_for(button.isChecked, description="library tab selected")
 
     def open_inspector_page(self, key: str) -> None:
         """Choose an independent properties page through the visible chooser."""
+        from PySide6.QtWidgets import QToolButton, QWidget
+
+        inspector = self._tabs.currentWidget().findChild(
+            QWidget, "movix-context-inspector"
+        )
+        if inspector is None:
+            raise AssertionError("missing Inspector category navigation")
+        button = inspector.findChild(
+            QToolButton, f"movix-inspector-category-{key}"
+        )
+        if button is None:
+            raise AssertionError(f"unknown Inspector page: {key}")
+        self._click_widget(button, description=f"{key} properties category")
+        self.wait_for(
+            lambda: inspector.current_page() == key,
+            description=f"{key} properties page",
+        )
+
+    def inspector_category_buttons(self) -> dict[str, Any]:
+        """Return the visible Inspector categories by their stable key."""
+        from PySide6.QtWidgets import QToolButton, QWidget
+
+        inspector = self._tabs.currentWidget().findChild(
+            QWidget, "movix-context-inspector"
+        )
+        if inspector is None:
+            raise AssertionError("missing Inspector category navigation")
+        buttons = inspector.findChildren(QToolButton)
+        return {
+            button.objectName().removeprefix("movix-inspector-category-"): (
+                button
+            )
+            for button in buttons
+            if button.objectName().startswith("movix-inspector-category-")
+        }
+
+    def inspector_visible_categories(self) -> tuple[str, ...]:
+        """Return the categories the current object context really offers."""
+        from PySide6.QtWidgets import QWidget
+
+        inspector = self._tabs.currentWidget().findChild(
+            QWidget, "movix-context-inspector"
+        )
+        if inspector is None:
+            raise AssertionError("missing Inspector category navigation")
+        self.process_events()
+        return tuple(
+            key for key, button
+            in self.inspector_category_buttons().items()
+            if button.isVisibleTo(inspector)
+        )
+
+    def press_undo_shortcut(self) -> None:
+        """Send the real window Undo shortcut."""
+
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QComboBox
 
-        selector = self._tabs.currentWidget().findChild(
-            QComboBox, "movix-inspector-page-selector"
+        QTest.keyClick(self.root.window(), Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        self.process_events()
+
+    def press_redo_shortcut(self) -> None:
+        """Send the real window Redo shortcut."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyClick(
+            self.root.window(),
+            Qt.Key.Key_Z,
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.ShiftModifier,
         )
-        if selector is None:
-            raise AssertionError("missing Inspector page selector")
-        index = selector.findData(key)
-        if index < 0:
-            raise AssertionError(f"unknown Inspector page: {key}")
-        self._click_widget(selector, description="properties page selector")
-        view = selector.view()
-        QTest.keyClick(view, Qt.Key.Key_Home)
-        for _ in range(index):
-            QTest.keyClick(view, Qt.Key.Key_Down)
-        QTest.keyClick(view, Qt.Key.Key_Return)
+        self.process_events()
+
+    def inspector_context_text(self) -> str:
+        """Return the Inspector's current object-context sentence."""
+
+        from PySide6.QtWidgets import QLabel, QWidget
+
+        inspector = self._tabs.currentWidget().findChild(
+            QWidget, "movix-context-inspector"
+        )
+        if inspector is None:
+            raise AssertionError("missing Inspector category navigation")
+        label = inspector.findChild(QLabel, "movix-inspector-context")
+        if label is None:
+            raise AssertionError("missing Inspector context label")
+        return label.text() if label.isVisible() else ""
+
+    def open_shortcut_reference(self, handler: Any = None) -> None:
+        """Open the keyboard reference through the real Product menu entry.
+
+        The reference is window-modal, so the caller supplies an
+        ``handler(dialog)`` that observes it through real widgets; the dialog is
+        then dismissed with a real Escape key before this call returns.
+        """
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        window = self.root.window()
+        chrome = window._window_chrome
+        product_menu = chrome.product_menu
+        action = window._shortcut_reference_action
+
+        def trigger() -> None:
+            QTest.mouseClick(
+                chrome.titlebar.product_menu_button, Qt.MouseButton.LeftButton
+            )
+            self.wait_for(
+                lambda: product_menu.isVisible(),
+                description="Product menu to open",
+            )
+            point = QPoint(product_menu.actionGeometry(action).center())
+            QTest.mouseMove(product_menu, point)
+            QTest.mouseClick(
+                product_menu,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                point,
+            )
+
+        self._run_modal_reference(handler, trigger)
+
+    def open_shortcut_reference_by_key(self, handler: Any = None) -> None:
+        """Open the keyboard reference with the real window shortcut."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        window = self.root.window()
+
+        def trigger() -> None:
+            QTest.keyClick(window, Qt.Key.Key_F1)
+
+        self._run_modal_reference(handler, trigger)
+
+    def _run_modal_reference(self, handler: Any, trigger: Any) -> None:
+        from PySide6.QtCore import QTimer, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+
+        observed: dict[str, object] = {}
+
+        def observe(remaining: int = 400) -> None:
+            dialog = QApplication.activeModalWidget()
+            if dialog is None:
+                # Pointer delivery can spin the loop before the dialog's own
+                # event loop starts; keep asking with real timers.
+                if remaining > 0:
+                    QTimer.singleShot(5, lambda: observe(remaining - 1))
+                return
+            try:
+                if handler is not None:
+                    handler(dialog)
+            finally:
+                if dialog.isVisible():
+                    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+                    self.process_events()
+                observed["closed"] = True
+
+        QTimer.singleShot(0, observe)
+        trigger()
         self.process_events()
         self.wait_for(
-            lambda: selector.currentData() == key,
-            description=f"{key} properties page",
+            lambda: observed.get("closed") is True,
+            description="keyboard reference to close",
+        )
+        self.wait_for(
+            lambda: QApplication.activeModalWidget() is None,
+            description="no modal dialog left open",
         )
 
     def open_library_tool(self, section: str, tool: str) -> None:
@@ -919,6 +1353,52 @@ class WorkspaceDriver(QtSemanticDriver):
         if button is None:
             raise AssertionError("missing library add entry")
         return button
+
+    def drag_library_card_to_clip(
+        self, section: str, tool: str, timeline: Any, clip_id: str | None,
+        *, edge: str | None = None, cancel: bool = False,
+        new_track_at: Any = None,
+        track_index: int | None = None,
+        before_release: Any = None,
+    ) -> None:
+        """Drag a library card to rendered Clip geometry using real input."""
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QListWidget
+
+        self.open_library_section(section)
+        grid = self._tabs.currentWidget().findChild(
+            QListWidget, "movix-library-cards"
+        )
+        item = next(grid.item(i) for i in range(grid.count())
+                    if grid.item(i).data(Qt.ItemDataRole.UserRole) == tool)
+        grid.scrollToItem(item)
+        self.process_events()
+        source = grid.visualItemRect(item).center()
+        view = timeline.root._quick_view
+        target = (timeline.new_track_canvas_global_point(new_track_at)
+                  if new_track_at is not None else
+                  view.mapToGlobal(timeline._card_edge_point(
+            clip_id, edge=edge
+        ).toPoint()))
+        if track_index is not None:
+            lane = timeline._timeline_track_lane_center(track_index)
+            target.setY(view.mapToGlobal(lane.toPoint()).y())
+        local_target = grid.viewport().mapFromGlobal(target)
+        QTest.mousePress(grid.viewport(), Qt.MouseButton.LeftButton, pos=source)
+        QTest.mouseMove(grid.viewport(), source + QPoint(
+            QApplication.startDragDistance() + 1, 0,
+        ))
+        QTest.mouseMove(grid.viewport(), local_target)
+        self.process_events()
+        if before_release is not None:
+            before_release()
+        if cancel:
+            QTest.keyClick(grid, Qt.Key.Key_Escape)
+        QTest.mouseRelease(
+            grid.viewport(), Qt.MouseButton.LeftButton, pos=local_target
+        )
+        self.process_events()
 
     def add_library_card(self) -> None:
         """Activate the explicit library add entry with real pointer input."""
@@ -1486,6 +1966,52 @@ class WorkspaceDriver(QtSemanticDriver):
         return int(self._graphics_widget(
             QListWidget, "movix-graphics-objects"
         ).count())
+
+    def select_graphics_object(self, index: int = 0) -> str:
+        """Select one object row with real pointer input."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._graphics_widget(QListWidget, "movix-graphics-objects")
+        item = widget.item(index)
+        if item is None:
+            raise AssertionError("no graphics object row to select")
+        self._reveal_inspector(widget)
+        self._scroll_to_widget(widget, description="graphics objects")
+        widget.scrollToItem(item)
+        self.process_events()
+        QTest.mouseClick(
+            widget.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=widget.visualItemRect(item).center(),
+        )
+        self.process_events()
+        return str(widget.currentItem().text())
+
+    def select_graphics_object_by_id(self, object_id: str) -> None:
+        """Select the object row that carries one stable object identity."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._graphics_widget(QListWidget, "movix-graphics-objects")
+        index = next(
+            (
+                row
+                for row in range(widget.count())
+                if widget.item(row).data(Qt.ItemDataRole.UserRole) == object_id
+            ),
+            None,
+        )
+        if index is None:
+            raise AssertionError(f"no graphics object row for {object_id!r}")
+        self.select_graphics_object(index)
+        selected = widget.item(widget.currentRow())
+        if selected.data(Qt.ItemDataRole.UserRole) != object_id:
+            raise AssertionError(f"graphics object {object_id!r} was not selected")
 
     def set_graphics_title_text(self, text: str) -> None:
         """Type a title body through the real multi-line editor."""
@@ -3405,7 +3931,10 @@ class TimelineDriver(QtSemanticDriver):
             x = left + width - inset
         else:
             x = left + width / 2
-        return QPointF(float(x), float(top + height / 2))
+        # Clip overlays occupy their own hit regions above the backing card.
+        # Use the exposed bottom of its edge for a Clip trim, not an overlay.
+        y = top + height / 2 if edge is None else top + height - 4
+        return QPointF(float(x), float(y))
 
     def click_clip(self, clip_id: str) -> None:
         from PySide6.QtCore import QPoint, Qt
@@ -3430,6 +3959,37 @@ class TimelineDriver(QtSemanticDriver):
 
     def select_clip(self, clip_id: str) -> None:
         self.click_clip(clip_id)
+
+    def box_select_clips(
+        self, start_time: Any, end_time: Any, *,
+        start_track: int = 0, end_track: int = 0,
+        additive: bool = False, cancel: bool = False,
+    ) -> None:
+        """Drag from blank lane space using projected lane/time geometry."""
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        start = self.lane_window_point(start_track, start_time).toPoint()
+        end = self.lane_window_point(end_track, end_time).toPoint()
+        end += QPoint(0, 12)
+        modifiers = (
+            Qt.KeyboardModifier.ControlModifier if additive
+            else Qt.KeyboardModifier.NoModifier
+        )
+        QTest.mousePress(
+            self.quick_view, Qt.MouseButton.LeftButton, modifiers, start,
+        )
+        assert self.root._marquee_origin is not None, (
+            start, self.root._accepted_render_envelope.snapshot.cards,
+        )
+        QTest.mouseMove(self.quick_view, end)
+        self.process_events()
+        if cancel:
+            QTest.keyClick(self.quick_view, Qt.Key.Key_Escape)
+        QTest.mouseRelease(
+            self.quick_view, Qt.MouseButton.LeftButton, modifiers, end,
+        )
+        self.process_events()
 
     def toggle_clip_selection(self, clip_id: str) -> None:
         from PySide6.QtCore import QPoint, Qt
@@ -5274,6 +5834,13 @@ class TimelineDriver(QtSemanticDriver):
             cue.visual_key for cue in self.rendered_caption_cues()
         )
 
+    def effect_overlay_visual_key(self, clip_id: str, effect_id: str) -> str:
+        from movix.ui.viewmodel.timeline import _effect_overlay_identity
+
+        return self.caption_cue_visual_key(
+            _effect_overlay_identity(clip_id, effect_id),
+        )
+
     def caption_cue_visual_key(self, cue_id: str) -> str:
         projection = self.root._render_owner.projection
         if projection is None:
@@ -5373,10 +5940,12 @@ class TimelineDriver(QtSemanticDriver):
             cue,
             envelope,
         )
-        return QPoint(
-            round(float(left + width * Fraction(str(fraction)))),
-            round(float(top + height / 2)),
-        )
+        # Integer QTest positions must stay inside fractional rendered edges.
+        from math import ceil, floor
+
+        x = round(float(left + width * Fraction(str(fraction))))
+        x = max(ceil(left), min(x, floor(left + width)))
+        return QPoint(x, round(float(top + height / 2)))
 
     def press_caption_cue(
         self,
@@ -5981,6 +6550,39 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(label, Qt.Key.Key_Escape)
         self.process_events()
 
+    def focus_composition(self) -> None:
+        """Focus the Program canvas the way a user click does, without a drag."""
+
+        self.drag_composition_body(0, 0)
+
+    def press_arrow(
+        self, key: str, *, shift: bool = False, repeats: int = 1,
+    ) -> None:
+        """Send real arrow keys to the focused Program canvas."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        arrow = {
+            "left": Qt.Key.Key_Left,
+            "right": Qt.Key.Key_Right,
+            "up": Qt.Key.Key_Up,
+            "down": Qt.Key.Key_Down,
+        }[key]
+        modifier = (
+            Qt.KeyboardModifier.ShiftModifier
+            if shift else Qt.KeyboardModifier.NoModifier
+        )
+        label = self._composition_label()
+        for _ in range(repeats):
+            QTest.keyClick(label, arrow, modifier)
+        self.process_events()
+
+    def is_nudging(self) -> bool:
+        """True while an arrow-key draft is still waiting for its commit."""
+
+        return bool(self._composition_label().is_nudging())
+
     def _inspector_child(self, object_type: Any, object_name: str) -> Any:
         """Locate the monitor-owned editors in their actual Inspector host."""
         for panel in (
@@ -6008,6 +6610,22 @@ class PreviewDriver(QtSemanticDriver):
         if button is None:
             raise AssertionError(f"missing composition reset button: {name}")
         self._click_widget(button, description=name)
+
+    def compositing_panel(self) -> Any:
+        """Return the real Inspector Transform/Opacity panel widget."""
+
+        return self.root.compositing_panel()
+
+    def compositing_field(self, object_name: str) -> Any:
+        """Return one visible Inspector numeric editor by object name."""
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self._inspector_child(QLineEdit, object_name)
+        if editor is None:
+            raise AssertionError(
+                f"composition editor has no field {object_name!r}"
+            )
+        return editor
 
     def set_compositing_field(
         self, object_name: str, text: str, *, commit: bool = True
@@ -6843,6 +7461,40 @@ class MediaPanelDriver(QtSemanticDriver):
             button,
             description="Media Panel Remove from Project button",
         )
+
+    def add_to_timeline_button(self) -> Any:
+        """Return the Media Panel's single explicit Add entry."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        return self.find_child(
+            QToolButton,
+            "movix-media-panel-add",
+            semantic="Media Panel Add to Timeline button",
+        )
+
+    def click_add_to_timeline(self) -> None:
+        """Activate the Media card Add entry with real pointer input."""
+
+        self._click_widget(
+            self.add_to_timeline_button(),
+            description="Media Panel Add to Timeline button",
+        )
+
+    def add_to_timeline_enabled(self) -> bool:
+        return bool(self.add_to_timeline_button().isEnabled())
+
+    def add_feedback_text(self) -> str:
+        """Return the Media Panel's explicit Add/refusal sentence."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(
+            QLabel,
+            "movix-media-panel-feedback",
+            semantic="Media Panel feedback label",
+        )
+        return label.text() if label.isVisible() else ""
 
     def remove_action_enabled(self) -> bool:
         from PySide6.QtWidgets import QToolButton

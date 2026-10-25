@@ -190,15 +190,18 @@ class AddGraphicsTrackCommandPayload:
 
 @dataclass(frozen=True, slots=True)
 class AddGraphicsObjectCommandPayload:
-    """Create one Title / Lower Third / Graphic on an existing Track."""
+    """Create an object, optionally creating its Track in the same edit."""
 
     track_id: EntityId
     object: GraphicsItem
     start: Time
     duration: Time
+    new_track_name: str | None = None
 
     def __post_init__(self) -> None:
         _require_id(self.track_id, "track_id")
+        if self.new_track_name is not None:
+            _require_id(self.new_track_name, "new_track_name")
         if not isinstance(
             self.object, (TitleObject, LowerThirdObject, GraphicObject)
         ):
@@ -356,9 +359,18 @@ def build_graphics_object_request(
             payload.start,
             payload.duration,
         )
+        operation = (
+            InsertGraphicsObjectsEdit(payload.track_id, (item,))
+            if payload.new_track_name is None
+            else AddGraphicsTrackEdit(
+                track_id=payload.track_id,
+                name=payload.new_track_name,
+                objects=(item,),
+            )
+        )
         return _request(
             version,
-            InsertGraphicsObjectsEdit(payload.track_id, (item,)),
+            operation,
             "Add graphics object",
             item.id,
         )

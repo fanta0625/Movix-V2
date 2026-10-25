@@ -9,16 +9,19 @@ it reveals the existing editor and never writes Project, history or dirty.
 The one explicit Add entry adds the currently selected card's effect or
 graphics object to the current legal target through the owner's existing add
 control, so one activation is still exactly one transaction.
+Dragging is another explicit placement intent; the Workspace resolves the
+rendered target and uses the same editing owners.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -45,24 +48,106 @@ class _LibraryCard:
     description: str
 
 
+class _LibraryCardGrid(QListWidget):
+    """Library pointer gestures, including moves over the native Quick leaf."""
+
+    drag_started = Signal(str)
+    drag_moved = Signal(object)
+    drag_released = Signal(object)
+    drag_cancelled = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._press: QPointF | None = None
+        self._key = ""
+        self._dragging = False
+        self.drag_enabled = False
+
+    def mousePressEvent(self, event: object) -> None:
+        self.cancel_drag()
+        super().mousePressEvent(event)
+        item = self.itemAt(event.position().toPoint())
+        if (self.drag_enabled and event.button() == Qt.MouseButton.LeftButton
+                and item is not None):
+            self._press = event.globalPosition()
+            self._key = str(item.data(Qt.ItemDataRole.UserRole))
+            QApplication.instance().installEventFilter(self)
+
+    def cancel_drag(self) -> None:
+        active = self._dragging
+        self._press = None
+        self._key = ""
+        self._dragging = False
+        QApplication.instance().removeEventFilter(self)
+        self.viewport().unsetCursor()
+        if active:
+            self.drag_cancelled.emit()
+
+    def eventFilter(self, watched: object, event: object) -> bool:
+        if self._press is None:
+            return False
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove:
+            if not event.buttons() & Qt.MouseButton.LeftButton:
+                self.cancel_drag()
+                return False
+            position = event.globalPosition()
+            if not self._dragging and (
+                position - self._press
+            ).manhattanLength() >= QApplication.startDragDistance():
+                self._dragging = True
+                self.drag_started.emit(self._key)
+            if self._dragging:
+                self.drag_moved.emit(position)
+                return True
+        elif kind == QEvent.Type.MouseButtonRelease:
+            if event.button() != Qt.MouseButton.LeftButton:
+                self.cancel_drag()
+                return False
+            active = self._dragging
+            position = event.globalPosition()
+            self._dragging = False
+            self.cancel_drag()
+            if active:
+                self.drag_released.emit(position)
+                return True
+        elif kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            if event.key() == Qt.Key.Key_Escape and self._dragging:
+                event.accept()
+                if kind == QEvent.Type.KeyPress:
+                    self.cancel_drag()
+                return True
+        elif kind == QEvent.Type.WindowDeactivate and watched is self.window():
+            self.cancel_drag()
+        elif kind == QEvent.Type.Hide and watched is self:
+            self.cancel_drag()
+        return False
+
+
 class _WorkspaceLibrary(QWidget):
     """One responsive library, backed by the tab's existing Media panel."""
 
     section_changed = Signal(str)
     tool_requested = Signal(str, str)
     add_requested = Signal(str, str)
+    drag_started = Signal(str, str)
+    drag_moved = Signal(object)
+    drag_released = Signal(object)
+    drag_cancelled = Signal()
 
     def _section_hint(self) -> str:
         """Return the browse/add wording of the current section."""
 
         if self._section == "effects":
             return self.tr(
-                "Add applies the selected effect to the selected video clip."
+                "Drag an effect onto a video clip, or use Add for the selection."
             )
         if self._section == "text":
             return self.tr(
-                "Add creates the selected item on the current graphics track."
+                "Drag text onto the timeline, or use Add on a graphics track."
             )
+        if self._section == "transitions":
+            return self.tr("Drag a transition onto the cut between video clips.")
         return self.tr(
             "Choose a card, then edit and apply its settings on the right."
         )
@@ -142,6 +227,7 @@ class _WorkspaceLibrary(QWidget):
         )
         self.stack.addWidget(media)
         self.tools = QWidget(self.stack)
+        self.tools.setObjectName("movix-library-tools")
         tools_layout = QVBoxLayout(self.tools)
         tools_layout.setContentsMargins(10, 10, 10, 10)
         tools_layout.setSpacing(8)
@@ -157,7 +243,13 @@ class _WorkspaceLibrary(QWidget):
         self.categories.setAccessibleName(self.tr("Tool categories"))
         self.categories.setFixedWidth(82)
         body.addWidget(self.categories)
-        self.grid = QListWidget(self.tools)
+        self.grid = _LibraryCardGrid(self.tools)
+        self.grid.drag_started.connect(
+            lambda key: self.drag_started.emit(self._section, key)
+        )
+        self.grid.drag_moved.connect(self.drag_moved)
+        self.grid.drag_released.connect(self.drag_released)
+        self.grid.drag_cancelled.connect(self.drag_cancelled)
         self.grid.setObjectName("movix-library-cards")
         self.grid.setAccessibleName(self.tr("Available tools"))
         self.grid.setViewMode(QListView.ViewMode.IconMode)
@@ -203,6 +295,9 @@ class _WorkspaceLibrary(QWidget):
         if section not in self.buttons:
             return
         changed = self._section != section
+        if changed:
+            self.grid.cancel_drag()
+        self.grid.drag_enabled = section in ("effects", "transitions", "text")
         self._section = section
         self.buttons[section].setChecked(True)
         self.navigation.ensureWidgetVisible(self.buttons[section])
@@ -224,6 +319,17 @@ class _WorkspaceLibrary(QWidget):
             self._refresh_add_action()
         if changed:
             self.section_changed.emit(section)
+
+    def drag_label(self, key: str) -> str:
+        """Return the already translated card label for the held gesture."""
+        return next((card.title for card in self._cards if card.key == key), "")
+
+    def set_drop_allowed(self, allowed: bool) -> None:
+        """Reflect the current target without claiming editing ownership."""
+        self.grid.viewport().setCursor(
+            Qt.CursorShape.DragCopyCursor if allowed
+            else Qt.CursorShape.ForbiddenCursor
+        )
 
     def _section_cards(self, section: str) -> tuple[_LibraryCard, ...]:
         """Discovery labels for implemented tools, not an effect catalogue."""

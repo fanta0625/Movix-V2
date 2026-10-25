@@ -39,6 +39,8 @@ _GRAPHICS_OBJECT_KIND: Final[str] = "graphics_object"
 _TRACK_OBJECT_KINDS: Final[tuple[str, ...]] = (
     _CAPTION_CUE_KIND,
     _GRAPHICS_OBJECT_KIND,
+    "clip_effect",
+    "transition",
 )
 _LABEL_LIMIT: Final[int] = 80
 _RULER_TARGET_TICK_PIXELS: Final[int] = 96
@@ -1793,7 +1795,7 @@ class _TimelineRenderProjection:
                     z_order=_CAPTION_CUE_Z_ORDER,
                 )
             )
-        for index, graphic in enumerate(view_model.graphics_objects):
+        for index, graphic in enumerate((*view_model.graphics_objects, *view_model.overlay_objects)):
             if graphic.id in self._caption_cue_keys_by_id:
                 raise ValueError(
                     f"Timeline graphics object id is not unique: {graphic.id}"
@@ -1816,7 +1818,8 @@ class _TimelineRenderProjection:
                     start=graphic.start,
                     duration=graphic.duration,
                     locked=graphic.locked,
-                    kind=_GRAPHICS_OBJECT_KIND,
+                    kind=(graphic.kind if graphic.kind in ("clip_effect", "transition")
+                          else _GRAPHICS_OBJECT_KIND),
                 )
             )
             cues.append(
@@ -1837,9 +1840,14 @@ class _TimelineRenderProjection:
                         height=Fraction(graphic.height),
                     ),
                     locked=graphic.locked,
-                    theme_token=_GRAPHICS_OBJECT_THEME_TOKEN,
+                    theme_token=(
+                        "brand_blue" if graphic.kind == "clip_effect"
+                        else "brand_magenta" if graphic.kind == "transition"
+                        else _GRAPHICS_OBJECT_THEME_TOKEN
+                    ),
                     z_order=_CAPTION_CUE_Z_ORDER,
-                    kind=_GRAPHICS_OBJECT_KIND,
+                    kind=(graphic.kind if graphic.kind in ("clip_effect", "transition")
+                          else _GRAPHICS_OBJECT_KIND),
                 )
             )
         return tuple(cues)

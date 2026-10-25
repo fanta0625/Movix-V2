@@ -1008,7 +1008,31 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Deleted {count} recovery copies for that project.</source>
         <translation>已删除该工程的 {count} 个恢复副本。</translation>
     </message>
-  </context>
+      <message>
+        <source>Keyboard Shortcuts…</source>
+        <translation>键盘快捷键…</translation>
+    </message>
+    <message>
+        <source>Show every implemented shortcut</source>
+        <translation>查看全部已实现的快捷键</translation>
+    </message>
+    <message>
+        <source>Cancel the current gesture</source>
+        <translation>取消当前手势</translation>
+    </message>
+    <message>
+        <source>Suspend snapping</source>
+        <translation>临时停用吸附</translation>
+    </message>
+    <message>
+        <source>This media has no confirmed Stream to add. Confirm or reselect its Streams first.</source>
+        <translation>该素材没有可添加的已确认流。请先确认或重新选择流。</translation>
+    </message>
+    <message>
+        <source>No legal target Track for this media. Choose a Media Track target in the Source Monitor first.</source>
+        <translation>该素材没有合法的目标轨道。请先在源监视器中选定目标媒体轨。</translation>
+    </message>
+</context>
 <context>
     <name>MediaImportReviewDialog</name>
     <message>
@@ -1401,6 +1425,8 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
 </context>
 <context>
     <name>_WorkspaceLayout</name>
+    <message><source>Timeline zoom</source><translation>时间线缩放</translation></message>
+    <message><source>Timeline zoom: {scale}%</source><translation>时间线缩放：{scale}%</translation></message>
     <message><source>Handles</source><translation>转场余量</translation></message>
     <message><source>Inspect transition handles</source><translation>检查转场素材余量</translation></message>
     <message><source>Audio mix</source><translation>音频混音</translation></message>
@@ -1988,6 +2014,14 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Unused assets</source>
         <translation>未引用素材</translation>
     </message>
+    <message>
+        <source>Add to Timeline</source>
+        <translation>添加到时间线</translation>
+    </message>
+    <message>
+        <source>Append the selected media to the timeline. The Source patch target track and its stream selection decide where it lands.</source>
+        <translation>把选中素材追加到时间线。落点由源监视器的补丁目标轨与流选择决定。</translation>
+    </message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
@@ -2324,7 +2358,15 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Track</source><translation>轨道</translation></message>
     <message><source>Track level</source><translation>轨道总电平</translation></message>
     <message><source>{clip} / {element}</source><translation>{clip} / {element}</translation></message>
-  </context>
+      <message>
+        <source>Track level slider</source>
+        <translation>轨道电平滑块</translation>
+    </message>
+    <message>
+        <source>Element level slider</source>
+        <translation>元素电平滑块</translation>
+    </message>
+</context>
   <context>
     <name>_ClipCompositingPanel</name>
     <message><source>Scale</source><translation>缩放</translation></message>
@@ -2345,7 +2387,15 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Restore blend mode to Normal; keep opacity and transform.</source><translation>恢复为“正常”混合模式，保留不透明度与变换。</translation></message>
     <message><source>Blend mode status</source><translation>混合模式状态</translation></message>
     <message><source>Track is locked. Unlock it to change blend mode.</source><translation>轨道已锁定。请解锁后再更改混合模式。</translation></message>
-  </context>
+      <message>
+        <source>Drag to preview this value; release applies it once.</source>
+        <translation>拖动可预演该数值；松开后一次提交。</translation>
+    </message>
+    <message>
+        <source>Drag or step to preview this value; one operation applies it once.</source>
+        <translation>拖动或步进可预演该数值；一次操作只提交一次。</translation>
+    </message>
+</context>
   <context>
     <name>_TransitionInspectionPanel</name>
     <message><source>Transition handles</source><translation>转场素材余量</translation></message>
@@ -2522,7 +2572,27 @@ Declared duration limit: %3 frames</source>
     <message><source>off</source><translation>停用</translation></message>
     <message><source>Bypassed for Program comparison: {kind} ({clip}). Monitor only; Export uses the saved stack.</source><translation>节目比较已旁路：{kind}（{clip}）。仅监看；导出使用已保存的效果栈。</translation></message>
     <message><source>Selected effect only. Bypass affects Program Preview without changing the project.</source><translation>仅作用于选中的效果。旁路只影响节目预览，不修改工程。</translation></message>
-  </context>
+      <message>
+        <source>Drag or step to set this value; one operation applies it once.</source>
+        <translation>拖动或步进可设置该数值；一次操作只提交一次。</translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation>左</translation>
+    </message>
+    <message>
+        <source>Top</source>
+        <translation>上</translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation>右</translation>
+    </message>
+    <message>
+        <source>Bottom</source>
+        <translation>下</translation>
+    </message>
+</context>
   <context>
     <name>_ClipEffectsPanelTooltips</name>
     <message><source>Restore this effect parameters; the associated mask is kept.</source><translation>恢复此效果的参数；关联遮罩保留。</translation></message>
@@ -3505,12 +3575,16 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>添加锐化</translation>
     </message>
     <message>
-        <source>Add applies the selected effect to the selected video clip.</source>
-        <translation>“添加”会把所选效果添加到当前选中的视频片段。</translation>
+        <source>Drag an effect onto a video clip, or use Add for the selection.</source>
+        <translation>将特效拖到视频片段上，或点击“添加”应用到选中的片段。</translation>
     </message>
     <message>
-        <source>Add creates the selected item on the current graphics track.</source>
-        <translation>“添加”会在当前图文轨上创建所选对象。</translation>
+        <source>Drag text onto the timeline, or use Add on a graphics track.</source>
+        <translation>将文本拖到时间线上，或点击“添加”在图文轨上创建。</translation>
+    </message>
+    <message>
+        <source>Drag a transition onto the cut between video clips.</source>
+        <translation>将转场拖到两个视频片段之间的接缝。</translation>
     </message>
     <message>
         <source>Add graphic</source>
@@ -3751,7 +3825,51 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
       <source>Select one video Clip in the Timeline.</source>
       <translation>请在时间线上选择一个视频片段。</translation>
     </message>
-  </context>
+      <message>
+        <source>Video</source>
+        <translation>视频</translation>
+    </message>
+    <message>
+        <source>Keys</source>
+        <translation>关键帧</translation>
+    </message>
+    <message>
+        <source>Effects</source>
+        <translation>特效</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>Transitions</source>
+        <translation>转场</translation>
+    </message>
+    <message>
+        <source>Titles</source>
+        <translation>图文</translation>
+    </message>
+    <message>
+        <source>Select a single Clip to edit object properties.</source>
+        <translation>单选一个片段才能编辑对象属性。</translation>
+    </message>
+    <message>
+        <source>This property family needs one selected video Clip.</source>
+        <translation>该属性分类需要在时间线上选择一个视频片段。</translation>
+    </message>
+    <message>
+        <source>No object selected: program, transition, caption, title and scope settings remain available.</source>
+        <translation>未选择对象：仍可设置节目、转场、字幕、图文与示波器。</translation>
+    </message>
+    <message>
+        <source>{count} Clips selected: object properties need a single selection.</source>
+        <translation>已选择 {count} 个片段：对象属性需要单选。</translation>
+    </message>
+    <message>
+        <source>Audio Clip selected: video, keyframe, effect and color properties need a video Clip.</source>
+        <translation>已选择音频片段：视频、关键帧、特效与调色属性需要视频片段。</translation>
+    </message>
+</context>
     <context>
         <name>_RecoveryDialog</name>
     <message>
@@ -4126,4 +4244,39 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>恢复保护未更新</translation>
     </message>
   </context>
+<context>
+    <name>_ShortcutReferenceDialog</name>
+    <message>
+        <source>Keyboard Shortcuts</source>
+        <translation>键盘快捷键</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
+        <source>View</source>
+        <translation>视图</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Application</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <source>Timeline focus</source>
+        <translation>时间线焦点</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+</context>
 </TS>

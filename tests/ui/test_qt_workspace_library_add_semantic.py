@@ -73,8 +73,15 @@ def test_new_entries_fit_the_minimum_window(
                 add_button.mapTo(library, corner)
             ), (locale, font_scale, add_button.text())
         tools = window._current_runtime().workspace_layout.timeline_tools
-        for name in ("timeline-split-button", "timeline-delete-button"):
-            button = timeline.timeline_tool(name)
+        for name in (
+            "timeline-split-button", "timeline-delete-button",
+            "timeline-copy-button", "timeline-paste-button",
+            "timeline-duplicate-button", "timeline-zoom-slider",
+        ):
+            from PySide6.QtWidgets import QWidget
+
+            button = tools.findChild(QWidget, name)
+            assert button is not None
             assert button.isVisible() is True
             for corner in (button.rect().topLeft(), button.rect().bottomRight()):
                 assert tools.rect().contains(

@@ -126,6 +126,14 @@ alpha = min(两项) 且截断到 [0, 1]
   `Unapplied edits`，`Apply`/`Cancel` 的 tooltip 说明作用范围，多行标题中的 Enter 只是换行。同一 revision 与同一对象值的
   普通重投影保留草稿（不抢焦点），对象值或 revision 真实变化才重载并丢弃旧草稿。功能库 `Add title / Add lower third /
   Add graphic` 复用本面板既有添加控件，创建成功后新对象成为 Inspector 当前选中对象。
+  监看回显（2026-10-26）：未提交草稿另以只读 `draft_previewed` 发出，Workspace 合并后经
+  `AVPreviewCoordinator.set_monitor_graphics_draft` 交给 `_ProgramPreviewProjection`，仅在
+  `.id` 与该层 `object_id` 完全一致时替换 Preview demand 中的对象值。它**不是**第二个草稿
+  owner：草稿仍只存在于控件，回显不进入 Project、history、dirty、revision 或 Export plan，
+  Apply/Cancel/对象或 revision 变化/切标签/关闭标签都清除；没有可用 Preview 栈时回显直接丢弃，
+  画面保持 accepted 值。真实像素证据：`tests/ui/test_qt_graphics_draft_preview_pixels.py`
+  用真实媒体打开正式 Workspace，未 Apply 的填充色改动让 accepted Program 帧由黑变绿、Cancel 回落、
+  Apply 后一次事务保持绿色，保存时磁盘文档仍为 accepted 颜色，切对象/切标签都清除回显且零事务。
 - Export：`ExportPlan.graphics_layers` 冻结 + `resolve_export_video_frame` 逐帧解析 + 真实 PyAV backend 像素；缺字体/缺字形以 `export_graphics_font_unavailable` 阻塞，显式替换字体后恢复。
 - Preview：`ProgramExecutionWindow.graphics_at`、`PreviewRequest.graphics`、`QtPreviewGraphicsPaint` 记录与受限替换政策全部接线。
 
@@ -143,4 +151,17 @@ Timeline（已完成，真实手势通过）：
 
 i18n（已完成）：`i18n/movix_zh_CN.ts` 新增 `_GraphicsPanel` 上下文 44 条文案，`lrelease` 重新生成 `src/movix/ui/qt/resources/translations/movix_zh_CN.qm`（1192 finished / 0 unfinished），`tests/ui/test_qt_translation.py` 增加中文断言并通过。
 
+### 功能库拖放放置
+
+文本卡片释放到图文轨时，以序列帧对齐的落点时间创建对象，保留既有锁轨与重叠拒绝规则；
+释放到轨道堆栈下方新轨区域时，同时创建图文轨与对象，一次 Undo 必须同时撤销两者。
+`AddGraphicsObjectCommandPayload.new_track_name` 缺省为 `None`，继续使用 `InsertGraphicsObjectsEdit`；
+提供名称时使用含初始对象的 `AddGraphicsTrackEdit`，不得先提交空轨再另行创建对象。
+无新增 Core 类型、Project 格式或 history owner；成功后仍由既有图文选择及 Inspector 路线接管。
+回归入口：`tests/app/test_graphics_drop_commands.py`、`tests/ui/test_qt_library_drop_semantic.py`。
+
 非目标保持不变：花字库、模板、动画、外部资源、富文本、字体打包、HDR/广色域。
+
+### UI 创建位置
+
+Inspector 与功能库的显式 Title/Lower Third/Graphic 添加读取当前标签已接受的 Program playhead，保留精确 Time 和现有帧对齐校验；不再固定为 0。拖放添加继续使用解析后的落点时间。选择新对象、重叠/locked/stale 拒绝与单事务 history 规则不变。

@@ -164,29 +164,37 @@ WorkspaceWindow
 `_WorkspaceLibrary` 只拥有每标签的导航、搜索、分类与卡片选择，是 Qt presentation；卡片仅描述已经实现的能力。
 素材页继续嵌入唯一的 `_WorkspaceMediaPanelRuntime`；音频页提供真实导入和混音入口，不展示不存在的在线音频目录。
 点击转场、特效、字幕、文本或调色卡片属于**浏览**：只定位既有 Inspector；选卡、搜索、切分类与筛选都不写入
-Project/history/dirty/revision。特效与图文卡片另外拥有库内唯一的**显式添加入口**（见下）；转场仍经原有 fresh
-admission 与 Apply。Transform/Opacity、关键帧、效果与校色控件由 Preview 保留信号/投影所有权，但物理布局移至唯一的右侧 Inspector。
+Project/history/dirty/revision。特效与图文卡片另有**显式添加按钮**，并支持拖放；转场拖到接缝或使用 Inspector Apply，均经原有 fresh
+admission。Transform/Opacity、关键帧、效果与校色控件由 Preview 保留信号/投影所有权，但物理布局移至唯一的右侧 Inspector。
 Inspector 内按节目设置、视频变换、不透明度、关键帧、特效、调色、音频、转场、字幕、图文与示波器职责分为独立属性页；视频变换与不透明度共用一页。任一时刻只展示一页，分别滚动，不再把全部编辑器串在同一表单内。功能库导航与 Timeline Clip/cue/图文选择定位对应页，也可使用属性页选择器切换。每标签只保存页面导航状态；不新增 selection、draft、command 或 history owner，普通数据刷新不抢走当前属性页。
+
+页面选择器自 2026-10-26 起是可键盘操作、可横向滚动的分类行（`movix-inspector-category-*`），并按当前选择只显示适用分类：无选择与多选保留节目、转场、字幕、图文与示波器，单个视频片段显示全部，单个音频片段显示音频与通用项，并由 `movix-inspector-context` 用一句说明当前上下文。对象级分类不可用时若被功能库等真实入口请求，该分类会临时出现并标记 `inspectorUnavailable`，页面保留自身空态文案；这仍是同一个 Inspector 与同一份选择投影，不建立平行选择状态，切换分类也不修改工程。
 切换功能标签、搜索、选择卡片不改变 Project/history/dirty/revision，不增加 Project 字段、公共 API 或第二命令路线。
 
 浏览与添加是两种不同的用户意图，库内不把浏览变成写入：
 
-- 库内显式添加入口是 `_WorkspaceLibrary` 内唯一会写 Project 的控件，且只在卡片确实对应“向单一合法目标添加一个对象”
+- 库内显式添加按钮只在卡片确实对应“向单一合法目标添加一个对象”
   的能力上出现：特效 Crop/Blur/Sharpen 与 图文 Title/Lower Third/Shape。它的标签复用所属编辑器同一入口的名称
   （`Add Crop` / `Add title` 等），激活时调用该编辑器既有的添加控件，因此一次激活仍是既有的一次事务，不新增
   私有编辑路线、目标解析或第二 Project/history owner。
 - 无合法目标时卡片区显示可操作反馈（特效要求当前选中一个视频 Clip，图文要求已存在图文轨），且不写入任何状态。
 - 图文创建成功后新对象成为 Inspector 当前选中对象；后续参数编辑与 Apply 作用于新对象，不回落到之前的对象。
-- 转场卡片不提供库内添加入口：它需要两个相邻片段、handles 与 fresh admission，并保留 Inspector 内显式确认，
+- 转场卡片支持拖到两个相邻视频片段接缝，释放后仍检查 handles 与 fresh admission；也保留 Inspector 内显式确认，
   不套用特效的单片段添加规则。素材导入、音频混音、字幕、调色与示波器等浏览型卡片同样只有定位入口，不出现
   空按钮或既有能力之外的假入口。
 - 同一意图的重复投递（双重 signal、同一事件循环内的迟到回调）只提交一次；重复刷新、切分类与再次浏览不产生写入。
+
+拖放是独立于单击浏览的显式意图：特效落在 Clip 上并归属该 Clip，不新增特效轨；文本按落点时间进入图文轨，
+在新轨区域释放时建轨与创建对象是一笔编辑。Workspace 解析目标并调用既有命令/admission，功能库不成为 Project writer。
+浮动卡片、拖动阈值与底部自动滚动复用媒体拖放机制；目标身份和 revision 在手势期间受保护。
+规则与回归入口见 [交互审计 §7.2](../product/DESKTOP_EDITING_INTERACTION_AUDIT.md#72-功能库区分浏览与添加)。
 
 本节的当前布局替代 §20 中历史批次的「左侧竖栏」和「宽窗口 Source/Program 并排」几何要求；其他 owner、splitter 偏好、
 Inspector/Export 互斥、最小尺寸与安全边界保持有效。对应产品结果见 Desktop Requirements 的 NAV-003。
 
 Timeline 工具区（`movix-timeline-tools`）在一个标题行内按四组排列，组间用分隔条区分：
-`撤销/重做` → `在播放头处分割/删除片段` → `缩小/放大/适配序列/适配选择` → `吸附/切刀模式`。
+`撤销/重做` → `在播放头处分割/删除片段/复制/粘贴/创建副本` → `缩小/缩放滑块/放大/适配序列/适配选择` → `吸附/切刀模式`。
+复制/粘贴/副本入口复用与分割/删除相同的显式焦点转交及既有 QAction/Router；Paste 仍要求显式 Media target，不猜测目标轨。缩放滑块消费 adapter 现有手动倍率范围与 exact viewport proposal，展示 accepted 倍率，拒绝立即恢复；不建立第二缩放状态。保留原快捷键，并补 Ctrl+±（含 Ctrl+=）、Ctrl+Shift+Z 和 Timeline 内 Backspace；输入框保留自身按键语义。
 编辑动作与视野动作分属不同组；`吸附`/`切刀`是会话内模式开关，`分割`/`删除`是一次性命令，两者在名称、图标、
 checked 状态与 tooltip 上都不混用。工具区宽度由实际按钮与分隔条求和得出，不靠固定魔术数，也不提高窗口最小尺寸。
 

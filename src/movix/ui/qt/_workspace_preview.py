@@ -563,6 +563,22 @@ class _WorkspacePreviewRuntime(QObject):
             self._controller.display_state(state)
         return state
 
+    def set_monitor_graphics_draft(self, draft: object | None) -> AVPreviewState | None:
+        """Echo one uncommitted graphics draft without writing Project state."""
+
+        if self._closed:
+            return None
+        coordinator = self._coordinator
+        if coordinator is None:
+            return None
+        try:
+            state = coordinator.set_monitor_graphics_draft(draft)
+        except RuntimeError:
+            return None
+        if self._controller is not None:
+            self._controller.display_state(state)
+        return state
+
     def refresh_project(
         self,
         project: Project,

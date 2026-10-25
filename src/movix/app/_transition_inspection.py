@@ -171,6 +171,8 @@ def _inspect_transition(
     duration_frames: int,
     alignment: TransitionAlignment,
     kind: TransitionKind = TransitionKind.CROSS_DISSOLVE,
+    *,
+    offset_frames: int = 0,
 ) -> _TransitionInspection:
     """Generic declared-position estimate for the three supported kinds."""
 
@@ -180,6 +182,7 @@ def _inspect_transition(
             selected,
             duration_frames,
             _cut_alignment(alignment),
+            offset_frames=offset_frames,
         )
         return _TransitionInspection(
             reason=result.reason,
@@ -206,6 +209,7 @@ def _inspect_cross_dissolve(
     alignment: _CutAlignment,
     *,
     _source_durations: dict[str, Time] | None = None,
+    offset_frames: int = 0,
 ) -> _TransitionInspection:
     """Estimate a dissolve without probing, mutation, rounding or fallback.
 
@@ -236,7 +240,10 @@ def _inspect_cross_dissolve(
         else 0 if alignment is _CutAlignment.AFTER
         else duration_frames // 2
     )
+    pre -= offset_frames
     post = duration_frames - pre
+    if not 0 <= pre <= duration_frames:
+        return _TransitionInspection("insufficient_handles")
     rate = project.sequence.program_settings.edit_rate
     identity = dict(
         left_clip_id=left.id, right_clip_id=right.id,
@@ -281,18 +288,22 @@ def _inspect_cross_dissolve(
     pre_cap = min(_whole_frames(left_range.duration, rate), right_handle)
     post_cap = min(_whole_frames(right_range.duration, rate), left_handle)
     if alignment is _CutAlignment.CENTER:
-        maximum = min(2 * pre_cap + 1, 2 * post_cap)
+        maximum = min(
+            2 * (pre_cap + offset_frames) + 1,
+            2 * (post_cap - offset_frames),
+        )
     elif alignment is _CutAlignment.BEFORE:
-        maximum = pre_cap
+        maximum = pre_cap + offset_frames
     else:
-        maximum = post_cap
+        maximum = post_cap - offset_frames
     start = cut - Time.frames(pre, rate)
     requested_range = (
         None if start < Time.zero()
         else TimeRange(start, Time.frames(duration_frames, rate))
     )
     return _TransitionInspection(
-        reason=None if duration_frames <= maximum else "insufficient_handles",
+        reason=(None if pre <= pre_cap and post <= post_cap
+                else "insufficient_handles"),
         requested_range=requested_range,
         left_handle_frames=left_handle, right_handle_frames=right_handle,
         maximum_frames=maximum, **identity,

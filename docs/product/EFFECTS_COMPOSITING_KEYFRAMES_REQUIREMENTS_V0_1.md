@@ -483,3 +483,14 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 - 当前阶段状态是：**R1h Effects / Compositing / Keyframes 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-032、OPEN-033、OPEN-034 保持锁定。**
 - 审核通过只建立Product / Requirements基线，不授权Effects Architecture或ADR、Contract、Project JSON/Core模型、Preview/Export重构、Qt UI、渲染库/GPU/effect engine、缓存或预渲染系统、composition、插件接口或SDK、代码实现、其他专业领域任务、E2b2d2c3f1。
 - E、v0.12.2与v0.12继续未完成，尚未进入v0.12.3。
+
+
+## 时间线覆盖条交互增量
+
+特效库卡片拖到视频 Clip 即添加，特效以原 Clip 上的独立覆盖条显示，
+可选中、左右移动、裁剪，仅影响所属 Clip 的对应时间区间，不创建效果轨。
+转场库卡片拖到两个相邻 Clip 的剪切点即走真实媒体准入；覆盖条可在仍覆盖
+该剪切点的前提下移动和裁剪，不改变原 Clip 的节目位置或绑定。
+一侧 Fade 保持 Clip 边缘锚定。手势一次一撤销，取消与拒绝不写入，
+保存重开、Preview 与 Export 保持同一效果。领域细节由
+[效果契约](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#时间线特效与转场覆盖条)拥有。

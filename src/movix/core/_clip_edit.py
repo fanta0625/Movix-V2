@@ -206,6 +206,14 @@ def _rebuild(
         effects = _retained_effects(clip, element_values)
         if resolved_clip_id != clip.id:
             effects = _copy_effects_for_new_clip(effects, resolved_clip_id)
+    if local_time_shift is not None:
+        effects = tuple(
+            replace(effect, active_range=TimeRange(
+                effect.active_range.start - local_time_shift,
+                effect.active_range.duration,
+            )) if effect.active_range is not None else effect
+            for effect in effects
+        )
     compositing = _retained_compositing(clip, element_values)
     if compositing is not None and resolved_clip_id != clip.id:
         compositing = _copy_compositing_for_result(
@@ -269,6 +277,7 @@ def trim_clip_start(clip: Clip, new_start: Time) -> Clip:
         clip,
         timeline_range=TimeRange(new_start, old_range.end - new_start),
         elements=kept,
+        local_time_shift=new_start - old_range.start,
     )
 
 
@@ -299,6 +308,7 @@ def ripple_head_trim(clip: Clip, delta: Time) -> Clip:
         clip,
         timeline_range=TimeRange(old_range.start, duration),
         elements=kept,
+        local_time_shift=delta,
     )
 
 

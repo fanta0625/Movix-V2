@@ -106,3 +106,13 @@ v0.11 的每个 Track 文档新增一个必填字段 `graphics`：
 | `tracks[]` 与 `graphics` 片段 | `movix.core._timeline_codec` |
 | graphics 对象文档 | `movix.core._graphics_codec` |
 | 语义快照 | `movix.core._project_snapshot`（`movix.project.v0.12`） |
+
+
+## 时间线覆盖条区间字段
+
+`tracks[].items[].effects[]` 的闭合 mapping 可选 `active_range`，使用普通
+TimeRange 编码（start/duration）；省略表示整 Clip，出现则必须非空且按序列帧
+对齐。start 为 Clip-local，可因 trim/split 重基暂时落在可见区间外。
+`transitions[]` 可选整数 `offset_frames`，省略表示 0；writer 只在非零时输出。
+正值将相对 alignment 的范围右移，Cross Dissolve 必须包含其绑定剪切点；
+Fade 必须为 0。具体行为见 [效果契约](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#时间线特效与转场覆盖条)。

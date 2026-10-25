@@ -934,12 +934,12 @@ def test_timeline_viewport_actions_and_local_tools_share_router_effect_path(
     assert all(
         button.focusPolicy() == Qt.FocusPolicy.NoFocus for button in buttons
     )
-    assert all(button.size() == QSize(24, 24) for button in buttons)
+    assert all(button.size() == QSize(28, 28) for button in buttons)
     assert all(button.iconSize() == QSize(18, 18) for button in buttons)
     icon_pixels = tuple(_icon_pixels(button) for button in buttons)
     assert len(set(icon_pixels)) == 6
     snap_button = runtime.workspace_layout.timeline_snap_button
-    assert snap_button.size() == QSize(24, 24)
+    assert snap_button.size() == QSize(28, 28)
     assert snap_button.iconSize() == QSize(18, 18)
     assert _icon_pixels(buttons[5]) != _icon_pixels(snap_button)
     assert actions[0].shortcut() == QKeySequence("-")
@@ -1056,11 +1056,16 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
         state = snapshot.state_for(window._action_commands[key])
         assert state.reason_code is CommandReasonCode.FOCUS_OUTSIDE_SCOPE
         feedback = _command_feedback_text(action, state.reason_code)
+        # The shared QAction keeps the strict focus-local feedback; the visible
+        # Timeline entry owns its own context, so its press transfers command
+        # ownership and it never reports "input is owned elsewhere".
         assert feedback == f"{action.text()} - Focus the Timeline first."
         assert action.toolTip() == feedback
         assert action.statusTip() == feedback
-        assert feedback == button.toolTip()
-        assert feedback == button.statusTip()
+        entry_feedback = action.text().replace("&", "").replace("…", "")
+        assert button.toolTip() == entry_feedback
+        assert button.statusTip() == entry_feedback
+        assert button.isEnabled()
         for reason_code in CommandReasonCode:
             assert reason_code.value not in action.toolTip()
             assert reason_code.value not in action.statusTip()
@@ -1083,14 +1088,20 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
     assert window._command_router.snapshot() == before_snapshot
     assert timeline._accepted_render_envelope is before_envelope
     assert timeline.navigation_tail_high_water == before_high_water
+    before_scale = timeline._input_envelope().viewport.horizontal_scale
     viewport_buttons[1].click()
     app.processEvents()
-    assert not dispatch_calls
-    assert app.focusWidget() is focus_widget
+    # One pointer activation owns its context: it transfers focus and dispatches
+    # the very same viewport command exactly once.
+    assert [call.command_id for call in dispatch_calls] == [
+        CommandId.VIEW_TIMELINE_ZOOM_IN
+    ]
+    assert app.focusWidget() is timeline._container
+    assert timeline._input_envelope().viewport.horizontal_scale > before_scale
+    # A viewport command never writes Project, history or dirty state.
     assert window._workspace.observe() == before_workspace
-    assert timeline._accepted_render_envelope is before_envelope
-    assert timeline.navigation_tail_high_water == before_high_water
 
+    dispatch_calls.clear()
     timeline._container.setFocus()
     app.processEvents()
     snapshot = window._command_router.snapshot()
@@ -1099,18 +1110,18 @@ def test_timeline_local_tools_use_exhaustive_typed_feedback_without_effect(
         window._action_commands["timeline_fit_selection"]
     )
     assert fit_selection_state.reason_code is CommandReasonCode.NO_SELECTION
+    # A real target-side refusal still disables the entry and keeps its reason.
     assert fit_selection.toolTip() == (
         "Fit Selection - Select at least one Timeline clip first."
     )
     assert viewport_buttons[3].toolTip() == fit_selection.toolTip()
     assert viewport_buttons[3].statusTip() == fit_selection.statusTip()
+    assert viewport_buttons[3].isEnabled() is False
     viewport_buttons[3].click()
     app.processEvents()
     assert not dispatch_calls
     assert app.focusWidget() is timeline._container
     assert window._workspace.observe() == before_workspace
-    assert timeline._accepted_render_envelope is before_envelope
-    assert timeline.navigation_tail_high_water == before_high_water
     _dispose(window)
 
 
@@ -1234,18 +1245,22 @@ def test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus(
     settle_events()
     assert window._interaction_observer.observe()[0] is FocusScope.TEXT_INPUT
     assert not any(action.isEnabled() for action in actions)
-    assert not any(button.isEnabled() for button in viewport_buttons)
+    # "Input is owned elsewhere" no longer makes a Timeline entry dead: its press
+    # finishes the field boundary and transfers command ownership, so every
+    # viewport entry stays reachable and a target-side refusal happens at
+    # activation with the owner's own reason.
+    assert all(button.isEnabled() for button in viewport_buttons)
 
     QTest.mouseMove(viewport_buttons[1], QPoint(5, 5))
     settle_events()
     assert not any(action.isEnabled() for action in actions)
-    assert not any(button.isEnabled() for button in viewport_buttons)
+    assert all(button.isEnabled() for button in viewport_buttons)
 
     window.tab_widget.setFocus()
     settle_events()
     assert window._interaction_observer.observe()[0] is not FocusScope.TIMELINE
     assert not any(action.isEnabled() for action in actions)
-    assert not any(button.isEnabled() for button in viewport_buttons)
+    assert all(button.isEnabled() for button in viewport_buttons)
 
     container.setFocus(Qt.FocusReason.OtherFocusReason)
     settle_events()

@@ -386,6 +386,10 @@ def collect_boundaries(
             if absolute.overlaps(scope):
                 points.add(absolute.start)
                 points.add(absolute.end)
+        for effect in clip.effects:
+            if effect.active_range is not None:
+                points.add(clip.timeline_range.start + effect.active_range.start)
+                points.add(clip.timeline_range.start + effect.active_range.end)
         _add_animation_frame_boundaries(
             clip, scope=scope, rate=rate, points=points
         )
@@ -500,7 +504,7 @@ def select_video_layers(
                         effects=tuple(
                             effect
                             for effect in item.effects
-                            if effect.enabled
+                            if effect.active_at(local_time)
                         ),
                         color=(
                             item.color

@@ -403,7 +403,14 @@ QScrollArea#movix-library-navigation {
     background: {{surface}};
 }
 
-QToolButton[libraryTab="true"] {
+QStackedWidget#movix-library-stack,
+QWidget#movix-library-tools {
+    background: {{panel}};
+    border: none;
+}
+
+QToolButton[libraryTab="true"],
+QToolButton[inspectorCategory="true"] {
     background: transparent;
     border: none;
     border-bottom: 2px solid transparent;
@@ -412,15 +419,40 @@ QToolButton[libraryTab="true"] {
     padding: 3px 4px;
 }
 
-QToolButton[libraryTab="true"]:hover {
+QToolButton[libraryTab="true"]:hover,
+QToolButton[inspectorCategory="true"]:hover {
     background: {{hover_overlay}};
     color: {{text_primary}};
 }
 
-QToolButton[libraryTab="true"]:checked {
-    background: {{checked_overlay}};
+QToolButton[libraryTab="true"]:checked,
+QToolButton[inspectorCategory="true"]:checked {
+    background: transparent;
     border-bottom: 2px solid {{accent}};
     color: {{text_primary}};
+}
+
+QToolButton[inspectorUnavailable="true"] {
+    color: {{text_disabled}};
+}
+
+QScrollArea#movix-inspector-navigation,
+QWidget#movix-inspector-rail {
+    background: {{panel}};
+    border: none;
+}
+
+QWidget#movix-inspector-rail {
+    border-bottom: 1px solid {{divider}};
+}
+
+QLabel#movix-inspector-context {
+    background: {{surface}};
+    color: {{text_secondary}};
+    border: none;
+    border-bottom: 1px solid {{divider}};
+    font-size: 11px;
+    padding: 4px 8px;
 }
 
 QListWidget#movix-library-cards {
@@ -451,7 +483,20 @@ QListWidget#movix-library-categories {
 }
 
 QListWidget#movix-library-categories::item {
-    padding: 8px 4px;
+    padding: 8px 6px;
+    margin: 2px 4px;
+    border-radius: 4px;
+    color: {{text_secondary}};
+}
+
+QListWidget#movix-library-categories::item:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QListWidget#movix-library-categories::item:selected {
+    background: {{checked_overlay}};
+    color: {{text_primary}};
 }
 
 QLabel#movix-library-hint {
@@ -465,6 +510,43 @@ QWidget#movix-timeline-tools {
     border-bottom: 1px solid {{divider}};
 }
 
+QSlider#timeline-zoom-slider {
+    background: transparent;
+    padding: 0 4px;
+}
+
+QSlider#timeline-zoom-slider::groove:horizontal {
+    background: {{border}};
+    height: 3px;
+    border-radius: 1px;
+}
+
+QSlider#timeline-zoom-slider::sub-page:horizontal {
+    background: {{text_secondary}};
+    border-radius: 1px;
+}
+
+QSlider#timeline-zoom-slider::handle:horizontal {
+    background: {{text_primary}};
+    border: 2px solid transparent;
+    border-radius: 6px;
+    width: 8px;
+    margin: -5px 0;
+}
+
+QSlider#timeline-zoom-slider::handle:horizontal:hover {
+    background: {{accent_hover}};
+}
+
+QSlider#timeline-zoom-slider::handle:horizontal:focus {
+    border-color: {{focus_ring}};
+}
+
+QSlider#timeline-zoom-slider::handle:horizontal:disabled {
+    background: {{text_disabled}};
+    border-color: transparent;
+}
+
 QFrame#timeline-tool-separator {
     background: {{divider}};
     border: none;
@@ -474,6 +556,9 @@ QToolButton#timeline-undo-button,
 QToolButton#timeline-redo-button,
 QToolButton#timeline-split-button,
 QToolButton#timeline-delete-button,
+QToolButton#timeline-copy-button,
+QToolButton#timeline-paste-button,
+QToolButton#timeline-duplicate-button,
 QToolButton#timeline-zoom-out-button,
 QToolButton#timeline-zoom-in-button,
 QToolButton#timeline-fit-sequence-button,
@@ -491,6 +576,9 @@ QToolButton#timeline-undo-button:hover,
 QToolButton#timeline-redo-button:hover,
 QToolButton#timeline-split-button:hover,
 QToolButton#timeline-delete-button:hover,
+QToolButton#timeline-copy-button:hover,
+QToolButton#timeline-paste-button:hover,
+QToolButton#timeline-duplicate-button:hover,
 QToolButton#timeline-zoom-out-button:hover,
 QToolButton#timeline-zoom-in-button:hover,
 QToolButton#timeline-fit-sequence-button:hover,
@@ -504,6 +592,9 @@ QToolButton#timeline-undo-button:pressed,
 QToolButton#timeline-redo-button:pressed,
 QToolButton#timeline-split-button:pressed,
 QToolButton#timeline-delete-button:pressed,
+QToolButton#timeline-copy-button:pressed,
+QToolButton#timeline-paste-button:pressed,
+QToolButton#timeline-duplicate-button:pressed,
 QToolButton#timeline-zoom-out-button:pressed,
 QToolButton#timeline-zoom-in-button:pressed,
 QToolButton#timeline-fit-sequence-button:pressed,
@@ -517,6 +608,9 @@ QToolButton#timeline-undo-button:disabled,
 QToolButton#timeline-redo-button:disabled,
 QToolButton#timeline-split-button:disabled,
 QToolButton#timeline-delete-button:disabled,
+QToolButton#timeline-copy-button:disabled,
+QToolButton#timeline-paste-button:disabled,
+QToolButton#timeline-duplicate-button:disabled,
 QToolButton#timeline-zoom-out-button:disabled,
 QToolButton#timeline-zoom-in-button:disabled,
 QToolButton#timeline-fit-sequence-button:disabled,
@@ -1090,6 +1184,57 @@ QWidget#movix-message-dialog-surface {
     border-radius: 12px;
 }
 
+QWidget#movix-shortcut-reference-surface {
+    background: {{panel}};
+    border: 1px solid {{border}};
+    border-radius: 12px;
+}
+
+QWidget#movix-shortcut-reference-surface QLabel#movix-shortcut-reference-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: {{text_primary}};
+    background: transparent;
+}
+
+QWidget#movix-shortcut-reference-surface QLabel#movix-shortcut-group {
+    color: {{text_secondary}};
+    font-size: 11px;
+    font-weight: 700;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid {{divider}};
+    padding: 6px 0 3px 0;
+}
+
+QWidget#movix-shortcut-reference-surface QLabel#movix-shortcut-name {
+    color: {{text_primary}};
+    background: transparent;
+    border: none;
+}
+
+QWidget#movix-shortcut-reference-surface QLabel#movix-shortcut-keys {
+    color: {{text_primary}};
+    background: {{surface}};
+    border: 1px solid {{border}};
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+
+QWidget#movix-shortcut-reference-surface QLabel#movix-shortcut-scope {
+    color: {{text_secondary}};
+    font-size: 11px;
+    background: transparent;
+    border: none;
+}
+
+QScrollArea#movix-shortcut-reference-body,
+QScrollArea#movix-shortcut-reference-body > QWidget,
+QWidget#movix-shortcut-reference-content {
+    background: {{panel}};
+    border: none;
+}
+
 QLabel#movix-message-dialog-title {
     font-size: 16px;
     font-weight: 700;
@@ -1200,9 +1345,35 @@ QWidget#movix-context-inspector QGroupBox {
 }
 
 QWidget#movix-context-inspector QGroupBox::title {
+    color: {{text_primary}};
+    font-size: 13px;
+    font-weight: 600;
     subcontrol-origin: margin;
     subcontrol-position: top left;
     padding: 0;
+}
+
+QWidget#movix-context-inspector QAbstractSpinBox {
+    background: {{surface}};
+    color: {{text_primary}};
+    border: 1px solid {{border}};
+    border-radius: 4px;
+    min-height: 24px;
+    padding: 2px 6px;
+    selection-background-color: {{selection}};
+}
+
+QWidget#movix-context-inspector QAbstractSpinBox:focus {
+    border-color: {{focus_ring}};
+}
+
+QWidget#movix-context-inspector QAbstractSpinBox:disabled {
+    color: {{text_disabled}};
+    border-color: {{divider}};
+}
+
+QWidget#movix-context-inspector QCheckBox {
+    background: transparent;
 }
 
 QGroupBox#movix-program-settings-panel {

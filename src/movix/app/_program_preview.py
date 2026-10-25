@@ -67,6 +67,7 @@ class _ProgramPreviewProjection:
         | None = None,
         monitor_bypass: frozenset[tuple[str, str]] = frozenset(),
         monitor_color_bypass: frozenset[str] = frozenset(),
+        monitor_graphics_draft: object | None = None,
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -79,6 +80,7 @@ class _ProgramPreviewProjection:
         )
         self._monitor_bypass = frozenset(monitor_bypass)
         self._monitor_color_bypass = frozenset(monitor_color_bypass)
+        self._monitor_graphics_draft = monitor_graphics_draft
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -218,12 +220,29 @@ class _ProgramPreviewProjection:
             PreviewGraphicsObject(
                 track_id=layer.track_id,
                 object_id=layer.object_id,
-                graphic=layer.graphics,
+                graphic=self._graphics_value(layer),
                 opacity=layer.alpha_at(at),
                 fallback_allowed=True,
             )
             for layer in layers
         )
+
+    def _graphics_value(self, layer: object) -> object:
+        """Return one Program graphics value, with the monitor draft applied.
+
+        The draft is session-only monitor state: it can only replace the value
+        of the exact object it belongs to, it never enters the Project, history,
+        dirty, revision or the Export plan, and clearing it restores the
+        persisted object on the next refresh.
+        """
+
+        draft = self._monitor_graphics_draft
+        if draft is None:
+            return layer.graphics
+        draft_id = getattr(draft, "id", None)
+        if draft_id is None or draft_id != layer.object_id:
+            return layer.graphics
+        return draft
 
     def _layer_request(
         self,

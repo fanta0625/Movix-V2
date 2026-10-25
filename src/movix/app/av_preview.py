@@ -166,6 +166,7 @@ class AVPreviewCoordinator:
         )
         self._monitor_bypass: frozenset[tuple[str, str]] = frozenset()
         self._monitor_color_bypass: frozenset[str] = frozenset()
+        self._monitor_graphics_draft: object | None = None
         self._duration = program.semantics.header.eos
         self._edit_rate = program.semantics.header.edit_rate
         self._window_position = initial_position
@@ -315,6 +316,7 @@ class AVPreviewCoordinator:
             source_pixel_aspect_ratios=self._source_pixel_aspect_ratios,
             monitor_bypass=self._monitor_bypass,
             monitor_color_bypass=self._monitor_color_bypass,
+            monitor_graphics_draft=self._monitor_graphics_draft,
         )
 
     @staticmethod
@@ -480,6 +482,26 @@ class AVPreviewCoordinator:
         if resolved == self._monitor_color_bypass:
             return self._state
         self._monitor_color_bypass = resolved
+        self._program_projection = None
+        self._ensure_window()
+        return self.refresh()
+
+    def set_monitor_graphics_draft(
+        self,
+        draft: object | None,
+    ) -> AVPreviewState:
+        """Echo one uncommitted graphics-object draft into Program Preview.
+
+        The draft only replaces the value of the exact graphics object it
+        belongs to; Project, history, dirty, revision, selection and the Export
+        plan are untouched, and clearing it restores the persisted object on the
+        next refresh.
+        """
+
+        self._ensure_open()
+        if draft is self._monitor_graphics_draft:
+            return self._state
+        self._monitor_graphics_draft = draft
         self._program_projection = None
         self._ensure_window()
         return self.refresh()

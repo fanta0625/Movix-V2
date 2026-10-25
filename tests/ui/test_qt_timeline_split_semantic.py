@@ -241,15 +241,14 @@ def test_semantic_single_clip_split_is_one_transaction(
         assert after.editing.history.cursor == 1
         assert after.state.project_revision == before.state.project_revision + 1
         assert after.state.is_dirty is True
-        # TE-REQ-051: the left keeps the original identity as primary and the
-        # new right-side result is jointly highlighted.
-        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
+        # TE-REQ-051: only the right-side result is selected.
+        assert timeline.root._selected_clip_ids == (right.id,)
         tokens = timeline.selected_card_tokens()
         left_key = timeline.card_key_for_clip("clip-v1")
         right_key = timeline.card_key_for_clip(right.id)
-        assert set(tokens) == {left_key, right_key}
-        assert tokens[left_key] == frozenset({"selected", "primary"})
-        assert tokens[right_key] == frozenset({"selected"})
+        assert set(tokens) == {right_key}
+        assert left_key not in tokens
+        assert tokens[right_key] == frozenset({"selected", "primary"})
         assert timeline.playhead() == at
         assert timeline.viewport_scale() == scale
         assert timeline.root.has_active_drag is False
@@ -334,15 +333,15 @@ def test_semantic_linked_card_split_keeps_both_sides_linked(
         )
         assert session.observe().editing.history.entry_count == 1
         # A split linked Clip still projects exactly one composite card per
-        # side, and both cards are selected with the original left as primary.
+        # side, and only the right card is selected as primary.
         assert len(timeline.rendered_card_keys()) == 2
-        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
+        assert timeline.root._selected_clip_ids == (right.id,)
         tokens = timeline.selected_card_tokens()
         left_key = timeline.card_key_for_clip("clip-v1")
         right_key = timeline.card_key_for_clip(right.id)
-        assert set(tokens) == {left_key, right_key}
-        assert tokens[left_key] == frozenset({"selected", "primary"})
-        assert tokens[right_key] == frozenset({"selected"})
+        assert set(tokens) == {right_key}
+        assert left_key not in tokens
+        assert tokens[right_key] == frozenset({"selected", "primary"})
     finally:
         _dispose(window, qt_application)
 

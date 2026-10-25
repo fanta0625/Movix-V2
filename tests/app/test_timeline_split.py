@@ -262,16 +262,15 @@ def test_split_dispatch_commits_one_transaction_and_keeps_left_identity(
     assert after.editing.history.cursor == 1
     assert after.state.project_revision == before.state.project_revision + 1
     assert after.state.is_dirty is True
-    # TE-REQ-051: the left side keeps the original identity as primary and the
-    # new right-side result is jointly highlighted.
+    # TE-REQ-051: select only the new right-side result.
     refreshed_target = router.snapshot().current_target
     assert refreshed_target is not None
     selection = router._projection.tab_projection(
         refreshed_target
     ).interaction.selection
     assert selection is not None
-    assert selection.primary_clip_id == "clip-v1"
-    assert selection.selected_clip_ids == ("clip-v1", right.id)
+    assert selection.primary_clip_id == right.id
+    assert selection.selected_clip_ids == (right.id,)
 
 
 def test_split_playhead_rounds_to_the_nearest_edit_frame(tmp_path: Path) -> None:
@@ -375,18 +374,15 @@ def test_split_linked_pair_once_keeps_both_sides_linked(tmp_path: Path) -> None:
         Time.seconds(3), Time.seconds(2)
     )
     assert session.observe().editing.history.entry_count == 1
-    # Both composite cards are selected; the original left pair stays primary.
+    # The right composite card is selected as primary.
     refreshed_target = router.snapshot().current_target
     assert refreshed_target is not None
     selection = router._projection.tab_projection(
         refreshed_target
     ).interaction.selection
     assert selection is not None
-    assert selection.primary_clip_id == "clip-v1"
-    assert selection.selected_clip_ids == (
-        "clip-v1",
-        right_video.id,
-    )
+    assert selection.primary_clip_id == right_video.id
+    assert selection.selected_clip_ids == (right_video.id,)
 
 
 def test_split_rejects_locked_target_and_companion_atomically(

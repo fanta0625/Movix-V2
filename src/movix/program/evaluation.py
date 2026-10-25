@@ -475,7 +475,8 @@ def _transition_video_layer(
             else ClipColorAdjustments()
         ),
         effects=tuple(
-            effect for effect in clip.effects if effect.enabled
+            effect for effect in clip.effects
+            if effect.active_at(timeline_range.start - clip.timeline_range.start)
         ),
         transition_id=transition_id,
         mix_weight=mix_weight,

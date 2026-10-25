@@ -11,9 +11,11 @@ from typing import Final
 
 try:
     from PySide6.QtCore import (
+        QCoreApplication,
         QEvent,
         QPoint,
         QPointF,
+        QRectF,
         QTimer,
         QUrl,
         Qt,
@@ -102,6 +104,17 @@ _QML_PATH: Final[Path] = (
     / "timeline_leaf.qml"
 )
 _FRAME_WATCHDOG_MILLISECONDS: Final[int] = 1000
+# Keys the Timeline leaf consumes itself; the window QAction table does not
+# own them. The keyboard reference reads this single list, so the displayed
+# scope cannot drift from the handler that implements it.
+_TIMELINE_DELETE_KEYS: Final[frozenset[int]] = frozenset(
+    {Qt.Key.Key_Delete, Qt.Key.Key_Backspace}
+)
+TIMELINE_FOCUS_SHORTCUTS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("edit.delete", ("Delete", "Backspace")),
+    ("timeline.cancel", ("Esc",)),
+    ("timeline.suspend_snap", ("Alt",)),
+)
 _FILMSTRIP_IMAGE_PROVIDER_NAME: Final[str] = "movix-timeline-filmstrip"
 _TIMELINE_ICON_IMAGE_PROVIDER_NAME: Final[str] = "movix-timeline-icon"
 _RENDERER_STATES: Final[frozenset[str]] = frozenset(
@@ -726,17 +739,20 @@ class _TimelineQuickAdapter(QWidget):
     media_drag_cancelled = Signal(str)
     media_drop_release_resolved = Signal(object)
     media_drag_pointer_moved = Signal(object)
+    library_drag_pointer_moved = Signal(object)
     blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
     clip_detach_menu_requested = Signal(str, object)
     selected_clip_id_changed = Signal(object)
     selection_changed = Signal(object)
+    selection_gesture_changed = Signal(bool)
     marker_selection_changed = Signal(object)
     move_marker_intent_created = Signal(object)
     marker_action_requested = Signal(object, object, object)
     caption_cue_selected = Signal(object)
     graphics_object_selected = Signal(object)
+    clip_overlay_selected = Signal(str, str)
     caption_cue_edit_requested = Signal(object)
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
@@ -833,14 +849,19 @@ class _TimelineQuickAdapter(QWidget):
         self._marker_drag_content_x: Fraction | None = None
         self._qml_caption_cues: list[object] | None = None
         self._caption_cue_pointer: _CaptionCuePointerState | None = None
+        self._overlay_bounds: dict[str, tuple[Time, Time, Time | None, bool]] = {}
         self._hover_caption_cue_key: str | None = None
         self._last_caption_cue_request: _CaptionCueEditRequest | None = None
         self._selected_clip_id: str | None = None
+        self._marquee_origin: QPointF | None = None
+        self._marquee_envelope: _TimelineRenderEnvelope | None = None
+        self._marquee_additive = False
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
         self._media_drag_context: MediaDragIdentity | None = None
         self._media_drag_autoscroll_timer: QTimer | None = None
         self._last_media_drag_window_pos: QPointF | None = None
+        self._library_drag_global: QPointF | None = None
         self._media_drop_visual: dict[str, object] | None = None
         self._last_media_drag_global: QPointF | None = None
         self._media_drop_placement: _MediaDropPlacement | None = None
@@ -935,7 +956,9 @@ class _TimelineQuickAdapter(QWidget):
 
     @property
     def has_active_drag(self) -> bool:
-        return self._pointer_state is not None
+        return (
+            self._pointer_state is not None or self._marquee_origin is not None
+        )
 
     @property
     def has_active_marker_drag(self) -> bool:
@@ -1251,6 +1274,7 @@ class _TimelineQuickAdapter(QWidget):
             or envelope is None
             or not self._render_owner.accepts(envelope)
         ):
+            self._clear_marquee()
             if self._pointer_state is not None:
                 self._cancel_pointer_interaction(publish_overlay=False)
             if self._playhead_pointer is not None:
@@ -1500,9 +1524,19 @@ class _TimelineQuickAdapter(QWidget):
         hit = self._hit_test_at(position, envelope)
         self._hover_hit = hit
         if hit is None:
-            if not self._publish_selection(()):
-                self._left_press_handled = False
-                return False
+            layout = self._scrollbar_layout
+            if (layout is not None
+                    and _TIMELINE_GUTTER_WIDTH <= position.x()
+                    < layout.inner_width
+                    and envelope.snapshot.ruler.geometry.height
+                    <= position.y() < layout.inner_height):
+                self._marquee_origin = position
+                self._marquee_envelope = envelope
+                self._marquee_additive = _quick_selection_modifier_active(
+                    modifiers
+                )
+                self._capture_pointer()
+                self.selection_gesture_changed.emit(True)
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return True
@@ -1601,6 +1635,9 @@ class _TimelineQuickAdapter(QWidget):
             return False
         position = _as_qpointf(window_pos)
         self._last_pointer_window_x = _fraction_from_float(position.x())
+        if self._marquee_origin is not None:
+            self._show_marquee(position)
+            return True
         if self._playhead_pointer is not None:
             return self._apply_playhead_scrub(position, envelope)
         if self._marker_pointer is not None:
@@ -1695,6 +1732,9 @@ class _TimelineQuickAdapter(QWidget):
 
         state = self._pointer_state
         envelope = self._input_envelope()
+        if self._marquee_origin is not None:
+            self._release_marquee(_as_qpointf(window_pos), envelope)
+            return None
         if self._playhead_pointer is not None:
             self._release_playhead_pointer()
             return None
@@ -1942,7 +1982,8 @@ class _TimelineQuickAdapter(QWidget):
     def _can_media_drag_autoscroll_down(self) -> bool:
         """Whether the canvas can still be scrolled down to reveal the band."""
 
-        if self._media_drag_context is None:
+        if (self._media_drag_context is None
+                and self._library_drag_global is None):
             return False
         envelope = self._accepted_render_envelope
         layout = self._scrollbar_layout
@@ -2016,6 +2057,24 @@ class _TimelineQuickAdapter(QWidget):
             placement = self._resolve_media_drop_placement_at_window(pos)
             self._media_drop_placement = placement
             self._publish_media_drop_visual(placement)
+        if self._library_drag_global is not None:
+            self.library_drag_pointer_moved.emit(self._library_drag_global)
+
+    def update_library_drag_pointer(self, position: QPointF | None) -> None:
+        """Share the media edge-scroll owner and timer for library gestures."""
+        changed = (self._library_drag_global is None) != (position is None)
+        self._library_drag_global = position
+        if changed and self._accepted_render_envelope is not None:
+            self._sync_scrollbars(self._accepted_render_envelope)
+        window_position = (
+            self._global_to_quick_window(position) if position is not None
+            else None
+        )
+        if (window_position is not None
+                and self._is_pointer_at_bottom_edge(window_position)):
+            self._start_media_drag_autoscroll()
+        else:
+            self._stop_media_drag_autoscroll()
 
     def _publish_media_drag_pointer(self, window_position: QPointF) -> None:
         """Report the held global pointer while the embedded window owns it.
@@ -2168,6 +2227,7 @@ class _TimelineQuickAdapter(QWidget):
             return False
         return (
             self._media_drag_context is not None
+            or self._library_drag_global is not None
             or self._media_drop_reveal is not None
             or (
                 self._active_move_bounds is not None
@@ -2292,6 +2352,128 @@ class _TimelineQuickAdapter(QWidget):
             global_position.x() - origin.x(),
             global_position.y() - origin.y(),
         )
+
+    def library_drop_hits(
+        self, global_position: QPointF,
+    ) -> tuple[tuple[str, Fraction, Fraction], ...]:
+        """Return video hit identities and signed distances to their edges.
+
+        Coordinates come from the accepted render envelope, just as media
+        placement and pointer editing do. No selection or Project is changed.
+        """
+        position = self._global_to_quick_window(global_position)
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        if position is None or envelope is None or projection is None:
+            return ()
+        if not self.rect().contains(
+            self.mapFromGlobal(global_position.toPoint())
+        ) or position.x() < _TIMELINE_GUTTER_WIDTH:
+            return ()
+        layout = self._scrollbar_layout
+        if (layout is None or position.x() >= layout.inner_width
+                or position.y() >= layout.inner_height
+                or position.y() < envelope.snapshot.ruler.geometry.height):
+            return ()
+        hits = []
+        for card in reversed(envelope.snapshot.cards):
+            if card.role != "video":
+                continue
+            left, top, width, height = self._card_window_geometry(card, envelope)
+            x = _fraction_from_float(position.x())
+            y = _fraction_from_float(position.y())
+            if top <= y <= top + height and left - 8 <= x <= left + width + 8:
+                hits.append((
+                    str(projection._resolve_clip_id(card.visual_key)),
+                    x - left,
+                    x - left - width,
+                ))
+        return tuple(hits)
+
+    def graphics_drop_position(
+        self, global_position: QPointF,
+    ) -> tuple[str | None, Time] | None:
+        """Resolve a graphics lane or the same blank new-lane region as media."""
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        position = self._global_to_quick_window(global_position)
+        if envelope is None or projection is None or position is None:
+            return None
+        if not self.rect().contains(self.mapFromGlobal(global_position.toPoint())):
+            return None
+        layout = self._scrollbar_layout
+        if (layout is None or position.x() >= layout.inner_width
+                or position.y() >= layout.inner_height):
+            return None
+        if (position.x() < _TIMELINE_GUTTER_WIDTH
+                or position.y() < envelope.snapshot.ruler.geometry.height):
+            return None
+        track_id = self._target_track_at(position, envelope)
+        if track_id is None and envelope.snapshot.tracks:
+            bottom = max(t.geometry.y + t.geometry.height
+                         for t in envelope.snapshot.tracks)
+            if position.y() + envelope.viewport_visual.pixel_scroll_y < bottom:
+                return None
+        content_x = self._marker_content_x_for_window_x(
+            _fraction_from_float(position.x()), envelope,
+        )
+        at = max(Time.zero(), projection._time_for_content_x(content_x))
+        if callable(self._media_drop_time):
+            at = self._media_drop_time(at, None, True)
+        return track_id, at
+
+    def show_graphics_drop_target(
+        self, track_id: str | None, at: Time, duration: Time,
+    ) -> None:
+        """Show the same timed footprint that the object command will create."""
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        view = self._quick_view
+        if envelope is None or projection is None or view is None:
+            return
+        root = view.rootObject()
+        if root is None:
+            return
+        tracks = envelope.snapshot.tracks
+        track = next((item for item in tracks
+                      if self._track_track_id(envelope, item) == track_id), None)
+        visual = envelope.viewport_visual
+        top = (track.geometry.y if track is not None else max(
+            (item.geometry.y + item.geometry.height for item in tracks),
+            default=envelope.snapshot.ruler.geometry.height,
+        )) - visual.pixel_scroll_y
+        left = (Fraction(_TIMELINE_GUTTER_WIDTH) + visual.framing_inset_x
+                + at.to_fraction() * projection._pixels_per_second
+                * visual.scale_x - visual.pixel_scroll_x)
+        width = duration.to_fraction() * projection._pixels_per_second
+        root.setProperty("libraryDropTarget", {
+            "x": float(left), "y": float(top),
+            "width": float(width * visual.scale_x),
+            "height": float(track.geometry.height if track
+                            else _EMPTY_TIMELINE_LANE_HEIGHT),
+        })
+
+    def show_library_drop_target(
+        self, clip_id: str | None, *, edge: str | None = None,
+    ) -> None:
+        """Present a target outline without changing the accepted selection."""
+        envelope = self._input_envelope()
+        view = self._quick_view
+        if view is None or view.rootObject() is None:
+            return
+        card = (
+            self._card_for_clip_id(envelope, clip_id)
+            if envelope is not None and clip_id is not None else None
+        )
+        payload = {}
+        if card is not None:
+            left, top, width, height = self._card_window_geometry(card, envelope)
+            if edge is not None:
+                left = left + (width if edge == "end" else 0) - 4
+                width = 8
+            payload = dict(x=float(left), y=float(top),
+                           width=float(width), height=float(height))
+        view.rootObject().setProperty("libraryDropTarget", payload)
 
     def _resolve_media_drop_placement(
         self,
@@ -3314,6 +3496,62 @@ class _TimelineQuickAdapter(QWidget):
             return tuple(current), primary_clip_id, click_selection
         gesture_selection = (*current, primary_clip_id)
         return gesture_selection, primary_clip_id, None
+
+    def _marquee_rect(self, position: QPointF) -> QRectF:
+        origin = self._marquee_origin
+        assert origin is not None
+        layout = self._scrollbar_layout
+        envelope = self._marquee_envelope
+        assert layout is not None and envelope is not None
+        bounds = QRectF(
+            float(_TIMELINE_GUTTER_WIDTH),
+            float(envelope.snapshot.ruler.geometry.height),
+            float(layout.inner_width - _TIMELINE_GUTTER_WIDTH),
+            float(layout.inner_height - envelope.snapshot.ruler.geometry.height),
+        )
+        return QRectF(origin, position).normalized().intersected(bounds)
+
+    def _show_marquee(self, position: QPointF) -> None:
+        rect = self._marquee_rect(position)
+        root = self._quick_view.rootObject()
+        root.setProperty("selectionMarquee", {
+            "x": rect.x(), "y": rect.y(),
+            "width": rect.width(), "height": rect.height(),
+        })
+
+    def _clear_marquee(self) -> None:
+        if self._marquee_origin is None:
+            return
+        self._marquee_origin = None
+        self._marquee_envelope = None
+        self._left_press_handled = False
+        if self._quick_view is not None:
+            root = self._quick_view.rootObject()
+            if root is not None:
+                root.setProperty("selectionMarquee", {})
+        self._release_pointer_capture()
+        self.selection_gesture_changed.emit(False)
+
+    def _release_marquee(
+        self, position: QPointF, envelope: _TimelineRenderEnvelope | None,
+    ) -> None:
+        projection = self._render_owner.projection
+        if envelope is None or projection is None:
+            self._clear_marquee()
+            return
+        rect = self._marquee_rect(position)
+        origin = self._marquee_origin
+        moved = (position - origin).manhattanLength()
+        selected = list(self._selected_clip_ids) if self._marquee_additive else []
+        if moved >= QApplication.startDragDistance():
+            for card in envelope.snapshot.cards:
+                geometry = self._card_window_geometry(card, envelope)
+                if rect.intersects(QRectF(*(float(v) for v in geometry))):
+                    clip_id = str(projection._resolve_clip_id(card.visual_key))
+                    if clip_id not in selected:
+                        selected.append(clip_id)
+        self._clear_marquee()
+        self._publish_selection(tuple(selected))
 
     def _selection_after_press(
         self,
@@ -5468,7 +5706,9 @@ class _TimelineQuickAdapter(QWidget):
             return False
         self._hover_hit = None
         self._hover_caption_cue_key = hit.visual_key
-        if hit.kind == "graphics_object":
+        if hit.kind in ("clip_effect", "transition"):
+            self.clip_overlay_selected.emit(hit.kind, hit.cue_id)
+        elif hit.kind == "graphics_object":
             self.graphics_object_selected.emit(hit.cue_id)
         else:
             self.caption_cue_selected.emit(hit.cue_id)
@@ -5539,6 +5779,8 @@ class _TimelineQuickAdapter(QWidget):
         pixels_per_second = Fraction(projection._pixels_per_second, 1)
         frame_duration = projection._edit_rate.frame_duration
         base = state.base_geometry
+        if state.kind in ("clip_effect", "transition"):
+            return self._clip_overlay_drag_result(state, requested_delta)
         if state.mode == "move":
             requested_x = max(Fraction(0), base.x + requested_delta)
             start = projection._time_for_content_x(requested_x)
@@ -5582,6 +5824,50 @@ class _TimelineQuickAdapter(QWidget):
                 width=duration.to_fraction() * pixels_per_second,
                 height=base.height,
             ),
+        )
+
+    def _clip_overlay_drag_result(
+        self, state: _CaptionCuePointerState, delta: Fraction,
+    ) -> tuple[Time, Time, _PixelGeometry] | None:
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        bounds = self._overlay_bounds.get(state.cue_id)
+        if bounds is None:
+            return None
+        lower, upper, cut, movable = bounds
+        frame = projection._edit_rate.frame_duration
+        scale = Fraction(projection._pixels_per_second)
+        boundary = state.base_start
+        if state.mode == "trim_end":
+            boundary += state.base_duration
+        change = projection._time_for_content_x(
+            max(Fraction(0), boundary.to_fraction() * scale + delta)
+        ) - boundary
+        start = state.base_start
+        end = start + state.base_duration
+        if state.mode == "move":
+            if not movable:
+                return None
+            start = max(lower, min(start + change, upper - state.base_duration))
+            if cut is not None:
+                start = max(cut - state.base_duration, min(start, cut))
+            end = start + state.base_duration
+        elif state.mode == "trim_start":
+            start = max(lower, min(start + change, end - frame))
+            if cut is not None:
+                start = min(start, cut)
+            elif not movable and state.base_start == lower:
+                start = state.base_start
+        else:
+            end = min(upper, max(end + change, start + frame))
+            if cut is not None:
+                end = max(end, cut)
+            elif not movable and state.base_start != lower:
+                end = state.base_start + state.base_duration
+        return start, end - start, _PixelGeometry(
+            start.to_fraction() * scale, state.base_geometry.y,
+            (end - start).to_fraction() * scale, state.base_geometry.height,
         )
 
     def _apply_caption_cue_drag(
@@ -5805,6 +6091,7 @@ class _TimelineQuickAdapter(QWidget):
         *,
         publish_overlay: bool = True,
     ) -> None:
+        self._clear_marquee()
         if self._playhead_pointer is not None:
             pointer = self._playhead_pointer
             self._playhead_pointer = None
@@ -7818,7 +8105,7 @@ class _TimelineQuickAdapter(QWidget):
             self._cancel_pointer_interaction()
             return True
         if (
-            event.key() == Qt.Key.Key_Delete
+            event.key() in _TIMELINE_DELETE_KEYS
             and event.modifiers() == Qt.KeyboardModifier.NoModifier
             and self._selected_clip_id is not None
             and not self.has_active_drag
@@ -7841,6 +8128,16 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if not self._render_owner.accepts(envelope):
             return False
+        marquee = self._marquee_envelope
+        if marquee is not None and any(
+            getattr(marquee, name) != getattr(envelope, name)
+            for name in (
+                "tab_id", "session_id", "runtime_id", "runtime_generation",
+                "project_revision", "renderer_epoch", "viewport",
+                "selection_visual",
+            )
+        ):
+            self._clear_marquee()
         if (
             self._caption_cue_pointer is not None
             and not self._caption_cue_correlation_matches(
@@ -9067,6 +9364,7 @@ class _TimelineQuickAdapter(QWidget):
 
     def _teardown_renderer(self) -> None:
         self._stop_media_drag_autoscroll()
+        self._library_drag_global = None
         self._media_drop_reveal = None
         if self._media_drag_autoscroll_timer is not None:
             self._media_drag_autoscroll_timer.stop()
@@ -9694,7 +9992,15 @@ def _qml_caption_cues(
         {
             "cueKey": cue.visual_key,
             "trackKey": cue.track_visual_key,
-            "label": cue.label,
+            "label": (
+                QCoreApplication.translate("_WorkspaceLibrary", {
+                    "crop": "Crop", "blur": "Blur", "sharpen": "Sharpen",
+                    "cross_dissolve": "Cross Dissolve",
+                    "fade_from_color": "Fade From Color",
+                    "fade_to_color": "Fade To Color",
+                }.get(cue.label, cue.label))
+                if cue.kind in ("clip_effect", "transition") else cue.label
+            ),
             "x": float(cue.geometry.x),
             "y": float(cue.geometry.y),
             "width": float(cue.geometry.width),

@@ -19,6 +19,7 @@ try:
         QObject,
         QRunnable,
         QThreadPool,
+        QTimer,
         Qt,
         Signal,
         Slot,
@@ -1160,8 +1161,11 @@ class _WorkspaceSourceRuntime(QObject):
                 except Exception:
                     subscribed = False
         if not subscribed:
-            # No owner I/O can start: resolve now with the current blockers.
-            self._resolve_append_admission()
+            # No owner I/O can start. Resolve on the next event turn so the
+            # caller has already published the frozen token this continuation
+            # is correlated against; resolving inline would drop the attempt and
+            # leave its blocker unreported.
+            QTimer.singleShot(0, self._resolve_append_admission)
         return token
 
     def cancel_append_admission(self) -> None:

@@ -12,6 +12,7 @@ try:
         QRect,
         QSize,
         QT_TRANSLATE_NOOP,
+        QTimer,
         Qt,
         Signal,
     )
@@ -54,6 +55,7 @@ from shiboken6 import isValid
 from movix.core import (
     AnimatableParameter,
     BlurEffectParams,
+    CLIP_EFFECT_BLUR_RADIUS_MAX,
     ClipBlendMode,
     ClipEffect,
     ClipEffectKind,
@@ -103,6 +105,7 @@ from .real_media import (
     QtPreviewFrame,
 )
 from ._color_panel import ClipColorPanel, ClipColorProjection, ProgramScopesPanel
+from ._inspector_slider import _InspectorSliderField
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .semantic_theme import (
     _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME,
@@ -175,6 +178,13 @@ def _parse_fraction(text: str) -> Fraction | None:
     return value
 
 
+def _percent_as_fraction_text(percent: float) -> str:
+    """Render a 0..100 slider position as the field's exact opacity text."""
+
+    value = Fraction(round(max(0.0, min(100.0, percent))), 100)
+    return _fraction_text(value)
+
+
 def _point_in_polygon(
     x: float, y: float, points: tuple[tuple[float, float], ...]
 ) -> bool:
@@ -199,6 +209,11 @@ class _PreviewCanvasLabel(QLabel):
     composition_drag_changed = Signal(bool)
 
     _HANDLE_RADIUS = 7
+    # Arrow-key nudge: one display pixel per press, ten per press with Shift,
+    # and one commit per held-key gesture once the keys rest for this long.
+    _NUDGE_STEP_DISPLAY = 1.0
+    _NUDGE_LARGE_STEP_DISPLAY = 10.0
+    _NUDGE_IDLE_MILLISECONDS = 400
 
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
@@ -213,6 +228,15 @@ class _PreviewCanvasLabel(QLabel):
         self._drag_corner: int | None = None
         self._drag_origin_transform = None
         self._drag_pointer_display: tuple[float, float] | None = None
+        # Session-only arrow-key draft: the gesture owner is this control, the
+        # commit goes through the same transform command as the frame drag.
+        self._nudge_origin_transform = None
+        self._nudge_active = False
+        self._nudge_timer = QTimer(self)
+        self._nudge_timer.setObjectName("movix-preview-nudge-timer")
+        self._nudge_timer.setSingleShot(True)
+        self._nudge_timer.setInterval(self._NUDGE_IDLE_MILLISECONDS)
+        self._nudge_timer.timeout.connect(self._commit_nudge)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -373,6 +397,9 @@ class _PreviewCanvasLabel(QLabel):
             # A projection/identity/revision refresh discards any in-flight draft
             # without side effects (Contract §9 stale rule).
             self._cancel_composition_drag()
+        if self._nudge_active:
+            # A pending arrow-key draft belongs to the previous target/revision.
+            self._cancel_nudge()
         self._compositing_projection = projection
         self._draft_transform = None
         self.update()
@@ -478,6 +505,10 @@ class _PreviewCanvasLabel(QLabel):
             super().mousePressEvent(event)
             return
         self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if self._nudge_active:
+            # A new pointer gesture ends the pending keyboard draft without
+            # committing it, so the two gesture owners never mix.
+            self._cancel_nudge()
         self._drag_mode, self._drag_corner = hit
         self._drag_origin_transform = projection.transform
         self._draft_transform = projection.transform
@@ -560,10 +591,139 @@ class _PreviewCanvasLabel(QLabel):
         ):
             self._cancel_composition_drag()
             return
+        if (
+            self._nudge_active
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            self._cancel_nudge()
+            return
+        if self._handle_nudge_key(event):
+            return
         super().keyPressEvent(event)
+
+    def _handle_nudge_key(self, event: QEvent) -> bool:
+        """Nudge the selected Clip with the arrow keys while the canvas owns them.
+
+        The gesture belongs to this control: each press only moves a
+        presentation draft, Escape restores the accepted value, and the draft is
+        committed through the same transform command as a frame drag once a held
+        key rests. A Timeline or text field never reaches this path because it has
+        its own focus, and a locked Track or an out-of-range draft drops the whole
+        gesture with no command.
+        """
+
+        steps = {
+            Qt.Key.Key_Left: (-1.0, 0.0),
+            Qt.Key.Key_Right: (1.0, 0.0),
+            Qt.Key.Key_Up: (0.0, -1.0),
+            Qt.Key.Key_Down: (0.0, 1.0),
+        }
+        delta = steps.get(event.key())
+        if delta is None:
+            return False
+        projection = self._compositing_projection
+        if projection is None or projection.track_locked:
+            return False
+        if self._drag_mode is not None:
+            return False
+        if event.key() == Qt.Key.Key_Escape:
+            return False
+        step = (
+            self._NUDGE_LARGE_STEP_DISPLAY
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            else self._NUDGE_STEP_DISPLAY
+        )
+        base = (
+            self._draft_transform
+            if self._nudge_active and self._draft_transform is not None
+            else projection.transform
+        )
+        if not self._nudge_active:
+            self._nudge_origin_transform = projection.transform
+            self._nudge_active = True
+            # The gesture owns Escape until it commits or is cancelled, exactly
+            # like a frame drag, so the window-level Escape shortcut yields.
+            self.composition_drag_changed.emit(True)
+        try:
+            self._draft_transform = replace(
+                base,
+                position_x=(
+                    base.position_x
+                    + display_delta_to_fraction(delta[0] * step)
+                ),
+                position_y=(
+                    base.position_y
+                    + display_delta_to_fraction(delta[1] * step)
+                ),
+            )
+        except (TypeError, ValueError, CoreError):
+            # An out-of-range nudge cancels the whole gesture, including any
+            # earlier valid step; nothing is committed.
+            self._cancel_nudge()
+            return True
+        self._nudge_timer.start()
+        self.update()
+        event.accept()
+        return True
+
+    def _commit_nudge(self) -> None:
+        """Commit the held-key nudge once, as one history transaction."""
+
+        if not self._nudge_active:
+            return
+        projection = self._compositing_projection
+        draft = self._draft_transform
+        origin = self._nudge_origin_transform
+        self._nudge_active = False
+        self._nudge_origin_transform = None
+        self._draft_transform = None
+        self.update()
+        self.composition_drag_changed.emit(False)
+        if (
+            projection is None
+            or draft is None
+            or origin is None
+            or draft == origin
+        ):
+            return
+        self.composition_committed.emit(projection.clip_id, draft)
+
+    def _cancel_nudge(self) -> None:
+        """Drop the arrow-key draft and restore the accepted transform."""
+
+        self._nudge_timer.stop()
+        was_active = self._nudge_active
+        self._nudge_active = False
+        self._nudge_origin_transform = None
+        if was_active:
+            self._draft_transform = None
+            self.update()
+            self.composition_drag_changed.emit(False)
+
+    def is_nudging(self) -> bool:
+        """True while an arrow-key draft is pending its single commit."""
+
+        return self._nudge_active
+
+    def set_preview_transform(self, transform: object) -> None:
+        """Preview one Inspector slider candidate without writing a value.
+
+        The overlay shows exactly what the accepted Project would look like with
+        that transform; the draft belongs to the panel that produced it and is
+        cleared on release, cancel or any target/revision change.
+        """
+
+        if transform == self._draft_transform:
+            return
+        self._draft_transform = transform
+        self.update()
+
+    def clear_preview_transform(self) -> None:
+        self.set_preview_transform(None)
 
     def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802
         self._cancel_composition_drag()
+        self._cancel_nudge()
         super().hideEvent(event)
 
     def _cancel_composition_drag(self) -> None:
@@ -685,6 +845,13 @@ class _ClipCompositingPanel(QWidget):
     opacity_committed = Signal(object, object)
     blend_mode_committed = Signal(object, object)
     monitor_zoom_changed = Signal(float)
+    # One slider gesture reports its candidate transform so the Program canvas
+    # can preview it through the existing presentation-only draft channel. It
+    # never writes a Project value.
+    transform_previewed = Signal(object)
+    # True while a Program-monitor gesture (frame drag or numeric slider) owns
+    # Escape, so the window-level Escape shortcut yields to it.
+    gesture_active = Signal(bool)
 
     _FIELD_OBJECT_NAMES = {
         "position_x": "movix-preview-transform-x",
@@ -692,13 +859,24 @@ class _ClipCompositingPanel(QWidget):
         "scale": "movix-preview-transform-scale",
         "rotation_degrees_cw": "movix-preview-transform-rotation",
     }
+    # Slider ranges mirror the Core bounds of each parameter; the field still
+    # validates, so an out-of-range draft is reverted by the owning control.
+    _SLIDER_RANGES = {
+        "position_x": (-2000.0, 2000.0, 400),
+        "position_y": (-2000.0, 2000.0, 400),
+        "scale": (0.01, 4.0, 399),
+        "rotation_degrees_cw": (-180.0, 180.0, 360),
+    }
+    # The slider works in opacity units (0..1) so its position always matches
+    # the field's own value; only the displayed text is a percentage.
+    _OPACITY_SLIDER_RANGE = (0.0, 1.0, 100)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("movix-preview-compositing")
         self.setMinimumWidth(0)
         self.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._projection: ClipCompositingEditorProjection | None = None
         self._blend_feedback_text = ""
@@ -715,6 +893,8 @@ class _ClipCompositingPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+        layout.setColumnStretch(2, 1)
+        self._sliders: dict[str, _InspectorSliderField] = {}
         for row, (field_name, label) in enumerate(
             (
                 ("position_x", "X"),
@@ -725,6 +905,9 @@ class _ClipCompositingPanel(QWidget):
         ):
             caption = QLabel(label, self)
             caption.setMinimumWidth(0)
+            caption.setSizePolicy(
+                QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+            )
             layout.addWidget(caption, row, 0)
             editor = QLineEdit(self)
             editor.setObjectName(self._FIELD_OBJECT_NAMES[field_name])
@@ -733,15 +916,49 @@ class _ClipCompositingPanel(QWidget):
             editor.setMinimumWidth(96)
             editor.setMaximumWidth(160)
             editor.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
             )
             editor.editingFinished.connect(
                 lambda name=field_name: self._commit_transform_field(name)
             )
             layout.addWidget(editor, row, 1)
             self._fields[field_name] = editor
+            minimum, maximum, steps = self._SLIDER_RANGES[field_name]
+            slider = _InspectorSliderField(
+                editor,
+                minimum=minimum,
+                maximum=maximum,
+                steps=steps,
+                parent=self,
+            )
+            slider.slider.setObjectName(f"{editor.objectName()}-slider")
+            slider.slider.setAccessibleName(label)
+            slider.slider.setToolTip(
+                self.tr(
+                    "Drag or step to preview this value; one operation applies "
+                    "it once."
+                )
+            )
+            slider.slider.valueChanged.connect(
+                lambda _position, name=field_name: (
+                    self._preview_transform_field(name)
+                )
+            )
+            # Any operation end (release or a coalesced key/wheel step) drops
+            # the overlay preview; the accepted projection takes over again.
+            slider.gesture_changed.connect(
+                lambda active: (
+                    None if active else self._clear_transform_preview()
+                )
+            )
+            slider.gesture_changed.connect(self.gesture_active.emit)
+            layout.addWidget(slider, row, 2)
+            self._sliders[field_name] = slider
         opacity_caption = QLabel(self.tr("Opacity"), self)
         opacity_caption.setMinimumWidth(0)
+        opacity_caption.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         layout.addWidget(opacity_caption, 4, 0)
         self._opacity_field = QLineEdit(self)
         self._opacity_field.setObjectName("movix-preview-opacity")
@@ -750,12 +967,41 @@ class _ClipCompositingPanel(QWidget):
         self._opacity_field.setMinimumWidth(96)
         self._opacity_field.setMaximumWidth(160)
         self._opacity_field.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._opacity_field.editingFinished.connect(self._commit_opacity_field)
         layout.addWidget(self._opacity_field, 4, 1)
+        minimum, maximum, steps = self._OPACITY_SLIDER_RANGE
+        self._opacity_slider = _InspectorSliderField(
+            self._opacity_field,
+            minimum=minimum,
+            maximum=maximum,
+            steps=steps,
+            formatter=lambda fraction: _percent_as_fraction_text(
+                fraction * 100
+            ),
+            parent=self,
+        )
+        self._opacity_slider.slider.setObjectName(
+            "movix-preview-opacity-slider"
+        )
+        self._opacity_slider.slider.setAccessibleName(self.tr("Opacity"))
+        self._opacity_slider.slider.setToolTip(
+            self.tr(
+                "Drag or step to preview this value; one operation applies it "
+                "once."
+            )
+        )
+        self._opacity_slider.gesture_changed.connect(self.gesture_active.emit)
+        self._opacity_slider.gesture_changed.connect(
+            lambda active: None if active else self._sync_opacity_slider()
+        )
+        layout.addWidget(self._opacity_slider, 4, 2)
         zoom_caption = QLabel(self.tr("Zoom"), self)
         zoom_caption.setMinimumWidth(0)
+        zoom_caption.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         layout.addWidget(zoom_caption, 5, 0)
         self._zoom_spin = QDoubleSpinBox(self)
         self._zoom_spin.setObjectName("movix-preview-monitor-zoom")
@@ -767,13 +1013,16 @@ class _ClipCompositingPanel(QWidget):
         self._zoom_spin.setMinimumWidth(96)
         self._zoom_spin.setMaximumWidth(160)
         self._zoom_spin.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._zoom_spin.valueChanged.connect(self.monitor_zoom_changed.emit)
-        layout.addWidget(self._zoom_spin, 5, 1)
+        layout.addWidget(self._zoom_spin, 5, 1, 1, 2)
 
         blend_caption = QLabel(self.tr("Blend mode"), self)
         blend_caption.setMinimumWidth(0)
+        blend_caption.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         layout.addWidget(blend_caption, 6, 0)
         self._blend_combo = QComboBox(self)
         self._blend_combo.setObjectName("movix-preview-blend-mode")
@@ -781,7 +1030,7 @@ class _ClipCompositingPanel(QWidget):
         self._blend_combo.setMinimumWidth(96)
         self._blend_combo.setMaximumWidth(160)
         self._blend_combo.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         # Qt serializes the Python str enum to a plain string in item data,
         # so store and compare the canonical token explicitly.
@@ -795,7 +1044,7 @@ class _ClipCompositingPanel(QWidget):
         self._blend_combo.currentIndexChanged.connect(
             self._commit_blend_mode
         )
-        layout.addWidget(self._blend_combo, 6, 1)
+        layout.addWidget(self._blend_combo, 6, 1, 1, 2)
         self._blend_feedback = QLabel("", self)
         self._blend_feedback.setObjectName("movix-preview-blend-feedback")
         self._blend_feedback.setAccessibleName(
@@ -804,7 +1053,7 @@ class _ClipCompositingPanel(QWidget):
         self._blend_feedback.setWordWrap(True)
         self._blend_feedback.setMinimumWidth(0)
         self._blend_feedback.setVisible(False)
-        layout.addWidget(self._blend_feedback, 7, 0, 1, 2)
+        layout.addWidget(self._blend_feedback, 7, 0, 1, 3)
 
         self._reset_transform_button = QPushButton(
             self.tr("Reset Transform"), self
@@ -838,7 +1087,7 @@ class _ClipCompositingPanel(QWidget):
         ))
         self._reset_blend_button.clicked.connect(self._reset_blend_mode)
         reset_layout.addWidget(self._reset_blend_button, 1)
-        layout.addLayout(reset_layout, 8, 0, 1, 2)
+        layout.addLayout(reset_layout, 8, 0, 1, 3)
         for button in (
             self._reset_transform_button,
             self._reset_opacity_button,
@@ -846,7 +1095,7 @@ class _ClipCompositingPanel(QWidget):
         ):
             button.setMinimumWidth(0)
             button.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
             )
         self._set_fields_enabled(False)
         self.setVisible(False)
@@ -939,6 +1188,7 @@ class _ClipCompositingPanel(QWidget):
             revision,
             _fraction_text(projection.opacity),
         )
+        self._sync_transform_sliders()
 
     def _publish_field_text(
         self,
@@ -965,10 +1215,20 @@ class _ClipCompositingPanel(QWidget):
         for field in self._fields.values():
             field.setEnabled(enabled)
         self._opacity_field.setEnabled(enabled)
+        for slider in self._sliders.values():
+            slider.set_enabled(enabled)
+        self._opacity_slider.set_enabled(enabled)
         self._blend_combo.setEnabled(enabled)
         self._reset_transform_button.setEnabled(enabled)
         self._reset_opacity_button.setEnabled(enabled)
         self._reset_blend_button.setEnabled(enabled)
+
+    def _sync_transform_sliders(self) -> None:
+        """Keep every slider on the accepted value after a projection/commit."""
+
+        for slider in self._sliders.values():
+            slider.sync_from_editor()
+        self._opacity_slider.sync_from_editor()
 
     def set_blend_feedback(self, text: str) -> None:
         """Show one bounded, static reason for the last blend submission.
@@ -1059,7 +1319,46 @@ class _ClipCompositingPanel(QWidget):
         self._drop_numeric_drafts()
         self.set_projection(projection)
 
+    def _preview_transform_field(self, field_name: str) -> None:
+        """Publish one slider candidate for the Program canvas overlay only.
+
+        Nothing here is committed: the numeric field keeps the value, and the
+        canvas previews it through the same presentation-only draft the frame
+        drag uses. A rejected value never reaches this point because the field
+        is validated by the commit that follows the release.
+        """
+
+        projection = self._projection
+        if projection is None or projection.track_locked:
+            return
+        values: dict[str, Fraction] = {}
+        for name, field in self._fields.items():
+            parsed = _parse_fraction(field.text())
+            if parsed is None:
+                return
+            values[name] = parsed
+        try:
+            transform = ClipTransform(
+                position_x=values["position_x"],
+                position_y=values["position_y"],
+                scale=values["scale"],
+                rotation_degrees_cw=values["rotation_degrees_cw"],
+            )
+        except (TypeError, ValueError, CoreError):
+            return
+        self.transform_previewed.emit(transform)
+
+    def _clear_transform_preview(self) -> None:
+        self.transform_previewed.emit(None)
+
+    def _sync_opacity_slider(self) -> None:
+        self._opacity_slider.sync_from_editor()
+
     def _commit_transform_field(self, field_name: str) -> None:
+        self._sync_transform_sliders()
+        # Any commit ends the slider preview; the accepted projection is the
+        # only source of the drawn frame from here on.
+        self._clear_transform_preview()
         if (self._reset_transform_button.hasFocus()
                 or self._reset_opacity_button.hasFocus()
                 or self._reset_blend_button.hasFocus()):
@@ -1115,6 +1414,7 @@ class _ClipCompositingPanel(QWidget):
                 field.setText(_fraction_text(baseline[name]))
 
     def _commit_opacity_field(self) -> None:
+        self._opacity_slider.sync_from_editor()
         if (self._reset_transform_button.hasFocus()
                 or self._reset_opacity_button.hasFocus()
                 or self._reset_blend_button.hasFocus()):
@@ -1142,6 +1442,7 @@ class _ClipEffectsPanel(QWidget):
     """
 
     effect_add_requested = Signal(object)
+    effect_selection_changed = Signal(object, object)
     effect_remove_requested = Signal(object, object)
     effect_enabled_requested = Signal(object, object, bool)
     effect_move_requested = Signal(object, object, int)
@@ -1166,6 +1467,72 @@ class _ClipEffectsPanel(QWidget):
         ("height", "movix-effect-mask-height"),
         ("feather", "movix-effect-mask-feather"),
     )
+
+    def _param_editor(
+        self, object_name: str, accessible: str, *, commit: bool = True
+    ) -> QLineEdit:
+        """Build one effect parameter field.
+
+        ``commit`` selects whether finishing the field is that parameter's own
+        commit boundary (crop/blur/sharpen) or the field belongs to the static
+        mask composite draft that only ``Set Mask`` writes.
+        """
+
+        editor = QLineEdit(self)
+        editor.setObjectName(object_name)
+        editor.setAccessibleName(accessible)
+        editor.setMinimumWidth(48)
+        editor.setMaximumWidth(96)
+        editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+        editor.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        if commit:
+            editor.editingFinished.connect(self._commit_params)
+        return editor
+
+    def _param_slider(
+        self,
+        key: str,
+        editor: QLineEdit,
+        *,
+        minimum: float,
+        maximum: float,
+        steps: int,
+        store: dict[str, _InspectorSliderField] | None = None,
+    ) -> _InspectorSliderField:
+        """Bind one slider to a parameter field without a second commit path.
+
+        Each parameter keeps its own row (label, field, slider), so the narrow
+        Inspector stays reachable instead of dropping the slider.
+        """
+
+        slider = _InspectorSliderField(
+            editor,
+            minimum=minimum,
+            maximum=maximum,
+            steps=steps,
+            parent=self,
+        )
+        slider.slider.setObjectName(f"{editor.objectName()}-slider")
+        slider.slider.setAccessibleName(editor.accessibleName())
+        slider.slider.setToolTip(
+            self.tr(
+                "Drag or step to set this value; one operation applies it once."
+            )
+        )
+        target = self._param_sliders if store is None else store
+        target[key] = slider
+        return slider
+
+    def _sync_param_sliders(self) -> None:
+        """Mirror each editor's enabled state and value into its own slider."""
+
+        for slider in (
+            *self._param_sliders.values(), *self._mask_sliders.values(),
+        ):
+            slider.set_enabled(slider.editor.isEnabled())
+            slider.sync_from_editor()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1270,44 +1637,78 @@ class _ClipEffectsPanel(QWidget):
         params = QGridLayout()
         params.setContentsMargins(0, 0, 0, 0)
         params.setSpacing(4)
+        params.setColumnStretch(2, 1)
+        self._param_sliders: dict[str, _InspectorSliderField] = {}
         self._crop_label = QLabel(self.tr("Crop L/T/R/B"), self)
-        params.addWidget(self._crop_label, 0, 0, 1, 4)
+        params.addWidget(self._crop_label, 0, 0, 1, 3)
         self._crop_editors: dict[str, QLineEdit] = {}
-        for index, (field_name, object_name) in enumerate(self._CROP_FIELDS):
-            editor = QLineEdit(self)
-            editor.setObjectName(object_name)
-            editor.setAccessibleName(self.tr("Crop ") + field_name)
-            editor.setMinimumWidth(56)
-            editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-            editor.editingFinished.connect(self._commit_params)
-            params.addWidget(editor, 1 + index // 2, (index % 2) * 2, 1, 2)
+        crop_titles = {
+            "left": self.tr("Left"),
+            "top": self.tr("Top"),
+            "right": self.tr("Right"),
+            "bottom": self.tr("Bottom"),
+        }
+        for row, (field_name, object_name) in enumerate(
+            self._CROP_FIELDS, start=1
+        ):
+            editor = self._param_editor(
+                object_name, self.tr("Crop ") + field_name
+            )
+            caption = QLabel(crop_titles[field_name], self)
+            caption.setBuddy(editor)
+            params.addWidget(caption, row, 0)
+            params.addWidget(editor, row, 1)
+            params.addWidget(
+                self._param_slider(
+                    field_name, editor, minimum=0.0, maximum=1.0, steps=100
+                ),
+                row,
+                2,
+            )
             self._crop_editors[field_name] = editor
             self._effect_widgets.append(editor)
         self._blur_label = QLabel(self.tr("Blur radius"), self)
-        params.addWidget(self._blur_label, 3, 0, 1, 2)
-        self._blur_editor = QLineEdit(self)
-        self._blur_editor.setObjectName("movix-effect-blur-radius")
-        self._blur_editor.setAccessibleName(self.tr("Blur radius"))
-        self._blur_editor.setMinimumWidth(56)
-        self._blur_editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self._blur_editor.editingFinished.connect(self._commit_params)
-        params.addWidget(self._blur_editor, 3, 2, 1, 2)
+        params.addWidget(self._blur_label, 5, 0, 1, 3)
+        self._blur_editor = self._param_editor(
+            "movix-effect-blur-radius", self.tr("Blur radius")
+        )
+        params.addWidget(self._blur_editor, 6, 1)
+        params.addWidget(
+            self._param_slider(
+                "blur_radius",
+                self._blur_editor,
+                minimum=0.0,
+                maximum=float(CLIP_EFFECT_BLUR_RADIUS_MAX),
+                steps=int(CLIP_EFFECT_BLUR_RADIUS_MAX),
+            ),
+            6,
+            2,
+        )
         self._effect_widgets.append(self._blur_editor)
         self._sharpen_label = QLabel(self.tr("Sharpen amount"), self)
-        params.addWidget(self._sharpen_label, 4, 0, 1, 2)
-        self._sharpen_editor = QLineEdit(self)
-        self._sharpen_editor.setObjectName("movix-effect-sharpen-amount")
-        self._sharpen_editor.setAccessibleName(self.tr("Sharpen amount"))
-        self._sharpen_editor.setMinimumWidth(56)
-        self._sharpen_editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self._sharpen_editor.editingFinished.connect(self._commit_params)
-        params.addWidget(self._sharpen_editor, 4, 2, 1, 2)
+        params.addWidget(self._sharpen_label, 7, 0, 1, 3)
+        self._sharpen_editor = self._param_editor(
+            "movix-effect-sharpen-amount", self.tr("Sharpen amount")
+        )
+        params.addWidget(self._sharpen_editor, 8, 1)
+        params.addWidget(
+            self._param_slider(
+                "sharpen_amount",
+                self._sharpen_editor,
+                minimum=0.0,
+                maximum=1.0,
+                steps=100,
+            ),
+            8,
+            2,
+        )
         self._effect_widgets.append(self._sharpen_editor)
         layout.addLayout(params, 4, 0, 1, 4)
 
         mask = QGridLayout()
         mask.setContentsMargins(0, 0, 0, 0)
         mask.setSpacing(4)
+        mask.setColumnStretch(2, 1)
         mask.addWidget(QLabel(self.tr("Mask"), self), 0, 0)
         self._mask_shape = QComboBox(self)
         self._mask_shape.setObjectName("movix-effect-mask-shape")
@@ -1317,28 +1718,47 @@ class _ClipEffectsPanel(QWidget):
             (EffectMaskShape.ELLIPSE, self.tr("Ellipse")),
         ):
             self._mask_shape.addItem(label, shape)
-        mask.addWidget(self._mask_shape, 0, 1)
+        mask.addWidget(self._mask_shape, 0, 1, 1, 2)
         self._mask_editors: dict[str, QLineEdit] = {}
+        self._mask_sliders: dict[str, _InspectorSliderField] = {}
         mask_labels = (
             self.tr("Center X"), self.tr("Center Y"), self.tr("Width"),
             self.tr("Height"), self.tr("Feather"),
         )
+        mask_ranges = {
+            "center_x": (0.0, 1.0, 200),
+            "center_y": (0.0, 1.0, 200),
+            "width": (0.01, 1.0, 199),
+            "height": (0.01, 1.0, 199),
+            "feather": (0.0, 1.0, 100),
+        }
         for index, (field_name, object_name) in enumerate(self._MASK_FIELDS):
-            editor = QLineEdit(self)
-            editor.setObjectName(object_name)
-            editor.setAccessibleName(self.tr("Mask ") + field_name)
-            editor.setMinimumWidth(56)
-            editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+            editor = self._param_editor(
+                object_name, self.tr("Mask ") + field_name, commit=False
+            )
             label = QLabel(mask_labels[index], self)
             label.setBuddy(editor)
             mask.addWidget(label, index + 1, 0)
             mask.addWidget(editor, index + 1, 1)
+            minimum, maximum, steps = mask_ranges[field_name]
+            mask.addWidget(
+                self._param_slider(
+                    f"mask_{field_name}",
+                    editor,
+                    minimum=minimum,
+                    maximum=maximum,
+                    steps=steps,
+                    store=self._mask_sliders,
+                ),
+                index + 1,
+                2,
+            )
             self._mask_editors[field_name] = editor
             self._effect_widgets.append(editor)
         self._mask_invert = QCheckBox(self.tr("Invert"), self)
         self._mask_invert.setObjectName("movix-effect-mask-invert")
         mask.addWidget(
-            self._mask_invert, 6, 0, 1, 2, Qt.AlignmentFlag.AlignLeft
+            self._mask_invert, 6, 0, 1, 3, Qt.AlignmentFlag.AlignLeft
         )
         self._mask_set = QPushButton(self.tr("Set Mask"), self)
         self._mask_set.setObjectName("movix-effect-mask-set")
@@ -1355,9 +1775,9 @@ class _ClipEffectsPanel(QWidget):
         self._mask_set.clicked.connect(self._commit_mask)
         self._mask_reset.clicked.connect(self._reset_mask)
         self._mask_delete.clicked.connect(self._delete_mask)
-        mask.addWidget(self._mask_set, 7, 0, 1, 2)
-        mask.addWidget(self._mask_reset, 8, 0, 1, 2)
-        mask.addWidget(self._mask_delete, 9, 0, 1, 2)
+        mask.addWidget(self._mask_set, 7, 0, 1, 3)
+        mask.addWidget(self._mask_reset, 8, 0, 1, 3)
+        mask.addWidget(self._mask_delete, 9, 0, 1, 3)
         for widget in (
             self._mask_shape,
             self._mask_invert,
@@ -1376,6 +1796,13 @@ class _ClipEffectsPanel(QWidget):
 
     def projection(self) -> ClipCompositingEditorProjection | None:
         return self._projection
+
+    def select_effect(self, effect_id: str) -> None:
+        """Select the entry addressed by a Timeline overlay."""
+        for row in range(self._list.count()):
+            if self._list.item(row).data(Qt.ItemDataRole.UserRole) == effect_id:
+                self._list.setCurrentRow(row)
+                return
 
     def selected_effect(self) -> ClipEffect | None:
         projection = self._projection
@@ -1452,6 +1879,10 @@ class _ClipEffectsPanel(QWidget):
             None if item is None else item.data(Qt.ItemDataRole.UserRole)
         )
         self._sync_fields()
+        if self._projection is not None and self._selected_id is not None:
+            self.effect_selection_changed.emit(
+                self._projection.clip_id, self._selected_id
+            )
 
     def _current_index(self) -> int | None:
         projection = self._projection
@@ -1567,6 +1998,7 @@ class _ClipEffectsPanel(QWidget):
                 ))
         finally:
             self._updating = False
+            self._sync_param_sliders()
 
     def _move(self, delta: int) -> None:
         projection = self._projection
@@ -2162,6 +2594,7 @@ class ReferencePreviewPanel(QWidget):
     clip_opacity_committed = Signal(object, object)
     clip_blend_mode_committed = Signal(object, object)
     effect_add_requested = Signal(object)
+    effect_selection_changed = Signal(object, object)
     effect_remove_requested = Signal(object, object)
     effect_enabled_requested = Signal(object, object, bool)
     effect_move_requested = Signal(object, object, int)
@@ -2484,6 +2917,9 @@ class ReferencePreviewPanel(QWidget):
         )
         self._effects_panel = _ClipEffectsPanel(self)
         layout.addWidget(self._effects_panel, 0)
+        self._effects_panel.effect_selection_changed.connect(
+            self.effect_selection_changed.emit
+        )
         self._effects_panel.effect_add_requested.connect(
             self.effect_add_requested.emit
         )
@@ -2565,6 +3001,14 @@ class ReferencePreviewPanel(QWidget):
         )
         self._compositing_panel.monitor_zoom_changed.connect(
             self._on_monitor_zoom_changed
+        )
+        # A slider gesture previews through the same presentation-only overlay
+        # the composition frame drag uses; it never writes a Project value.
+        self._compositing_panel.transform_previewed.connect(
+            self._preview_label.set_preview_transform
+        )
+        self._compositing_panel.gesture_active.connect(
+            self.composition_drag_state_changed.emit
         )
 
         self._prev_frame_button.clicked.connect(

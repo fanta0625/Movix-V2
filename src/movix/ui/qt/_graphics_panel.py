@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -119,9 +120,15 @@ class _GraphicsPanel(QGroupBox):
     fade_requested = Signal(object)
     delete_requested = Signal(object)
     object_selected = Signal(str)
+    # Monitor-only echo of the current uncommitted object; None clears it.
+    draft_previewed = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *,
+        playhead: Callable[[], Time] | None = None,
+    ) -> None:
         super().__init__(parent)
+        self._playhead_provider = playhead
         self.setObjectName("movix-graphics-panel")
         self.setTitle(self.tr("Titles & Graphics"))
         self._project: Project | None = None
@@ -135,6 +142,8 @@ class _GraphicsPanel(QGroupBox):
         self._loaded_object: GraphicsItem | None = None
         self._draft_dirty = False
         self._loading_draft = False
+        # True while the current draft is echoed into Program Preview.
+        self._preview_draft_emitted = False
         self._edit_rate: FrameRate = FrameRate(25)
         self._feedback = QLabel("", self)
         self._feedback.setObjectName("movix-graphics-feedback")
@@ -418,6 +427,39 @@ class _GraphicsPanel(QGroupBox):
             return
         self._draft_dirty = True
         self._update_draft_state()
+        self._publish_draft_preview()
+
+    def _publish_draft_preview(self) -> None:
+        """Emit the current uncommitted object so Program Preview can echo it.
+
+        The draft itself stays in this panel: the emitted value is a read-only
+        echo for the monitor, and an incomplete draft (empty text) emits ``None``
+        so the accepted object stays on screen. It never enters Project,
+        history, dirty or Export.
+        """
+
+        item = self._selected_item()
+        if item is None or not self._draft_dirty:
+            self.clear_draft_preview()
+            return
+        edited = self._edited_object(item)
+        if edited is None:
+            self.clear_draft_preview()
+            return
+        self._preview_draft_emitted = True
+        self.draft_previewed.emit(edited)
+
+    def clear_draft_preview(self) -> None:
+        """Drop the monitor echo (Apply, Cancel, Reset and target changes).
+
+        A clear is only published when an echo is actually on screen, so an
+        ordinary projection never asks the monitor to refresh for nothing.
+        """
+
+        if not self._preview_draft_emitted:
+            return
+        self._preview_draft_emitted = False
+        self.draft_previewed.emit(None)
 
     def _update_draft_state(self) -> None:
         pending = self._draft_dirty and bool(self._selected_object_id)
@@ -574,7 +616,10 @@ class _GraphicsPanel(QGroupBox):
             return None
 
     def _playhead(self) -> Time:
-        return Time.zero()
+        return (
+            self._playhead_provider()
+            if self._playhead_provider is not None else Time.zero()
+        )
 
     # -- object creation ------------------------------------------------
 
@@ -589,12 +634,6 @@ class _GraphicsPanel(QGroupBox):
         )
 
     def _on_create(self, kind: str) -> None:
-        from movix.app import (
-            graphics_default_graphic,
-            graphics_default_lower_third,
-            graphics_default_title,
-        )
-
         if self._project is None:
             return
         tracks = self._project.timeline.graphics_tracks
@@ -603,7 +642,21 @@ class _GraphicsPanel(QGroupBox):
                 self.tr("Add a graphics track before creating an object.")
             )
             return
-        track = tracks[-1]
+        self.create_at(kind, tracks[-1].id, self._playhead())
+
+    def create_at(
+        self, kind: str, track_id: str, start: Time,
+        *, new_track_name: str | None = None,
+    ) -> None:
+        """Submit a library placement through the existing object command."""
+        from movix.app import (
+            graphics_default_graphic,
+            graphics_default_lower_third,
+            graphics_default_title,
+        )
+
+        if self._project is None:
+            return
         family = self._font_family.currentText() or "Segoe UI"
         if kind == "title":
             item = graphics_default_title(font_family=family)
@@ -611,15 +664,23 @@ class _GraphicsPanel(QGroupBox):
             item = graphics_default_lower_third(font_family=family)
         else:
             item = graphics_default_graphic()
-        start = self._playhead()
         self.object_requested.emit(
             AddGraphicsObjectCommandPayload(
-                track_id=track.id,
+                track_id=track_id,
                 object=item,
                 start=start,
                 duration=item.timeline_range.duration,
+                new_track_name=new_track_name,
             )
         )
+
+    def creation_duration(self) -> Time:
+        """Use the application default for the library's timed footprint."""
+        from movix.app import graphics_default_title
+
+        return graphics_default_title(
+            font_family=self._font_family.currentText() or "Segoe UI",
+        ).timeline_range.duration
 
     # -- editing --------------------------------------------------------
 
@@ -627,6 +688,7 @@ class _GraphicsPanel(QGroupBox):
         if index < 0 or index >= len(self._rows):
             self._selected_object_id = ""
             self._set_editor_enabled(False)
+            self.clear_draft_preview()
             return
         row = self._rows[index]
         item = self._selected_item_for(row.object_id)
@@ -654,6 +716,7 @@ class _GraphicsPanel(QGroupBox):
         self._loaded_object = item
         self._draft_dirty = False
         self._update_draft_state()
+        self.clear_draft_preview()
 
     def _load_object_fields(self, item: GraphicsItem) -> None:
         kind_name = self.tr(

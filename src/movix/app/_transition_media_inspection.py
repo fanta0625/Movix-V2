@@ -74,6 +74,7 @@ def _inspect_transition_media(
     scope: MediaObservationScope,
     delivery: MediaObservationBatchDelivery,
     kind: TransitionKind = TransitionKind.CROSS_DISSOLVE,
+    offset_frames: int = 0,
 ) -> _TransitionMediaInspection:
     """Reject stale, incomplete, changed and mismatched source evidence."""
     request = _transition_media_request(
@@ -139,6 +140,7 @@ def _inspect_transition_media(
             duration_frames,
             alignment,
             _source_durations=durations,
+            offset_frames=offset_frames,
         )
     else:
         inspection = _inspect_fade(

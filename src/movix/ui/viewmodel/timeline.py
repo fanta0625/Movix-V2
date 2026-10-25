@@ -27,6 +27,7 @@ from movix.core import (
     Time,
     Timeline,
     TrackKind,
+    transition_required_handles,
 )
 from movix.core._clip import (
     AudioElement,
@@ -179,6 +180,16 @@ class GraphicsObjectView:
     locked: bool = False
 
 
+def _effect_overlay_identity(clip_id: EntityId, effect_id: EntityId) -> str:
+    """Qualify a Clip-local effect identity for the timeline rectangle channel."""
+    return f"effect:{len(clip_id)}:{clip_id}:{effect_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class _ClipOverlayView(GraphicsObjectView):
+    """Clip-owned effect or seam-owned transition presentation geometry."""
+
+
 @dataclass(frozen=True, slots=True)
 class TimeTick:
     time: Time
@@ -206,6 +217,7 @@ class TimelineViewModel:
     main_caption_track_id: EntityId | None = None
     caption_cues: tuple[CaptionCueView, ...] = ()
     graphics_objects: tuple[GraphicsObjectView, ...] = ()
+    overlay_objects: tuple[_ClipOverlayView, ...] = ()
 
     @classmethod
     def from_timeline(
@@ -302,6 +314,56 @@ class TimelineViewModel:
                 )
             track_y += track_height + resolved.track_gap
 
+        overlays: list[_ClipOverlayView] = []
+        for card in clips:
+            clip = timeline.get_clip(card.id)
+            lane = tracks[card.track_index]
+            row_height = min(
+                18, max(3, (card.height - 24) // max(1, len(clip.effects)))
+            )
+            for index, effect in enumerate(clip.effects):
+                local = effect.active_range
+                start = card.start
+                end = card.start + card.duration
+                if local is not None:
+                    start = max(start, card.start + local.start)
+                    end = min(end, card.start + local.end)
+                if end <= start:
+                    continue
+                overlays.append(_ClipOverlayView(
+                    _effect_overlay_identity(clip.id, effect.id),
+                    card.track_id, card.track_index, "clip_effect",
+                    effect.kind.value, start, end - start,
+                    _time_to_pixels(start, resolved.pixels_per_second),
+                    card.y + index * row_height,
+                    _time_to_pixels(end - start, resolved.pixels_per_second),
+                    row_height, lane.locked,
+                ))
+        for transition in timeline.transitions:
+            card = next(
+                (item for item in clips if item.id == transition.left_clip_id),
+                None,
+            )
+            if card is None:
+                continue
+            if transition.is_two_clip:
+                _, pre = transition_required_handles(transition)
+                start = card.start + card.duration - Time.frames(pre, edit_rate)
+            elif transition.fade_edge_start:
+                start = card.start
+            else:
+                start = card.start + card.duration - Time.frames(
+                    transition.duration_frames, edit_rate
+                )
+            duration = Time.frames(transition.duration_frames, edit_rate)
+            overlays.append(_ClipOverlayView(
+                transition.id, card.track_id, card.track_index, "transition",
+                transition.kind.value, start, duration,
+                _time_to_pixels(start, resolved.pixels_per_second),
+                card.y + max(20, card.height // 2),
+                _time_to_pixels(duration, resolved.pixels_per_second),
+                min(26, card.height // 2), tracks[card.track_index].locked,
+            ))
         return cls._assemble(
             timeline_id=timeline.id,
             timeline_name=timeline.name,
@@ -311,6 +373,7 @@ class TimelineViewModel:
             clips=clips,
             caption_cues=caption_cues,
             graphics_objects=graphics_objects,
+            overlay_objects=overlays,
             parameters=resolved,
             main_media_track_id=main_media_track_id,
             main_caption_track_id=main_caption_track_id,
@@ -331,6 +394,7 @@ class TimelineViewModel:
         main_caption_track_id: EntityId | None = None,
         caption_cues: list[CaptionCueView] | None = None,
         graphics_objects: list[GraphicsObjectView] | None = None,
+        overlay_objects: list[_ClipOverlayView] | None = None,
     ) -> TimelineViewModel:
         return cls(
             timeline_id=timeline_id,
@@ -359,6 +423,7 @@ class TimelineViewModel:
             main_caption_track_id=main_caption_track_id,
             caption_cues=tuple(caption_cues or ()),
             graphics_objects=tuple(graphics_objects or ()),
+            overlay_objects=tuple(overlay_objects or ()),
         )
 
 

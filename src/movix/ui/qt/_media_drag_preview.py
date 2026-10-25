@@ -99,6 +99,7 @@ class _MediaDragPreview(QWidget):
         layout.addWidget(self._thumbnail)
         layout.addWidget(self._name)
         self._content: _MediaCardContent | None = None
+        self._library_label: str | None = None
         self.setFixedWidth(_PREVIEW_WIDTH)
         self.hide()
 
@@ -122,6 +123,8 @@ class _MediaDragPreview(QWidget):
         """Freeze one Asset snapshot and show the card at ``position``."""
 
         self._content = content
+        self._library_label = None
+        self._thumbnail.show()
         self._thumbnail.set_content(
             artifact=content.thumbnail_artifact,
             placeholder_token=content.placeholder_token,
@@ -140,8 +143,19 @@ class _MediaDragPreview(QWidget):
         re-reads the panel or swaps material.
         """
 
-        if self._content is None:
+        if self._content is None and self._library_label is None:
             return
+        self._show_at(position)
+
+    def begin_library(self, label: str, position: object) -> None:
+        """Reuse the Workspace drag window for a library tool, without an Asset."""
+        self.release()
+        self._library_label = label
+        self._thumbnail.hide()
+        self._name.setText(label)
+        height = self._name.fontMetrics().lineSpacing() + 2
+        self._name.setFixedHeight(height)
+        self.setFixedSize(_PREVIEW_WIDTH, height + 2 * _PREVIEW_PADDING)
         self._show_at(position)
 
     def hide_preview(self) -> None:
@@ -192,7 +206,8 @@ class _MediaDragPreview(QWidget):
     def release(self) -> None:
         """Hide the card and drop the frozen artifact and its display image."""
 
-        if self._content is None and not self.isVisible():
+        if (self._content is None and self._library_label is None
+                and not self.isVisible()):
             return
         self.hide()
         self._thumbnail.release_display()
@@ -204,6 +219,7 @@ class _MediaDragPreview(QWidget):
         )
         self._name.clear()
         self._content = None
+        self._library_label = None
 
     def _adapt(self, content: _MediaCardContent) -> None:
         """Size the card from the real display aspect ratio and name length."""

@@ -931,6 +931,17 @@ def validate_clip_media_bindings(
                 path_prefix=path_prefix,
             )
 
+    for effect in clip.effects:
+        span = effect.active_range
+        if span is not None and not all(
+            edit_rate.is_aligned(value) for value in (span.start, span.end)
+        ):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Effect interval must align to a Sequence edit frame",
+                entity_id=effect.id,
+                path=f"{path_prefix}.effects.{effect.id}.active_range",
+            )
     _validate_animation_alignment(clip, edit_rate=edit_rate, path_prefix=path_prefix)
 
 

@@ -37,6 +37,7 @@ from ._types import EntityId
 from ._validation import validate_entity_id
 from .enums import ClipEffectKind, EffectMaskShape
 from .errors import CoreError, ErrorCode
+from .time import Time, TimeRange
 
 __all__ = (
     "CLIP_EFFECT_BLUR_RADIUS_MAX",
@@ -311,6 +312,7 @@ class ClipEffect:
     params: EffectParams = field(default_factory=CropEffectParams)
     enabled: bool = True
     mask: EffectMask | None = None
+    active_range: TimeRange | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "id", validate_entity_id(self.id))
@@ -330,6 +332,18 @@ class ClipEffect:
                 reason="invalid_clip_effect",
                 value=self.enabled,
             )
+        if self.active_range is not None:
+            if not isinstance(self.active_range, TimeRange):
+                _effect_error(
+                    self.id, "active_range",
+                    "active_range must be a TimeRange or None",
+                    reason="invalid_clip_effect", value=self.active_range,
+                )
+            if self.active_range.duration <= Time.zero():
+                _effect_error(
+                    self.id, "active_range", "Effect range must be non-empty",
+                    reason="invalid_clip_effect",
+                )
         expected_type = {
             ClipEffectKind.CROP: CropEffectParams,
             ClipEffectKind.BLUR: BlurEffectParams,
@@ -360,6 +374,13 @@ class ClipEffect:
                     reason="invalid_clip_effect_mask",
                     value=self.kind.value,
                 )
+
+    def active_at(self, local_time: Time) -> bool:
+        """Whether this entry affects the requested Clip-local instant."""
+        return self.enabled and (
+            self.active_range is None
+            or self.active_range.start <= local_time < self.active_range.end
+        )
 
     @classmethod
     def default(

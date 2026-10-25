@@ -233,6 +233,10 @@ class _WorkspaceMediaPanel(QWidget):
     replace_requested = Signal(str)
     reselect_streams_requested = Signal(str)
     remove_requested = Signal(str)
+    # One explicit Media-card Add. The Workspace loads the same source the card
+    # browse path loads and then runs the existing Source -> Timeline Append
+    # command; browsing alone never writes Project state.
+    add_to_timeline_requested = Signal(str)
     search_changed = Signal(str)
     sort_changed = Signal(str, str)
     filters_changed = Signal(str, str, str)
@@ -398,7 +402,33 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._remove_button.setEnabled(False)
         self._remove_button.clicked.connect(self._emit_remove)
+        # The one explicit Media-card Add entry. It carries the same source the
+        # card browse path loads into the Source Monitor and then runs the
+        # existing Source -> Timeline Append command, so the target-track rule,
+        # the source range, the ordered stream selection and every blocker stay
+        # with their current owners.
+        self._add_button = QToolButton(self._toolbar)
+        self._add_button.setObjectName("movix-media-panel-add")
+        self._add_button.setIcon(
+            workspace_icon(_WorkspaceIcon.IMPORT, self.palette())
+        )
+        self._add_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
+        self._add_button.setText(self.tr("Add to Timeline"))
+        self._add_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._add_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        add_hint = self.tr(
+            "Append the selected media to the timeline. The Source patch "
+            "target track and its stream selection decide where it lands."
+        )
+        self._add_button.setToolTip(add_hint)
+        self._add_button.setStatusTip(add_hint)
+        self._add_button.setAccessibleName(self.tr("Add to Timeline"))
+        self._add_button.setEnabled(False)
+        self._add_button.clicked.connect(self._emit_add)
         self._asset_action_buttons = (
+            self._add_button,
             self._relink_button,
             self._replace_button,
             self._reselect_button,
@@ -467,6 +497,11 @@ class _WorkspaceMediaPanel(QWidget):
             filter_row.addWidget(combo)
         toolbar_layout.addLayout(filter_row)
         toolbar_layout.addLayout(action_row)
+        self._feedback = _ElidedTextLabel(self._toolbar)
+        self._feedback.setObjectName("movix-media-panel-feedback")
+        self._feedback.setWordWrap(False)
+        self._feedback.setVisible(False)
+        toolbar_layout.addWidget(self._feedback)
         self._apply_toolbar_density()
 
         self._empty_page = QWidget(self)
@@ -583,13 +618,29 @@ class _WorkspaceMediaPanel(QWidget):
         self._disable_asset_actions()
 
     def _disable_asset_actions(self) -> None:
+        self._add_button.setEnabled(False)
         self._relink_button.setEnabled(False)
         self._replace_button.setEnabled(False)
         self._reselect_button.setEnabled(False)
         self._remove_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
 
+    def show_feedback(self, text: str) -> None:
+        """Show one explicit, translated reason for a refused Add entry."""
+
+        self._feedback.setFullText(text)
+        self._feedback.setText(text)
+        self._feedback.setVisible(bool(text))
+
+    def clear_feedback(self) -> None:
+        self.show_feedback("")
+
+    def feedback_text(self) -> str:
+        return self._feedback.text() if self._feedback.isVisible() else ""
+
     def _selection_changed(self, asset_id: str) -> None:
+        # A refusal belongs to the Asset it was reported for.
+        self.clear_feedback()
         self._update_action_states()
         self.selection_intended.emit(asset_id)
 
@@ -671,12 +722,12 @@ class _WorkspaceMediaPanel(QWidget):
 
         projection = self._selected_projection()
         if projection is None:
-            self._relink_button.setEnabled(False)
-            self._replace_button.setEnabled(False)
-            self._reselect_button.setEnabled(False)
-            self._remove_button.setEnabled(False)
-            self._recheck_button.setEnabled(False)
+            self._disable_asset_actions()
             return
+        # Adding stays reachable for every selected Asset: whether the Source
+        # patch target really accepts it is the placement owner's decision and
+        # its structured blocker is reported back to this panel.
+        self._add_button.setEnabled(projection.status_token != "checking")
         self._recheck_button.setEnabled(
             projection.status_token != "checking"
         )
@@ -717,6 +768,12 @@ class _WorkspaceMediaPanel(QWidget):
         projection = self._selected_projection()
         if projection is not None:
             self.remove_requested.emit(projection.asset_id)
+
+    def _emit_add(self) -> None:
+        projection = self._selected_projection()
+        if projection is None or projection.status_token == "checking":
+            return
+        self.add_to_timeline_requested.emit(projection.asset_id)
 
     def _emit_search_changed(self, text: str) -> None:
         self.search_changed.emit(text)

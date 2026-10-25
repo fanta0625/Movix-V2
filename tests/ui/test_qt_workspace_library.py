@@ -137,7 +137,7 @@ def test_library_chinese_catalogue_and_card_navigation(
             '交叉叠化', '从纯色淡入', '淡出至纯色',
         ]
         inspector = window._current_runtime().program_settings_panel.inspector
-        assert inspector.selector.currentText() == '转场'
+        assert inspector.category_button('transitions').text() == '转场'
         assert window._current_runtime().workspace_layout.dock_title.text() == '属性'
         assert window.grab().save(str(tmp_path / 'library-zh.png'))
         driver.open_library_tool('effects', 'blur')

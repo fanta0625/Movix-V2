@@ -125,7 +125,7 @@ _POSITION_KEYFRAME_FIELDS = {
     "y",
     "interpolation",
 }
-_EFFECT_FIELDS = {"id", "kind", "params", "enabled", "mask"}
+_EFFECT_FIELDS = {"id", "kind", "params", "enabled", "mask", "active_range"}
 _MASK_FIELDS = {
     "shape",
     "center_x",
@@ -436,6 +436,8 @@ def _effect_document(effect: ClipEffect) -> dict[str, JSONValue]:
         "params": _effect_params_document(effect),
         "enabled": effect.enabled,
     }
+    if effect.active_range is not None:
+        document["active_range"] = _range_document(effect.active_range)
     if effect.mask is not None:
         document["mask"] = _mask_document(effect.mask)
     return document
@@ -505,6 +507,10 @@ def _parse_effect(value: object, path: str) -> ClipEffect:
             params=params,
             enabled=enabled,
             mask=mask,
+            active_range=(
+                _parse_range(data["active_range"], f"{path}.active_range")
+                if "active_range" in data else None
+            ),
         )
     except CoreError as error:
         raise _format_from_core(error) from error

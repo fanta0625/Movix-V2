@@ -57,6 +57,7 @@ class _WindowTitleBar(QFrame):
         toggle_maximized_callback: Callable[[], object],
         restore_callback: Callable[[], object],
         fullscreen_restore_callback: Callable[[bool], None],
+        shortcut_reference: QAction | None = None,
     ) -> None:
         super().__init__(parent)
         self._window = window
@@ -222,6 +223,9 @@ class _WindowTitleBar(QFrame):
         self._product_menu.addSeparator()
         self._product_menu.addAction(actions["recovery"])
         self._product_menu.addAction(actions["diagnostics"])
+        self._shortcut_reference_action = shortcut_reference
+        if shortcut_reference is not None:
+            self._product_menu.addAction(shortcut_reference)
 
         self._system_window_menu = QMenu(self)
         self._system_window_menu.setObjectName("movix-system-window-menu")
@@ -601,6 +605,8 @@ class _WindowChrome(QWidget):
         window: WorkspaceWindow,
         actions: Mapping[str, QAction],
         parent: QWidget | None = None,
+        *,
+        shortcut_reference: QAction | None = None,
     ) -> None:
         super().__init__(parent or window)
         self._window = window
@@ -617,6 +623,7 @@ class _WindowChrome(QWidget):
             toggle_maximized_callback=self._toggle_maximized,
             restore_callback=self._request_restore,
             fullscreen_restore_callback=self._restore_from_fullscreen,
+            shortcut_reference=shortcut_reference,
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

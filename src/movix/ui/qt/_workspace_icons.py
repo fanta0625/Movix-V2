@@ -48,6 +48,9 @@ class _WorkspaceIcon(Enum):
     SNAP = "snap"
     BLADE = "blade"
     SPLIT = "split"
+    COPY = "copy"
+    PASTE = "paste"
+    DUPLICATE = "duplicate"
     IMPORT = "import"
     RELINK = "relink"
     REPLACE = "replace"
@@ -152,6 +155,19 @@ def _raster(kind: _WorkspaceIcon, color: QColor, icon_size: int) -> QPixmap:
 
 
 def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
+    if kind in {_WorkspaceIcon.COPY, _WorkspaceIcon.DUPLICATE}:
+        painter.drawRoundedRect(QRectF(2, 2, 9, 10), 1, 1)
+        painter.drawRoundedRect(QRectF(6, 6, 9, 10), 1, 1)
+        if kind is _WorkspaceIcon.DUPLICATE:
+            painter.drawLine(QPointF(8, 11), QPointF(13, 11))
+            painter.drawLine(QPointF(10.5, 8.5), QPointF(10.5, 13.5))
+        return
+    if kind is _WorkspaceIcon.PASTE:
+        painter.drawRoundedRect(QRectF(3, 4, 12, 12), 1, 1)
+        painter.drawRoundedRect(QRectF(6, 2, 6, 4), 1, 1)
+        painter.drawLine(QPointF(6, 10), QPointF(12, 10))
+        painter.drawLine(QPointF(6, 13), QPointF(11, 13))
+        return
     if kind is _WorkspaceIcon.TEXT:
         painter.drawLine(QPointF(3, 3), QPointF(15, 3))
         painter.drawLine(QPointF(9, 3), QPointF(9, 15))

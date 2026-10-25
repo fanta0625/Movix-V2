@@ -142,6 +142,7 @@ class Transition:
     alignment: TransitionAlignment = TransitionAlignment.CENTER
     right_clip_id: EntityId | None = None
     color: TransitionColor | None = None
+    offset_frames: int = 0
 
     def __post_init__(self) -> None:
         transition_id = validate_entity_id(self.id)
@@ -186,6 +187,31 @@ class Transition:
                 "Transition duration must be a positive integer frame count",
                 path=f"transitions.{transition_id}.duration_frames",
                 details={"value": repr(frame_count)},
+                transition_id=transition_id,
+            )
+        if isinstance(self.offset_frames, bool) or not isinstance(
+            self.offset_frames, int
+        ):
+            _transition_error(
+                "invalid_transition", "offset_frames must be an integer",
+                path=f"transitions.{transition_id}.offset_frames",
+                transition_id=transition_id,
+            )
+        base_pre = (
+            frame_count if self.alignment is TransitionAlignment.BEFORE_CUT
+            else 0 if self.alignment is TransitionAlignment.AFTER_CUT
+            else frame_count // 2
+        )
+        if not 0 <= base_pre - self.offset_frames <= frame_count:
+            _transition_error(
+                "invalid_transition", "Transition must contain its bound cut",
+                path=f"transitions.{transition_id}.offset_frames",
+                transition_id=transition_id,
+            )
+        if not self.is_two_clip and self.offset_frames != 0:
+            _transition_error(
+                "invalid_transition", "A Fade remains anchored to its Clip edge",
+                path=f"transitions.{transition_id}.offset_frames",
                 transition_id=transition_id,
             )
         if self.kind is TransitionKind.CROSS_DISSOLVE:
@@ -282,7 +308,7 @@ def transition_required_handles(
         pre, post = 0, frames
     else:
         pre, post = frames // 2, frames - frames // 2
-    return post, pre
+    return post + transition.offset_frames, pre - transition.offset_frames
 
 
 def transition_program_range(

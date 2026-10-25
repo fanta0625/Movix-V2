@@ -89,19 +89,23 @@ def test_timeline_tools_split_and_delete_use_the_single_owner(
         assert timeline.viewport_scale() == scale
         assert timeline.root.has_active_blade is False
         assert timeline.blade_enabled() is False
-        assert set(timeline.selected_clip_ids()) == {"clip-v1", right.id}
+        assert timeline.selected_clip_ids() == (right.id,)
 
         # Decimal delete through the same tool, then Undo / Redo.
         timeline.click_delete_tool()
         assert _session_edit_count(session) == 2
-        assert session.observe().project.timeline.tracks == ()
+        assert tuple(
+            item.id for item in session.observe().project.timeline.get_track("v1").items
+        ) == ("clip-v1",)
         timeline.click_undo()
         assert {
             item.id
             for item in session.observe().project.timeline.get_track("v1").items
         } == {"clip-v1", right.id}
         timeline.click_redo()
-        assert session.observe().project.timeline.tracks == ()
+        assert tuple(
+            item.id for item in session.observe().project.timeline.get_track("v1").items
+        ) == ("clip-v1",)
         timeline.click_undo()
         timeline.click_undo()
         assert {
@@ -251,7 +255,7 @@ def test_timeline_tool_activation_finishes_a_property_draft_first(
         ]
         assert len(track_ids) == 2
         assert preview.program_playhead() == at
-        assert timeline.selected_clip_ids()[0] == "clip-v1"
+        assert timeline.selected_clip_ids() == (track_ids[1],)
     finally:
         _dispose(window, qt_application)
 
@@ -314,6 +318,11 @@ def test_text_fields_keep_native_delete_space_and_undo(
         assert session.observe().state == baseline.state
         assert preview.root.clip_compositing_projection().opacity == 1
         assert editor.text() != " /2"
+        QTest.keyClick(editor, Qt.Key.Key_End)
+        QTest.keyClick(editor, Qt.Key.Key_Backspace)
+        qt_application.processEvents()
+        assert session.observe().editing == baseline.editing
+
         # The split shortcut is a focus-local command and stays inert here too.
         QTest.keyClick(
             window, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier

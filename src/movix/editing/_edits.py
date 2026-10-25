@@ -172,6 +172,7 @@ __all__ = (
     "SetClipEffectEnabledEdit",
     "SetClipEffectMaskEdit",
     "SetClipEffectParamsEdit",
+    "SetClipEffectRangeEdit",
     "SetClipKeyframeInterpolationEdit",
     "MoveClipEffectEdit",
     "UpdateClipKeyframeEdit",
@@ -1026,6 +1027,21 @@ class SetClipEffectParamsEdit:
             (CropEffectParams, BlurEffectParams, SharpenEffectParams),
         ):
             raise TypeError("params must be an effect parameter value")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectRangeEdit:
+    """Set the half-open Clip-local interval of one effect overlay."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    active_range: TimeRange
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+        if not isinstance(self.active_range, TimeRange):
+            raise TypeError("active_range must be a TimeRange")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1913,6 +1929,7 @@ GraphEditOperation = (
     | ResetClipCompositingEdit
     | AddClipEffectEdit
     | SetClipEffectParamsEdit
+    | SetClipEffectRangeEdit
     | SetClipEffectEnabledEdit
     | MoveClipEffectEdit
     | SetClipEffectMaskEdit
@@ -1994,6 +2011,7 @@ _DEFAULT_NAMES = {
     ResetClipCompositingEdit: "Reset Clip Animation",
     AddClipEffectEdit: "Add Clip Effect",
     SetClipEffectParamsEdit: "Set Clip Effect Params",
+    SetClipEffectRangeEdit: "Set Clip Effect Range",
     SetClipEffectEnabledEdit: "Set Clip Effect Enabled",
     MoveClipEffectEdit: "Move Clip Effect",
     SetClipEffectMaskEdit: "Set Clip Effect Mask",
@@ -2219,6 +2237,7 @@ def _apply_clip_effects(
     editor: object,
     operation: AddClipEffectEdit
     | SetClipEffectParamsEdit
+    | SetClipEffectRangeEdit
     | SetClipEffectEnabledEdit
     | MoveClipEffectEdit
     | SetClipEffectMaskEdit
@@ -2276,6 +2295,16 @@ def _apply_clip_effects(
         current = effects[index]
         if isinstance(operation, RemoveClipEffectEdit):
             del effects[index]
+        elif isinstance(operation, SetClipEffectRangeEdit):
+            span = operation.active_range
+            if (span.start < Time.zero() or span.duration <= Time.zero()
+                    or span.end > clip.timeline_range.duration):
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "Effect interval must stay inside its Clip",
+                    entity_id=operation.effect_id,
+                )
+            effects[index] = replace(current, active_range=span)
         elif isinstance(operation, SetClipEffectParamsEdit):
             effects[index] = current.with_params(operation.params)
         elif isinstance(operation, SetClipEffectEnabledEdit):
@@ -3042,6 +3071,7 @@ def _apply_operation(
         (
             AddClipEffectEdit,
             SetClipEffectParamsEdit,
+            SetClipEffectRangeEdit,
             SetClipEffectEnabledEdit,
             MoveClipEffectEdit,
             SetClipEffectMaskEdit,

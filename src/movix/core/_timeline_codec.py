@@ -127,6 +127,7 @@ TRANSITION_DOCUMENT_FIELDS = frozenset(
         "right_clip_id",
         "duration_frames",
         "alignment",
+        "offset_frames",
         "color",
     }
 )
@@ -260,6 +261,8 @@ def transition_document(transition: Transition) -> dict[str, JSONValue]:
         "right_clip_id": transition.right_clip_id,
         "duration_frames": transition.duration_frames,
         "alignment": transition.alignment.value,
+        **({"offset_frames": transition.offset_frames}
+           if transition.offset_frames else {}),
         "color": color,
     }
 
@@ -344,6 +347,7 @@ def _parse_transition(value: object, path: str) -> Transition:
             ),
             duration_frames=duration_value,
             alignment=alignment,
+            offset_frames=data.get("offset_frames", 0),
             color=_parse_color(
                 _required(data, "color", f"{path}.color"),
                 f"{path}.color",

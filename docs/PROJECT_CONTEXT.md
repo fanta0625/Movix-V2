@@ -32,6 +32,8 @@ Core 是唯一工程真相：`Timeline → Track → Clip → 有序 Element`，
 
 Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing history，工程时间使用精确 `Time`/`FrameRate`/`TimeRange`。完整依赖边由根 `AGENTS.md` 拥有。
 
+时间线特效与转场覆盖条复用既有 timed-rectangle 手势；Clip-local 生效区间与转场逐帧位置由 Core 持久化，预览和导出读取同一 Program 结果。详见[效果契约](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#时间线特效与转场覆盖条)。
+
 ## 3. 当前验证状态与待验收项
 
 以下是已记录摘要。实际 branch、HEAD、dirty/cached diff 和提交资格每次从 Git 核验；阶段状态不代替提交/发布授权。
@@ -64,9 +66,13 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 
 当前 Workspace 使用参考式功能库布局：左侧横排功能标签与自适应卡片网格，中央单播放器（Source/Program 切换），
 右侧按对象/功能切换的独立属性页 Inspector，下方 Timeline。卡片单击只浏览并定位既有编辑器，浏览不修改工程；
-特效与图文卡片另有库内唯一显式添加入口（调用所属编辑器既有添加控件，一次激活一次事务），转场与其余浏览型卡片
-保持定位 + Inspector 内显式确认。Timeline 工具区在 `撤销/重做`、`在播放头处分割/删除片段`、视野与模式四组中排列；
-分割/删除入口复用同一 `QAction`、enabled/reason 与事务，显式点击即建立 Timeline 命令语境而不移动播放头。
+特效与图文保留显式添加按钮，并支持拖放：特效归属落点 Clip，转场落在接缝并经 fresh admission，文本按落点创建图文对象，
+必要时建轨与创建对象为一次事务。音频/视频继续共用媒体拖放路线；其余浏览型卡片保持定位。Timeline 工具区在 `撤销/重做`、`在播放头处分割/删除片段`、视野与模式四组中排列；
+分割/删除与新增复制/粘贴/副本入口复用同一 `QAction`、enabled/reason 与事务，显式点击即建立 Timeline 命令语境而不移动播放头。Unicut 对齐已接入分割仅选右段、Clip 空白框选、缩放滑块与常用快捷键补齐，以及图文按当前 accepted 播放头创建；范围与回归入口见[交互调查 §8](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#8-unicut-操作对齐2026-10-25)，
+第二轮对齐（属性分类导航、快捷键速查、工具栏统一焦点、属性滑块手势提交含效果栈与 Mask、图文草稿监看回显与真实 Program 像素证据、画布方向键微调、素材卡片显式快速添加）见
+[交互调查 §8.2](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#82-第二轮-unicut-对齐2026-10-26)；
+该轮尚有两项未完成能力（画面参数实时预演、音量实时预听），它们需要先决定是否允许 Preview 显示未提交参数草稿，
+见[§8.3 待产品决定的最小未决项](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#83-待产品决定的最小未决项)。
 属性编辑器按“单值结束时提交 / 组合与多行保留显式 Apply 并显示未提交状态”统一。布局规则见
 [Desktop UI Foundation §4.1](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#41-主窗口线框)，提交规则表与实施状态见
 [基础剪辑交互调查 §7](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#7-实施状态与属性提交规则已实施)。用户已确认此前功能库布局人工测试通过；

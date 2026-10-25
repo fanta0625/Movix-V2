@@ -36,6 +36,7 @@ from movix.app._transition_media_inspection import (
 from movix.app.clip_copy_admission import transition_media_revisions
 from movix.core import (
     Project, Transition, TransitionAlignment, TransitionColor, TransitionKind,
+    transition_required_handles,
 )
 from movix.media import (
     AssetObservedMedia,
@@ -232,6 +233,18 @@ class _TransitionInspectionPanel(QGroupBox):
     def _kind(self) -> TransitionKind:
         return TransitionKind(self.kind.currentData())
 
+    def _draft_offset(self) -> int:
+        existing = self._existing
+        if (existing is None or not existing.is_two_clip
+                or existing.alignment is not self._alignment()):
+            return 0
+        _, pre = transition_required_handles(existing)
+        frames = self.duration.value()
+        base = (frames if self._alignment() is TransitionAlignment.BEFORE_CUT
+                else 0 if self._alignment() is TransitionAlignment.AFTER_CUT
+                else frames // 2)
+        return base - min(pre, frames)
+
     def _alignment(self) -> TransitionAlignment:
         return TransitionAlignment(self.alignment.currentData())
 
@@ -343,7 +356,7 @@ class _TransitionInspectionPanel(QGroupBox):
         self.swatch.setEnabled(fade)
         result = _inspect_transition(
             self._project, self._selected, self.duration.value(),
-            self._alignment(), kind,
+            self._alignment(), kind, offset_frames=self._draft_offset(),
         )
         existing = self._existing_transition()
         self._existing = existing
@@ -479,6 +492,7 @@ class _TransitionInspectionPanel(QGroupBox):
                 self.duration.value(),
                 self._alignment(),
                 right_clip_id=pair[1].id,
+                offset_frames=self._draft_offset(),
             )
         clip = _selected_fade_clip(project, self._selected)
         if clip is None:
@@ -507,6 +521,27 @@ class _TransitionInspectionPanel(QGroupBox):
             return self._session.observe().editing.version
         except (RuntimeError, ValueError):
             return None
+
+    def submit_timeline_transition(self, transition: Transition) -> None:
+        """Admit one accepted-target overlay gesture through fresh media facts."""
+        expected = self._expected_version()
+        if (expected is None or self._existing is None
+                or transition.id != self._existing.id):
+            return
+        if transition == self._existing:
+            return
+        self._begin_admission("update", transition, expected)
+
+    def apply_drop(self) -> None:
+        """Commit the dropped-on cut through the same fresh admission path."""
+        if self._existing is None:
+            # A new placement must not inherit another cut's unsent draft.
+            self.duration.setValue(25)
+            self.alignment.setCurrentIndex(
+                self.alignment.findData(TransitionAlignment.CENTER.value)
+            )
+            self.color.setText("#000000")
+        self._apply()
 
     def _apply(self) -> None:
         candidate = self._build_transition()
@@ -656,6 +691,7 @@ class _TransitionInspectionPanel(QGroupBox):
             self._project, self._selected, pending.transition.duration_frames,
             _alignment_for(pending.transition),
             scope=scope, delivery=delivery, kind=pending.transition.kind,
+            offset_frames=pending.transition.offset_frames,
         )
         if result.reason is not None:
             self.media_status.setText(self._message(result.reason))
