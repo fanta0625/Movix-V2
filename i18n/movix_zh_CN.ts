@@ -4279,4 +4279,223 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>关闭</translation>
     </message>
 </context>
+  <context>
+    <name>_KeyframeDot</name>
+    <message>
+        <source>no keyframes</source>
+        <translation>无关键帧</translation>
+    </message>
+    <message>
+        <source>animated, no keyframe on this frame</source>
+        <translation>已有关键帧动画，当前帧无关键帧</translation>
+    </message>
+    <message>
+        <source>keyframe on this frame</source>
+        <translation>当前帧有关键帧</translation>
+    </message>
+    <message>
+        <source>Keyframe for {parameter}: {state}</source>
+        <translation>{parameter} 的关键帧：{state}</translation>
+    </message>
+    <message>
+        <source>Keyframes are unavailable: select one video Clip on an unlocked track.</source>
+        <translation>关键帧不可用：请选择一个位于未锁定轨道上的视频片段。</translation>
+    </message>
+    <message>
+        <source>This frame has a keyframe for {parameter}. Click to delete it; right-click for previous/next navigation and reset.</source>
+        <translation>当前帧已有 {parameter} 的关键帧。单击可删除；右键可跳到上一个/下一个关键帧或重置。</translation>
+    </message>
+    <message>
+        <source>{parameter} is animated and this frame has no keyframe. Click to add one at the current time.</source>
+        <translation>{parameter} 已有关键帧动画，当前帧没有关键帧。单击可在当前时间添加一个关键帧。</translation>
+    </message>
+    <message>
+        <source>Click to add the first keyframe of {parameter} at the current time.</source>
+        <translation>单击可在当前时间为 {parameter} 添加第一个关键帧。</translation>
+    </message>
+    <message>
+        <source>Delete keyframe</source>
+        <translation>删除关键帧</translation>
+    </message>
+    <message>
+        <source>Add keyframe</source>
+        <translation>添加关键帧</translation>
+    </message>
+    <message>
+        <source>Previous keyframe</source>
+        <translation>上一个关键帧</translation>
+    </message>
+    <message>
+        <source>Next keyframe</source>
+        <translation>下一个关键帧</translation>
+    </message>
+    <message>
+        <source>Reset animation…</source>
+        <translation>重置动画…</translation>
+    </message>
+  </context>
+  <context>
+    <name>_ClipCompositingPanelAlignment</name>
+    <message>
+        <source>Position</source>
+        <translation>位置</translation>
+    </message>
+    <message>
+        <source>Align left</source>
+        <translation>左对齐</translation>
+    </message>
+    <message>
+        <source>Center horizontally</source>
+        <translation>水平居中</translation>
+    </message>
+    <message>
+        <source>Align right</source>
+        <translation>右对齐</translation>
+    </message>
+    <message>
+        <source>Align top</source>
+        <translation>顶部对齐</translation>
+    </message>
+    <message>
+        <source>Center vertically</source>
+        <translation>垂直居中</translation>
+    </message>
+    <message>
+        <source>Align bottom</source>
+        <translation>底部对齐</translation>
+    </message>
+    <message>
+        <source>Move the visible object box to the left canvas edge.</source>
+        <translation>把对象可见范围移到画布左边缘。</translation>
+    </message>
+    <message>
+        <source>Center the visible object box horizontally on the canvas.</source>
+        <translation>把对象可见范围在画布上水平居中。</translation>
+    </message>
+    <message>
+        <source>Move the visible object box to the right canvas edge.</source>
+        <translation>把对象可见范围移到画布右边缘。</translation>
+    </message>
+    <message>
+        <source>Move the visible object box to the top canvas edge.</source>
+        <translation>把对象可见范围移到画布顶部边缘。</translation>
+    </message>
+    <message>
+        <source>Center the visible object box vertically on the canvas.</source>
+        <translation>把对象可见范围在画布上垂直居中。</translation>
+    </message>
+    <message>
+        <source>Move the visible object box to the bottom canvas edge.</source>
+        <translation>把对象可见范围移到画布底部边缘。</translation>
+    </message>
+    <message>
+        <source>Uses the visible bounds after Crop, scale and rotation.</source>
+        <translation>依据裁剪、缩放与旋转后的可见范围计算。</translation>
+    </message>
+  </context>
+  <context>
+    <name>_AnimationPresetPanel</name>
+    <message>
+        <source>Animation presets</source>
+        <translation>动画预设</translation>
+    </message>
+    <message>
+        <source>Animation preset</source>
+        <translation>动画预设</translation>
+    </message>
+    <message>
+        <source>Animation duration in Sequence frames</source>
+        <translation>动画时长（序列帧）</translation>
+    </message>
+    <message>
+        <source>frames</source>
+        <translation>帧</translation>
+    </message>
+    <message>
+        <source>Apply preset</source>
+        <translation>应用预设</translation>
+    </message>
+    <message>
+        <source>Expand the chosen preset into Clip keyframes in one undoable step. A parameter that already has keyframes is refused; reset its animation first.</source>
+        <translation>把所选预设一次展开为片段关键帧，并可一步撤销。参数已有关键帧时会被拒绝，请先重置该参数的动画。</translation>
+    </message>
+    <message>
+        <source>Animation preset status</source>
+        <translation>动画预设状态</translation>
+    </message>
+    <message>
+        <source>Fade in</source>
+        <translation>淡入</translation>
+    </message>
+    <message>
+        <source>Fade out</source>
+        <translation>淡出</translation>
+    </message>
+    <message>
+        <source>Slide in</source>
+        <translation>平移入场</translation>
+    </message>
+    <message>
+        <source>Slide out</source>
+        <translation>平移出场</translation>
+    </message>
+    <message>
+        <source>Zoom in</source>
+        <translation>缩放入场</translation>
+    </message>
+    <message>
+        <source>Zoom out</source>
+        <translation>缩放出场</translation>
+    </message>
+  </context>
+  <context>
+    <name>ReferencePreviewPanelAnimationPreset</name>
+    <message>
+        <source>This parameter already has keyframes. Reset its animation first if you want to replace it with a preset.</source>
+        <translation>该参数已有关键帧。若要改用预设，请先重置它的动画。</translation>
+    </message>
+    <message>
+        <source>The preset duration must be a whole number of Sequence frames that fits inside the Clip.</source>
+        <translation>预设时长必须是整数个序列帧，并且不超过片段长度。</translation>
+    </message>
+    <message>
+        <source>Animation presets need a Clip with video content.</source>
+        <translation>动画预设需要包含视频内容的片段。</translation>
+    </message>
+    <message>
+        <source>A keyframe already exists at the time this preset needs.</source>
+        <translation>该预设需要的时间点上已有关键帧。</translation>
+    </message>
+    <message>
+        <source>The Clip is on a locked track; unlock it before applying an animation preset.</source>
+        <translation>片段位于已锁定轨道上，请先解锁再应用动画预设。</translation>
+    </message>
+    <message>
+        <source>The selected Clip no longer exists.</source>
+        <translation>所选片段已不存在。</translation>
+    </message>
+    <message>
+        <source>The animation preset was refused.</source>
+        <translation>动画预设被拒绝。</translation>
+    </message>
+  </context>
+  <context>
+    <name>WorkspaceWindowCanvasEntries</name>
+    <message>
+        <source>Select one video Clip to align it on the canvas.</source>
+        <translation>请选择一个视频片段，再在画布上对齐。</translation>
+    </message>
+    <message>
+        <source>This object is not visible on the canvas, so it cannot be aligned.</source>
+        <translation>该对象在画布上不可见，无法对齐。</translation>
+    </message>
+    <message>
+        <source>The aligned position would be outside the supported transform range. Reduce the scale or move the object first.</source>
+        <translation>对齐后的位置会超出支持的变换范围。请先缩小缩放比例或移动对象。</translation>
+    </message>
+    <message>
+        <source>The alignment was refused.</source>
+        <translation>对齐被拒绝。</translation>
+    </message>
+  </context>
 </TS>

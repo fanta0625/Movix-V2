@@ -232,6 +232,36 @@ Workspace 控件与语义 Driver；不作为物理 DPI、设备、声音或 nati
 
 自动验收不足以证明物理 DPI、hover、真实设备声音与 native dialog。
 
+### 8.4 第三轮 UniCut 对齐：参数旁关键帧、六向对齐、动画预设与画布右键（2026-10-27）
+
+参考同一 Unicut 版本的 `options/components/keyframe-dot/KeyFrameDot.tsx`、
+`options/components/align/Align.tsx`、`options/components/animation/Animation.tsx`
+与 `canvas/ContextMenus.tsx`。本节只记录本轮**实际交付**范围；不把上游注释掉或
+未接线的能力写成本轮成果。
+
+| 交互 | 本轮规则与 owner |
+| --- | --- |
+| 参数旁关键帧入口 | `_KeyframeDot`（私有控件）在 Position / Scale / Rotation / Opacity 行首提供当前帧状态与显式添加/删除；状态区分"未动画 / 已动画无点 / 当前帧有点 / 不可编辑"，来源是与 Inspector 关键帧面板和 Timeline lane 相同的 `ClipKeyframeProjection`。点击走既有 `EDIT_ADD_CLIP_KEYFRAME` / `EDIT_REMOVE_CLIP_KEYFRAME`，右键菜单提供上一/下一关键帧与重置动画。修改数值仍不自动建关键帧。语义见 [Effects Contract §3.7.1](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#371-参数旁关键帧入口2026-10-27-交付)。 |
+| 六向画布对齐 | 位置行下方的六个紧凑入口（左/水平居中/右/上/垂直居中/下）只改 `ClipTransform.position`，几何来自共享的 `movix.ui._compositing_editor`（在该 Clip-local 时间生效的 Crop + scale + rotation + source display transform + 像素宽高比 + 节目画布）；Crop 参与与否只看 Core `ClipEffect.active_at(local_time)`，不改写效果栈；同值零历史、一次对齐一次撤销、锁轨与不可见对象明确拒绝，候选位置越界按 Core 同一上限结构化拒绝并显示原因（不抛异常、不钳制），已动画 position 沿用既有显式关键帧政策（有则更新该点、无则拒绝且不建点）。语义见 [Effects Contract §3.7.2](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#372-单对象画布六向对齐2026-10-27-交付)。 |
+| 入场/出场动画预设 | `_AnimationPresetPanel` 提供 6 个预设与"时长（序列帧）"，经新命令 `EDIT_APPLY_CLIP_ANIMATION_PRESET` 展开为真实关键帧：`movix.app.clip_animation_presets` 决定参数/时间/值，`movix.editing.AddClipKeyframesEdit` 一次原子提交。目标参数已有动画时**拒绝**（需先 Reset），超长时长拒绝，时长上限取片段帧数。语义见 [Effects Contract §3.7.3](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#373-入场出场动画预设2026-10-27-交付)。 |
+| 画布右键快捷操作 | 画布（`_PreviewCanvasLabel`）的 `contextMenuEvent`（鼠标右键与菜单键同路）把请求交给 Workspace，由它用既有 `QAction`（复制 / 创建副本 / 删除）与既有命令状态投影构造菜单，激活时先建立 Timeline 命令语境再触发同一 `QAction`。不改变选择、不把右键位置当作新选中对象、不列出层级/置顶置底命令（Movix 的 Track 顺序不是 Unicut 的 `element.trackIndex`）。关闭且未执行时把键盘焦点还给画布；执行后按既有工具按钮规则把命令归属交给 Timeline。 |
+
+验证入口：`tests/ui/test_qt_unicut_parameter_entries_semantic.py`（关键帧入口状态与
+增删、六向对齐几何/幂等/撤销、已动画 position 政策、预设原子展开与拒绝、
+右键菜单入口与焦点回归）与既有 Inspector 布局、构图框、关键帧、属性提交、剪贴板
+与 Unicut 交互回归；中文文案见 `test_qt_translation.py` 的新增上下文断言。
+
+本轮**未交付**（与 §8.3 未决项一并保留，不宣称已完成）：
+
+- 可视化 Crop 裁剪框、水平镜像、恒定正向变速与定格帧：分别需要新的共享几何交互入口、
+  新的持久 Transform 表达（现 Core 明确拒绝负 scale）与新的持久时间映射
+  （`source_range.duration == clip_range.duration` 是当前 Core 不变量），属于
+  owner/schema cutover，必须先按 `OPEN-045`/`OPEN-069` 与 ADR-0006 完成契约与
+  原子切换，不能以 UI 近似代替。
+- 画面参数实时预演与音量预听：§8.3 的产品方向已由用户选定为 monitor parameter draft
+  （Preview 允许显示未提交参数草稿），但契约措辞替换、owner 与逐项生命周期尚未在本轮
+  落地，因此当前仍只有构图框与数值联动预演。
+
 ### 8.3 待产品决定的最小未决项
 
 一个决定即可解锁上面两项未完成能力：**Program Preview 是否允许显示尚未提交的参数草稿**
@@ -246,6 +276,15 @@ Workspace 控件与语义 Driver；不作为物理 DPI、设备、声音或 nati
   文档不再把它列为待办。
 
 两种选择都不改变持久格式、命令 owner 与 history。
+
+**已选择"采用"（2026-10-27，用户决定）**：允许 Preview 显示尚未提交的参数草稿，路线为
+**session-only monitor parameter draft**，即把现在只用于图文对象的 monitor draft echo
+扩展到 Clip 参数与音频 mix。该决定只确定产品方向；落地仍须先在同一 owner 位置写明唯一
+draft owner、允许参数集、tab/session/对象/revision/generation 绑定与合并调度，并替换
+[Effects Contract §12](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 中"不存在
+session-only / UI-only Transform、opacity 或 blend"的现有反向检查措辞，同时明确草稿不进入
+Project/history/dirty/revision、Save/Reopen、Export plan 与冻结输入。在该契约与实现完成
+之前，交付与状态都不得宣称"实时像素预演"或"音量预听"已完成（§8.4 已登记为本轮未交付项）。
 
 ### 8.1 UniCut 视觉参考
 

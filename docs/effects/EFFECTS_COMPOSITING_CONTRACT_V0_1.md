@@ -221,6 +221,55 @@ Transition {
 - **编码**：`animation` 是 v0.9 `compositing` 的可选 additive closed mapping（见 [Project JSON v0.9](PROJECT_JSON_V0_9.md)）；不含动画的既有 v0.9 文档仍读为无动画。
 - **当前缺口**：本批完整闭环（Core 值/求值、v0.9 codec、editing 事务、app command/Router、Program per-frame segment 与 capability、真实 Export backend 逐帧像素、Preview native 逐帧像素、Inspector 控件、Timeline 参数 lane、中英文 i18n 与语义 Driver）已接线并有聚焦测试。正式物理 Windows GUI/DPI/声音/严格 present 仍 `DEFERRED`；自定义 blend、自由形状 mask、mask 动画、节点式合成与 curve editor 仍不在范围。
 
+### 3.7.1 参数旁关键帧入口（2026-10-27 交付）
+
+`_KeyframeDot` 是 3.7 动画状态的**第二种视图**，不是第二份 owner：它只消费 `build_clip_keyframe_projection_for_clip` 产出的同一个 `ClipKeyframeProjection`（与 Inspector 关键帧面板、Timeline 参数 lane 相同来源），并只发出既有 keyframe intent。
+
+| 状态 | 呈现与可操作性 | 一次激活 | 历史 |
+| --- | --- | --- | --- |
+| 参数未动画 | 空心，提示"添加第一个关键帧" | `AddClipKeyframe`（值为该参数当前求值结果） | 一次事务 |
+| 已动画、当前帧无点 | 半实心，提示"可在此帧添加" | 同上（显式添加，仍不是 auto-key） | 一次事务 |
+| 当前帧有点 | 实心 | `RemoveClipKeyframe`（删除该点） | 一次事务 |
+| 不可编辑（无视频片段、多选、锁轨） | 禁用 | 不发命令 | 无 |
+
+- 位置（position）是**一个**animatable parameter，因此 X/Y 共用同一个入口；scale/rotation/opacity 各自一个。
+- 右键菜单提供 Previous/Next（presentation-only seek，沿用既有导航）与 Reset animation…（沿用既有确认对话框）。
+- 修改数值仍不创建关键帧；已动画参数在无点处改值继续按 3.7 拒绝并给出原因。
+
+### 3.7.2 单对象画布六向对齐（2026-10-27 交付）
+
+六个对齐动作（left / center-horizontal / right / top / center-vertical / bottom）**不新增构图算法**：它们直接调用 `movix.ui._compositing_editor` 中与构图框共享的同一条前向映射，并只改动 `ClipTransform.position`。
+
+- **对齐依据**：对象可见边界 = `source display extent`（含 `VideoDisplayTransform` 的镜像/旋转换轴与源像素宽高比）× `ClipTransform.scale`、按 `rotation` 旋转、加 `position` 后，与在该 **当前 Clip-local 时间生效**的 Crop entry 的归一化窗口求交，再取轴对齐外接框；画布边界来自 `ProgramCanvas` 的 display extent（`width_pixels × pixel_aspect_ratio`、`height_pixels`）。几何只订阅既有 owner，**不建立第二套生效规则**：
+  - Crop 是否参与由 Core `ClipEffect.active_at(local_time)` 单独决定——它已包含持久 `enabled` 与该 entry 的 Clip-local `active_range` 半开区间 `[start, end)`；因此区间之前、区间结束帧（半开端口点）以及被持久禁用的 entry 都不参与求交。
+  - 该 `local_time` 是 Inspector 关键帧投影已经为同一 Clip 求出的 Clip-local 时间，对齐不另算一遍时间。
+  - 未生效的 stack entry 只影响本帧几何，**不**从效果编辑面板中移除或改写；monitor-only bypass 不改变对齐几何，Blur/Sharpen/Mask 不改变可见矩形。
+- **精确性与幂等**：偏移按共享显示几何计算后转成精确 `Fraction`（`limit_denominator(1e6)`），候选 Transform 不变即不提交，因此已对齐的对象不产生历史。
+- **越界拒绝**：候选 `position_x`/`position_y` 在构造 `ClipTransform` **之前**按 Core 同一个 `CLIP_TRANSFORM_POSITION_LIMIT` 校验；越界返回结构化原因 `clip_alignment_position_out_of_range` 并向用户显示准确说明，既不抛异常也不静默钳制，Project/history/dirty/revision 保持不变。完全不可见时返回 `clip_alignment_not_visible`。
+- **已动画参数**：对齐复用 `SetClipTransform` 的显式 keyframe 政策——当前帧有点则更新该点，已动画但无点则拒绝且不自动建点。
+- **对象范围**：仅当恰好一个视频片段被选中且其 compositing projection 有效时可用；多选、无选择、无可见区域一律不可用或明确拒绝，不伪造成功。
+- **范围外**：多对象分布/等距、吸附线与碰撞后自动换轨不在本批。
+
+### 3.7.3 入场/出场动画预设（2026-10-27 交付）
+
+预设**展开为 3.7 的持久关键帧**，不新增平行动画执行模型、自定义贝塞尔或自动关键帧政策。owner 分工：`movix.app.clip_animation_presets` 决定"哪个参数、哪些精确 Clip-local 时间与值"，`movix.editing.AddClipKeyframesEdit` 把整批点作为**一个**事务提交（任一时刻被占用或 identity 重复则整组拒绝）。
+
+| 预设 | 参数 | 关键帧（Clip-local） |
+| --- | --- | --- |
+| Fade in | opacity | `0 -> 0`，`d -> 当前静态不透明度` |
+| Fade out | opacity | `D-d -> 当前静态不透明度`，`D -> 0` |
+| Slide in | position | `0 -> 当前静态位置 − 画布 display 宽度`，`d -> 当前静态位置` |
+| Slide out | position | `D-d -> 当前静态位置`，`D -> 当前静态位置 + 画布 display 宽度` |
+| Zoom in | scale | `0 -> 当前静态 scale × 1/2`（钳制到 Core 下限），`d -> 当前静态 scale` |
+| Zoom out | scale | `D-d -> 当前静态 scale`，`D -> 目标 scale` |
+
+- `D` 是 Clip 时长，`d` 是用户选择的**整数个 Sequence 帧**；两者的差必须落在帧网格内，`d > D` 整组拒绝（不静默钳制）。
+- 目标参数的动画轨迹**必须为空**才允许应用：既有关键帧一律拒绝并给出原因，用户需先执行既有 Reset animation 再重新应用。因此"替换"与"调整时长"都以 Reset + Apply 表达，不存在静默覆盖未知点。
+- 一次应用一个事务、一次 Undo 恢复应用前状态；生成的点是普通关键帧，可继续用既有面板/lane/入口编辑（包括删除最后一个点、锁轨与 stale 规则）。
+- 入口只在一个视频片段拥有 compositing 且轨道未锁定时出现；无选择、多选、纯音频片段或锁轨一律隐藏/禁用，不显示无法生效的按钮。
+- 范围外：自定义曲线、强调/循环动画、自动关键帧。
+
+
 ## 4. Project JSON 编码边界
 
 - compositing 编码引入于 [Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)，转场字段引入于 [Project JSON v0.8](../formats/PROJECT_JSON_V0_8.md)，Clip-owned effects 引入于 [Project JSON v0.9](../formats/PROJECT_JSON_V0_9.md)；完整顶层、Track/Element、timeline transitions 与音频字段由该格式 owner 拥有。

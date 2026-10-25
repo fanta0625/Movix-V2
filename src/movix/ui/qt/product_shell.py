@@ -47,6 +47,8 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AddCaptionCueCommandPayload,
+    ApplyClipAnimationPresetCommandPayload,
+    ClipAnimationPreset,
     ClipCopyCapture,
     ClipPasteAdmissionDelivery,
     ClipPasteAdmissionLifecycle,
@@ -215,6 +217,12 @@ from movix.ui import SplitClipIntent
 from movix.app.clip_compositing import build_clip_compositing_projection
 from movix.app.clip_color import ClipColorTarget, build_clip_color_target
 from movix.app.clip_keyframes import build_clip_keyframe_projection_for_clip
+from movix.ui._compositing_editor import (
+    CLIP_ALIGNMENT_NOT_VISIBLE,
+    CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE,
+    ClipAlignment,
+    alignment_transform,
+)
 from movix.ui._keyframe_editor import ANIMATABLE_PARAMETERS
 
 _RETRY_OVERWRITE_DECLINED = object()
@@ -926,6 +934,14 @@ _TIMELINE_EDIT_TOOL_COMMANDS: tuple[tuple[str, CommandId], ...] = (
     ("paste", CommandId.EDIT_PASTE),
     ("duplicate", CommandId.EDIT_DUPLICATE),
 )
+# The Program canvas context menu offers only the actions that act on the
+# current explicit selection. Track-order commands (front/back) are deliberately
+# absent: the Movix Track order is not an element ``trackIndex``.
+_CANVAS_CONTEXT_ACTION_KEYS: tuple[tuple[str, str], ...] = (
+    ("copy", "movix-canvas-context-copy"),
+    ("duplicate", "movix-canvas-context-duplicate"),
+    ("delete", "movix-canvas-context-delete"),
+)
 _TIMELINE_EDIT_TOOL_OWNERSHIP_REASONS: frozenset[CommandReasonCode] = frozenset({
     CommandReasonCode.FOCUS_OUTSIDE_SCOPE,
     CommandReasonCode.TEXT_INPUT_ACTIVE,
@@ -1001,6 +1017,9 @@ class _TabRuntime:
     # One pending Media-card quick add: it only lets a refusal be reported back
     # on the Media Panel instead of staying silent. Session-only.
     media_card_append_pending: bool = False
+    # The canvas context menu currently open for this tab, if any. It is a
+    # presentation surface for the existing QActions and owns no Project state.
+    canvas_context_menu: object | None = None
 
 
 @dataclass(slots=True)
@@ -3599,6 +3618,40 @@ class WorkspaceWindow(QMainWindow):
                 self._confirm_keyframe_reset(owned, clip_id, parameter)
             )
         )
+        preview_panel.keyframe_toggle_requested.connect(
+            lambda parameter, keyframe_id, owned=runtime: (
+                self._on_inline_keyframe_toggle(
+                    owned, parameter, keyframe_id
+                )
+            )
+        )
+        preview_panel.keyframe_navigate_from_dot_requested.connect(
+            lambda parameter, forward, owned=runtime: (
+                self._on_inline_keyframe_navigate(owned, parameter, forward)
+            )
+        )
+        preview_panel.keyframe_reset_from_dot_requested.connect(
+            lambda parameter, owned=runtime: (
+                self._on_inline_keyframe_reset(owned, parameter)
+            )
+        )
+        preview_panel.alignment_requested.connect(
+            lambda alignment, owned=runtime: (
+                self._on_canvas_alignment_requested(owned, alignment)
+            )
+        )
+        preview_panel.animation_preset_requested.connect(
+            lambda clip_id, preset, frames, owned=runtime: (
+                self._on_animation_preset_requested(
+                    owned, clip_id, preset, frames
+                )
+            )
+        )
+        preview_panel.canvas_context_menu_requested.connect(
+            lambda position, owned=runtime: (
+                self._show_canvas_context_menu(owned, position)
+            )
+        )
         workspace_layout.timeline_keyframe_lane.point_selected.connect(
             lambda keyframe_id, owned=runtime: (
                 self._on_lane_point_selected(owned, keyframe_id)
@@ -4877,7 +4930,13 @@ class WorkspaceWindow(QMainWindow):
                     program_time=self._playhead_for_tab(tab),
                     selected_parameter=selected_parameter,
                 )
-        runtime.preview_panel.set_clip_keyframe_projection(projection)
+        try:
+            edit_rate = project.sequence.program_settings.edit_rate
+        except AttributeError:  # pragma: no cover - defensive
+            edit_rate = None
+        runtime.preview_panel.set_clip_keyframe_projection(
+            projection, edit_rate=edit_rate
+        )
         self._refresh_timeline_keyframe_lane(runtime, projection)
 
     def _refresh_timeline_keyframe_lane(
@@ -5124,6 +5183,335 @@ class WorkspaceWindow(QMainWindow):
                 str(clip_id), parameter, str(keyframe_id), at
             ),
         )
+
+    def _show_canvas_context_menu(
+        self,
+        runtime: _TabRuntime,
+        global_position: object,
+    ) -> None:
+        """Show the selected object's applicable actions on the Program canvas.
+
+        The menu reuses the window's own ``QAction`` objects (their text and
+        their trigger path) and the same command-state projection the Timeline
+        toolbar uses, so an explicit activation establishes the Timeline command
+        context exactly once. It never changes the selection, never turns the
+        click position into a new selection and never lists Track-order
+        commands. Dismissing the menu returns the keyboard to the canvas; an
+        activation transfers command ownership to the Timeline, which is the
+        documented rule for every explicit Toolbar-style entry.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime is not self._current_runtime():
+            return
+        canvas = runtime.preview_panel.preview_canvas_label()
+        snapshot = self._command_router.snapshot()
+        menu = QMenu(canvas)
+        menu.setObjectName("movix-canvas-context-menu")
+        entries: dict[object, str] = {}
+        for key, object_name in _CANVAS_CONTEXT_ACTION_KEYS:
+            action = self._actions[key]
+            state = snapshot.state_for(self._action_commands[key])
+            enabled, feedback = _timeline_tool_projection(action, state)
+            entry = menu.addAction(action.text())
+            entry.setObjectName(object_name)
+            entry.setEnabled(enabled and state.visible)
+            entry.setToolTip(feedback)
+            entry.setStatusTip(feedback)
+            entries[entry] = key
+        activated: list[str] = []
+
+        def _on_triggered(entry: object) -> None:
+            key = entries.get(entry)
+            if key is None:
+                return
+            activated.append(key)
+            # Close the popup before running the command: the activation itself
+            # happens once the popup released its grab and focus.
+            menu.close()
+
+        def _on_closed() -> None:
+            if runtime.canvas_context_menu is menu:
+                runtime.canvas_context_menu = None
+            # Exactly one canvas menu is ever alive: a closed popup is dropped
+            # so it can neither be found nor re-activated after the fact.
+            menu.deleteLater()
+            if activated:
+                # The popup still owns the focus and the active grab while it is
+                # closing, so the Timeline command context is established once
+                # the popup is really gone.
+                key = activated[0]
+                QTimer.singleShot(
+                    0,
+                    lambda: self._activate_canvas_context_action(runtime, key),
+                )
+                return
+            try:
+                canvas.setFocus(Qt.FocusReason.PopupFocusReason)
+            except RuntimeError:  # pragma: no cover - control already deleted
+                return
+
+        menu.triggered.connect(_on_triggered)
+        menu.aboutToHide.connect(_on_closed)
+        runtime.canvas_context_menu = menu
+        menu.popup(global_position)
+
+    def _activate_canvas_context_action(
+        self,
+        runtime: _TabRuntime,
+        key: str,
+    ) -> None:
+        """Run one canvas context action after the popup released its grab.
+
+        The activation establishes the Timeline command context exactly like a
+        Timeline tool button (finish the focused field's commit boundary, move
+        the keyboard into the Timeline, re-project the command state), then
+        fires the shared ``QAction``. When the strict focus-local projection is
+        off only because the input ownership moved, the explicit click still
+        runs the action, which is the same rule the Timeline toolbar uses; every
+        other reason (lock, modal, drag, save, structure) keeps it inert and
+        reports the command's own reason instead.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if key not in self._action_commands:
+            return
+        if not self._prepare_timeline_tool(runtime, key):
+            return
+        snapshot = self._command_router.snapshot()
+        self._project_actions(snapshot)
+        action = self._actions[key]
+        state = snapshot.state_for(self._action_commands[key])
+        if action.isEnabled():
+            action.trigger()
+            return
+        if state.visible and state.reason_code in (
+            _TIMELINE_EDIT_TOOL_OWNERSHIP_REASONS
+        ):
+            action.triggered.emit()
+            return
+        self.statusBar().showMessage(
+            action.statusTip() or action.text().replace("&", ""),
+            5_000,
+        )
+
+    def _on_inline_keyframe_toggle(
+        self,
+        runtime: _TabRuntime,
+        parameter: object,
+        keyframe_id: object,
+    ) -> WorkspaceCommandResult | None:
+        """Add or delete one point from the parameter's inline entry.
+
+        The entry is a view of the existing keyframe state: the parameter
+        becomes the Inspector's current parameter, a present point identity
+        deletes that point, and otherwise a point is added at the current
+        accepted Program time holding the parameter's evaluated value. Both
+        branches go through the existing keyframe commands, so there is no
+        automatic keyframe on any value edit and no second keyframe owner.
+        """
+
+        if not isinstance(parameter, AnimatableParameter):
+            return None
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime or tab is None:
+            return None
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            return None
+        self._keyframe_parameter_by_tab[runtime.tab_id] = parameter
+        self._keyframe_selection_by_tab.pop(runtime.tab_id, None)
+        if isinstance(keyframe_id, str) and keyframe_id:
+            return self._dispatch_keyframe_command(
+                runtime,
+                CommandId.EDIT_REMOVE_CLIP_KEYFRAME,
+                RemoveClipKeyframeCommandPayload(
+                    clip_id, parameter, keyframe_id
+                ),
+            )
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return None
+        projection = build_clip_keyframe_projection_for_clip(
+            project,
+            clip_id,
+            project_revision=tab.project_revision,
+            program_time=self._playhead_for_tab(tab),
+            selected_parameter=parameter,
+        )
+        if projection is None:
+            return None
+        value = projection.parameter(parameter).evaluated_value
+        return self._dispatch_keyframe_command(
+            runtime,
+            CommandId.EDIT_ADD_CLIP_KEYFRAME,
+            AddClipKeyframeCommandPayload(
+                clip_id,
+                parameter,
+                self._keyframe_program_time(runtime),
+                value,
+            ),
+        )
+
+    def _on_inline_keyframe_navigate(
+        self,
+        runtime: _TabRuntime,
+        parameter: object,
+        forward: object,
+    ) -> None:
+        """Seek to the neighbouring point of one parameter, presentation only."""
+
+        if not isinstance(parameter, AnimatableParameter):
+            return
+        if not isinstance(forward, bool):
+            return
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            return
+        self._on_keyframe_navigate(runtime, clip_id, parameter, forward)
+
+    def _on_inline_keyframe_reset(
+        self,
+        runtime: _TabRuntime,
+        parameter: object,
+    ) -> None:
+        """Confirm and reset one parameter's animation from the inline entry."""
+
+        if not isinstance(parameter, AnimatableParameter):
+            return
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            return
+        self._confirm_keyframe_reset(runtime, clip_id, parameter)
+
+    def _on_canvas_alignment_requested(
+        self,
+        runtime: _TabRuntime,
+        alignment: object,
+    ) -> WorkspaceCommandResult | None:
+        """Align one selected object's visible box on the Program canvas.
+
+        The offset comes from the shared composition geometry (the same
+        projection the monitor overlay draws), so the UI never duplicates the
+        composition math. The submission reuses the existing Transform path and
+        therefore the existing explicit keyframe policy: an animated position
+        updates the point on this frame or is refused without an automatic
+        keyframe, and an already aligned object produces no history entry.
+        """
+
+        if not isinstance(alignment, ClipAlignment):
+            return None
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime or tab is None:
+            return None
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            self.statusBar().showMessage(
+                self.tr("Select one video Clip to align it on the canvas."),
+                5_000,
+            )
+            return None
+        projection = runtime.preview_panel.clip_compositing_projection()
+        if projection is None or projection.clip_id != clip_id:
+            return None
+        # The Clip-local instant comes from the same projection the keyframe
+        # Inspector already derives for this Clip, so the Crop entries that
+        # participate here are exactly the ones the Program picture uses.
+        keyframes = runtime.preview_panel.clip_keyframe_projection()
+        if keyframes is None or keyframes.clip_id != clip_id:
+            return None
+        target = alignment_transform(
+            projection, alignment, local_time=keyframes.local_time
+        )
+        if isinstance(target, str):
+            self.statusBar().showMessage(
+                self._clip_alignment_reason_text(target), 5_000
+            )
+            return None
+        if target == projection.transform:
+            # Already aligned: no command and no history entry.
+            return None
+        return self._dispatch_keyframe_value(
+            runtime,
+            clip_id,
+            AnimatableParameter.POSITION,
+            PositionValue(target.position_x, target.position_y),
+        )
+
+    def _clip_alignment_reason_text(self, reason: str) -> str:
+        """Translate one alignment refusal reason into explicit user text."""
+
+        messages = {
+            CLIP_ALIGNMENT_NOT_VISIBLE: self.tr(
+                "This object is not visible on the canvas, so it cannot be "
+                "aligned."
+            ),
+            CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE: self.tr(
+                "The aligned position would be outside the supported transform "
+                "range. Reduce the scale or move the object first."
+            ),
+        }
+        text = messages.get(reason)
+        if text is None:
+            return self.tr("The alignment was refused.")
+        return text
+
+    def _on_animation_preset_requested(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        preset: object,
+        duration_frames: object,
+    ) -> WorkspaceCommandResult | None:
+        """Submit one animation preset as a single atomic keyframe batch."""
+
+        if not isinstance(preset, ClipAnimationPreset):
+            return None
+        if isinstance(duration_frames, bool) or not isinstance(
+            duration_frames, int
+        ):
+            return None
+        if duration_frames <= 0:
+            return None
+        clip_id_text = str(clip_id)
+        if self._current_single_clip_id(runtime) != clip_id_text:
+            return None
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_APPLY_CLIP_ANIMATION_PRESET,
+            ApplyClipAnimationPresetCommandPayload(
+                clip_id_text, preset, duration_frames
+            ),
+        )
+        if result is None:
+            return None
+        if result.status is CommandResultStatus.EXECUTED:
+            runtime.preview_panel.show_animation_preset_feedback("")
+            return result
+        runtime.preview_panel.show_animation_preset_feedback(
+            self._animation_preset_reason(result)
+        )
+        return result
+
+    def _animation_preset_reason(self, result: WorkspaceCommandResult) -> str:
+        """Return the stable planner reason behind one refused preset."""
+
+        rejection = result.command_rejection
+        if rejection is not None:
+            for key, value in rejection.details:
+                if key == "reason" and isinstance(value, str):
+                    return value
+        error = result.owner_error
+        if error is not None:
+            for key, value in error.details:
+                if key == "cause_code" and isinstance(value, str):
+                    return value
+            if error.code:
+                return error.code
+        return "clip_animation_preset_refused"
 
     def _dispatch_keyframe_value(
         self,

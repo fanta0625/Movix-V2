@@ -35,6 +35,7 @@ from ._edits import (
     TrimGraphicsObjectEndEdit,
     TrimGraphicsObjectStartEdit,
     AddClipKeyframeEdit,
+    AddClipKeyframesEdit,
     AddSequenceMarkerEdit,
     AddTimelineTransitionEdit,
     AddTrackEdit,
@@ -343,6 +344,7 @@ def _build_project_mutation_transaction(
 __all__ = [
     "AddCaptionTrackEdit",
     "AddClipKeyframeEdit",
+    "AddClipKeyframesEdit",
     "AddSequenceMarkerEdit",
     "AddTimelineTransitionEdit",
     "AddTrackEdit",

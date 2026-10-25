@@ -16,29 +16,70 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import Enum
 from fractions import Fraction
 
 from movix.core import (
+    CLIP_TRANSFORM_POSITION_LIMIT,
     ClipBlendMode,
     ClipEffect,
     ClipTransform,
+    CropEffectParams,
     EffectMask,
     EffectMaskShape,
     EntityId,
     ProgramCanvas,
+    Time,
     VideoDisplayTransform,
 )
 
 __all__ = [
+    "CLIP_ALIGNMENT_NOT_VISIBLE",
+    "CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE",
+    "ClipAlignment",
     "ClipCompositingEditorProjection",
+    "alignment_position_delta",
+    "alignment_transform",
     "canvas_display_extent",
     "composition_corners",
     "display_delta_to_fraction",
+    "effect_crop_window",
     "mask_boundary_points",
     "rectangle_scale_from_corner",
     "source_center_display",
     "source_display_extent",
+    "visible_bounds_display",
+    "visible_quad_display",
 ]
+
+#: Refusal reasons one alignment returns instead of a candidate Transform.
+CLIP_ALIGNMENT_NOT_VISIBLE = "clip_alignment_not_visible"
+CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE = "clip_alignment_position_out_of_range"
+
+
+class ClipAlignment(str, Enum):
+    """The six single-object canvas alignments the Inspector offers.
+
+    This is a closed presentation-intent token: it is never persisted and never
+    becomes a second composition model. Applying one resolves to the Clip's own
+    persistent ``ClipTransform`` position through the existing Transform
+    command.
+    """
+
+    LEFT = "left"
+    CENTER_HORIZONTAL = "center_horizontal"
+    RIGHT = "right"
+    TOP = "top"
+    CENTER_VERTICAL = "center_vertical"
+    BOTTOM = "bottom"
+
+    @property
+    def is_horizontal(self) -> bool:
+        return self in (
+            ClipAlignment.LEFT,
+            ClipAlignment.CENTER_HORIZONTAL,
+            ClipAlignment.RIGHT,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,10 +245,6 @@ def composition_corners(
     shared compositor: ``p = center + position + scale * R(theta) * (s - sc)``.
     """
 
-    center_x, center_y = source_center_display(projection)
-    transform = projection.transform
-    scale = float(transform.scale)
-    cos, sin = _clip_rotation(float(transform.rotation_degrees_cw))
     half_w = float(projection.source_display_width) / 2.0
     half_h = float(projection.source_display_height) / 2.0
     local = (
@@ -216,17 +253,209 @@ def composition_corners(
         (half_w, half_h),
         (-half_w, half_h),
     )
-    corners = []
-    for local_x, local_y in local:
+    return _transform_local_points(projection, local)
+
+
+def _transform_local_points(
+    projection: ClipCompositingEditorProjection,
+    local_points: tuple[tuple[float, float], ...],
+) -> tuple[tuple[float, float], ...]:
+    """Map source-display-center-relative points to canvas display pixels.
+
+    This is the single forward map every ``movix.ui`` overlay and every
+    alignment uses; it is the Python face of the shared compositor geometry
+    (``sample_prepared`` in the native compositor) and never a second pixel
+    stage.
+    """
+
+    center_x, center_y = source_center_display(projection)
+    transform = projection.transform
+    scale = float(transform.scale)
+    cos, sin = _clip_rotation(float(transform.rotation_degrees_cw))
+    points = []
+    for local_x, local_y in local_points:
         scaled_x = local_x * scale
         scaled_y = local_y * scale
-        corners.append(
+        points.append(
             (
                 center_x + scaled_x * cos - scaled_y * sin,
                 center_y + scaled_x * sin + scaled_y * cos,
             )
         )
-    return tuple(corners)
+    return tuple(points)
+
+
+def effect_crop_window(
+    effects: tuple[ClipEffect, ...],
+    *,
+    local_time: Time,
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    """Return the normalized source-display window left visible by Crop.
+
+    Only an entry that ``ClipEffect.active_at(local_time)`` accepts takes part:
+    that Core method is the single activation rule (persistent ``enabled`` plus
+    the half-open Clip-local ``active_range``), so the editor geometry cannot
+    invent a second one. The shared compositor clears the alpha outside every
+    participating Crop entry in stack order, so the visible window is the
+    intersection of those windows. Blur, Sharpen and masks do not change the
+    visible rectangle; with no participating Crop the whole source display
+    extent stays visible.
+    """
+
+    if not isinstance(local_time, Time):
+        raise TypeError("local_time must be a Time")
+    left = Fraction(0)
+    top = Fraction(0)
+    right = Fraction(1)
+    bottom = Fraction(1)
+    for effect in effects:
+        if not isinstance(effect, ClipEffect):
+            continue
+        if not effect.active_at(local_time):
+            continue
+        params = effect.params
+        if not isinstance(params, CropEffectParams):
+            continue
+        left = max(left, params.left)
+        top = max(top, params.top)
+        right = min(right, 1 - params.right)
+        bottom = min(bottom, 1 - params.bottom)
+    return left, top, right, bottom
+
+
+def visible_quad_display(
+    projection: ClipCompositingEditorProjection,
+    *,
+    local_time: Time,
+) -> tuple[tuple[float, float], ...]:
+    """Return the visible source rectangle corners after Crop, transformed.
+
+    The rectangle is expressed in normalized source-display coordinates
+    (``[0, 1]`` over the admitted display extent), intersected with every Crop
+    entry that participates at ``local_time`` and then mapped through the same
+    Clip Transform as the composition frame. An empty (fully cropped) result
+    yields ``()``.
+    """
+
+    left, top, right, bottom = effect_crop_window(
+        projection.effects, local_time=local_time
+    )
+    if right <= left or bottom <= top:
+        return ()
+    display_w = float(projection.source_display_width)
+    display_h = float(projection.source_display_height)
+    local = tuple(
+        (
+            (normalized_x - 0.5) * display_w,
+            (normalized_y - 0.5) * display_h,
+        )
+        for normalized_x, normalized_y in (
+            (float(left), float(top)),
+            (float(right), float(top)),
+            (float(right), float(bottom)),
+            (float(left), float(bottom)),
+        )
+    )
+    return _transform_local_points(projection, local)
+
+
+def visible_bounds_display(
+    projection: ClipCompositingEditorProjection,
+    *,
+    local_time: Time,
+) -> tuple[float, float, float, float] | None:
+    """Return the axis-aligned visible bounds in canvas display pixels.
+
+    The bounds are the axis-aligned box of the Transform aware quad, limited by
+    the Crop entries that participate at ``local_time``, which is exactly what
+    the user sees on the Program Monitor at that instant. ``None`` means nothing
+    is visible (a fully cropped object), so no alignment can be expressed.
+    """
+
+    points = visible_quad_display(projection, local_time=local_time)
+    if not points:
+        return None
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def alignment_position_delta(
+    projection: ClipCompositingEditorProjection,
+    alignment: ClipAlignment,
+    *,
+    local_time: Time,
+) -> tuple[Fraction, Fraction] | str:
+    """Return the exact ``(dx, dy)`` position offset one alignment needs.
+
+    The offset is applied to ``ClipTransform.position``, which the shared
+    compositor adds to the canvas center before scale and rotation, so aligning
+    the visible box never changes scale, rotation, opacity or Crop. The visible
+    box is resolved at the requested Clip-local instant.
+    ``CLIP_ALIGNMENT_NOT_VISIBLE`` is returned when nothing is visible, so the
+    caller can report it without guessing.
+    """
+
+    if not isinstance(alignment, ClipAlignment):
+        raise TypeError("alignment must be a ClipAlignment")
+    bounds = visible_bounds_display(projection, local_time=local_time)
+    if bounds is None:
+        return CLIP_ALIGNMENT_NOT_VISIBLE
+    min_x, min_y, max_x, max_y = bounds
+    canvas_w, canvas_h = canvas_display_extent(projection.canvas)
+    delta_x = 0.0
+    delta_y = 0.0
+    if alignment is ClipAlignment.LEFT:
+        delta_x = 0.0 - min_x
+    elif alignment is ClipAlignment.CENTER_HORIZONTAL:
+        delta_x = float(canvas_w) / 2.0 - (min_x + max_x) / 2.0
+    elif alignment is ClipAlignment.RIGHT:
+        delta_x = float(canvas_w) - max_x
+    elif alignment is ClipAlignment.TOP:
+        delta_y = 0.0 - min_y
+    elif alignment is ClipAlignment.CENTER_VERTICAL:
+        delta_y = float(canvas_h) / 2.0 - (min_y + max_y) / 2.0
+    else:
+        delta_y = float(canvas_h) - max_y
+    return display_delta_to_fraction(delta_x), display_delta_to_fraction(delta_y)
+
+
+def alignment_transform(
+    projection: ClipCompositingEditorProjection,
+    alignment: ClipAlignment,
+    *,
+    local_time: Time,
+) -> ClipTransform | str:
+    """Return the persistent Transform one alignment would commit.
+
+    Aligning an already aligned object returns the identical ``ClipTransform``,
+    so the command boundary produces no history entry. The candidate position is
+    checked against the *same* Core limit ``ClipTransform`` itself enforces
+    **before** the value is constructed, so an impossible alignment is a
+    structured refusal (``CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE``) instead of an
+    exception out of a UI slot. Nothing is clamped: an out-of-range candidate is
+    never submitted.
+    """
+
+    delta = alignment_position_delta(
+        projection, alignment, local_time=local_time
+    )
+    if isinstance(delta, str):
+        return delta
+    transform = projection.transform
+    candidate_x = transform.position_x + delta[0]
+    candidate_y = transform.position_y + delta[1]
+    if (
+        abs(candidate_x) > CLIP_TRANSFORM_POSITION_LIMIT
+        or abs(candidate_y) > CLIP_TRANSFORM_POSITION_LIMIT
+    ):
+        return CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE
+    return ClipTransform(
+        position_x=candidate_x,
+        position_y=candidate_y,
+        scale=transform.scale,
+        rotation_degrees_cw=transform.rotation_degrees_cw,
+    )
 
 
 

@@ -1159,3 +1159,67 @@ def test_zh_cn_clip_clipboard_strings_use_runtime_catalogue(
             assert _clip_command_reason_text(reason) != reason
     finally:
         owner.close()
+
+def test_unicut_parameter_entries_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    """Inline keyframe entries, alignments and presets are translated."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_KeyframeDot", "Add keyframe"
+        ) == "添加关键帧"
+        assert QCoreApplication.translate(
+            "_KeyframeDot", "keyframe on this frame"
+        ) == "当前帧有关键帧"
+        assert QCoreApplication.translate(
+            "_KeyframeDot", "Reset animation…"
+        ) == "重置动画…"
+        assert QCoreApplication.translate(
+            "_ClipCompositingPanelAlignment", "Align left"
+        ) == "左对齐"
+        assert QCoreApplication.translate(
+            "_ClipCompositingPanelAlignment", "Center vertically"
+        ) == "垂直居中"
+        assert QCoreApplication.translate(
+            "_ClipCompositingPanelAlignment",
+            "Uses the visible bounds after Crop, scale and rotation.",
+        ) == "依据裁剪、缩放与旋转后的可见范围计算。"
+        assert QCoreApplication.translate(
+            "_AnimationPresetPanel", "Animation presets"
+        ) == "动画预设"
+        assert QCoreApplication.translate(
+            "_AnimationPresetPanel", "Fade in"
+        ) == "淡入"
+        assert QCoreApplication.translate(
+            "_AnimationPresetPanel", "Apply preset"
+        ) == "应用预设"
+        assert QCoreApplication.translate(
+            "ReferencePreviewPanelAnimationPreset",
+            "Animation presets need a Clip with video content.",
+        ) == "动画预设需要包含视频内容的片段。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindowCanvasEntries",
+            "Select one video Clip to align it on the canvas.",
+        ) == "请选择一个视频片段，再在画布上对齐。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindowCanvasEntries",
+            "The aligned position would be outside the supported transform range. "
+            "Reduce the scale or move the object first.",
+        ) == "对齐后的位置会超出支持的变换范围。请先缩小缩放比例或移动对象。"
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_AnimationPresetPanel", "Fade in"
+        ) == "Fade in"
+        assert QCoreApplication.translate(
+            "_KeyframeDot", "Add keyframe"
+        ) == "Add keyframe"
+    finally:
+        fallback_owner.close()

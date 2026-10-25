@@ -72,7 +72,12 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 第二轮对齐（属性分类导航、快捷键速查、工具栏统一焦点、属性滑块手势提交含效果栈与 Mask、图文草稿监看回显与真实 Program 像素证据、画布方向键微调、素材卡片显式快速添加）见
 [交互调查 §8.2](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#82-第二轮-unicut-对齐2026-10-26)；
 该轮尚有两项未完成能力（画面参数实时预演、音量实时预听），它们需要先决定是否允许 Preview 显示未提交参数草稿，
-见[§8.3 待产品决定的最小未决项](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#83-待产品决定的最小未决项)。
+见[§8.3 待产品决定的最小未决项](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#83-待产品决定的最小未决项)；
+该方向现已由用户选定为 session-only monitor parameter draft，但契约替换与实现仍未落地。
+第三轮对齐已交付参数旁关键帧入口、单对象六向画布对齐、入场/出场动画预设（展开为真实关键帧）
+与画布右键快捷操作，范围与未交付项见
+[交互调查 §8.4](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#84-第三轮-unicut-对齐参数旁关键帧六向对齐动画预设与画布右键2026-10-27)；
+可视化 Crop 裁剪框、水平镜像、恒定正向变速、定格帧与实时参数预演仍待按各自 owner/schema 边界实施。
 属性编辑器按“单值结束时提交 / 组合与多行保留显式 Apply 并显示未提交状态”统一。布局规则见
 [Desktop UI Foundation §4.1](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#41-主窗口线框)，提交规则表与实施状态见
 [基础剪辑交互调查 §7](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#7-实施状态与属性提交规则已实施)。用户已确认此前功能库布局人工测试通过；

@@ -6587,6 +6587,7 @@ class PreviewDriver(QtSemanticDriver):
         """Locate the monitor-owned editors in their actual Inspector host."""
         for panel in (
             self.root.compositing_panel(), self.root.keyframe_panel(),
+            self.root.animation_preset_panel(),
             self.root.effects_panel(), self.root.color_panel(),
         ):
             widget = panel.findChild(object_type, object_name)
@@ -6647,6 +6648,224 @@ class PreviewDriver(QtSemanticDriver):
         if commit:
             QTest.keyClick(editor, Qt.Key.Key_Return)
         self.process_events()
+
+    def keyframe_dot(self, parameter: str) -> Any:
+        """Return the inline keyframe entry of one animatable parameter."""
+        from PySide6.QtWidgets import QToolButton
+
+        name = f"movix-preview-keyframe-dot-{parameter}"
+        widget = self._inspector_child(QToolButton, name)
+        if widget is None:
+            raise AssertionError(f"Inspector has no keyframe entry {name!r}")
+        return widget
+
+    def keyframe_dot_state(self, parameter: str) -> str:
+        """Return the entry's projected state token (none/animated/on_keyframe)."""
+        return str(self.keyframe_dot(parameter).property("movixKeyframeState"))
+
+    def keyframe_dot_enabled(self, parameter: str) -> bool:
+        return bool(self.keyframe_dot(parameter).isEnabled())
+
+    def click_keyframe_dot(self, parameter: str) -> None:
+        """Activate one keyframe entry exactly like a user click."""
+        self._click_widget(
+            self.keyframe_dot(parameter),
+            description=f"keyframe entry {parameter}",
+        )
+
+    def open_keyframe_dot_menu(self, parameter: str) -> None:
+        """Open the entry's context menu through a real context-menu event."""
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtGui import QContextMenuEvent
+
+        dot = self.keyframe_dot(parameter)
+        center = dot.rect().center()
+        event = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, center, dot.mapToGlobal(center)
+        )
+        QCoreApplication.sendEvent(dot, event)
+        self.process_events()
+
+    def keyframe_dot_menu(self, parameter: str) -> Any:
+        """Return the entry's open context menu widget."""
+        dot = self.keyframe_dot(parameter)
+        return getattr(dot, "_keyframe_menu", None)
+
+    def align_button(self, alignment: str) -> Any:
+        """Return one of the six single-object canvas align buttons."""
+        from PySide6.QtWidgets import QPushButton
+
+        name = f"movix-preview-align-{alignment}"
+        widget = self._inspector_child(QPushButton, name)
+        if widget is None:
+            raise AssertionError(f"Inspector has no align button {name!r}")
+        return widget
+
+    def align_enabled(self, alignment: str) -> bool:
+        return bool(self.align_button(alignment).isEnabled())
+
+    def click_align(self, alignment: str) -> None:
+        """Activate one canvas alignment exactly like a user click."""
+        self._click_widget(
+            self.align_button(alignment),
+            description=f"align {alignment}",
+        )
+
+    def animation_preset_panel(self) -> Any:
+        return self.root.animation_preset_panel()
+
+    def animation_preset_names(self) -> list[str]:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._inspector_child(
+            QComboBox, "movix-preview-animation-preset"
+        )
+        if combo is None:
+            raise AssertionError("Inspector has no animation preset combo")
+        return [combo.itemText(index) for index in range(combo.count())]
+
+    def select_animation_preset(self, token: str) -> None:
+        """Choose one animation preset by its stable token."""
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._inspector_child(
+            QComboBox, "movix-preview-animation-preset"
+        )
+        if combo is None:
+            raise AssertionError("Inspector has no animation preset combo")
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if combo.itemData(position) == token
+            ),
+            None,
+        )
+        if index is None:
+            raise AssertionError(f"animation preset {token!r} is not offered")
+        if not combo.isEnabled():
+            raise AssertionError("the animation preset combo is disabled")
+        self._click_widget(combo, description="animation preset combo")
+        combo.setCurrentIndex(index)
+        self.process_events()
+
+    def set_animation_duration(self, frames: int) -> None:
+        """Set the preset duration in whole Sequence frames."""
+        from PySide6.QtWidgets import QSpinBox
+
+        spin = self._inspector_child(
+            QSpinBox, "movix-preview-animation-duration"
+        )
+        if spin is None:
+            raise AssertionError("Inspector has no animation duration field")
+        if not spin.isEnabled():
+            raise AssertionError("the animation duration field is disabled")
+        spin.setFocus()
+        spin.selectAll()
+        spin.setValue(int(frames))
+        self.process_events()
+
+    def animation_duration_limits(self) -> tuple[int, int]:
+        from PySide6.QtWidgets import QSpinBox
+
+        spin = self._inspector_child(
+            QSpinBox, "movix-preview-animation-duration"
+        )
+        if spin is None:
+            raise AssertionError("Inspector has no animation duration field")
+        return int(spin.minimum()), int(spin.maximum())
+
+    def click_animation_apply(self) -> None:
+        """Apply the chosen preset through its visible button."""
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._inspector_child(
+            QPushButton, "movix-preview-animation-apply"
+        )
+        if button is None:
+            raise AssertionError("Inspector has no animation apply button")
+        self._click_widget(button, description="apply animation preset")
+
+    def animation_feedback(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self._inspector_child(
+            QLabel, "movix-preview-animation-feedback"
+        )
+        if label is None:
+            return ""
+        return label.text() if label.isVisible() else ""
+
+    def open_canvas_context_menu(self) -> None:
+        """Open the Program canvas context menu through a real event."""
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtGui import QContextMenuEvent
+
+        canvas = self._composition_label()
+        center = canvas.rect().center()
+        event = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, center, canvas.mapToGlobal(center)
+        )
+        QCoreApplication.sendEvent(canvas, event)
+        self.process_events()
+
+    def canvas_context_menu(self) -> Any:
+        """Return the open canvas context menu widget, if any."""
+        from PySide6.QtWidgets import QMenu
+
+        window = self.root.window()
+        menu = window.findChild(QMenu, "movix-canvas-context-menu")
+        if menu is None or not menu.isVisible():
+            return None
+        return menu
+
+    def canvas_context_entry_names(self) -> list[str]:
+        from PySide6.QtWidgets import QMenu
+
+        menu = self.canvas_context_menu()
+        if not isinstance(menu, QMenu):
+            raise AssertionError("no canvas context menu is open")
+        return [
+            action.objectName()
+            for action in menu.actions()
+            if action.objectName()
+        ]
+
+    def canvas_context_entry_enabled(self, object_name: str) -> bool:
+        from PySide6.QtWidgets import QMenu
+
+        menu = self.canvas_context_menu()
+        if not isinstance(menu, QMenu):
+            raise AssertionError("no canvas context menu is open")
+        for action in menu.actions():
+            if action.objectName() == object_name:
+                return bool(action.isEnabled())
+        raise AssertionError(f"canvas context menu has no entry {object_name!r}")
+
+    def trigger_canvas_context_entry(self, object_name: str) -> None:
+        """Activate one canvas context entry exactly like a user click."""
+        from PySide6.QtWidgets import QMenu
+
+        menu = self.canvas_context_menu()
+        if not isinstance(menu, QMenu):
+            raise AssertionError("no canvas context menu is open")
+        for action in menu.actions():
+            if action.objectName() == object_name:
+                action.trigger()
+                self.process_events()
+                return
+        raise AssertionError(f"canvas context menu has no entry {object_name!r}")
+
+    def dismiss_canvas_context_menu(self) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        menu = self.canvas_context_menu()
+        if isinstance(menu, QMenu):
+            menu.close()
+            self.process_events()
+
+    def canvas_has_focus(self) -> bool:
+        return bool(self._composition_label().hasFocus())
 
     def effect_projection(self) -> Any | None:
         return self.root.clip_compositing_projection()

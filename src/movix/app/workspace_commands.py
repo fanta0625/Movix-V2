@@ -46,6 +46,7 @@ from movix.core._project import Project
 from movix.editing import (
     AddClipEffectEdit,
     AddClipKeyframeEdit,
+    AddClipKeyframesEdit,
     AddTimelineTransitionEdit,
     DeleteClipEdit,
     MoveClipEffectEdit,
@@ -124,6 +125,10 @@ from .project_session import (
 )
 from .project_storage import ProjectStorageError
 from .magnetic import MagneticPlanRejection, plan_magnetic_delete
+from .clip_animation_presets import (
+    ClipAnimationPreset,
+    plan_clip_animation_preset,
+)
 from .clip_copy import (
     ClipCopyCapture,
     ClipPasteKind,
@@ -396,6 +401,7 @@ class CommandId(str, Enum):
     EDIT_COPY = "edit.copy"
     EDIT_PASTE = "edit.paste"
     EDIT_DUPLICATE = "edit.duplicate"
+    EDIT_APPLY_CLIP_ANIMATION_PRESET = "edit.apply_clip_animation_preset"
 
 
 class CommandReasonCode(str, Enum):
@@ -1167,6 +1173,34 @@ class SetClipKeyframeInterpolationCommandPayload:
         if not isinstance(self.interpolation, KeyframeInterpolation):
             raise TypeError(
                 "interpolation must be a closed KeyframeInterpolation"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyClipAnimationPresetCommandPayload:
+    """Expand one entrance/exit animation preset into real Clip keyframes.
+
+    ``duration_frames`` is a whole number of Sequence edit frames: the request
+    builder resolves it onto exact ``Time`` with the current Sequence edit rate,
+    so no float and no wall-clock duration ever enters the Project. The payload
+    carries no keyframe identity or value; the app planner owns the expansion.
+    """
+
+    clip_id: EntityId
+    preset: ClipAnimationPreset
+    duration_frames: int
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.preset, ClipAnimationPreset):
+            raise TypeError("preset must be a ClipAnimationPreset")
+        if (
+            isinstance(self.duration_frames, bool)
+            or not isinstance(self.duration_frames, int)
+            or self.duration_frames <= 0
+        ):
+            raise ValueError(
+                "duration_frames must be a positive non-bool integer"
             )
 
 
@@ -3196,6 +3230,20 @@ _COMMAND_DEFINITIONS = (
         (_T, _P),
         _PRODUCT,
         "timeline_duplicate",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_APPLY_CLIP_ANIMATION_PRESET,
+        _C,
+        None,
+        _LOCAL,
+        (ApplyClipAnimationPresetCommandPayload,),
+        _NO_RESUME,
+        "editing.add_clip_keyframes",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
         "edit",
         "project_edit",
     ),
@@ -5543,6 +5591,7 @@ class WorkspaceCommandRouter:
             CommandId.EDIT_SET_CLIP_KEYFRAME_INTERPOLATION,
             CommandId.EDIT_REMOVE_CLIP_KEYFRAME,
             CommandId.EDIT_RESET_CLIP_COMPOSITING,
+            CommandId.EDIT_APPLY_CLIP_ANIMATION_PRESET,
         }:
             if b_projection is None:
                 raise AssertionError(
@@ -8199,6 +8248,10 @@ def _clip_keyframe_edit_request(
             "Reset clip compositing",
             impact_summary=(clip.id,),
         )
+    if isinstance(payload, ApplyClipAnimationPresetCommandPayload):
+        return _clip_animation_preset_edit_request(
+            projection, clip, edit_rate, payload
+        )
     if not isinstance(parameter, AnimatableParameter):
         return "clip_keyframe_target_invalid"
     if isinstance(payload, AddClipKeyframeCommandPayload):
@@ -8259,6 +8312,40 @@ def _clip_keyframe_edit_request(
         (operation,),  # type: ignore[arg-type]
         name,
         impact_summary=(clip.id,),
+    )
+
+
+def _clip_animation_preset_edit_request(
+    projection: _TabProjection,
+    clip: object,
+    edit_rate: object,
+    payload: ApplyClipAnimationPresetCommandPayload,
+) -> ProjectEditRequest | str:
+    """Expand one animation preset into one atomic keyframe transaction.
+
+    The preset planner owns the expansion (which parameter, which exact
+    Clip-local times and values); this boundary only resolves the requested
+    whole edit frames into an exact ``Time`` and refuses anything the planner
+    rejects with its stable reason token. Because the whole expansion is one
+    ``AddClipKeyframesEdit``, a partial animation can never be committed and one
+    Undo restores the state before the preset.
+    """
+
+    duration = Time.frames(payload.duration_frames, edit_rate)
+    plan = plan_clip_animation_preset(
+        clip,  # type: ignore[arg-type]
+        payload.preset,
+        duration,
+        canvas=projection.session.project.sequence.program_settings.canvas,
+        edit_rate=edit_rate,  # type: ignore[arg-type]
+    )
+    if isinstance(plan, str):
+        return plan
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (AddClipKeyframesEdit(plan.clip_id, plan.parameter, plan.keyframes),),
+        "Apply clip animation preset",
+        impact_summary=(plan.clip_id,),
     )
 
 

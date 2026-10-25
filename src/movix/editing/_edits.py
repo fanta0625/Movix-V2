@@ -1135,6 +1135,48 @@ class AddClipKeyframeEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class AddClipKeyframesEdit:
+    """Add several keyframes of one parameter as one atomic transaction.
+
+    This is the operation an animation preset expands into: the caller decides
+    which Clip-local times and values a preset means, and this edit either
+    records every point or nothing at all. Any occupied local time or any
+    duplicate identity rejects the whole batch before a candidate is recorded,
+    so a partial animation can never be committed (``FXK-REQ-077``).
+    """
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframes: tuple[Keyframe, ...]
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_animatable_parameter(self.parameter)
+        try:
+            values = tuple(self.keyframes)
+        except TypeError as error:
+            raise TypeError("keyframes must be a sequence") from error
+        if not values:
+            raise ValueError("keyframes must not be empty")
+        times: set[Time] = set()
+        identities: set[EntityId] = set()
+        for keyframe in values:
+            _require_keyframe(keyframe)
+            _require_keyframe_parameter(self.parameter, keyframe)
+            if keyframe.time in times:
+                raise ValueError("keyframes must not repeat a Clip-local time")
+            if keyframe.id in identities:
+                raise ValueError("keyframes must not repeat an identity")
+            times.add(keyframe.time)
+            identities.add(keyframe.id)
+        object.__setattr__(
+            self,
+            "keyframes",
+            tuple(sorted(values, key=lambda value: value.time)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class UpdateClipKeyframeEdit:
     """Replace the value of one existing keyframe by stable identity."""
 
@@ -1922,6 +1964,7 @@ GraphEditOperation = (
     | SetVideoColorInterpretationEdit
     | RemoveVideoColorInterpretationEdit
     | AddClipKeyframeEdit
+    | AddClipKeyframesEdit
     | UpdateClipKeyframeEdit
     | MoveClipKeyframeEdit
     | SetClipKeyframeInterpolationEdit
@@ -2004,6 +2047,7 @@ _DEFAULT_NAMES = {
     SetVideoColorInterpretationEdit: "Set Video Color Interpretation",
     RemoveVideoColorInterpretationEdit: "Remove Video Color Interpretation",
     AddClipKeyframeEdit: "Add Keyframe",
+    AddClipKeyframesEdit: "Apply Clip Animation Preset",
     UpdateClipKeyframeEdit: "Update Keyframe",
     MoveClipKeyframeEdit: "Move Keyframe",
     SetClipKeyframeInterpolationEdit: "Set Keyframe Interpolation",
@@ -2350,6 +2394,7 @@ def _apply_clip_effects(
 def _apply_clip_keyframes(
     editor: object,
     operation: AddClipKeyframeEdit
+    | AddClipKeyframesEdit
     | UpdateClipKeyframeEdit
     | MoveClipKeyframeEdit
     | SetClipKeyframeInterpolationEdit
@@ -2412,7 +2457,25 @@ def _apply_clip_keyframes(
     keyframes = () if parameter_track is None else parameter_track.keyframes
 
     removed_value: Fraction | PositionValue | None = None
-    if isinstance(operation, AddClipKeyframeEdit):
+    if isinstance(operation, AddClipKeyframesEdit):
+        for keyframe in operation.keyframes:
+            _require_keyframe_parameter(parameter, keyframe)
+            if (
+                parameter_track is not None
+                and parameter_track.keyframe_at(keyframe.time) is not None
+            ):
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "A keyframe already exists at this Clip-local time",
+                    entity_id=keyframe.id,
+                    path=(
+                        f"clips.{clip.id}.compositing.animation."
+                        f"{parameter.value}"
+                    ),
+                    details={"reason": "keyframe_time_occupied"},
+                )
+        keyframes = keyframes + operation.keyframes
+    elif isinstance(operation, AddClipKeyframeEdit):
         _require_keyframe_parameter(parameter, operation.keyframe)
         if (
             parameter_track is not None
@@ -3088,6 +3151,7 @@ def _apply_operation(
         operation,
         (
             AddClipKeyframeEdit,
+            AddClipKeyframesEdit,
             UpdateClipKeyframeEdit,
             MoveClipKeyframeEdit,
             SetClipKeyframeInterpolationEdit,

@@ -1,6 +1,12 @@
 """Application coordination for the native per-tab Project product path."""
 
 from .av_preview import AVPreviewCoordinator
+from .clip_animation_presets import (
+    CLIP_ANIMATION_PRESET_DEFAULT_FRAMES,
+    ClipAnimationPreset,
+    ClipAnimationPresetPlan,
+    plan_clip_animation_preset,
+)
 from .clip_copy import (
     ClipCopyCapture,
     ClipCopyEntry,
@@ -277,6 +283,7 @@ from .workspace_commands import (
     RenameMarkerCommandPayload,
     SetClipMuteCommandPayload,
     AddClipKeyframeCommandPayload,
+    ApplyClipAnimationPresetCommandPayload,
     UpdateClipKeyframeCommandPayload,
     MoveClipKeyframeCommandPayload,
     SetClipKeyframeInterpolationCommandPayload,
@@ -403,6 +410,10 @@ __all__ = [
     "ClipPasteKind",
     "ClipPastePlan",
     "begin_clip_paste_admission",
+    "CLIP_ANIMATION_PRESET_DEFAULT_FRAMES",
+    "ClipAnimationPreset",
+    "ClipAnimationPresetPlan",
+    "plan_clip_animation_preset",
     "capture_clip_copy",
     "clip_paste_observation_scope",
     "paste_edit_for_plan",
@@ -426,6 +437,7 @@ __all__ = [
     "RenameMarkerCommandPayload",
     "SetClipMuteCommandPayload",
     "AddClipKeyframeCommandPayload",
+    "ApplyClipAnimationPresetCommandPayload",
     "UpdateClipKeyframeCommandPayload",
     "MoveClipKeyframeCommandPayload",
     "SetClipKeyframeInterpolationCommandPayload",

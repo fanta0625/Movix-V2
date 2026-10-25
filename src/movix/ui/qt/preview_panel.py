@@ -37,9 +37,12 @@ try:
         QLineEdit,
         QListWidget,
         QListWidgetItem,
+        QMenu,
         QPushButton,
         QSlider,
         QSizePolicy,
+        QSpinBox,
+        QToolButton,
         QVBoxLayout,
         QWidget,
     )
@@ -74,11 +77,14 @@ from movix.core import (
 from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
+    CLIP_ANIMATION_PRESET_DEFAULT_FRAMES,
+    ClipAnimationPreset,
     PlaybackStatus,
     VisualStatus,
 )
 from movix.ui import PreviewRequest, PreviewState, PreviewStatus
 from movix.ui._compositing_editor import (
+    ClipAlignment,
     ClipCompositingEditorProjection,
     canvas_display_extent,
     composition_corners,
@@ -207,6 +213,9 @@ class _PreviewCanvasLabel(QLabel):
 
     composition_committed = Signal(object, object)
     composition_drag_changed = Signal(bool)
+    # One context-menu request at a global position; the Workspace owns the menu
+    # because it owns the QActions and their command-state projection.
+    context_menu_requested = Signal(object)
 
     _HANDLE_RADIUS = 7
     # Arrow-key nudge: one display pixel per press, ten per press with Shift,
@@ -493,6 +502,12 @@ class _PreviewCanvasLabel(QLabel):
         if _point_in_polygon(x, y, points):
             return "body", None
         return None
+
+    def contextMenuEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        """Route the mouse and Menu-key context request to the Workspace."""
+
+        self.context_menu_requested.emit(event.globalPos())
+        event.accept()
 
     def mousePressEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         projection = self._compositing_projection
@@ -830,6 +845,219 @@ class _RecordRangeBar(QWidget):
 
 
 
+class _KeyframeDot(QToolButton):
+    """One animatable parameter's inline keyframe entry in the Inspector.
+
+    The dot is a *view* of the Clip-owned keyframe state plus an intent source:
+    what it renders comes from the same ``ClipKeyframeProjection`` the keyframe
+    panel and the Timeline parameter lane consume, and every activation is
+    routed by the Workspace to the existing keyframe commands. It never writes
+    Project state, never samples the playhead itself and never creates a
+    keyframe as a side effect of editing a value.
+
+    Four states stay visually distinct: not animated (outline), animated with no
+    point on this frame (half filled), animated with a point on this frame
+    (filled), and not editable (disabled: no animation target or locked Track).
+    """
+
+    #: ``(parameter, keyframe_id | None)`` — a point id means delete, else add.
+    toggle_requested = Signal(object, object)
+    navigate_requested = Signal(object, bool)
+    reset_requested = Signal(object)
+    parameter_selected = Signal(object)
+
+    STATE_NONE = "none"
+    STATE_ANIMATED = "animated"
+    STATE_ON_KEYFRAME = "on_keyframe"
+
+    _GLYPHS = {
+        STATE_NONE: "◇",
+        STATE_ANIMATED: "◈",
+        STATE_ON_KEYFRAME: "◆",
+    }
+
+    def __init__(
+        self,
+        parameter: object,
+        label: str,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._parameter = parameter
+        self._label = label
+        self._state = self.STATE_NONE
+        self._editable = False
+        self._track_editable = True
+        self._keyframe_id: str | None = None
+        self._has_previous = False
+        self._has_next = False
+        self._keyframe_menu: object | None = None
+        self.setObjectName(f"movix-preview-keyframe-dot-{label_key(parameter)}")
+        self.setText(self._GLYPHS[self.STATE_NONE])
+        self.setAutoRaise(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedWidth(16)
+        self.setMinimumWidth(16)
+        self.setMaximumWidth(16)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self.setProperty("movixKeyframeState", self.STATE_NONE)
+        self.clicked.connect(self._toggle)
+        self._refresh_text()
+        self.setEnabled(False)
+
+    @property
+    def parameter(self) -> object:
+        return self._parameter
+
+    @property
+    def keyframe_state(self) -> str:
+        return self._state
+
+    @property
+    def current_keyframe_id(self) -> str | None:
+        return self._keyframe_id
+
+    def set_parameter_state(
+        self,
+        state: KeyframeParameterProjection | None,
+        *,
+        editable: bool,
+    ) -> None:
+        """Adopt one parameter projection plus the current editability."""
+
+        self._editable = bool(editable) and state is not None
+        if state is None:
+            self._state = self.STATE_NONE
+            self._keyframe_id = None
+            self._has_previous = False
+            self._has_next = False
+        else:
+            self._keyframe_id = state.current_keyframe_id
+            if state.is_on_keyframe:
+                self._state = self.STATE_ON_KEYFRAME
+            elif state.is_animated:
+                self._state = self.STATE_ANIMATED
+            else:
+                self._state = self.STATE_NONE
+            self._has_previous = state.has_previous
+            self._has_next = state.has_next
+        self.setProperty("movixKeyframeState", self._state)
+        self.setEnabled(self._editable and self._track_editable)
+        self._refresh_text()
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def set_track_editable(self, editable: bool) -> None:
+        """Fold the Track lock / target availability into the entry state."""
+
+        self._track_editable = bool(editable)
+        self.setEnabled(self._editable and self._track_editable)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        """The entry is a fixed 20px glyph, not a text button."""
+
+        return QSize(16, 22)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(16, 22)
+
+    def _refresh_text(self) -> None:
+        self.setText(self._GLYPHS[self._state])
+        self.setAccessibleName(self._accessible_text())
+        self.setToolTip(self._tooltip_text())
+
+    def _accessible_text(self) -> str:
+        state_text = {
+            self.STATE_NONE: self.tr("no keyframes"),
+            self.STATE_ANIMATED: self.tr("animated, no keyframe on this frame"),
+            self.STATE_ON_KEYFRAME: self.tr("keyframe on this frame"),
+        }[self._state]
+        return self.tr("Keyframe for {parameter}: {state}").format(
+            parameter=self._label, state=state_text
+        )
+
+    def _tooltip_text(self) -> str:
+        if not (self._editable and self._track_editable):
+            return self.tr(
+                "Keyframes are unavailable: select one video Clip on an "
+                "unlocked track."
+            )
+        if self._state == self.STATE_ON_KEYFRAME:
+            return self.tr(
+                "This frame has a keyframe for {parameter}. Click to delete it; "
+                "right-click for previous/next navigation and reset."
+            ).format(parameter=self._label)
+        if self._state == self.STATE_ANIMATED:
+            return self.tr(
+                "{parameter} is animated and this frame has no keyframe. Click "
+                "to add one at the current time."
+            ).format(parameter=self._label)
+        return self.tr(
+            "Click to add the first keyframe of {parameter} at the current "
+            "time."
+        ).format(parameter=self._label)
+
+    def _toggle(self) -> None:
+        if not self._editable:
+            return
+        self.parameter_selected.emit(self._parameter)
+        # A point on this frame means the click removes it; otherwise the click
+        # adds a point holding the current evaluated value.
+        self.toggle_requested.emit(self._parameter, self._keyframe_id)
+
+    def contextMenuEvent(self, event: QEvent) -> None:  # noqa: N802
+        """Offer per-parameter keyframe navigation without a second owner.
+
+        The menu is a non-blocking popup of the existing keyframe intents; it
+        owns no state and closes with the entry, Escape or a click elsewhere.
+        """
+
+        if not (self._editable and self._track_editable):
+            event.ignore()
+            return
+        self.parameter_selected.emit(self._parameter)
+        menu = QMenu(self)
+        menu.setObjectName(f"{self.objectName()}-menu")
+        add_action = menu.addAction(
+            self.tr("Delete keyframe")
+            if self._state == self.STATE_ON_KEYFRAME
+            else self.tr("Add keyframe")
+        )
+        menu.addSeparator()
+        previous_action = menu.addAction(self.tr("Previous keyframe"))
+        previous_action.setEnabled(self._has_previous)
+        next_action = menu.addAction(self.tr("Next keyframe"))
+        next_action.setEnabled(self._has_next)
+        menu.addSeparator()
+        reset_action = menu.addAction(self.tr("Reset animation…"))
+        reset_action.setEnabled(self._state != self.STATE_NONE)
+
+        def _on_triggered(chosen: object) -> None:
+            if chosen is add_action:
+                self.toggle_requested.emit(self._parameter, self._keyframe_id)
+            elif chosen is previous_action:
+                self.navigate_requested.emit(self._parameter, False)
+            elif chosen is next_action:
+                self.navigate_requested.emit(self._parameter, True)
+            elif chosen is reset_action:
+                self.reset_requested.emit(self._parameter)
+
+        menu.triggered.connect(_on_triggered)
+        menu.aboutToHide.connect(menu.deleteLater)
+        self._keyframe_menu = menu
+        menu.popup(event.globalPos())
+        event.accept()
+
+
+def label_key(parameter: object) -> str:
+    """Return the stable object-name token of one animatable parameter."""
+
+    value = getattr(parameter, "value", None)
+    return str(value if isinstance(value, str) else parameter)
+
+
 class _ClipCompositingPanel(QWidget):
     """Transform / Opacity / blend-mode editor bound to the current revision.
 
@@ -852,6 +1080,14 @@ class _ClipCompositingPanel(QWidget):
     # True while a Program-monitor gesture (frame drag or numeric slider) owns
     # Escape, so the window-level Escape shortcut yields to it.
     gesture_active = Signal(bool)
+    # Inline keyframe entries reuse the existing keyframe commands: the Workspace
+    # routes them to the same handlers the keyframe panel and lane use.
+    keyframe_toggle_requested = Signal(object, object)
+    keyframe_navigate_requested = Signal(object, bool)
+    keyframe_reset_requested = Signal(object)
+    keyframe_parameter_selected = Signal(object)
+    # One of the six single-object canvas alignments.
+    alignment_requested = Signal(object)
 
     _FIELD_OBJECT_NAMES = {
         "position_x": "movix-preview-transform-x",
@@ -879,6 +1115,7 @@ class _ClipCompositingPanel(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._projection: ClipCompositingEditorProjection | None = None
+        self._keyframe_projection: ClipKeyframeProjection | None = None
         self._blend_feedback_text = ""
         self._fields: dict[str, QLineEdit] = {}
         # Last (project_revision, projected text) published per numeric field,
@@ -891,11 +1128,26 @@ class _ClipCompositingPanel(QWidget):
         self._published_target: tuple[str, str] | None = None
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        # A tight rhythm keeps the four columns (keyframe entry, caption,
+        # numeric editor, slider) inside the 360px minimum Inspector.
+        layout.setSpacing(2)
         layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
-        layout.setColumnStretch(2, 1)
+        # Column 0 carries the inline keyframe entry, 1 the caption, 2 the
+        # numeric editor and 3 the slider that absorbs the remaining width.
+        layout.setColumnStretch(3, 1)
+        self._keyframe_dots: dict[str, _KeyframeDot] = {}
         self._sliders: dict[str, _InspectorSliderField] = {}
-        for row, (field_name, label) in enumerate(
+        position_dot = self._add_keyframe_dot(
+            layout, 0, AnimatableParameter.POSITION, self.tr("Position")
+        )
+        position_caption = QLabel(self.tr("Position"), self)
+        position_caption.setMinimumWidth(0)
+        position_caption.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        layout.addWidget(position_caption, 0, 1)
+        first_row = 1
+        for offset, (field_name, label) in enumerate(
             (
                 ("position_x", "X"),
                 ("position_y", "Y"),
@@ -903,12 +1155,20 @@ class _ClipCompositingPanel(QWidget):
                 ("rotation_degrees_cw", self.tr("Rotation")),
             )
         ):
+            row = first_row + offset
+            if field_name not in ("position_x", "position_y"):
+                parameter = (
+                    AnimatableParameter.SCALE
+                    if field_name == "scale"
+                    else AnimatableParameter.ROTATION
+                )
+                self._add_keyframe_dot(layout, row, parameter, label)
             caption = QLabel(label, self)
             caption.setMinimumWidth(0)
             caption.setSizePolicy(
                 QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
             )
-            layout.addWidget(caption, row, 0)
+            layout.addWidget(caption, row, 1)
             editor = QLineEdit(self)
             editor.setObjectName(self._FIELD_OBJECT_NAMES[field_name])
             editor.setAccessibleName(label)
@@ -921,7 +1181,7 @@ class _ClipCompositingPanel(QWidget):
             editor.editingFinished.connect(
                 lambda name=field_name: self._commit_transform_field(name)
             )
-            layout.addWidget(editor, row, 1)
+            layout.addWidget(editor, row, 2)
             self._fields[field_name] = editor
             minimum, maximum, steps = self._SLIDER_RANGES[field_name]
             slider = _InspectorSliderField(
@@ -952,14 +1212,19 @@ class _ClipCompositingPanel(QWidget):
                 )
             )
             slider.gesture_changed.connect(self.gesture_active.emit)
-            layout.addWidget(slider, row, 2)
+            layout.addWidget(slider, row, 3)
             self._sliders[field_name] = slider
+        opacity_row = first_row + 4
+        self._add_keyframe_dot(
+            layout, opacity_row, AnimatableParameter.OPACITY,
+            self.tr("Opacity"),
+        )
         opacity_caption = QLabel(self.tr("Opacity"), self)
         opacity_caption.setMinimumWidth(0)
         opacity_caption.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        layout.addWidget(opacity_caption, 4, 0)
+        layout.addWidget(opacity_caption, opacity_row, 1)
         self._opacity_field = QLineEdit(self)
         self._opacity_field.setObjectName("movix-preview-opacity")
         self._opacity_field.setAccessibleName(self.tr("Opacity"))
@@ -970,7 +1235,7 @@ class _ClipCompositingPanel(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._opacity_field.editingFinished.connect(self._commit_opacity_field)
-        layout.addWidget(self._opacity_field, 4, 1)
+        layout.addWidget(self._opacity_field, opacity_row, 2)
         minimum, maximum, steps = self._OPACITY_SLIDER_RANGE
         self._opacity_slider = _InspectorSliderField(
             self._opacity_field,
@@ -996,13 +1261,14 @@ class _ClipCompositingPanel(QWidget):
         self._opacity_slider.gesture_changed.connect(
             lambda active: None if active else self._sync_opacity_slider()
         )
-        layout.addWidget(self._opacity_slider, 4, 2)
+        layout.addWidget(self._opacity_slider, opacity_row, 3)
+        zoom_row = opacity_row + 1
         zoom_caption = QLabel(self.tr("Zoom"), self)
         zoom_caption.setMinimumWidth(0)
         zoom_caption.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        layout.addWidget(zoom_caption, 5, 0)
+        layout.addWidget(zoom_caption, zoom_row, 1)
         self._zoom_spin = QDoubleSpinBox(self)
         self._zoom_spin.setObjectName("movix-preview-monitor-zoom")
         self._zoom_spin.setAccessibleName(self.tr("Monitor zoom"))
@@ -1016,14 +1282,15 @@ class _ClipCompositingPanel(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         self._zoom_spin.valueChanged.connect(self.monitor_zoom_changed.emit)
-        layout.addWidget(self._zoom_spin, 5, 1, 1, 2)
+        layout.addWidget(self._zoom_spin, zoom_row, 2, 1, 2)
 
+        blend_row = zoom_row + 1
         blend_caption = QLabel(self.tr("Blend mode"), self)
         blend_caption.setMinimumWidth(0)
         blend_caption.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        layout.addWidget(blend_caption, 6, 0)
+        layout.addWidget(blend_caption, blend_row, 1)
         self._blend_combo = QComboBox(self)
         self._blend_combo.setObjectName("movix-preview-blend-mode")
         self._blend_combo.setAccessibleName(self.tr("Blend mode"))
@@ -1044,7 +1311,7 @@ class _ClipCompositingPanel(QWidget):
         self._blend_combo.currentIndexChanged.connect(
             self._commit_blend_mode
         )
-        layout.addWidget(self._blend_combo, 6, 1, 1, 2)
+        layout.addWidget(self._blend_combo, blend_row, 2, 1, 2)
         self._blend_feedback = QLabel("", self)
         self._blend_feedback.setObjectName("movix-preview-blend-feedback")
         self._blend_feedback.setAccessibleName(
@@ -1053,7 +1320,94 @@ class _ClipCompositingPanel(QWidget):
         self._blend_feedback.setWordWrap(True)
         self._blend_feedback.setMinimumWidth(0)
         self._blend_feedback.setVisible(False)
-        layout.addWidget(self._blend_feedback, 7, 0, 1, 3)
+        layout.addWidget(self._blend_feedback, blend_row + 1, 0, 1, 4)
+
+        # Six single-object canvas alignments. They only propose a new
+        # ``ClipTransform`` position; the Workspace resolves it against the
+        # shared composition geometry and submits the existing Transform
+        # command, so there is no second layout algorithm.
+        self._alignment_buttons: dict[ClipAlignment, QPushButton] = {}
+        align_row = blend_row + 2
+        # The six entries form one uniform row: a nested box keeps them evenly
+        # sized instead of inheriting the caption/field/slider column widths.
+        align_row_layout = QHBoxLayout()
+        align_row_layout.setContentsMargins(0, 0, 0, 0)
+        align_row_layout.setSpacing(2)
+        for index, (alignment, glyph, label, tooltip) in enumerate(
+            (
+                (
+                    ClipAlignment.LEFT,
+                    "\u2190",
+                    self.tr("Align left"),
+                    self.tr(
+                        "Move the visible object box to the left canvas edge."
+                    ),
+                ),
+                (
+                    ClipAlignment.CENTER_HORIZONTAL,
+                    "\u2194",
+                    self.tr("Center horizontally"),
+                    self.tr(
+                        "Center the visible object box horizontally on the "
+                        "canvas."
+                    ),
+                ),
+                (
+                    ClipAlignment.RIGHT,
+                    "\u2192",
+                    self.tr("Align right"),
+                    self.tr(
+                        "Move the visible object box to the right canvas edge."
+                    ),
+                ),
+                (
+                    ClipAlignment.TOP,
+                    "\u2191",
+                    self.tr("Align top"),
+                    self.tr(
+                        "Move the visible object box to the top canvas edge."
+                    ),
+                ),
+                (
+                    ClipAlignment.CENTER_VERTICAL,
+                    "\u2195",
+                    self.tr("Center vertically"),
+                    self.tr(
+                        "Center the visible object box vertically on the canvas."
+                    ),
+                ),
+                (
+                    ClipAlignment.BOTTOM,
+                    "\u2193",
+                    self.tr("Align bottom"),
+                    self.tr(
+                        "Move the visible object box to the bottom canvas edge."
+                    ),
+                ),
+            )
+        ):
+            button = QPushButton(glyph, self)
+            button.setObjectName(f"movix-preview-align-{alignment.value}")
+            button.setAccessibleName(label)
+            button.setToolTip(
+                tooltip + " " + self.tr(
+                    "Uses the visible bounds after Crop, scale and rotation."
+                )
+            )
+            button.setMinimumWidth(24)
+            button.setMaximumWidth(64)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+            )
+            button.clicked.connect(
+                lambda _checked=False, value=alignment: (
+                    self.alignment_requested.emit(value)
+                )
+            )
+            align_row_layout.addWidget(button, 0)
+            self._alignment_buttons[alignment] = button
+        align_row_layout.addStretch(1)
+        layout.addLayout(align_row_layout, align_row, 0, 1, 4)
 
         self._reset_transform_button = QPushButton(
             self.tr("Reset Transform"), self
@@ -1087,7 +1441,7 @@ class _ClipCompositingPanel(QWidget):
         ))
         self._reset_blend_button.clicked.connect(self._reset_blend_mode)
         reset_layout.addWidget(self._reset_blend_button, 1)
-        layout.addLayout(reset_layout, 8, 0, 1, 3)
+        layout.addLayout(reset_layout, align_row + 1, 0, 1, 4)
         for button in (
             self._reset_transform_button,
             self._reset_opacity_button,
@@ -1099,6 +1453,60 @@ class _ClipCompositingPanel(QWidget):
             )
         self._set_fields_enabled(False)
         self.setVisible(False)
+
+    def _add_keyframe_dot(
+        self,
+        layout: QGridLayout,
+        row: int,
+        parameter: AnimatableParameter,
+        label: str,
+    ) -> _KeyframeDot:
+        """Create and register the inline keyframe entry of one parameter."""
+
+        dot = _KeyframeDot(parameter, label, self)
+        dot.toggle_requested.connect(self.keyframe_toggle_requested.emit)
+        dot.navigate_requested.connect(self.keyframe_navigate_requested.emit)
+        dot.reset_requested.connect(self.keyframe_reset_requested.emit)
+        dot.parameter_selected.connect(self.keyframe_parameter_selected.emit)
+        layout.addWidget(dot, row, 0)
+        self._keyframe_dots[label_key(parameter)] = dot
+        return dot
+
+    def set_keyframe_projection(
+        self, projection: ClipKeyframeProjection | None
+    ) -> None:
+        """Drive the inline keyframe entries from the existing projection.
+
+        The projection is the same object the keyframe panel and the Timeline
+        lane consume, so the dot cannot disagree with them. A ``None``
+        projection disables every entry instead of showing a fake state.
+        """
+
+        if projection is not None and not isinstance(
+            projection, ClipKeyframeProjection
+        ):
+            raise TypeError(
+                "projection must be a ClipKeyframeProjection or None"
+            )
+        self._keyframe_projection = projection
+        editable = (
+            projection is not None
+            and self._projection is not None
+            and not self._projection.track_locked
+        )
+        for key, dot in self._keyframe_dots.items():
+            state = None
+            if projection is not None:
+                parameter = dot.parameter
+                state = next(
+                    (
+                        item
+                        for item in projection.parameters
+                        if item.parameter is parameter
+                    ),
+                    None,
+                )
+            dot.set_parameter_state(state, editable=editable)
 
     def projection(self) -> ClipCompositingEditorProjection | None:
         return self._projection
@@ -1126,9 +1534,11 @@ class _ClipCompositingPanel(QWidget):
             self._blend_feedback_text = ""
             self._show_blend_feedback("")
             self.setVisible(False)
+            self.set_keyframe_projection(self._keyframe_projection)
             return
         self.setVisible(True)
         self._set_fields_enabled(not projection.track_locked)
+        self.set_keyframe_projection(self._keyframe_projection)
         self._blend_combo.blockSignals(True)
         self._blend_combo.setCurrentIndex(
             next(
@@ -1222,6 +1632,10 @@ class _ClipCompositingPanel(QWidget):
         self._reset_transform_button.setEnabled(enabled)
         self._reset_opacity_button.setEnabled(enabled)
         self._reset_blend_button.setEnabled(enabled)
+        for button in self._alignment_buttons.values():
+            button.setEnabled(enabled)
+        for dot in self._keyframe_dots.values():
+            dot.set_track_editable(enabled)
 
     def _sync_transform_sliders(self) -> None:
         """Keep every slider on the accepted value after a projection/commit."""
@@ -2575,6 +2989,161 @@ def _parse_parameter_value(
     return _parse_fraction(text)
 
 
+class _AnimationPresetPanel(QWidget):
+    """Entrance/exit animation presets that expand into real keyframes.
+
+    The panel only chooses a preset and a duration in whole Sequence edit
+    frames; the app planner decides which parameter it animates and which exact
+    Clip-local times and values it records, and the existing keyframe commands
+    then own the single atomic transaction. There is no parallel animation model
+    and no automatic keyframe on any value edit.
+    """
+
+    apply_requested = Signal(object, object, int)
+
+    _LABELS = (
+        (ClipAnimationPreset.FADE_IN, "Fade in"),
+        (ClipAnimationPreset.FADE_OUT, "Fade out"),
+        (ClipAnimationPreset.SLIDE_IN, "Slide in"),
+        (ClipAnimationPreset.SLIDE_OUT, "Slide out"),
+        (ClipAnimationPreset.ZOOM_IN, "Zoom in"),
+        (ClipAnimationPreset.ZOOM_OUT, "Zoom out"),
+    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-preview-animation-presets")
+        self.setMinimumWidth(0)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._clip_id: str | None = None
+        self._edit_rate: FrameRate | None = None
+        self._available = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        # One compact row: the preset, its length in frames and the explicit
+        # apply entry. The section is identified by the combo's accessible name
+        # and tooltips so the entry never forces the Program monitor to grow a
+        # whole extra label row at the minimum window size.
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        self._preset_combo = QComboBox(self)
+        self._preset_combo.setObjectName("movix-preview-animation-preset")
+        self._preset_combo.setAccessibleName(self.tr("Animation preset"))
+        for preset, label in self._LABELS:
+            self._preset_combo.addItem(self.tr(label), preset.value)
+        self._preset_combo.setMinimumWidth(96)
+        self._preset_combo.setMaximumWidth(160)
+        self._preset_combo.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        row.addWidget(self._preset_combo, 0)
+        self._duration_spin = QSpinBox(self)
+        self._duration_spin.setObjectName("movix-preview-animation-duration")
+        self._duration_spin.setAccessibleName(
+            self.tr("Animation duration in Sequence frames")
+        )
+        self._duration_spin.setRange(1, 250)
+        self._duration_spin.setValue(
+            CLIP_ANIMATION_PRESET_DEFAULT_FRAMES
+        )
+        self._duration_spin.setMinimumWidth(72)
+        self._duration_spin.setMaximumWidth(120)
+        self._duration_spin.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        row.addWidget(self._duration_spin, 0)
+        duration_caption = QLabel(self.tr("frames"), self)
+        duration_caption.setMinimumWidth(0)
+        row.addWidget(duration_caption, 0)
+        self._apply_button = QPushButton(self.tr("Apply preset"), self)
+        self._apply_button.setObjectName("movix-preview-animation-apply")
+        self._apply_button.setAccessibleName(self.tr("Apply preset"))
+        self._apply_button.setToolTip(self.tr(
+            "Expand the chosen preset into Clip keyframes in one undoable step. "
+            "A parameter that already has keyframes is refused; reset its "
+            "animation first."
+        ))
+        self._apply_button.setMinimumWidth(0)
+        self._apply_button.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+        self._apply_button.clicked.connect(self._apply)
+        row.addWidget(self._apply_button, 0)
+        layout.addLayout(row)
+        self._feedback = QLabel("", self)
+        self._feedback.setObjectName("movix-preview-animation-feedback")
+        self._feedback.setAccessibleName(
+            self.tr("Animation preset status")
+        )
+        self._feedback.setWordWrap(True)
+        self._feedback.setMinimumWidth(0)
+        self._feedback.setVisible(False)
+        layout.addWidget(self._feedback)
+        self._set_available(False)
+
+    def set_state(
+        self,
+        *,
+        clip_id: str | None,
+        clip_frames: int | None,
+        edit_rate: FrameRate | None,
+        track_locked: bool,
+    ) -> None:
+        """Bind the preset entry to one Clip's exact frame budget.
+
+        ``clip_frames`` is the whole number of edit frames the Clip occupies, so
+        the duration control can never propose a preset longer than the Clip.
+        """
+
+        self._clip_id = clip_id
+        self._edit_rate = edit_rate
+        available = (
+            clip_id is not None
+            and clip_frames is not None
+            and clip_frames > 0
+            and edit_rate is not None
+            and not track_locked
+        )
+        if available:
+            self._duration_spin.setRange(1, max(1, clip_frames))
+            if self._duration_spin.value() > clip_frames:
+                self._duration_spin.setValue(clip_frames)
+        self._set_available(available)
+
+    def _set_available(self, available: bool) -> None:
+        self._available = available
+        self._preset_combo.setEnabled(available)
+        self._duration_spin.setEnabled(available)
+        self._apply_button.setEnabled(available)
+        # A Clip-bound entry disappears when no single video Clip owns it, so
+        # it never steals height from the Program monitor or fakes an entry.
+        self.setVisible(available)
+        if not available:
+            self.set_feedback("")
+
+    def set_feedback(self, text: str) -> None:
+        self._feedback.setText(text)
+        self._feedback.setVisible(bool(text))
+
+    def _apply(self) -> None:
+        if not self._available or self._clip_id is None:
+            return
+        token = self._preset_combo.currentData()
+        if not isinstance(token, str):
+            return
+        try:
+            preset = ClipAnimationPreset(token)
+        except ValueError:
+            return
+        self.apply_requested.emit(
+            self._clip_id, preset, int(self._duration_spin.value())
+        )
+
+
 class ReferencePreviewPanel(QWidget):
     """Display platform-independent preview state and emit transport requests."""
 
@@ -2613,6 +3182,16 @@ class ReferencePreviewPanel(QWidget):
     keyframe_interpolation_committed = Signal(object, object, object, object)
     keyframe_navigate_requested = Signal(object, object, bool)
     keyframe_reset_requested = Signal(object, object)
+    # Inline parameter keyframe entries reuse the same Workspace handlers.
+    keyframe_toggle_requested = Signal(object, object)
+    keyframe_navigate_from_dot_requested = Signal(object, bool)
+    keyframe_reset_from_dot_requested = Signal(object)
+    # One of the six single-object canvas alignments.
+    alignment_requested = Signal(object)
+    # ``(clip_id, preset, duration_frames)`` for one animation preset.
+    animation_preset_requested = Signal(object, object, int)
+    # One context-menu request from the Program canvas at a global position.
+    canvas_context_menu_requested = Signal(object)
     color_committed = Signal(object, object)
     color_reset_requested = Signal(object)
     color_bypass_toggled = Signal(bool)
@@ -2638,6 +3217,9 @@ class ReferencePreviewPanel(QWidget):
         self._preview_scaled_pixmap: QPixmap | None = None
         self._preview_scaled_key: tuple[int, int, float] | None = None
         self._semantic_theme_tokens: _SemanticThemeTokens | None = None
+        # Exact Sequence edit rate resolved by the caller for the selected Clip;
+        # it only informs the animation preset frame budget.
+        self._keyframe_edit_rate: FrameRate | None = None
         self._seek_drag_active = False
         self._diagnostics_text_value = ""
 
@@ -2915,6 +3497,26 @@ class ReferencePreviewPanel(QWidget):
         self._keyframe_panel.reset_requested.connect(
             self.keyframe_reset_requested.emit
         )
+        self._compositing_panel.keyframe_toggle_requested.connect(
+            self.keyframe_toggle_requested.emit
+        )
+        self._compositing_panel.keyframe_navigate_requested.connect(
+            self.keyframe_navigate_from_dot_requested.emit
+        )
+        self._compositing_panel.keyframe_reset_requested.connect(
+            self.keyframe_reset_from_dot_requested.emit
+        )
+        self._compositing_panel.keyframe_parameter_selected.connect(
+            self.keyframe_parameter_selected.emit
+        )
+        self._compositing_panel.alignment_requested.connect(
+            self.alignment_requested.emit
+        )
+        self._animation_preset_panel = _AnimationPresetPanel(self)
+        layout.addWidget(self._animation_preset_panel, 0)
+        self._animation_preset_panel.apply_requested.connect(
+            self.animation_preset_requested.emit
+        )
         self._effects_panel = _ClipEffectsPanel(self)
         layout.addWidget(self._effects_panel, 0)
         self._effects_panel.effect_selection_changed.connect(
@@ -2990,6 +3592,9 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.composition_drag_changed.connect(
             self.composition_drag_state_changed.emit
         )
+        self._preview_label.context_menu_requested.connect(
+            self.canvas_context_menu_requested.emit
+        )
         self._compositing_panel.transform_committed.connect(
             self.clip_transform_committed.emit
         )
@@ -3060,6 +3665,7 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.set_compositing_projection(projection)
         self._compositing_panel.set_projection(projection)
         self._effects_panel.set_projection(projection)
+        self._refresh_animation_preset_state()
 
     def clip_compositing_projection(
         self,
@@ -3201,18 +3807,93 @@ class ReferencePreviewPanel(QWidget):
         self._keyframe_panel.set_feedback(text)
 
     def set_clip_keyframe_projection(
-        self, projection: ClipKeyframeProjection | None
+        self,
+        projection: ClipKeyframeProjection | None,
+        *,
+        edit_rate: FrameRate | None = None,
     ) -> None:
         """Bind or clear the selected Clip's keyframe Inspector.
 
         A ``None`` projection hides the panel and disables every field without
-        touching Project state.
+        touching Project state. ``edit_rate`` is the exact Sequence edit rate the
+        caller resolved for this Project; the animation preset entry uses it to
+        express the Clip length in whole frames, and it never overrides the
+        Program configure rate the transport already owns.
         """
 
+        if edit_rate is not None and not isinstance(edit_rate, FrameRate):
+            raise TypeError("edit_rate must be a FrameRate or None")
+        if edit_rate is not None:
+            self._keyframe_edit_rate = edit_rate
         self._keyframe_panel.set_projection(projection)
+        self._compositing_panel.set_keyframe_projection(projection)
+        self._refresh_animation_preset_state()
 
     def clip_keyframe_projection(self) -> ClipKeyframeProjection | None:
         return self._keyframe_panel.projection()
+
+    def animation_preset_panel(self) -> _AnimationPresetPanel:
+        return self._animation_preset_panel
+
+    def show_animation_preset_feedback(self, reason: str) -> None:
+        """Report a refused preset as bounded, localized text.
+
+        The reason token stays technical; the sentence goes through the existing
+        Qt i18n path. Nothing here touches Project, history, dirty or revision.
+        """
+
+        if not reason:
+            self._animation_preset_panel.set_feedback("")
+            return
+        messages = {
+            "clip_animation_preset_parameter_animated": self.tr(
+                "This parameter already has keyframes. Reset its animation "
+                "first if you want to replace it with a preset."
+            ),
+            "clip_animation_preset_duration_invalid": self.tr(
+                "The preset duration must be a whole number of Sequence frames "
+                "that fits inside the Clip."
+            ),
+            "clip_animation_preset_no_video": self.tr(
+                "Animation presets need a Clip with video content."
+            ),
+            "keyframe_time_occupied": self.tr(
+                "A keyframe already exists at the time this preset needs."
+            ),
+            "track_locked": self.tr(
+                "The Clip is on a locked track; unlock it before applying an "
+                "animation preset."
+            ),
+            "clip_target_invalid": self.tr(
+                "The selected Clip no longer exists."
+            ),
+        }
+        text = messages.get(reason)
+        if text is None:
+            text = self.tr("The animation preset was refused.")
+        self._animation_preset_panel.set_feedback(text)
+
+    def _refresh_animation_preset_state(self) -> None:
+        """Bind the preset entry to the current single-Clip frame budget."""
+
+        compositing = self._compositing_panel.projection()
+        keyframes = self._keyframe_panel.projection()
+        rate = self._keyframe_edit_rate or self._edit_rate
+        clip_frames: int | None = None
+        if keyframes is not None and rate is not None:
+            ratio = keyframes.visible_range.duration.to_fraction() * Fraction(
+                rate.numerator, rate.denominator
+            )
+            if ratio.denominator == 1:
+                clip_frames = int(ratio)
+        self._animation_preset_panel.set_state(
+            clip_id=None if compositing is None else compositing.clip_id,
+            clip_frames=clip_frames,
+            edit_rate=rate,
+            track_locked=(
+                compositing is not None and compositing.track_locked
+            ),
+        )
 
     def effects_panel(self) -> _ClipEffectsPanel:
         return self._effects_panel
