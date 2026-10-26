@@ -1279,6 +1279,39 @@ def test_unicut_crop_fade_and_favorite_strings_use_zh_catalogue(
     finally:
         owner.close()
 
+def test_unicut_batch_transform_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    """The canvas multi-selection refusals keep the single zh_CN path."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "WorkspaceWindow", "Transformed {count} clips"
+        ) == "已变换 {count} 个片段"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "A selected Clip is on a locked track. Unlock it before "
+            "transforming the selection.",
+        ) == "所选片段位于已锁定的轨道。请先解锁再变换选择。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "A selected Clip is animated but this frame has no keyframe. "
+            "Add a keyframe there first; no keyframe is created automatically.",
+        ) == (
+            "所选片段带有动画，但当前帧没有关键帧。请先在该处添加关键帧；"
+            "不会自动创建关键帧。"
+        )
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "That gesture expresses no transform. Drag further from the "
+            "boundary center.",
+        ) == "该手势没有产生有效变换。请从边界中心向外拖动更远。"
+    finally:
+        owner.close()
+
     fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
     try:
         assert QCoreApplication.translate(

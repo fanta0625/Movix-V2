@@ -321,6 +321,7 @@ class CommandId(str, Enum):
     EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"
     EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
+    EDIT_SET_CLIPS_TRANSFORM = "edit.set_clips_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
     EDIT_SET_CLIP_BLEND_MODE = "edit.set_clip_blend_mode"
     EDIT_SET_CLIP_COLOR = "edit.set_clip_color"
@@ -1039,6 +1040,87 @@ class SetClipTransformCommandPayload:
         _identity(self.clip_id, "clip_id")
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("transform must be a ClipTransform")
+
+
+@dataclass(frozen=True, slots=True)
+class BatchClipKeyframeCommand:
+    """One existing keyframe value a canvas batch gesture rewrites."""
+
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    value: PositionValue | Fraction
+
+    def __post_init__(self) -> None:
+        if self.parameter not in (
+            AnimatableParameter.POSITION,
+            AnimatableParameter.SCALE,
+            AnimatableParameter.ROTATION,
+        ):
+            raise ValueError(
+                "a batch gesture only rewrites position/scale/rotation"
+            )
+        _identity(self.keyframe_id, "keyframe_id")
+        _keyframe_value(self.parameter, self.value)
+
+
+@dataclass(frozen=True, slots=True)
+class BatchClipTransformCommand:
+    """One member of a canvas batch Transform submission."""
+
+    clip_id: EntityId
+    transform: ClipTransform | None = None
+    keyframes: tuple[BatchClipKeyframeCommand, ...] = ()
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if self.transform is not None and not isinstance(
+            self.transform, ClipTransform
+        ):
+            raise TypeError("transform must be a ClipTransform or None")
+        values = tuple(self.keyframes)
+        if any(
+            not isinstance(item, BatchClipKeyframeCommand) for item in values
+        ):
+            raise TypeError(
+                "keyframes must contain BatchClipKeyframeCommand values"
+            )
+        if len({item.parameter for item in values}) != len(values):
+            raise ValueError("keyframes must not repeat one parameter")
+        object.__setattr__(self, "keyframes", values)
+        if self.transform is None and not values:
+            raise ValueError(
+                "a batch member needs a static transform or a keyframe value"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipsTransformCommandPayload:
+    """Replace several video Clips' Transforms in one atomic submission.
+
+    One canvas batch gesture (translate/scale/rotate around the shared visible
+    boundary) becomes one payload and one ``ProjectEditRequest``, so it is one
+    history entry and one Undo. Every member names its own Clip explicitly; the
+    UI selection is never used in its place. An animated member rewrites the
+    keyframe that already sits on this frame instead of creating one, and a
+    member that needs neither a static write nor a keyframe write is not a
+    legal payload.
+    """
+
+    members: tuple[BatchClipTransformCommand, ...]
+
+    def __post_init__(self) -> None:
+        values = tuple(self.members)
+        if not values:
+            raise ValueError("a batch transform needs at least one member")
+        if any(
+            not isinstance(item, BatchClipTransformCommand) for item in values
+        ):
+            raise TypeError(
+                "members must contain BatchClipTransformCommand values"
+            )
+        if len({item.clip_id for item in values}) != len(values):
+            raise ValueError("members must not repeat one Clip identity")
+        object.__setattr__(self, "members", values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2524,6 +2606,20 @@ _COMMAND_DEFINITIONS = (
         (SetClipTransformCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_transform",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIPS_TRANSFORM,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipsTransformCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clips_transform",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -5568,6 +5664,32 @@ class WorkspaceCommandRouter:
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
             return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_SET_CLIPS_TRANSFORM:
+            if b_projection is None:
+                raise AssertionError(
+                    "Batch Clip transform requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, SetClipsTransformCommandPayload):
+                raise AssertionError(
+                    "Batch Clip transform payload gate accepted invalid data"
+                )
+            request_or_reason = _clip_batch_transform_edit_request(
+                b_projection, payload
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
         if invocation.command_id is CommandId.EDIT_SET_CLIP_AUDIO_FADE:
             if b_projection is None:
                 raise AssertionError(
@@ -8266,6 +8388,62 @@ def _clip_compositing_edit_request(
     )
 
 
+BATCH_TRANSFORM_EMPTY = "batch_transform_empty"
+
+
+def _clip_batch_transform_edit_request(
+    projection: _TabProjection,
+    payload: SetClipsTransformCommandPayload,
+) -> ProjectEditRequest | str:
+    """Resolve one canvas batch Transform submission into one transaction.
+
+    Every member is explicit; the UI selection is never used in its place. A
+    missing Clip, a Clip without a video Element or a locked Track is rejected
+    with a stable code and zero side effects, and the whole group is refused
+    when any member is illegal (the shared history engine never publishes a
+    partial candidate). A member that is animated rewrites the keyframe its own
+    payload names, so no automatic keyframe is ever created here.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    operations: list[SetClipTransformEdit | UpdateClipKeyframeEdit] = []
+    for member in payload.members:
+        try:
+            clip = project.timeline.get_clip(member.clip_id)
+        except CoreError:
+            return "clip_target_invalid"
+        if clip.compositing is None:
+            return "clip_compositing_target_invalid"
+        if member.transform is not None:
+            operations.append(
+                SetClipTransformEdit(
+                    clip_id=member.clip_id,
+                    transform=member.transform,
+                )
+            )
+        for keyframe in member.keyframes:
+            operations.append(
+                UpdateClipKeyframeEdit(
+                    clip_id=member.clip_id,
+                    parameter=keyframe.parameter,
+                    keyframe_id=keyframe.keyframe_id,
+                    value=keyframe.value,
+                )
+            )
+    if not operations:
+        return BATCH_TRANSFORM_EMPTY
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        tuple(operations),
+        "Transform clips",
+        impact_summary=tuple(
+            member.clip_id for member in payload.members
+        ),
+    )
+
+
 def _clip_audio_fade_edit_request(
     projection: _TabProjection,
     payload: SetClipAudioFadeCommandPayload,
@@ -9088,6 +9266,7 @@ __all__ = [
     "SetClipAudioFadeCommandPayload",
     "SetClipBlendModeCommandPayload",
     "SetClipOpacityCommandPayload",
+    "SetClipsTransformCommandPayload",
     "SetAudioMixCommandPayload",
     "SetClipTransformCommandPayload",
     "SetMainMediaTrackCommandPayload",

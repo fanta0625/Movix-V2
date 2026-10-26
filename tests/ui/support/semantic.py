@@ -6734,6 +6734,187 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(label, Qt.Key.Key_Escape)
         self.process_events()
 
+    # --- Canvas multi-selection (FXK-UC-003) ------------------------------
+
+    def canvas_selection_projection(self) -> Any | None:
+        return self.root.canvas_selection_projection()
+
+    def canvas_rect(self) -> Any:
+        """Return the fitted Program canvas rectangle in widget coordinates."""
+
+        self._reveal_monitor()
+        return self.root.preview_canvas_label().canvas_rect()
+
+    def canvas_object_points(
+        self, clip_id: str
+    ) -> tuple[tuple[float, float], ...]:
+        self._canvas_label()
+        return self.root.canvas_object_points(clip_id)
+
+    def canvas_object_center(self, clip_id: str) -> tuple[float, float]:
+        points = self.canvas_object_points(clip_id)
+        if not points:
+            raise AssertionError(f"canvas has no visible object {clip_id!r}")
+        return (
+            sum(point[0] for point in points) / len(points),
+            sum(point[1] for point in points) / len(points),
+        )
+
+    def canvas_selection_frame_points(
+        self,
+    ) -> tuple[tuple[float, float], ...]:
+        self._canvas_label()
+        return self.root.canvas_selection_frame_points()
+
+    def canvas_selection_handle_point(
+        self, name: str
+    ) -> tuple[float, float]:
+        self._canvas_label()
+        for handle, x, y in self.root.canvas_selection_handle_points():
+            if handle == name:
+                return x, y
+        raise AssertionError(f"canvas selection has no {name!r} handle")
+
+    def canvas_hover_clip_id(self) -> str | None:
+        return self.root.canvas_hover_clip_id()
+
+    def is_dragging_canvas_selection(self) -> bool:
+        return self.root.is_dragging_canvas_selection()
+
+    def canvas_marquee_points(self) -> tuple[tuple[float, float], ...]:
+        return self.root.canvas_marquee_points()
+
+    def canvas_selection_draft(self) -> Any | None:
+        return self.root.canvas_selection_draft()
+
+    def _canvas_label(self) -> Any:
+        self._reveal_monitor()
+        self.process_events()
+        label = self._composition_label()
+        if not label.isVisible():
+            raise AssertionError("Program canvas is not visible")
+        return label
+
+    def press_canvas_point(
+        self, x: float, y: float, *, shift: bool = False
+    ) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._canvas_label()
+        modifier = (
+            Qt.KeyboardModifier.ShiftModifier
+            if shift
+            else Qt.KeyboardModifier.NoModifier
+        )
+        QTest.mousePress(
+            label,
+            Qt.MouseButton.LeftButton,
+            modifier,
+            QPoint(int(round(x)), int(round(y))),
+        )
+        self.process_events()
+
+    def move_canvas_pointer(
+        self, x: float, y: float, *, shift: bool = False
+    ) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        del shift
+        label = self._canvas_label()
+        QTest.mouseMove(label, QPoint(int(round(x)), int(round(y))), 0)
+        self.process_events()
+
+    def release_canvas_pointer(
+        self, x: float, y: float, *, shift: bool = False
+    ) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._canvas_label()
+        modifier = (
+            Qt.KeyboardModifier.ShiftModifier
+            if shift
+            else Qt.KeyboardModifier.NoModifier
+        )
+        QTest.mouseRelease(
+            label,
+            Qt.MouseButton.LeftButton,
+            modifier,
+            QPoint(int(round(x)), int(round(y))),
+        )
+        self.process_events()
+
+    def click_canvas_point(
+        self, x: float, y: float, *, shift: bool = False
+    ) -> None:
+        self.press_canvas_point(x, y, shift=shift)
+        self.release_canvas_pointer(x, y, shift=shift)
+
+    def click_canvas_object(
+        self, clip_id: str, *, shift: bool = False
+    ) -> None:
+        x, y = self.canvas_object_center(clip_id)
+        self.click_canvas_point(x, y, shift=shift)
+
+    def drag_canvas_object(
+        self, clip_id: str, dx: int, dy: int
+    ) -> None:
+        x, y = self.canvas_object_center(clip_id)
+        self.press_canvas_point(x, y)
+        self.move_canvas_pointer(x + dx, y + dy)
+        self.release_canvas_pointer(x + dx, y + dy)
+
+    def drag_canvas_marquee(
+        self,
+        start: tuple[float, float],
+        end: tuple[float, float],
+        *,
+        shift: bool = False,
+    ) -> None:
+        self.press_canvas_point(start[0], start[1], shift=shift)
+        self.move_canvas_pointer(end[0], end[1], shift=shift)
+        self.release_canvas_pointer(end[0], end[1], shift=shift)
+
+    def drag_canvas_handle(
+        self, name: str, *, factor: float = 2.0, angle_degrees: float = 0.0
+    ) -> None:
+        """Drag one shared-boundary handle with real pointer events."""
+
+        import math
+
+        x, y = self.canvas_selection_handle_point(name)
+        frame = self.canvas_selection_frame_points()
+        if not frame:
+            raise AssertionError("canvas selection has no shared boundary")
+        pivot_x = sum(point[0] for point in frame) / len(frame)
+        pivot_y = sum(point[1] for point in frame) / len(frame)
+        if angle_degrees:
+            radians = math.radians(angle_degrees)
+            dx = x - pivot_x
+            dy = y - pivot_y
+            target_x = pivot_x + dx * math.cos(radians) - dy * math.sin(
+                radians
+            )
+            target_y = pivot_y + dx * math.sin(radians) + dy * math.cos(
+                radians
+            )
+        else:
+            target_x = pivot_x + (x - pivot_x) * factor
+            target_y = pivot_y + (y - pivot_y) * factor
+        self.press_canvas_point(x, y)
+        self.move_canvas_pointer(target_x, target_y)
+        self.release_canvas_pointer(target_x, target_y)
+
+    def escape_canvas_gesture(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        label = self._canvas_label()
+        QTest.keyClick(label, Qt.Key.Key_Escape)
+        self.process_events()
+
     def crop_mode_active(self) -> bool:
         return self.root.crop_mode_active()
 

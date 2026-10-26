@@ -11,6 +11,7 @@ from __future__ import annotations
 from fractions import Fraction
 
 from movix.core import (
+    ClipTransform,
     CoreError,
     StreamKind,
     VideoElement,
@@ -21,6 +22,8 @@ from movix.ui._compositing_editor import (
 )
 
 __all__ = ["build_clip_compositing_projection"]
+
+_BUILD_FAILURES = (AttributeError, CoreError, TypeError, ValueError)
 
 
 def build_clip_compositing_projection(
@@ -38,8 +41,36 @@ def build_clip_compositing_projection(
 
     try:
         clip = project.timeline.get_clip(clip_id)
-    except (AttributeError, CoreError):
+    except _BUILD_FAILURES:
         return None
+    try:
+        track = project.timeline.find_track_for_clip(clip.id)
+    except _BUILD_FAILURES:
+        return None
+    return _build_clip_projection(
+        project,
+        clip,
+        track,
+        project_revision,
+    )
+
+
+def _build_clip_projection(
+    project: object,
+    clip: object,
+    track: object,
+    project_revision: int,
+    *,
+    transform: ClipTransform | None = None,
+) -> ClipCompositingEditorProjection | None:
+    """Build one Clip's editor projection from an already resolved Track.
+
+    ``transform`` overrides the persistent static Transform, so the canvas
+    selection view can carry the **evaluated** Transform of an animated Clip
+    through the same geometry builder. Passing ``None`` keeps the persisted
+    static value, which is what the Inspector editor binds.
+    """
+
     compositing = getattr(clip, "compositing", None)
     if compositing is None:
         return None
@@ -50,13 +81,9 @@ def build_clip_compositing_projection(
     if video_element is None:
         return None
     try:
-        track = project.timeline.find_track_for_clip(clip.id)
-    except (AttributeError, CoreError):
-        return None
-    try:
         asset = project.get_asset(video_element.asset_id)
         stream = asset.get_stream(video_element.stream_id)
-    except (AttributeError, CoreError):
+    except _BUILD_FAILURES:
         return None
     baseline = getattr(asset, "expected_media_baseline", None)
     binding = getattr(stream, "binding", None)
@@ -90,7 +117,9 @@ def build_clip_compositing_projection(
             clip_id=clip.id,
             sequence_id=project.sequence.id,
             project_revision=project_revision,
-            transform=compositing.transform,
+            transform=(
+                compositing.transform if transform is None else transform
+            ),
             opacity=compositing.opacity,
             blend_mode=compositing.blend_mode,
             source_display_width=source_width,
@@ -99,5 +128,5 @@ def build_clip_compositing_projection(
             effects=clip.effects,
             track_locked=track.locked,
         )
-    except (AttributeError, TypeError, ValueError):
+    except _BUILD_FAILURES:
         return None

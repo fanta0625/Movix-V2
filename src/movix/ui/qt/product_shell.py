@@ -126,9 +126,12 @@ from movix.app import (
     SetClipMuteCommandPayload,
     SetMainCaptionTrackCommandPayload,
     SplitCaptionCueCommandPayload,
+    BatchClipKeyframeCommand,
+    BatchClipTransformCommand,
     SetClipBlendModeCommandPayload,
     SetClipColorCommandPayload,
     SetClipOpacityCommandPayload,
+    SetClipsTransformCommandPayload,
     SetClipTransformCommandPayload,
     SetVideoColorInterpretationCommandPayload,
     AddClipKeyframeCommandPayload,
@@ -218,6 +221,17 @@ from movix.media import (
     resolve_color_readiness,
 )
 from movix.ui import SplitClipIntent
+from movix.app.batch_transform import (
+    BATCH_TRANSFORM_ANIMATED_WITHOUT_KEYFRAME,
+    BATCH_TRANSFORM_DEGENERATE_GESTURE,
+    BATCH_TRANSFORM_MEMBER_NOT_VISIBLE,
+    BATCH_TRANSFORM_NO_TARGET,
+    BATCH_TRANSFORM_POSITION_OUT_OF_RANGE,
+    BATCH_TRANSFORM_SCALE_OUT_OF_RANGE,
+    BATCH_TRANSFORM_TRACK_LOCKED,
+    BatchTransformPlan,
+)
+from movix.app.canvas_selection import build_canvas_selection_projection
 from movix.app.clip_compositing import build_clip_compositing_projection
 from movix.app.clip_color import ClipColorTarget, build_clip_color_target
 from movix.app.clip_keyframes import build_clip_keyframe_projection_for_clip
@@ -2960,6 +2974,10 @@ class WorkspaceWindow(QMainWindow):
                     runtime = self._create_tab_runtime(tab)
                     self._tabs_by_id[tab.tab_id] = runtime
                     self._tabs.insertTab(desired_index, runtime.page, "")
+                    # The canvas object view is published once the runtime is
+                    # registered, because it resolves the tab's accepted
+                    # interaction projection.
+                    self._refresh_canvas_selection_editor(runtime, tab)
                 elif tab.project_revision != runtime.project_revision:
                     runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
@@ -3478,6 +3496,26 @@ class WorkspaceWindow(QMainWindow):
         preview_panel.parameter_draft_previewed.connect(
             lambda draft, owned=runtime: self._preview_monitor_draft(
                 owned, draft
+            )
+        )
+        preview_panel.canvas_object_clicked.connect(
+            lambda clip_id, additive, owned=runtime: (
+                self._on_canvas_object_clicked(owned, clip_id, additive)
+            )
+        )
+        preview_panel.canvas_marquee_selected.connect(
+            lambda clip_ids, additive, owned=runtime: (
+                self._on_canvas_marquee_selected(owned, clip_ids, additive)
+            )
+        )
+        preview_panel.batch_transform_committed.connect(
+            lambda plan, owned=runtime: self._dispatch_batch_transform(
+                owned, plan
+            )
+        )
+        preview_panel.batch_transform_refused.connect(
+            lambda reason, owned=runtime: self._on_batch_transform_refused(
+                owned, reason
             )
         )
         workspace_layout.audio_mix_requested.connect(
@@ -4661,6 +4699,238 @@ class WorkspaceWindow(QMainWindow):
         runtime.preview_panel.set_clip_compositing_projection(projection)
         self._refresh_clip_keyframe_editor(runtime, tab, selected[0])
         self._project_clip_color_editor(runtime, tab, project, selected[0])
+
+    def _refresh_canvas_selection_editor(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        """Project the canvas's hittable video objects and the selection.
+
+        The projection carries the evaluated Transform of every video Clip the
+        current Program frame draws plus the accepted selection membership, so
+        the Program canvas can hit-test, sweep and batch-transform without ever
+        owning a second selection. A new projection also ends an in-flight
+        gesture, which is how a playhead move or a Project revision change
+        reclaims the session-only draft.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        try:
+            target = self._target_for_tab(tab)
+            tab_projection = self._command_router._projection.tab_projection(
+                target
+            )
+        except (RuntimeError, ValueError):
+            runtime.preview_panel.set_canvas_selection_projection(None)
+            return
+        if tab_projection is None:
+            runtime.preview_panel.set_canvas_selection_projection(None)
+            return
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            runtime.preview_panel.set_canvas_selection_projection(None)
+            return
+        selection = tab_projection.interaction.selection
+        runtime.preview_panel.set_canvas_selection_projection(
+            build_canvas_selection_projection(
+                project,
+                selected_clip_ids=(
+                    () if selection is None else selection.selected_clip_ids
+                ),
+                primary_clip_id=(
+                    None if selection is None else selection.primary_clip_id
+                ),
+                program_time=tab_projection.playhead,
+                project_revision=tab.project_revision,
+            )
+        )
+
+    def _on_canvas_object_clicked(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        additive: object,
+    ) -> None:
+        """Publish one canvas click as the accepted selection intent.
+
+        Clicking replaces the selection; Shift toggles one member. Nothing is
+        written to the Project: this is the same ``SelectionSummary`` the
+        Timeline already owns, so the Timeline envelope and the Inspector follow
+        the canvas instead of a second selection state.
+        """
+
+        if not isinstance(clip_id, str) or not clip_id:
+            return
+        if not isinstance(additive, bool):
+            return
+        current = self._current_selection(runtime)
+        if current is None:
+            return
+        selected = list(current.selected_clip_ids)
+        if additive and clip_id in selected:
+            selected.remove(clip_id)
+            primary = selected[-1] if selected else None
+        else:
+            if additive and clip_id not in selected:
+                selected.append(clip_id)
+            elif not additive:
+                selected = [clip_id]
+            primary = clip_id
+        self._publish_timeline_selection(
+            runtime, tuple(selected), primary_clip_id=primary
+        )
+
+    def _on_canvas_marquee_selected(
+        self,
+        runtime: _TabRuntime,
+        clip_ids: object,
+        additive: object,
+    ) -> None:
+        """Publish one blank sweep as the accepted selection intent.
+
+        The sweep replaces the selection, or unions with it while Shift is held.
+        A sweep that matches nothing clears the selection, exactly like a click
+        on empty canvas; neither writes Project state.
+        """
+
+        if not isinstance(clip_ids, tuple):
+            return
+        if not isinstance(additive, bool):
+            return
+        current = self._current_selection(runtime)
+        selected = (
+            list(current.selected_clip_ids) if additive and current else []
+        )
+        for clip_id in clip_ids:
+            if not isinstance(clip_id, str) or not clip_id:
+                continue
+            if clip_id not in selected:
+                selected.append(clip_id)
+        primary: str | None = None
+        if selected:
+            previous = None if current is None else current.primary_clip_id
+            primary = previous if previous in selected else selected[-1]
+        self._publish_timeline_selection(
+            runtime, tuple(selected), primary_clip_id=primary
+        )
+
+    def _current_selection(
+        self, runtime: _TabRuntime
+    ) -> SelectionSummary | None:
+        """Return this tab's accepted selection summary, if any."""
+
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime or tab is None:
+            return None
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(
+                target
+            )
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None:
+            return None
+        return projection.interaction.selection
+
+    def _dispatch_batch_transform(
+        self,
+        runtime: _TabRuntime,
+        plan: object,
+    ) -> WorkspaceCommandResult | None:
+        """Submit one canvas batch gesture as one atomic transaction.
+
+        The plan already carries every member's static Transform and the exact
+        existing keyframe values the gesture rewrites, so this only translates
+        it into the command payload. One request means one history entry, one
+        Undo and one revision advance; a rejected or stale request has no side
+        effect and the monitor draft is reclaimed.
+        """
+
+        if not isinstance(plan, BatchTransformPlan):
+            return None
+        members = tuple(
+            BatchClipTransformCommand(
+                member.clip_id,
+                member.static,
+                tuple(
+                    BatchClipKeyframeCommand(
+                        keyframe.parameter,
+                        keyframe.keyframe_id,
+                        keyframe.value,
+                    )
+                    for keyframe in member.keyframes
+                ),
+            )
+            for member in plan.members
+            if member.static is not None or member.keyframes
+        )
+        if not members:
+            return None
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIPS_TRANSFORM,
+            SetClipsTransformCommandPayload(members),
+        )
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Transformed {count} clips").format(
+                    count=len(members)
+                ),
+                5_000,
+            )
+        return result
+
+    def _on_batch_transform_refused(
+        self, runtime: _TabRuntime, reason: object
+    ) -> None:
+        """Tell the user why a canvas batch gesture was refused."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if not isinstance(reason, str):
+            return
+        self.statusBar().showMessage(
+            self._batch_transform_reason_text(reason), 5_000
+        )
+
+    def _batch_transform_reason_text(self, reason: str) -> str:
+        """Translate one stable batch-transform refusal token."""
+
+        messages = {
+            BATCH_TRANSFORM_NO_TARGET: self.tr(
+                "Select at least one video Clip on the canvas first."
+            ),
+            BATCH_TRANSFORM_MEMBER_NOT_VISIBLE: self.tr(
+                "A selected Clip is not visible on this frame, so the whole "
+                "selection cannot be transformed together."
+            ),
+            BATCH_TRANSFORM_TRACK_LOCKED: self.tr(
+                "A selected Clip is on a locked track. Unlock it before "
+                "transforming the selection."
+            ),
+            BATCH_TRANSFORM_ANIMATED_WITHOUT_KEYFRAME: self.tr(
+                "A selected Clip is animated but this frame has no keyframe. "
+                "Add a keyframe there first; no keyframe is created "
+                "automatically."
+            ),
+            BATCH_TRANSFORM_POSITION_OUT_OF_RANGE: self.tr(
+                "The transformed position would leave the supported range. "
+                "Reduce the movement or the scale first."
+            ),
+            BATCH_TRANSFORM_SCALE_OUT_OF_RANGE: self.tr(
+                "The transformed scale would leave the supported range. "
+                "Choose a smaller scale change."
+            ),
+            BATCH_TRANSFORM_DEGENERATE_GESTURE: self.tr(
+                "That gesture expresses no transform. Drag further from the "
+                "boundary center."
+            ),
+        }
+        return messages.get(reason, self.tr("The transform was refused."))
 
     def _clear_clip_color_editor(self, runtime: _TabRuntime) -> None:
         runtime.preview_panel.set_clip_color_projection(None)
@@ -7683,6 +7953,10 @@ class WorkspaceWindow(QMainWindow):
                 )
             except (RuntimeError, ValueError):
                 return False
+            # The canvas object view is instant scoped (Clip activity, Crop and
+            # animated Transform), so publishing the envelope for the new
+            # Program position also republishes it and reclaims any gesture that
+            # belonged to the previous instant.
             if not self._publish_timeline_render(runtime, tab):
                 return False
         runtime.pending_program_playhead = None
@@ -8523,12 +8797,18 @@ class WorkspaceWindow(QMainWindow):
             )
         if envelope is None:
             return False
-        if runtime.timeline._set_render_envelope(envelope):
-            return True
-        return (
+        accepted = runtime.timeline._set_render_envelope(envelope)
+        if not accepted and not (
             runtime.timeline._renderer_state == "loading"
             and runtime.timeline._quick_view is None
-        )
+        ):
+            return False
+        # The canvas object view is scoped to the accepted interaction instant,
+        # so it is republished with the same envelope: selection, Project
+        # revision and Program position changes all reach the canvas together,
+        # and a gesture that belonged to the previous instant is reclaimed.
+        self._refresh_canvas_selection_editor(runtime, tab)
+        return True
 
     def _accept_timeline_viewport(
         self,
@@ -8579,7 +8859,11 @@ class WorkspaceWindow(QMainWindow):
         )
 
     def _publish_timeline_selection(
-        self, runtime: _TabRuntime, selection: object
+        self,
+        runtime: _TabRuntime,
+        selection: object,
+        *,
+        primary_clip_id: object = None,
     ) -> None:
         runtime.selected_overlay_id = ""
         if runtime.drag_binding is not None:
@@ -8607,11 +8891,16 @@ class WorkspaceWindow(QMainWindow):
                         projection._resolve_visual_key(clip_id)
                 except (KeyError, TypeError):
                     return
+        resolved_primary = None
+        if selected:
+            resolved_primary = selected[0]
+            if isinstance(primary_clip_id, str) and primary_clip_id in selected:
+                resolved_primary = primary_clip_id
         try:
             self._command_router.update_interaction(
                 target=target,
                 selected_clip_ids=selected,
-                primary_clip_id=None if not selected else selected[0],
+                primary_clip_id=resolved_primary,
             )
         except (RuntimeError, ValueError):
             return

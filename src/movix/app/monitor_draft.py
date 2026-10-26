@@ -8,6 +8,8 @@ surface family:
   object,
 * :class:`MonitorVideoParameterDraft` — uncommitted Clip Transform, Clip
   Opacity and/or effect-stack entries of exactly one video Clip,
+* :class:`MonitorVideoTransformSetDraft` — uncommitted Clip Transform of
+  several video Clips at once (one canvas batch gesture),
 * :class:`MonitorAudioLevelDraft` — an uncommitted Audio Element and/or Media
   Track level adjustment,
 * :class:`MonitorAudioFadeDraft` — an uncommitted Clip-owned head/tail audio
@@ -25,6 +27,9 @@ Identity binding is explicit and one-draft-at-a-time:
 * a video draft addresses ``clip_id`` and only the effect entries it names
   (``MonitorEffectDraft`` cannot express identity, kind, enablement, active
   range or stack order, so those always come from the accepted entry),
+* a transform-set draft addresses each member ``clip_id`` and carries only that
+  member's Transform; it is the multi-target form of the same Clip Transform
+  value a single video draft can carry,
 * an audio draft addresses ``track_id`` (and optionally one
   ``clip_id``/``element_id``).
 
@@ -172,6 +177,59 @@ class MonitorVideoParameterDraft:
 
 
 @dataclass(frozen=True, slots=True)
+class MonitorClipTransformDraft:
+    """One member of a multi-Clip canvas Transform draft."""
+
+    clip_id: EntityId
+    transform: ClipTransform
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+
+
+@dataclass(frozen=True, slots=True)
+class MonitorVideoTransformSetDraft:
+    """Uncommitted Transforms of several video Clips from one canvas gesture.
+
+    A canvas batch gesture moves, scales or rotates every selected video Clip
+    around their shared visible boundary, so its uncommitted value is one
+    Transform per member. The draft is the multi-target form of the same
+    Clip-owned Transform: it never carries selection, track order, keyframe
+    identities or a group identity, and the Program projection applies each
+    member value only to the contribution whose ``clip_id`` it names.
+    """
+
+    transforms: tuple[MonitorClipTransformDraft, ...]
+
+    def __post_init__(self) -> None:
+        values = tuple(self.transforms)
+        if not values:
+            raise ValueError("a transform-set draft needs at least one member")
+        if any(
+            not isinstance(value, MonitorClipTransformDraft)
+            for value in values
+        ):
+            raise TypeError(
+                "transforms must contain MonitorClipTransformDraft values"
+            )
+        if len({value.clip_id for value in values}) != len(values):
+            raise ValueError(
+                "transforms must not repeat one Clip identity"
+            )
+        object.__setattr__(self, "transforms", values)
+
+    def transform_for(self, clip_id: EntityId) -> ClipTransform | None:
+        """Return the drafted Transform of exactly this Clip, or ``None``."""
+
+        for value in self.transforms:
+            if value.clip_id == clip_id:
+                return value.transform
+        return None
+
+
+@dataclass(frozen=True, slots=True)
 class MonitorAudioLevelDraft:
     """Uncommitted level adjustment of one Media Track and/or Audio Element.
 
@@ -242,6 +300,7 @@ class MonitorAudioFadeDraft:
 MonitorDraft = (
     MonitorGraphicsDraft
     | MonitorVideoParameterDraft
+    | MonitorVideoTransformSetDraft
     | MonitorAudioLevelDraft
     | MonitorAudioFadeDraft
 )
@@ -249,6 +308,7 @@ MonitorDraft = (
 _DRAFT_TYPES = (
     MonitorGraphicsDraft,
     MonitorVideoParameterDraft,
+    MonitorVideoTransformSetDraft,
     MonitorAudioLevelDraft,
     MonitorAudioFadeDraft,
 )
@@ -274,8 +334,10 @@ def _require_monitor_draft(value: object | None) -> MonitorDraft | None:
 __all__ = [
     "MonitorAudioFadeDraft",
     "MonitorAudioLevelDraft",
+    "MonitorClipTransformDraft",
     "MonitorDraft",
     "MonitorEffectDraft",
     "MonitorGraphicsDraft",
     "MonitorVideoParameterDraft",
+    "MonitorVideoTransformSetDraft",
 ]

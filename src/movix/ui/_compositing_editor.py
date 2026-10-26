@@ -21,6 +21,7 @@ from fractions import Fraction
 
 from movix.core import (
     CLIP_TRANSFORM_POSITION_LIMIT,
+    AnimatableParameter,
     ClipBlendMode,
     ClipEffect,
     ClipTransform,
@@ -41,17 +42,24 @@ __all__ = [
     "CROP_DRAG_INVALID",
     "CROP_HANDLE_NAMES",
     "CROP_SOURCE_WINDOW",
+    "CanvasClipTransformAnimation",
+    "CanvasObject",
+    "CanvasSelectionProjection",
     "ClipAlignment",
     "ClipCompositingEditorProjection",
     "alignment_position_delta",
     "alignment_transform",
     "canvas_display_extent",
+    "canvas_hit_test",
+    "canvas_marquee_selection",
+    "canvas_selection_bounds",
     "composition_corners",
     "crop_entry_window",
     "crop_handle_display_points",
     "crop_insets_from_display_point",
     "crop_window_display_points",
     "display_delta_to_fraction",
+    "display_point_in_quad",
     "display_point_to_source_normalized",
     "effect_crop_window",
     "mask_boundary_points",
@@ -187,6 +195,196 @@ class ClipCompositingEditorProjection:
             if effect.id == effect_id:
                 return effect
         return None
+
+
+#: The three Clip Transform parameters a canvas batch gesture can change.
+_CANVAS_BATCH_PARAMETERS = (
+    AnimatableParameter.POSITION,
+    AnimatableParameter.SCALE,
+    AnimatableParameter.ROTATION,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CanvasClipTransformAnimation:
+    """One animated Transform parameter of a canvas object at one instant.
+
+    ``keyframe_id`` is the point that sits exactly on the object's current
+    Clip-local time, or ``None`` when the parameter is animated but this frame
+    has no point. A batch gesture refuses a member that has a parameter in the
+    second state, because there is no point to update and automatic keyframe
+    creation is not a permitted policy (Effects Contract §3.7).
+    """
+
+    parameter: AnimatableParameter
+    keyframe_id: EntityId | None
+
+    def __post_init__(self) -> None:
+        if self.parameter not in _CANVAS_BATCH_PARAMETERS:
+            raise ValueError(
+                "a canvas batch gesture only covers position/scale/rotation"
+            )
+        if self.keyframe_id is not None and (
+            not isinstance(self.keyframe_id, str) or not self.keyframe_id
+        ):
+            raise ValueError(
+                "keyframe_id must be a non-empty EntityId or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class CanvasObject:
+    """One video Clip's canvas silhouette plus its persistence facts.
+
+    ``projection.transform`` is the Transform **evaluated** at ``local_time``
+    (the Core evaluator's own answer), so hit testing, the shared bounds and a
+    batch gesture all describe the picture the user actually sees. The static
+    value and the animated-parameter state stay next to it because a committed
+    gesture must write each of them through its own existing path.
+    """
+
+    projection: ClipCompositingEditorProjection
+    local_time: Time
+    static_transform: ClipTransform
+    animation: tuple[CanvasClipTransformAnimation, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(
+            self.projection, ClipCompositingEditorProjection
+        ):
+            raise TypeError(
+                "projection must be a ClipCompositingEditorProjection"
+            )
+        if not isinstance(self.local_time, Time):
+            raise TypeError("local_time must be a Time")
+        if not isinstance(self.static_transform, ClipTransform):
+            raise TypeError("static_transform must be a ClipTransform")
+        values = tuple(self.animation)
+        if any(
+            not isinstance(item, CanvasClipTransformAnimation)
+            for item in values
+        ):
+            raise TypeError(
+                "animation must contain CanvasClipTransformAnimation values"
+            )
+        if len({item.parameter for item in values}) != len(values):
+            raise ValueError("animation must not repeat one parameter")
+        object.__setattr__(self, "animation", values)
+
+    @property
+    def clip_id(self) -> EntityId:
+        return self.projection.clip_id
+
+    @property
+    def transform(self) -> ClipTransform:
+        return self.projection.transform
+
+    def animated_parameter(
+        self, parameter: AnimatableParameter
+    ) -> CanvasClipTransformAnimation | None:
+        for item in self.animation:
+            if item.parameter is parameter:
+                return item
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class CanvasSelectionProjection:
+    """Every hittable video object on the current Program frame.
+
+    This is a *view* of the one selection owner: ``selected_clip_ids`` and
+    ``primary_clip_id`` are copied from the accepted ``SelectionSummary`` and
+    never written back from here. ``objects`` is bottom-to-top in Track order,
+    the same order the Program compositor stacks layers, so the last match is
+    the topmost visible object. ``inactive_selected_clip_ids`` names selected
+    video Clips this instant does not draw, so a batch gesture refuses the
+    whole group instead of silently transforming only the visible members.
+    """
+
+    sequence_id: EntityId
+    project_revision: int
+    canvas: ProgramCanvas
+    objects: tuple[CanvasObject, ...]
+    selected_clip_ids: tuple[EntityId, ...] = ()
+    primary_clip_id: EntityId | None = None
+    inactive_selected_clip_ids: tuple[EntityId, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.sequence_id, str) or not self.sequence_id:
+            raise ValueError("sequence_id must be a non-empty EntityId")
+        if (
+            isinstance(self.project_revision, bool)
+            or not isinstance(self.project_revision, int)
+            or self.project_revision < 0
+        ):
+            raise ValueError(
+                "project_revision must be a non-bool non-negative integer"
+            )
+        if not isinstance(self.canvas, ProgramCanvas):
+            raise TypeError("canvas must be a ProgramCanvas")
+        objects = tuple(self.objects)
+        if any(not isinstance(item, CanvasObject) for item in objects):
+            raise TypeError("objects must contain CanvasObject values")
+        if len({item.clip_id for item in objects}) != len(objects):
+            raise ValueError("objects must not repeat one Clip identity")
+        object.__setattr__(self, "objects", objects)
+        selected = tuple(self.selected_clip_ids)
+        if any(not isinstance(value, str) or not value for value in selected):
+            raise ValueError(
+                "selected_clip_ids must be non-empty EntityIds"
+            )
+        if len(set(selected)) != len(selected):
+            raise ValueError("selected_clip_ids must not repeat an identity")
+        object.__setattr__(self, "selected_clip_ids", selected)
+        if self.primary_clip_id is not None:
+            if (
+                not isinstance(self.primary_clip_id, str)
+                or not self.primary_clip_id
+            ):
+                raise ValueError(
+                    "primary_clip_id must be a non-empty EntityId or None"
+                )
+            if self.primary_clip_id not in selected:
+                raise ValueError(
+                    "primary_clip_id must be one selected Clip"
+                )
+        inactive = tuple(self.inactive_selected_clip_ids)
+        if any(not isinstance(value, str) or not value for value in inactive):
+            raise ValueError(
+                "inactive_selected_clip_ids must be non-empty EntityIds"
+            )
+        if len(set(inactive)) != len(inactive):
+            raise ValueError(
+                "inactive_selected_clip_ids must not repeat an identity"
+            )
+        if not set(inactive) <= set(selected):
+            raise ValueError(
+                "inactive_selected_clip_ids must be selected Clips"
+            )
+        if any(item.clip_id in inactive for item in objects):
+            raise ValueError(
+                "inactive_selected_clip_ids must not be drawn objects"
+            )
+        object.__setattr__(self, "inactive_selected_clip_ids", inactive)
+
+    def object(self, clip_id: EntityId) -> CanvasObject | None:
+        for item in self.objects:
+            if item.clip_id == clip_id:
+                return item
+        return None
+
+    def selected_objects(self) -> tuple[CanvasObject, ...]:
+        """Return the selected objects in bottom-to-top stack order."""
+
+        selected = set(self.selected_clip_ids)
+        return tuple(
+            item for item in self.objects if item.clip_id in selected
+        )
+
+    def selection_bounds(self) -> tuple[float, float, float, float] | None:
+        """Return the union of the selected objects' visible bounds."""
+
+        return canvas_selection_bounds(self.selected_objects())
 
 
 def source_display_extent(
@@ -775,3 +973,139 @@ def rectangle_scale_from_corner(
         raise ValueError("source display extent must be non-degenerate")
     scale = math.hypot(display_x - center_x, display_y - center_y)
     return display_delta_to_fraction(scale / reference_length)
+
+
+def display_point_in_quad(
+    display_x: float,
+    display_y: float,
+    quad: tuple[tuple[float, float], ...],
+) -> bool:
+    """Return whether a canvas display point lies inside one convex quad.
+
+    The composition frame and every visible object silhouette are rotation
+    aware rectangles, so the test is the general even-odd polygon test rather
+    than an axis-aligned box. It is presentation-only hit testing: it never
+    decides a persistent value.
+    """
+
+    if not math.isfinite(display_x) or not math.isfinite(display_y):
+        return False
+    points = tuple(quad)
+    if len(points) < 3:
+        return False
+    inside = False
+    count = len(points)
+    for index in range(count):
+        x0, y0 = points[index]
+        x1, y1 = points[(index + 1) % count]
+        if (y0 > display_y) != (y1 > display_y):
+            x_at = x0 + (display_y - y0) * (x1 - x0) / (y1 - y0)
+            if display_x < x_at:
+                inside = not inside
+    return inside
+
+
+def canvas_object_bounds(
+    canvas_object: CanvasObject,
+) -> tuple[float, float, float, float] | None:
+    """Return one canvas object's visible box in display pixels."""
+
+    if not isinstance(canvas_object, CanvasObject):
+        raise TypeError("canvas_object must be a CanvasObject")
+    return visible_bounds_display(
+        canvas_object.projection, local_time=canvas_object.local_time
+    )
+
+
+def canvas_selection_bounds(
+    objects: tuple[CanvasObject, ...],
+) -> tuple[float, float, float, float] | None:
+    """Return the union of several objects' visible boxes, or ``None``.
+
+    The box is the common visible boundary a batch gesture works around: fully
+    cropped or unresolvable members contribute nothing, and a selection whose
+    members are all invisible has no boundary at all.
+    """
+
+    values = tuple(objects)
+    bounds = [
+        value
+        for value in (canvas_object_bounds(item) for item in values)
+        if value is not None
+    ]
+    if not bounds:
+        return None
+    return (
+        min(value[0] for value in bounds),
+        min(value[1] for value in bounds),
+        max(value[2] for value in bounds),
+        max(value[3] for value in bounds),
+    )
+
+
+def canvas_object_quad(
+    canvas_object: CanvasObject,
+) -> tuple[tuple[float, float], ...]:
+    """Return one object's visible silhouette in display pixels."""
+
+    if not isinstance(canvas_object, CanvasObject):
+        raise TypeError("canvas_object must be a CanvasObject")
+    return visible_quad_display(
+        canvas_object.projection, local_time=canvas_object.local_time
+    )
+
+
+def canvas_hit_test(
+    selection: CanvasSelectionProjection,
+    display_x: float,
+    display_y: float,
+) -> CanvasObject | None:
+    """Return the topmost visible canvas object under a display point.
+
+    Overlapping objects resolve to the last match in ``objects`` (Track order,
+    bottom-to-top), which is exactly the layer the Program compositor draws on
+    top. A fully cropped object is not hittable at this instant.
+    """
+
+    if not isinstance(selection, CanvasSelectionProjection):
+        raise TypeError("selection must be a CanvasSelectionProjection")
+    for canvas_object in reversed(selection.objects):
+        quad = canvas_object_quad(canvas_object)
+        if quad and display_point_in_quad(display_x, display_y, quad):
+            return canvas_object
+    return None
+
+
+def canvas_marquee_selection(
+    selection: CanvasSelectionProjection,
+    *,
+    left: float,
+    top: float,
+    right: float,
+    bottom: float,
+) -> tuple[EntityId, ...]:
+    """Return every object whose visible box intersects one marquee box.
+
+    Intersection (not containment) is the edit-tool convention: a sweep that
+    touches part of an object includes it. The result is bottom-to-top order so
+    a caller can pick a stable primary member.
+    """
+
+    if not isinstance(selection, CanvasSelectionProjection):
+        raise TypeError("selection must be a CanvasSelectionProjection")
+    if right < left:
+        left, right = right, left
+    if bottom < top:
+        top, bottom = bottom, top
+    matches: list[EntityId] = []
+    for canvas_object in selection.objects:
+        bounds = canvas_object_bounds(canvas_object)
+        if bounds is None:
+            continue
+        min_x, min_y, max_x, max_y = bounds
+        if max_x < left or min_x > right:
+            continue
+        if max_y < top or min_y > bottom:
+            continue
+        matches.append(canvas_object.clip_id)
+    return tuple(matches)

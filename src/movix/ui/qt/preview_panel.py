@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from fractions import Fraction
+import math
 
 try:
     from PySide6.QtCore import (
@@ -79,27 +80,49 @@ from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
     CLIP_ANIMATION_PRESET_DEFAULT_FRAMES,
+    BatchRotateGesture,
+    BatchScaleGesture,
+    BatchTranslateGesture,
+    BatchTransformPlan,
     ClipAnimationPreset,
+    MonitorClipTransformDraft,
     MonitorEffectDraft,
     MonitorVideoParameterDraft,
+    MonitorVideoTransformSetDraft,
     PlaybackStatus,
     VisualStatus,
+    plan_batch_transform,
+)
+from movix.app.batch_transform import (
+    BATCH_TRANSFORM_ANIMATED_WITHOUT_KEYFRAME,
+    BATCH_TRANSFORM_DEGENERATE_GESTURE,
+    BATCH_TRANSFORM_MEMBER_NOT_VISIBLE,
+    BATCH_TRANSFORM_NO_TARGET,
+    BATCH_TRANSFORM_POSITION_OUT_OF_RANGE,
+    BATCH_TRANSFORM_SCALE_OUT_OF_RANGE,
+    BATCH_TRANSFORM_TRACK_LOCKED,
 )
 from movix.ui import PreviewRequest, PreviewState, PreviewStatus
 from movix.ui._compositing_editor import (
     CROP_DRAG_INACTIVE,
     CROP_DRAG_INVALID,
+    CanvasObject,
+    CanvasSelectionProjection,
     ClipAlignment,
     ClipCompositingEditorProjection,
     canvas_display_extent,
+    canvas_hit_test,
+    canvas_marquee_selection,
     composition_corners,
     crop_handle_display_points,
     crop_insets_from_display_point,
     crop_window_display_points,
+    canvas_selection_bounds,
     display_delta_to_fraction,
     mask_boundary_points,
     rectangle_scale_from_corner,
     source_center_display,
+    visible_quad_display,
 )
 from movix.ui._numeric_text import _fraction_text, _parse_fraction
 from movix.ui._keyframe_editor import (
@@ -216,11 +239,33 @@ class _PreviewCanvasLabel(QLabel):
     crop_params_committed = Signal(object, object, object)
     crop_drag_changed = Signal(bool)
     crop_drag_refused = Signal(str)
+    # Canvas multi-selection. A click and a blank sweep only change the one
+    # existing selection owner (they never write Project state), and a gesture
+    # on the shared visible boundary publishes one batch Transform draft.
+    canvas_object_clicked = Signal(object, bool)
+    canvas_marquee_selected = Signal(object, bool)
+    batch_transform_previewed = Signal(object)
+    batch_transform_committed = Signal(object)
+    batch_transform_refused = Signal(str)
     # One context-menu request at a global position; the Workspace owns the menu
     # because it owns the QActions and their command-state projection.
     context_menu_requested = Signal(object)
 
     _HANDLE_RADIUS = 7
+    # Shared-boundary handles: four corners plus one rotation handle above the
+    # top edge. The radius matches the composition frame so both surfaces feel
+    # the same under the pointer.
+    _GROUP_HANDLE_RADIUS = 7
+    _ROTATE_HANDLE_OFFSET = 28.0
+    # A sweep shorter than this is a click on empty canvas, not a marquee.
+    _MARQUEE_DRAG_PIXELS = 4.0
+    _GROUP_HANDLE_NAMES = (
+        "top_left",
+        "top_right",
+        "bottom_right",
+        "bottom_left",
+        "rotate",
+    )
     # Arrow-key nudge: one display pixel per press, ten per press with Shift,
     # and one commit per held-key gesture once the keys rest for this long.
     _NUDGE_STEP_DISPLAY = 1.0
@@ -244,6 +289,24 @@ class _PreviewCanvasLabel(QLabel):
         self._drag_corner: int | None = None
         self._drag_origin_transform = None
         self._drag_pointer_display: tuple[float, float] | None = None
+        # Canvas multi-selection view: every hittable video object on the
+        # current frame plus the selection membership the Workspace published.
+        self._canvas_selection: CanvasSelectionProjection | None = None
+        self._hover_clip_id: str | None = None
+        self._canvas_drag: str | None = None
+        self._canvas_handle: str | None = None
+        self._canvas_plan: BatchTransformPlan | None = None
+        self._canvas_pivot: tuple[float, float] | None = None
+        self._canvas_press_display: tuple[float, float] | None = None
+        self._canvas_press_distance: float | None = None
+        self._canvas_press_angle: float | None = None
+        self._marquee_origin_display: tuple[float, float] | None = None
+        self._marquee_current_display: tuple[float, float] | None = None
+        self._marquee_additive = False
+        self._canvas_pending: str | None = None
+        self._canvas_pending_hit: str | None = None
+        self._canvas_pending_additive = False
+        self._canvas_press_widget: tuple[float, float] | None = None
         # Session-only arrow-key draft: the gesture owner is this control, the
         # commit goes through the same transform command as the frame drag.
         self._nudge_origin_transform = None
@@ -341,9 +404,11 @@ class _PreviewCanvasLabel(QLabel):
                     Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                     text,
                 )
+        self._paint_canvas_selection(painter, canvas_box)
         self._paint_composition_frame(painter, canvas_box)
         self._paint_crop_overlay(painter, canvas_box)
         self._paint_mask_overlay(painter, canvas_box)
+        self._paint_marquee(painter)
         painter.end()
 
 
@@ -569,6 +634,7 @@ class _PreviewCanvasLabel(QLabel):
             # A pending arrow-key draft belongs to the previous target/revision.
             self._cancel_nudge()
         self._cancel_crop_drag()
+        self._cancel_canvas_gesture()
         self._compositing_projection = projection
         self._draft_transform = None
         self.update()
@@ -634,13 +700,29 @@ class _PreviewCanvasLabel(QLabel):
 
     def _display_scale(self, canvas_box: QRect | None = None) -> tuple[float, QRect]:
         box = self._compute_canvas_rect() if canvas_box is None else canvas_box
-        projection = self._compositing_projection
-        if projection is None or box.isEmpty():
+        canvas = self._overlay_canvas()
+        if canvas is None or box.isEmpty():
             return 0.0, box
-        display_w, _ = canvas_display_extent(projection.canvas)
+        display_w, _ = canvas_display_extent(canvas)
         if display_w <= 0:
             return 0.0, box
         return box.width() / float(display_w), box
+
+    def _overlay_canvas(self) -> ProgramCanvas | None:
+        """Return the Program Canvas the overlay maps through, if any.
+
+        The single-Clip composition editor and the multi-object canvas
+        selection both describe the same Program Canvas; using whichever one is
+        bound keeps every overlay on one display mapping.
+        """
+
+        projection = self._compositing_projection
+        if projection is not None:
+            return projection.canvas
+        selection = self._canvas_selection
+        if selection is not None:
+            return selection.canvas
+        return None
 
     def _display_to_widget(self, x: float, y: float) -> tuple[float, float]:
         scale, box = self._display_scale()
@@ -670,10 +752,30 @@ class _PreviewCanvasLabel(QLabel):
         event.accept()
 
     def mousePressEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
-        projection = self._compositing_projection
-        if projection is None or event.button() != Qt.MouseButton.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
+        if self._press_selected_clip_handles(event):
+            event.accept()
+            return
+        if self._press_canvas_selection(event):
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def _press_selected_clip_handles(self, event: QEvent) -> bool:
+        """Handle one press on an explicit Crop or composition-frame handle.
+
+        Only explicit handles are claimed here: the Crop entry's eight handles
+        and the selected Clip's four composition-frame corners. The frame
+        **body** is not a handle - it is arbitrated with the selection layer so
+        that a click can still change the selection while a drag moves the
+        object (Contract §9.5).
+        """
+
+        projection = self._compositing_projection
+        if projection is None:
+            return False
         pos = event.position()
         handle = self._crop_hit_test(pos.x(), pos.y())
         if handle is None and self._crop_effect is not None:
@@ -682,8 +784,7 @@ class _PreviewCanvasLabel(QLabel):
                 # it in the stack, but it cannot be dragged here: the gesture is
                 # refused explicitly instead of silently moving the object.
                 self.crop_drag_refused.emit(CROP_DRAG_INACTIVE)
-                event.accept()
-                return
+                return True
         if handle is not None:
             # The Crop handles take priority over the composition frame: the
             # explicit Crop entry selection is what this drag edits.
@@ -692,36 +793,58 @@ class _PreviewCanvasLabel(QLabel):
                 self._cancel_nudge()
             if self._drag_mode is not None:
                 self._cancel_composition_drag()
+            self._cancel_canvas_gesture()
             self._crop_handle = handle
             self._crop_draft = None
             self.crop_drag_changed.emit(True)
             self.update()
-            event.accept()
-            return
+            return True
         hit = self._hit_test(pos.x(), pos.y())
-        if hit is None:
-            super().mousePressEvent(event)
-            return
+        if hit is None or hit[0] != "corner":
+            return False
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         if self._nudge_active:
             # A new pointer gesture ends the pending keyboard draft without
             # committing it, so the two gesture owners never mix.
             self._cancel_nudge()
+        self._cancel_canvas_gesture()
         self._drag_mode, self._drag_corner = hit
         self._drag_origin_transform = projection.transform
         self._draft_transform = projection.transform
         self._drag_pointer_display = self._widget_to_display(pos.x(), pos.y())
         self.composition_drag_changed.emit(True)
         self.update()
+        return True
 
     def mouseMoveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         if self._crop_handle is not None:
             self._move_crop_drag(event)
             return
+        if self._canvas_drag == "marquee":
+            pos = event.position()
+            self._marquee_current_display = self._widget_to_display(
+                pos.x(), pos.y()
+            )
+            self.update()
+            return
+        if self._canvas_pending is not None:
+            self._pending_canvas_press_moved(event)
+            return
+        if self._canvas_drag is not None:
+            self._move_canvas_gesture(event)
+            return
         projection = self._compositing_projection
         if self._drag_mode is None or projection is None:
+            self._update_canvas_hover(event)
             super().mouseMoveEvent(event)
             return
+        self._move_composition_drag(event, projection)
+
+    def _move_composition_drag(
+        self, event: QEvent, projection: ClipCompositingEditorProjection
+    ) -> None:
+        """Update one in-flight single-Clip composition drag draft."""
+
         pos = event.position()
         display_x, display_y = self._widget_to_display(pos.x(), pos.y())
         origin = self._drag_origin_transform
@@ -762,6 +885,13 @@ class _PreviewCanvasLabel(QLabel):
             if event.button() == Qt.MouseButton.LeftButton:
                 self._release_crop_drag()
             return
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._canvas_pending is not None:
+                self._finish_canvas_pending_click()
+                event.accept()
+                return
+            if self._release_canvas_gesture(event):
+                return
         if self._drag_mode is None:
             super().mouseReleaseEvent(event)
             return
@@ -790,6 +920,13 @@ class _PreviewCanvasLabel(QLabel):
             self.composition_committed.emit(clip_id, draft)
 
     def keyPressEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        if (
+            self._canvas_drag is not None
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            self._cancel_canvas_gesture()
+            event.accept()
+            return
         if (
             self._crop_handle is not None
             and event.key() == Qt.Key.Key_Escape
@@ -936,7 +1073,25 @@ class _PreviewCanvasLabel(QLabel):
         self._cancel_composition_drag()
         self._cancel_nudge()
         self._cancel_crop_drag()
+        self._cancel_canvas_gesture()
         super().hideEvent(event)
+
+    def _update_canvas_hover(self, event: QEvent) -> None:
+        """Highlight the topmost object under a moving pointer."""
+
+        selection = self._canvas_selection
+        if selection is None:
+            if self._hover_clip_id is not None:
+                self._hover_clip_id = None
+                self.update()
+            return
+        pos = event.position()
+        display_x, display_y = self._widget_to_display(pos.x(), pos.y())
+        hit = canvas_hit_test(selection, display_x, display_y)
+        hovered = None if hit is None else hit.clip_id
+        if hovered != self._hover_clip_id:
+            self._hover_clip_id = hovered
+            self.update()
 
     def _move_crop_drag(self, event: QEvent) -> None:
         """Publish one visual Crop candidate as the Clip's monitor draft."""
@@ -1007,6 +1162,639 @@ class _PreviewCanvasLabel(QLabel):
         self.update()
         if was_dragging:
             self.composition_drag_changed.emit(False)
+
+
+    # --- Canvas multi-selection (FXK-UC-003) ------------------------------
+
+    def set_canvas_selection(
+        self, selection: CanvasSelectionProjection | None
+    ) -> None:
+        """Bind the canvas view of the one selection owner, or clear it.
+
+        ``selection`` is a read-only projection: which objects the current
+        Program frame draws and which of them the accepted ``SelectionSummary``
+        holds. Publishing a new one ends any in-flight gesture and reclaims its
+        session-only draft, so a stale gesture can never commit to another
+        Project revision or another object set.
+        """
+
+        if selection is not None and not isinstance(
+            selection, CanvasSelectionProjection
+        ):
+            raise TypeError(
+                "selection must be a CanvasSelectionProjection or None"
+            )
+        if selection == self._canvas_selection:
+            return
+        self._cancel_canvas_gesture()
+        self._hover_clip_id = None
+        self._canvas_selection = selection
+        self.update()
+
+    def canvas_selection(self) -> CanvasSelectionProjection | None:
+        return self._canvas_selection
+
+    def hover_clip_id(self) -> str | None:
+        """Return the object the pointer currently highlights, if any."""
+
+        return self._hover_clip_id
+
+    def selected_canvas_objects(self) -> tuple[CanvasObject, ...]:
+        selection = self._canvas_selection
+        return () if selection is None else selection.selected_objects()
+
+    def _canvas_group_active(self) -> bool:
+        """True when the shared-boundary layer owns the pointer.
+
+        Two or more selected video objects always use it. A selection of one
+        video object also uses it when the single-Clip composition editor is
+        not bound to that object - for example a video Clip plus an audio Clip,
+        whose combined selection intentionally clears the single-Clip editor.
+        """
+
+        selected = self.selected_canvas_objects()
+        if not selected:
+            return False
+        if len(selected) >= 2:
+            return True
+        projection = self._compositing_projection
+        return projection is None or projection.clip_id != selected[0].clip_id
+
+    def is_dragging_canvas_selection(self) -> bool:
+        return self._canvas_drag is not None
+
+    def canvas_marquee_active(self) -> bool:
+        return self._canvas_drag == "marquee"
+
+    def canvas_selection_draft(self) -> BatchTransformPlan | None:
+        return self._canvas_plan
+
+    def _drafted_canvas_object(
+        self, canvas_object: CanvasObject
+    ) -> CanvasObject:
+        """Return one object with this gesture's candidate Transform applied."""
+
+        plan = self._canvas_plan
+        if plan is None:
+            return canvas_object
+        member = next(
+            (
+                item
+                for item in plan.members
+                if item.clip_id == canvas_object.clip_id
+            ),
+            None,
+        )
+        if member is None:
+            return canvas_object
+        return replace(
+            canvas_object,
+            projection=replace(
+                canvas_object.projection, transform=member.preview
+            ),
+        )
+
+    def _drafted_selection_objects(self) -> tuple[CanvasObject, ...]:
+        return tuple(
+            self._drafted_canvas_object(item)
+            for item in self.selected_canvas_objects()
+        )
+
+    def _display_selection_bounds(
+        self,
+    ) -> tuple[float, float, float, float] | None:
+        return canvas_selection_bounds(self._drafted_selection_objects())
+
+    def _object_widget_points(
+        self, canvas_object: CanvasObject
+    ) -> tuple[tuple[float, float], ...]:
+        return tuple(
+            self._display_to_widget(x, y)
+            for x, y in visible_quad_display(
+                canvas_object.projection,
+                local_time=canvas_object.local_time,
+            )
+        )
+
+    def canvas_object_points(
+        self, clip_id: object
+    ) -> tuple[tuple[float, float], ...]:
+        """Return one object's visible silhouette in widget pixels."""
+
+        selection = self._canvas_selection
+        if selection is None:
+            return ()
+        canvas_object = selection.object(str(clip_id))
+        if canvas_object is None:
+            return ()
+        return self._object_widget_points(
+            self._drafted_canvas_object(canvas_object)
+        )
+
+    def canvas_selection_frame_points(
+        self,
+    ) -> tuple[tuple[float, float], ...]:
+        """Return the shared visible boundary corners in widget pixels."""
+
+        bounds = self._display_selection_bounds()
+        if bounds is None:
+            return ()
+        left, top, right, bottom = bounds
+        return tuple(
+            self._display_to_widget(x, y)
+            for x, y in (
+                (left, top),
+                (right, top),
+                (right, bottom),
+                (left, bottom),
+            )
+        )
+
+    def canvas_selection_handle_points(
+        self,
+    ) -> tuple[tuple[str, float, float], ...]:
+        """Return the shared-boundary handles (four corners plus rotation)."""
+
+        bounds = self._display_selection_bounds()
+        if bounds is None:
+            return ()
+        left, top, right, bottom = bounds
+        corners = {
+            "top_left": (left, top),
+            "top_right": (right, top),
+            "bottom_right": (right, bottom),
+            "bottom_left": (left, bottom),
+        }
+        points: list[tuple[str, float, float]] = []
+        for name in self._GROUP_HANDLE_NAMES:
+            if name == "rotate":
+                x, y = self._display_to_widget((left + right) / 2.0, top)
+                points.append((name, x, y - self._ROTATE_HANDLE_OFFSET))
+                continue
+            x, y = self._display_to_widget(*corners[name])
+            points.append((name, x, y))
+        return tuple(points)
+
+    def canvas_marquee_points(self) -> tuple[tuple[float, float], ...]:
+        """Return the in-flight marquee rectangle corners in widget pixels."""
+
+        origin = self._marquee_origin_display
+        current = self._marquee_current_display
+        if origin is None or current is None:
+            return ()
+        left, right = sorted((origin[0], current[0]))
+        top, bottom = sorted((origin[1], current[1]))
+        return tuple(
+            self._display_to_widget(x, y)
+            for x, y in (
+                (left, top),
+                (right, top),
+                (right, bottom),
+                (left, bottom),
+            )
+        )
+
+    def _group_handle_hit_test(self, x: float, y: float) -> str | None:
+        for name, hx, hy in self.canvas_selection_handle_points():
+            radius = self._GROUP_HANDLE_RADIUS + 3
+            if (hx - x) ** 2 + (hy - y) ** 2 <= radius**2:
+                return name
+        return None
+
+    def _group_body_hit(self, x: float, y: float) -> bool:
+        bounds = self._display_selection_bounds()
+        if bounds is None:
+            return False
+        display_x, display_y = self._widget_to_display(x, y)
+        return (
+            min(bounds[0], bounds[2]) <= display_x <= max(bounds[0], bounds[2])
+            and min(bounds[1], bounds[3])
+            <= display_y
+            <= max(bounds[1], bounds[3])
+        )
+
+    def _press_canvas_selection(self, event: QEvent) -> bool:
+        """Arbitrate one press between selection and a transform gesture.
+
+        Priority is explicit and never order dependent:
+
+        1. shared-boundary corner/rotation handles start one batch gesture;
+        2. a press on a **different** object than the current selection always
+           publishes the selection intent - the topmost object wins, so a
+           selected object underneath never steals the click;
+        3. a press on empty canvas starts a marquee;
+        4. a press inside the current selection's transform surface (the single
+           Clip's composition-frame body or the multi-object shared boundary)
+           is resolved on release: a click still changes the selection, and only
+           movement past the drag threshold starts the matching drag.
+
+        Nothing here writes Project state.
+        """
+
+        selection = self._canvas_selection
+        projection = self._compositing_projection
+        if selection is None and projection is None:
+            return False
+        pos = event.position()
+        display_x, display_y = self._widget_to_display(pos.x(), pos.y())
+        additive = bool(
+            event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        )
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if self._nudge_active:
+            self._cancel_nudge()
+        if self._drag_mode is not None:
+            self._cancel_composition_drag()
+        self._cancel_canvas_gesture()
+        group_active = self._canvas_group_active()
+        if group_active:
+            bounds = self._display_selection_bounds()
+            handle = self._group_handle_hit_test(pos.x(), pos.y())
+            if handle is not None and bounds is not None:
+                self._begin_canvas_gesture(
+                    "rotate" if handle == "rotate" else "scale",
+                    handle=handle,
+                    pivot=(
+                        (bounds[0] + bounds[2]) / 2.0,
+                        (bounds[1] + bounds[3]) / 2.0,
+                    ),
+                    pressed=(display_x, display_y),
+                )
+                return True
+        hit = (
+            None
+            if selection is None
+            else canvas_hit_test(selection, display_x, display_y)
+        )
+        selected_ids = (
+            () if selection is None else selection.selected_clip_ids
+        )
+        single_body = False
+        if projection is not None:
+            frame_hit = self._hit_test(pos.x(), pos.y())
+            single_body = frame_hit is not None and frame_hit[0] == "body"
+        group_body = group_active and self._group_body_hit(
+            pos.x(), pos.y()
+        )
+        if not (single_body or group_body):
+            if hit is not None:
+                self.canvas_object_clicked.emit(hit.clip_id, additive)
+                return True
+            self._marquee_origin_display = (display_x, display_y)
+            self._marquee_current_display = None
+            self._marquee_additive = additive
+            self._canvas_drag = "marquee"
+            self.composition_drag_changed.emit(True)
+            self.update()
+            return True
+        # Inside a transform surface: the topmost object still decides.
+        if hit is not None and hit.clip_id not in selected_ids:
+            self.canvas_object_clicked.emit(hit.clip_id, additive)
+            return True
+        pending_hit = None
+        if hit is not None:
+            pending_hit = hit.clip_id
+        elif single_body and projection is not None:
+            # No canvas object under the pointer yet: the selected Clip owns the
+            # frame, so a click keeps toggling exactly that Clip.
+            pending_hit = projection.clip_id
+        self._canvas_pending = "translate" if group_active else "single"
+        self._canvas_pending_hit = pending_hit
+        self._canvas_pending_additive = additive
+        self._canvas_pivot = (
+            None
+            if not group_active or bounds is None
+            else ((bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0)
+        )
+        self._canvas_press_display = (display_x, display_y)
+        self._canvas_press_widget = (pos.x(), pos.y())
+        return True
+
+    def _pending_canvas_press_moved(self, event: QEvent) -> bool:
+        """Turn a pending press into the matching drag once it moves."""
+
+        pressed = self._canvas_press_widget
+        if pressed is None:
+            self._cancel_canvas_gesture()
+            return False
+        pos = event.position()
+        if math.hypot(pos.x() - pressed[0], pos.y() - pressed[1]) < (
+            self._MARQUEE_DRAG_PIXELS
+        ):
+            return True
+        kind = self._canvas_pending
+        pivot = self._canvas_pivot
+        pressed_display = self._canvas_press_display or (0.0, 0.0)
+        self._canvas_pending = None
+        self._canvas_pending_hit = None
+        self._canvas_pending_additive = False
+        self._canvas_press_widget = None
+        if kind == "single":
+            projection = self._compositing_projection
+            if projection is None:
+                self._cancel_canvas_gesture()
+                return True
+            self._drag_mode = "body"
+            self._drag_corner = None
+            self._drag_origin_transform = projection.transform
+            self._draft_transform = projection.transform
+            self._drag_pointer_display = pressed_display
+            self.composition_drag_changed.emit(True)
+            self.update()
+            self._move_composition_drag(event, projection)
+            return True
+        self._begin_canvas_gesture(
+            "translate",
+            handle=None,
+            pivot=pivot or (0.0, 0.0),
+            pressed=pressed_display,
+        )
+        self._move_canvas_gesture(event)
+        return True
+
+    def _finish_canvas_pending_click(self) -> None:
+        """Resolve a press that never became a drag as one selection click.
+
+        A click on empty space inside the selection's own surface clears the
+        selection (Shift keeps it); a click on a member publishes the same
+        toggle/replace intent as any other canvas click, so the one selection
+        owner stays authoritative.
+        """
+
+        additive = self._canvas_pending_additive
+        hit_clip_id = self._canvas_pending_hit
+        self._clear_canvas_pending()
+        if hit_clip_id is None:
+            if not additive:
+                self.canvas_marquee_selected.emit((), False)
+            return
+        self.canvas_object_clicked.emit(hit_clip_id, additive)
+
+    def _clear_canvas_pending(self) -> None:
+        self._canvas_pending = None
+        self._canvas_pending_hit = None
+        self._canvas_pending_additive = False
+        self._canvas_press_widget = None
+        self._canvas_press_display = None
+        self._canvas_pivot = None
+
+    def _begin_canvas_gesture(
+        self,
+        kind: str,
+        *,
+        handle: str | None,
+        pivot: tuple[float, float],
+        pressed: tuple[float, float],
+    ) -> None:
+        self._canvas_drag = kind
+        self._canvas_handle = handle
+        self._canvas_pivot = pivot
+        self._canvas_press_display = pressed
+        self._canvas_plan = None
+        offset_x = pressed[0] - pivot[0]
+        offset_y = pressed[1] - pivot[1]
+        self._canvas_press_distance = math.hypot(offset_x, offset_y)
+        self._canvas_press_angle = math.degrees(math.atan2(offset_y, offset_x))
+        self.composition_drag_changed.emit(True)
+        self.update()
+
+    def _move_canvas_gesture(self, event: QEvent) -> None:
+        selection = self._canvas_selection
+        pivot = self._canvas_pivot
+        pressed = self._canvas_press_display
+        kind = self._canvas_drag
+        if (
+            selection is None
+            or pivot is None
+            or pressed is None
+            or kind is None
+        ):
+            self._cancel_canvas_gesture()
+            return
+        pos = event.position()
+        display_x, display_y = self._widget_to_display(pos.x(), pos.y())
+        gesture = self._gesture_for_drag(display_x, display_y)
+        if isinstance(gesture, str):
+            self._cancel_canvas_gesture()
+            self.batch_transform_refused.emit(gesture)
+            return
+        plan = plan_batch_transform(selection, gesture)
+        if isinstance(plan, str):
+            self._cancel_canvas_gesture()
+            self.batch_transform_refused.emit(plan)
+            return
+        if plan.is_empty:
+            if self._canvas_plan is not None:
+                self._canvas_plan = None
+                self.batch_transform_previewed.emit(None)
+            self.update()
+            return
+        if plan == self._canvas_plan:
+            return
+        self._canvas_plan = plan
+        self.batch_transform_previewed.emit(
+            MonitorVideoTransformSetDraft(
+                tuple(
+                    MonitorClipTransformDraft(
+                        member.clip_id, member.preview
+                    )
+                    for member in plan.members
+                )
+            )
+        )
+        self.update()
+
+    def _gesture_for_drag(self, display_x: float, display_y: float) -> object:
+        pivot = self._canvas_pivot
+        pressed = self._canvas_press_display
+        if pivot is None or pressed is None:
+            return BATCH_TRANSFORM_DEGENERATE_GESTURE
+        if self._canvas_drag == "translate":
+            return BatchTranslateGesture(
+                display_delta_to_fraction(display_x - pressed[0]),
+                display_delta_to_fraction(display_y - pressed[1]),
+            )
+        offset_x = display_x - pivot[0]
+        offset_y = display_y - pivot[1]
+        if self._canvas_drag == "rotate":
+            reference = self._canvas_press_angle
+            if reference is None:
+                return BATCH_TRANSFORM_DEGENERATE_GESTURE
+            angle = math.degrees(math.atan2(offset_y, offset_x))
+            return BatchRotateGesture(
+                display_delta_to_fraction(angle - reference)
+            )
+        reference_distance = self._canvas_press_distance
+        if reference_distance is None or reference_distance <= 0.0:
+            return BATCH_TRANSFORM_DEGENERATE_GESTURE
+        factor = math.hypot(offset_x, offset_y) / reference_distance
+        if factor <= 0.0:
+            return BATCH_TRANSFORM_DEGENERATE_GESTURE
+        return BatchScaleGesture(display_delta_to_fraction(factor))
+
+    def _release_canvas_gesture(self, event: QEvent) -> bool:
+        kind = self._canvas_drag
+        if kind is None:
+            return False
+        if kind == "marquee":
+            self._finish_canvas_marquee()
+            return True
+        plan = self._canvas_plan
+        self._canvas_drag = None
+        self._canvas_handle = None
+        self._canvas_plan = None
+        self._canvas_pivot = None
+        self._canvas_press_display = None
+        self._canvas_press_distance = None
+        self._canvas_press_angle = None
+        self.composition_drag_changed.emit(False)
+        self.update()
+        self.batch_transform_previewed.emit(None)
+        if plan is not None and not plan.is_empty:
+            self.batch_transform_committed.emit(plan)
+        event.accept()
+        return True
+
+    def _finish_canvas_marquee(self) -> None:
+        selection = self._canvas_selection
+        origin = self._marquee_origin_display
+        current = self._marquee_current_display
+        additive = self._marquee_additive
+        self._canvas_drag = None
+        self._marquee_origin_display = None
+        self._marquee_current_display = None
+        self._marquee_additive = False
+        self.composition_drag_changed.emit(False)
+        self.update()
+        if selection is None or origin is None:
+            return
+        if current is None:
+            if not additive:
+                self.canvas_marquee_selected.emit((), False)
+            return
+        scale, _ = self._display_scale()
+        if (
+            math.hypot(current[0] - origin[0], current[1] - origin[1])
+            * scale
+            < self._MARQUEE_DRAG_PIXELS
+        ):
+            if not additive:
+                self.canvas_marquee_selected.emit((), False)
+            return
+        left, right = sorted((origin[0], current[0]))
+        top, bottom = sorted((origin[1], current[1]))
+        matches = canvas_marquee_selection(
+            selection, left=left, top=top, right=right, bottom=bottom
+        )
+        self.canvas_marquee_selected.emit(matches, additive)
+
+    def _cancel_canvas_gesture(self) -> None:
+        active = self._canvas_drag is not None
+        had_draft = self._canvas_plan is not None
+        self._clear_canvas_pending()
+        self._canvas_drag = None
+        self._canvas_handle = None
+        self._canvas_plan = None
+        self._canvas_pivot = None
+        self._canvas_press_display = None
+        self._canvas_press_distance = None
+        self._canvas_press_angle = None
+        self._marquee_origin_display = None
+        self._marquee_current_display = None
+        self._marquee_additive = False
+        if had_draft:
+            self.batch_transform_previewed.emit(None)
+        if active:
+            self.composition_drag_changed.emit(False)
+            self.update()
+
+    def _paint_canvas_selection(
+        self, painter: QPainter, canvas_box: QRect
+    ) -> None:
+        selection = self._canvas_selection
+        if selection is None or canvas_box.isEmpty():
+            return
+        scale, _ = self._display_scale(canvas_box)
+        if scale <= 0.0:
+            return
+        selected = self._drafted_selection_objects()
+        group_active = self._canvas_group_active()
+        hovered = selection.object(self._hover_clip_id or "")
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if group_active:
+            pen = painter.pen()
+            pen.setColor(QColor(120, 190, 255))
+            pen.setWidthF(1.2)
+            pen.setStyle(Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for canvas_object in selected:
+                points = self._object_widget_points(canvas_object)
+                if points:
+                    painter.drawPolygon(
+                        QPolygonF([QPointF(x, y) for x, y in points])
+                    )
+        elif hovered is not None and hovered.clip_id not in (
+            selection.selected_clip_ids
+        ):
+            pen = painter.pen()
+            pen.setColor(QColor(190, 190, 190))
+            pen.setWidthF(1.0)
+            pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            points = self._object_widget_points(hovered)
+            if points:
+                painter.drawPolygon(
+                    QPolygonF([QPointF(x, y) for x, y in points])
+                )
+        if group_active:
+            frame = self.canvas_selection_frame_points()
+            if frame:
+                pen = painter.pen()
+                pen.setColor(QColor(120, 190, 255))
+                pen.setWidthF(1.5)
+                pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolygon(
+                    QPolygonF([QPointF(x, y) for x, y in frame])
+                )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(120, 190, 255))
+                for name, x, y in self.canvas_selection_handle_points():
+                    if name == "rotate":
+                        painter.drawEllipse(
+                            QPointF(x, y),
+                            self._GROUP_HANDLE_RADIUS,
+                            self._GROUP_HANDLE_RADIUS,
+                        )
+                        continue
+                    painter.drawRect(
+                        QRectF(
+                            x - self._GROUP_HANDLE_RADIUS / 2.0,
+                            y - self._GROUP_HANDLE_RADIUS / 2.0,
+                            self._GROUP_HANDLE_RADIUS,
+                            self._GROUP_HANDLE_RADIUS,
+                        )
+                    )
+        painter.restore()
+
+    def _paint_marquee(self, painter: QPainter) -> None:
+        points = self.canvas_marquee_points()
+        if not points:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        pen = painter.pen()
+        pen.setColor(QColor(120, 190, 255))
+        pen.setWidthF(1.0)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(QColor(120, 190, 255, 40))
+        painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
+        painter.restore()
 
 
 class _RecordRangeBar(QWidget):
@@ -3776,6 +4564,13 @@ class ReferencePreviewPanel(QWidget):
     animation_preset_requested = Signal(object, object, int)
     # One context-menu request from the Program canvas at a global position.
     canvas_context_menu_requested = Signal(object)
+    # Canvas multi-selection: a click and a blank sweep only move the one
+    # selection owner, and a gesture on the shared boundary commits exactly one
+    # batch Transform transaction.
+    canvas_object_clicked = Signal(object, bool)
+    canvas_marquee_selected = Signal(object, bool)
+    batch_transform_committed = Signal(object)
+    batch_transform_refused = Signal(str)
     color_committed = Signal(object, object)
     color_reset_requested = Signal(object)
     color_bypass_toggled = Signal(bool)
@@ -4202,6 +4997,23 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.crop_drag_refused.connect(
             self._on_crop_drag_refused
         )
+        self._preview_label.canvas_object_clicked.connect(
+            self.canvas_object_clicked.emit
+        )
+        self._preview_label.canvas_marquee_selected.connect(
+            self.canvas_marquee_selected.emit
+        )
+        # A batch gesture previews through the very same session-only monitor
+        # draft channel the Inspector sliders use.
+        self._preview_label.batch_transform_previewed.connect(
+            self.parameter_draft_previewed.emit
+        )
+        self._preview_label.batch_transform_committed.connect(
+            self.batch_transform_committed.emit
+        )
+        self._preview_label.batch_transform_refused.connect(
+            self.batch_transform_refused.emit
+        )
         self._preview_label.context_menu_requested.connect(
             self.canvas_context_menu_requested.emit
         )
@@ -4282,6 +5094,51 @@ class ReferencePreviewPanel(QWidget):
         self,
     ) -> ClipCompositingEditorProjection | None:
         return self._preview_label.compositing_projection()
+
+    def set_canvas_selection_projection(
+        self, selection: CanvasSelectionProjection | None
+    ) -> None:
+        """Bind the canvas view of the accepted selection, or clear it.
+
+        This is a projection only: it carries which video objects the current
+        Program frame draws and which of them are selected, and the canvas never
+        writes either back. A new projection ends any in-flight gesture and
+        reclaims its draft.
+        """
+
+        self._preview_label.set_canvas_selection(selection)
+
+    def canvas_selection_projection(
+        self,
+    ) -> CanvasSelectionProjection | None:
+        return self._preview_label.canvas_selection()
+
+    def canvas_selection_frame_points(
+        self,
+    ) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.canvas_selection_frame_points()
+
+    def canvas_selection_handle_points(
+        self,
+    ) -> tuple[tuple[str, float, float], ...]:
+        return self._preview_label.canvas_selection_handle_points()
+
+    def canvas_object_points(
+        self, clip_id: object
+    ) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.canvas_object_points(clip_id)
+
+    def canvas_hover_clip_id(self) -> str | None:
+        return self._preview_label.hover_clip_id()
+
+    def canvas_marquee_points(self) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.canvas_marquee_points()
+
+    def is_dragging_canvas_selection(self) -> bool:
+        return self._preview_label.is_dragging_canvas_selection()
+
+    def canvas_selection_draft(self) -> BatchTransformPlan | None:
+        return self._preview_label.canvas_selection_draft()
 
     def set_clip_color_projection(
         self, projection: ClipColorProjection | None

@@ -4,7 +4,8 @@
 
 - 契约版本：`movix.effects-compositing.v0.1`。
 - 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.10 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.10（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；§7.4 的 session-only monitor parameter draft
-（Transform/Opacity/effect 参数/静态 mask/图形对象/音频电平的未提交值实时呈现）已接线；颜色归一化、输入颜色解释与 Clip 基础校色由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有；本契约保留共享 compositor 的归一化后 RGB24 阶段边界（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
+（Transform/Opacity/effect 参数/静态 mask/图形对象/音频电平的未提交值实时呈现）已接线，并自 §9.5 起
+包含画布多选批量 Transform 的多目标草稿；颜色归一化、输入颜色解释与 Clip 基础校色由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有；本契约保留共享 compositor 的归一化后 RGB24 阶段边界（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
@@ -586,6 +587,8 @@ closed 值类型集，唯一 live 实例由每标签 `AVPreviewCoordinator` 持�
 
 - **允许参数（首批 closed）**：一个视频 Clip 的 Clip Transform、Clip Opacity，以及已存在于
   已接受 stack 中的 effect entry 参数与静态 mask（Crop/Blur/Sharpen + Rectangle/Ellipse）；
+  Clip Transform 另有 §9.5 的多目标任务形态（一次画布批量手势的每个成员一个 Transform），
+  它由同一草稿 owner 持有，并且永远是唯一 live 草稿；
   一个 Title/Lower Third/Graphic 对象值；一个 Media Track 电平与/或一个 Audio Element 电平
   （后者由 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 拥有）。Blend mode、
   颜色校色、转场、结构编辑（增删/排序 effect、clip move/trim/split）不进入草稿。
@@ -802,6 +805,70 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
   拖动草稿、Escape、释放一次事务、未生效拒绝、Undo/Redo、Save/Reopen）、
   `tests/ui/test_qt_monitor_draft_pixels.py`（真实共享 compositor 像素）。
 
+### 9.5 画布多选与批量变换（2026-10-28 交付）
+
+`FXK-UC-003`。本增量只新增一个 **session-only 的画布选择视图** 与一个 **原子批量 Transform 提交**，
+不新增持久模型、不新增选择 owner、不创建持久 group，也不改变轨道层级。
+
+- **选择真相**：仍是每标签 Router interaction 的 `SelectionSummary`。`movix.app.canvas_selection` 的
+  `build_canvas_selection_projection` 只投影当前 Program 时刻可命中的视频对象（按
+  `timeline.tracks` 自下而上）、每个对象的 **求值后** `ClipTransform`、静态值、动画参数状态与当前选择成员；
+  Timeline、Inspector 与画布消费同一份投影，画布从不回写第二份选择。
+- **命中与选择（零事务）**：同一像素上重叠的对象取层序最上者（Program compositor 同一层序）；
+  `Shift` 点击增减单个成员；空白点击清空；空白拖动形成框选，取可见外接框与框选矩形的**相交**集合，
+  `Shift` 框选并入既有选择。选择/框选只改变 `SelectionSummary`，不产生 history entry、revision 或 dirty。
+- **几何 owner**：`movix.ui._compositing_editor` 的 `CanvasObject`/`CanvasSelectionProjection`、
+  `canvas_hit_test`、`canvas_marquee_selection`、`canvas_selection_bounds` 复用既有
+  `visible_bounds_display`/`visible_quad_display` 前向映射，因此旋转、scale、`VideoDisplayTransform`、
+  非方形 PAR、Crop 半开生效区间、监视器 zoom 与 DPI 缩放下命中与共同边界一致。
+  完全被 Crop 掉或当前帧不绘制的对象不可命中。
+- **共同边界与手势**：共同边界是所选视频对象可见外接框的并集，枢轴是其中心。
+  - 四角手柄 → 围绕枢轴的等比缩放（factor = 指针半径比）；
+  - 顶边外侧旋转手柄 → 围绕枢轴的角度增量（顺时针）；
+  - 边界内部的按下 → click-vs-drag：移动超过 4 个呈现像素才开始共同平移，否则按一次选择点击处理。
+  每个成员的映射：位移直接加到 `position`；缩放把成员中心绕枢轴按 factor 移动并把 `scale` 乘以 factor；
+  旋转把成员中心绕枢轴转动并把 `rotation_degrees_cw` 加上角度（Core 规范化为 `[0, 360)`）。
+  单对象选择仍使用 §9 的构图框（含 Crop/数值编辑），共同边界层只在 ≥两个视频对象被选中，
+  或单对象选择未绑定构图框编辑器（例如视频 + 纯音频混选）时生效；单对象旋转仍只有数值入口。
+- **按下仲裁（单一优先级，与绑定顺序无关）**：1) 显式 Crop 八个手柄；2) 当前选中 Clip 构图框的四个角手柄
+  （与多选共同边界四角/旋转手柄）；3) 对象命中一律取**层序最上者**——因此已选下层对象的构图框或共同边界
+  **不抢占**重叠上层对象的普通/Shift 点击；4) 两者都没有命中时，空白处按下开始框选。
+  构图框 **body** 与共同边界内部是 click-vs-drag 区域：内部命中已选对象或空白时先进入 pending，
+  移动达到阈值才升级为对应拖动（单对象 body 平移 / 多对象共同平移），未达阈值则按一次点击处理：
+  空白普通点击清空选择、空白 Shift 点击保留选择、已选成员上的 Shift 点击按唯一 `SelectionSummary` 语义切换，
+  成员上的普通点击把选择变为该成员。pending、点击与框选都不产生 history entry。
+  显式手柄（Crop、构图框四角、共同边界四角/旋转）仍立即开始各自手势，不经过阈值判定。
+- **草稿**：一次组合手势发布一个 `MonitorVideoTransformSetDraft`（每个成员一个
+  `MonitorClipTransformDraft`），经既有 `parameter_draft_previewed` 通道交给唯一的
+  `AVPreviewCoordinator` 草稿；`_ProgramPreviewProjection` 把它解析为同一 Clip Transform 的单目标值，
+  所以它是同一草稿 owner 的**多目标形态**，不是第二草稿或第二渲染路线。Escape、选择集合变化、
+  revision/时刻变化、拒绝与切/关标签都撤销整组草稿，迟到结果不复活；草稿从不进入 Project、history、
+  dirty、revision、Save/Reopen、recovery 或 Export。
+- **提交与拒绝（整组原子）**：释放时用一个 `SetClipsTransformCommandPayload`
+  （成员 = 静态 `ClipTransform` 和/或既有 keyframe 值）发出一个 `ProjectEditRequest`，
+  内部为 `SetClipTransformEdit` / `UpdateClipKeyframeEdit` 操作序列，因此一次事务、一个 history entry、
+  一次 Undo。拒绝条件（整组拒绝，不静默跳过成员，零副作用）：
+  - `batch_transform_track_locked`：任一成员所在 Track 锁定；
+  - `batch_transform_member_not_visible`：任一被选视频对象当前时刻不绘制或没有可见区域
+    （`inactive_selected_clip_ids`）；
+  - `batch_transform_animated_without_keyframe`：任一成员的 position/scale/rotation 已有动画轨但当前帧没有点；
+    此时不自动建点，也不改写隐藏静态值；
+  - `batch_transform_position_out_of_range` / `batch_transform_scale_out_of_range`：候选值超出 Core 范围，
+    在构造 `ClipTransform` **之前**拒绝，不钳制；
+  - `batch_transform_degenerate_gesture`：手势半径为 0 等无法表达的情形。
+  已有动画轨且当前帧有点的成员**更新该点**（identity、时间、interpolation 不变），静态值保持不动；
+  非动画成员的静态值经 `SetClipTransformEdit` 写入。所选纯音频 Clip 没有 Transform，不是本手势目标；
+  Graphics/Caption 对象不在这一画布选择内，不伪造跨类型批量变换。
+- **不变量**：不自动创建关键帧、不创建持久 group、不改变轨道层级、不新增第二 writer；无实际变化的
+  手势不产生命令，锁定/stale/拒绝零副作用；成功提交推进一次 revision 与一次 Undo。
+- **入口与凭证**：`CanvasSelectionProjection` 随每个已接受 Timeline envelope 重发（选择、revision、
+  Program 位置变化同步）；拒绝原因以既有 Qt i18n 文案呈现（`i18n/movix_zh_CN.ts` 与重新生成的 `.qm`）。
+  验收入口：`tests/ui/test_compositing_editor_geometry.py`（命中/框选/边界）、
+  `tests/app/test_batch_transform.py`（位移/缩放/旋转映射与拒绝矩阵）、
+  `tests/app/test_monitor_draft.py`（多目标草稿逐成员应用）、
+  `tests/ui/test_qt_canvas_multi_selection_semantic.py`（真实 Workspace 点击/Shift/框选/按下仲裁/
+  单对象与批量拖动/点击阈值/Crop 与构图框手柄/整组事务/Undo/锁轨/动画成员/Escape/切标签/Save-Reopen）、`tests/ui/test_qt_batch_transform_pixels.py`（真实共享 compositor 像素）。
+
 ## 10. 用户可见结果矩阵
 
 | 情况 | Project | history / dirty | Program | 新 Export |
@@ -827,6 +894,9 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 | Delete Effect | entry 与 mask 同事务删除 | 一个事务 / 可能 dirty | fresh 重算 | 同一结果 |
 | Bypass（monitor only） | 不变 | 不变 | 持续标识的临时比较；失效后回收 | 完全不受影响 |
 | monitor parameter draft（拖动手势中） | 不变 | 不变 | 本次 refresh 按草稿值合成（§7.4） | 完全不受影响（只读已接受值） |
+| 画布批量手势（多目标草稿中） | 不变 | 不变 | 本帧按每个成员候选 Transform 合成（§9.5） | 完全不受影响（只读已接受值） |
+| 画布批量手势释放且整组合法 | 成功后全部成员改变 | 一个事务 / 一次 Undo，dirty 按 baseline | fresh 已接受结果 | 使用新结果 |
+| 画布批量手势被拒（锁轨/不可见/动画无点/越界） | 不变 | 不变 | 恢复已接受结果 | 不变 |
 | 结束手势且提交被接受 | 成功后改变 | 一个事务 / dirty 按 baseline | fresh 已接受结果 | 使用新结果 |
 | 取消/目标或 revision 变化/拒绝/stale | 不变 | 不变；拒绝不产生 entry | 恢复已接受结果 | 不变 |
 | 非法 effect 参数 / 错 kind / 无视频 Clip / locked | 不变（拒绝） | 不变 | 当前合法 Project 继续 | 当前合法 Project 继续 |
@@ -858,6 +928,7 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 - 不存在 top-visible-only 与多层合成两条并行路线；多层切换是原子替换。
 - 不存在第二份同义参数；不存在 monitor zoom / 编辑框像素进入 Project。
 - monitor parameter draft 只有一份：closed 值类型集归 `movix.app.monitor_draft`，唯一 live 实例归每标签 `AVPreviewCoordinator`（§7.4）；不存在第二草稿状态、UI-only 持久结果，也不存在草稿进入 Project/history/dirty/revision/Save/Reopen/Recovery/Export 的路径；effect 草稿不会新增、删除、启用或重排 stack entry。
+- 画布多选不存在第二选择真相或持久 group：选择仍只有 `SelectionSummary`，`CanvasSelectionProjection` 只是同一事实的视图；批量手势只经 `movix.app.batch_transform` 的映射产生既有 `SetClipTransformEdit`/`UpdateClipKeyframeEdit` 操作，不新增 writer、不改轨道层级、不自动建关键帧。
 - `movix.media`/本地执行器不 import `movix.program`；执行器不遍历 Track/Clip。
 - 不存在第二 compositor：Preview 与 Export 同批调用 `movix.media` 的同一共享 compositor；Export 只保留 decode/encode/mux。
 - 不存在第二 effect 实现或第二套 mask 语义：Preview native executor 与 Export PyAV backend 都通过同一 CompositorLayer effect tuple 执行 crop/blur/sharpen；不得一端静态 skip 另一端执行。

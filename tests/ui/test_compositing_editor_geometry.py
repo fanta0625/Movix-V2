@@ -323,3 +323,164 @@ def test_crop_participation_uses_the_half_open_active_range() -> None:
     assert effect_crop_window(
         (disabled,), local_time=Time.seconds(1)
     ) == (Fraction(0), Fraction(0), Fraction(1), Fraction(1))
+
+
+def _canvas_object(
+    clip_id: str,
+    transform: ClipTransform,
+    *,
+    sequence_revision: int = 3,
+    local_time: Time | None = None,
+    animation: tuple = (),
+) -> object:
+    from movix.ui._compositing_editor import CanvasObject
+
+    projection = replace(
+        _projection(transform),
+        clip_id=clip_id,
+        project_revision=sequence_revision,
+    )
+    return CanvasObject(
+        projection=projection,
+        local_time=local_time or Time.zero(),
+        static_transform=transform,
+        animation=animation,
+    )
+
+
+def _selection(
+    objects: tuple,
+    *,
+    selected: tuple[str, ...],
+    primary: str | None = None,
+    inactive: tuple[str, ...] = (),
+) -> object:
+    from movix.ui._compositing_editor import CanvasSelectionProjection
+
+    return CanvasSelectionProjection(
+        sequence_id="sequence-1",
+        project_revision=3,
+        canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        objects=objects,
+        selected_clip_ids=selected,
+        primary_clip_id=primary,
+        inactive_selected_clip_ids=inactive,
+    )
+
+
+def test_canvas_hit_test_prefers_the_topmost_overlapping_object() -> None:
+    from movix.ui._compositing_editor import canvas_hit_test
+
+    lower = _canvas_object("clip-lower", ClipTransform())
+    upper = _canvas_object(
+        "clip-upper",
+        ClipTransform(scale=Fraction(1, 2)),
+    )
+    selection = _selection(
+        (lower, upper), selected=("clip-lower",), primary="clip-lower"
+    )
+
+    hit = canvas_hit_test(selection, 960.0, 540.0)
+    assert hit is not None and hit.clip_id == "clip-upper"
+    edge = canvas_hit_test(selection, 10.0, 10.0)
+    assert edge is not None and edge.clip_id == "clip-lower"
+
+
+def test_canvas_hit_test_respects_rotation() -> None:
+    from movix.ui._compositing_editor import canvas_hit_test
+
+    rotated = _canvas_object(
+        "clip-rotated",
+        ClipTransform(scale=Fraction(1, 4), rotation_degrees_cw=Fraction(45)),
+    )
+    selection = _selection(
+        (rotated,), selected=("clip-rotated",), primary="clip-rotated"
+    )
+
+    # The rotated quarter-scale rectangle no longer covers this corner.
+    assert canvas_hit_test(selection, 480.0, 270.0) is None
+    assert canvas_hit_test(selection, 960.0, 540.0) is not None
+
+
+def test_canvas_object_bounds_follow_scale_position_and_crop() -> None:
+    from movix.ui._compositing_editor import canvas_object_bounds
+
+    centered = ClipTransform(scale=Fraction(1, 2))
+    bounds = canvas_object_bounds(_canvas_object("clip-1", centered))
+    assert bounds == (480.0, 270.0, 1440.0, 810.0)
+
+    offset = replace(centered, position_x=Fraction(100))
+    bounds = canvas_object_bounds(_canvas_object("clip-1", offset))
+    assert bounds == (580.0, 270.0, 1540.0, 810.0)
+
+    crop = ClipEffect(
+        "crop-1",
+        ClipEffectKind.CROP,
+        CropEffectParams(left=Fraction(1, 2)),
+    )
+    projection = replace(
+        _projection(centered), effects=(crop,)
+    )
+    from movix.ui._compositing_editor import CanvasObject
+
+    cropped = CanvasObject(
+        projection=projection,
+        local_time=Time.zero(),
+        static_transform=centered,
+    )
+    assert canvas_object_bounds(cropped) == (960.0, 270.0, 1440.0, 810.0)
+
+
+def test_canvas_marquee_selects_intersecting_objects() -> None:
+    from movix.ui._compositing_editor import canvas_marquee_selection
+
+    left = _canvas_object(
+        "clip-left", ClipTransform(position_x=Fraction(-600))
+    )
+    right = _canvas_object(
+        "clip-right", ClipTransform(position_x=Fraction(600))
+    )
+    selection = _selection((left, right), selected=())
+
+    # A sweep entirely inside the left object's visible box touches only it.
+    assert canvas_marquee_selection(
+        selection, left=300.0, top=300.0, right=400.0, bottom=400.0
+    ) == ("clip-left",)
+    # A full-canvas sweep touches both.
+    assert canvas_marquee_selection(
+        selection, left=0.0, top=0.0, right=1920.0, bottom=1080.0
+    ) == ("clip-left", "clip-right")
+    # A corner drag is normalized to a positive box.
+    assert canvas_marquee_selection(
+        selection, left=400.0, top=400.0, right=300.0, bottom=300.0
+    ) == ("clip-left",)
+
+
+def test_canvas_selection_rejects_inactive_identity_that_is_still_drawn() -> None:
+    from movix.ui._compositing_editor import CanvasSelectionProjection
+
+    drawn = _canvas_object("clip-1", ClipTransform())
+    with pytest.raises(ValueError):
+        CanvasSelectionProjection(
+            sequence_id="sequence-1",
+            project_revision=3,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+            objects=(drawn,),
+            selected_clip_ids=("clip-1",),
+            primary_clip_id="clip-1",
+            inactive_selected_clip_ids=("clip-1",),
+        )
+
+
+def test_canvas_selection_requires_a_primary_member() -> None:
+    from movix.ui._compositing_editor import CanvasSelectionProjection
+
+    with pytest.raises(ValueError):
+        CanvasSelectionProjection(
+            sequence_id="sequence-1",
+            project_revision=3,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+            objects=(),
+            selected_clip_ids=("clip-1",),
+            primary_clip_id="clip-2",
+        )

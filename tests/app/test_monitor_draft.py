@@ -26,9 +26,11 @@ from movix.app import (
     FakePlaybackClock,
     FakeVideoDecoder,
     MonitorAudioLevelDraft,
+    MonitorClipTransformDraft,
     MonitorEffectDraft,
     MonitorGraphicsDraft,
     MonitorVideoParameterDraft,
+    MonitorVideoTransformSetDraft,
 )
 from movix.app._program_preview import _ProgramPreviewProjection
 from movix.app._program_preview import compile_full_program_window
@@ -141,6 +143,63 @@ def test_video_draft_replaces_only_its_own_clip_parameters() -> None:
     # A draft bound to another Clip never re-targets the overlay.
     stale = MonitorVideoParameterDraft("clip-base-b", opacity=Fraction(1, 2))
     assert _overlay_layer(_projection(program, stale)).opacity == Fraction(1)
+
+
+def test_transform_set_draft_applies_each_member_to_its_own_layer() -> None:
+    program = _program(_load_project("preview_project.movix.json"))
+    accepted = _projection(program).resolve_video_request(
+        _OVERLAY_TIME, generation=1
+    )
+    assert accepted is not None
+    accepted_ids = {layer.clip_id for layer in accepted.layers}
+    assert _OVERLAY_CLIP in accepted_ids
+
+    dragged = ClipTransform(
+        position_x=Fraction(37), scale=Fraction(3, 2)
+    )
+    settled = ClipTransform(position_y=Fraction(-12))
+    draft = MonitorVideoTransformSetDraft(
+        (
+            MonitorClipTransformDraft(_OVERLAY_CLIP, dragged),
+            MonitorClipTransformDraft("clip-base-a", settled),
+        )
+    )
+    request = _projection(program, draft).resolve_video_request(
+        _OVERLAY_TIME, generation=1
+    )
+    assert request is not None
+    by_id = {layer.clip_id: layer for layer in request.layers}
+    assert by_id[_OVERLAY_CLIP].transform == dragged
+    assert by_id["clip-base-a"].transform == settled
+    # The layer and its own window sample never disagree about the draft.
+    for layer in request.layers:
+        assert layer.window_sample.video.transform == layer.transform
+
+    # A set that names only one member keeps the accepted value everywhere else.
+    partial = MonitorVideoTransformSetDraft(
+        (MonitorClipTransformDraft(_OVERLAY_CLIP, dragged),)
+    )
+    partial_request = _projection(program, partial).resolve_video_request(
+        _OVERLAY_TIME, generation=1
+    )
+    assert partial_request is not None
+    for layer in partial_request.layers:
+        if layer.clip_id == _OVERLAY_CLIP:
+            continue
+        assert layer.transform == ClipTransform()
+
+    # Construction rejects an empty set and a repeated member.
+    with pytest.raises(ValueError):
+        MonitorVideoTransformSetDraft(())
+    with pytest.raises(ValueError):
+        MonitorVideoTransformSetDraft(
+            (
+                MonitorClipTransformDraft(_OVERLAY_CLIP, dragged),
+                MonitorClipTransformDraft(_OVERLAY_CLIP, settled),
+            )
+        )
+    with pytest.raises(TypeError):
+        MonitorClipTransformDraft(_OVERLAY_CLIP, "identity")
 
 
 def _crop_params(left=Fraction(0), **rest):

@@ -4656,4 +4656,43 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>Remove from favorites</source><translation>从收藏中移除</translation></message>
     <message><source>Favorite {name}</source><translation>收藏 {name}</translation></message>
   </context>
+  <context>
+    <name>WorkspaceWindow</name>
+    <message>
+        <source>Transformed {count} clips</source>
+        <translation>已变换 {count} 个片段</translation>
+    </message>
+    <message>
+        <source>Select at least one video Clip on the canvas first.</source>
+        <translation>请先在画布上选择至少一个视频片段。</translation>
+    </message>
+    <message>
+        <source>A selected Clip is not visible on this frame, so the whole selection cannot be transformed together.</source>
+        <translation>所选片段在当前帧不可见，无法整组一起变换。</translation>
+    </message>
+    <message>
+        <source>A selected Clip is on a locked track. Unlock it before transforming the selection.</source>
+        <translation>所选片段位于已锁定的轨道。请先解锁再变换选择。</translation>
+    </message>
+    <message>
+        <source>A selected Clip is animated but this frame has no keyframe. Add a keyframe there first; no keyframe is created automatically.</source>
+        <translation>所选片段带有动画，但当前帧没有关键帧。请先在该处添加关键帧；不会自动创建关键帧。</translation>
+    </message>
+    <message>
+        <source>The transformed position would leave the supported range. Reduce the movement or the scale first.</source>
+        <translation>变换后的位置会超出支持范围。请先减小移动幅度或缩放比例。</translation>
+    </message>
+    <message>
+        <source>The transformed scale would leave the supported range. Choose a smaller scale change.</source>
+        <translation>变换后的缩放会超出支持范围。请选择更小的缩放变化。</translation>
+    </message>
+    <message>
+        <source>That gesture expresses no transform. Drag further from the boundary center.</source>
+        <translation>该手势没有产生有效变换。请从边界中心向外拖动更远。</translation>
+    </message>
+    <message>
+        <source>The transform was refused.</source>
+        <translation>变换被拒绝。</translation>
+    </message>
+  </context>
 </TS>

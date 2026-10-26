@@ -34,6 +34,7 @@ from .monitor_draft import (
     MonitorAudioLevelDraft,
     MonitorGraphicsDraft,
     MonitorVideoParameterDraft,
+    MonitorVideoTransformSetDraft,
     _require_monitor_draft,
 )
 from .preview_audio import (
@@ -257,9 +258,23 @@ class _ProgramPreviewProjection:
         self,
         clip_id: str,
     ) -> MonitorVideoParameterDraft | None:
-        """Return the video parameter draft bound to exactly this Clip."""
+        """Return the video parameter draft bound to exactly this Clip.
+
+        A multi-target canvas Transform draft is resolved to the same
+        single-Clip value shape here: only the member whose ``clip_id`` matches
+        contributes, and the derived value carries just that member's Transform.
+        It is a view of the one live draft, never a second draft state, so the
+        Program projection keeps one application path.
+        """
 
         draft = self._monitor_draft
+        if isinstance(draft, MonitorVideoTransformSetDraft):
+            transform = draft.transform_for(clip_id)
+            if transform is None:
+                return None
+            return MonitorVideoParameterDraft(
+                clip_id=clip_id, transform=transform
+            )
         if not isinstance(draft, MonitorVideoParameterDraft):
             return None
         if draft.clip_id != clip_id:
