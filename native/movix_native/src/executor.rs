@@ -95,6 +95,11 @@ pub struct WindowVideoContribution {
     pub scale: Rational,
     /// Clip-owned static rotation about the display rectangle centre.
     pub clip_rotation_degrees_cw: Rational,
+    /// Clip-owned horizontal mirror about the display rectangle centre.
+    /// Applied by the shared compositor after the effect stack and before the
+    /// Clip scale/rotation; it is not a negative scale and not the source
+    /// metadata display-transform mirror.
+    pub clip_mirrored_horizontally: bool,
     /// Clip-owned opacity within `[0, 1]`.
     pub opacity: Rational,
     /// Closed Clip blend-mode token (0 normal, 1 multiply, 2 screen, 3 overlay).
@@ -1939,6 +1944,7 @@ fn decode_task(
             position_y: contribution.position_y,
             scale: contribution.scale,
             rotation_degrees_cw: contribution.clip_rotation_degrees_cw,
+            clip_mirrored_horizontally: contribution.clip_mirrored_horizontally,
             opacity: contribution.opacity,
             blend_mode: contribution.blend_mode,
             group,
@@ -1992,6 +1998,7 @@ mod tests {
             position_y: Rational::new(0, 1),
             scale: Rational::new(1, 1),
             clip_rotation_degrees_cw: Rational::new(0, 1),
+            clip_mirrored_horizontally: false,
             opacity: Rational::new(1, 1),
             blend_mode: 0,
             canvas_width_pixels: 100,

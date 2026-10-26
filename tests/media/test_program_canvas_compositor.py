@@ -14,7 +14,10 @@ import pytest
 
 from movix.core import (
     ClipBlendMode,
+    ClipEffect,
+    ClipEffectKind,
     ClipTransform,
+    CropEffectParams,
     ProgramCanvas,
     VideoDisplayTransform,
 )
@@ -34,6 +37,7 @@ def _layer(
     transform: ClipTransform | None = None,
     opacity: Fraction = Fraction(1),
     blend: ClipBlendMode = ClipBlendMode.NORMAL,
+    effects: tuple[ClipEffect, ...] = (),
 ) -> CanvasCompositorLayer:
     return CanvasCompositorLayer(
         raster,
@@ -44,6 +48,7 @@ def _layer(
         transform or ClipTransform(),
         opacity,
         blend,
+        effects=effects,
     )
 
 
@@ -207,3 +212,130 @@ def test_raster_must_be_tightly_packed() -> None:
 def test_layers_must_be_compositor_layers() -> None:
     with pytest.raises(TypeError):
         compose_program_canvas_layers(_canvas(), [object()])  # type: ignore[list-item]
+
+
+def _reversed_columns(payload: bytes, width: int, height: int) -> bytes:
+    """Return the same image with its pixel columns mirrored per row."""
+
+    output = bytearray()
+    for row in range(height):
+        for column in reversed(range(width)):
+            offset = (row * width + column) * 3
+            output.extend(payload[offset : offset + 3])
+    return bytes(output)
+
+
+def test_clip_mirror_flips_the_picture_in_place() -> None:
+    source = _rgb_grid(4, 3)
+    plain = compose_program_canvas_layers(_canvas(), [_layer(source, 4, 3)])
+    mirrored = compose_program_canvas_layers(
+        _canvas(),
+        [_layer(source, 4, 3, transform=ClipTransform(mirror_horizontal=True))],
+    )
+
+    # No geometry change: the object keeps the same display extent and centre,
+    # and every output column is the horizontally symmetric source column.
+    assert mirrored == _reversed_columns(plain, 4, 3)
+
+
+def test_clip_mirror_is_independent_from_the_source_display_mirror() -> None:
+    source = _rgb_grid(4, 3)
+    plain = compose_program_canvas_layers(_canvas(), [_layer(source, 4, 3)])
+    both = compose_program_canvas_layers(
+        _canvas(),
+        [
+            _layer(
+                source,
+                4,
+                3,
+                display=VideoDisplayTransform(mirrored_horizontally=True),
+                transform=ClipTransform(mirror_horizontal=True),
+            )
+        ],
+    )
+
+    # The source metadata mirror and the Clip-owned mirror are two independent
+    # facts at two different stages; two flips restore the original picture.
+    assert both == plain
+    source_only = compose_program_canvas_layers(
+        _canvas(),
+        [
+            _layer(
+                source,
+                4,
+                3,
+                display=VideoDisplayTransform(mirrored_horizontally=True),
+            )
+        ],
+    )
+    assert source_only != plain
+
+
+def test_clip_mirror_runs_after_the_effect_stack_and_before_scale() -> None:
+    source = bytes((10, 0, 0, 20, 0, 0))
+    crop = ClipEffect(
+        id="crop-1",
+        kind=ClipEffectKind.CROP,
+        params=CropEffectParams(left=Fraction(1, 2), top=Fraction(0),
+                                right=Fraction(0), bottom=Fraction(0)),
+    )
+    def render(*, mirrored: bool) -> bytes:
+        return compose_program_canvas_layers(
+            _canvas(4, 1),
+            [
+                _layer(
+                    source,
+                    2,
+                    1,
+                    transform=ClipTransform(
+                        scale=Fraction(2), mirror_horizontal=mirrored
+                    ),
+                    effects=(crop,),
+                )
+            ],
+        )
+
+    plain = render(mirrored=False)
+    output = render(mirrored=True)
+
+    # Crop keeps the source display right half (the 20 pixel); the mirror then
+    # moves that kept content to the left and scale 2 enlarges it. If the
+    # mirror ran before the effect stack the cropped-away half would reappear
+    # on the right instead of staying transparent.
+    assert output == _reversed_columns(plain, 4, 1)
+    assert output[0:3] == bytes((15, 0, 0))
+    assert output[9:12] == bytes((0, 0, 0))
+
+
+def test_clip_mirror_composes_with_source_par_around_the_display_centre() -> None:
+    source = bytes((10, 0, 0, 20, 0, 0))
+    plain_layer = _layer(source, 2, 1, par=Fraction(2))
+    plain = compose_program_canvas_layers(_canvas(4, 1), [plain_layer])
+    mirrored = compose_program_canvas_layers(
+        _canvas(4, 1),
+        [_layer(source, 2, 1, par=Fraction(2),
+                transform=ClipTransform(mirror_horizontal=True))],
+    )
+
+    # Source PAR expands the display extent to four square pixels; the mirror
+    # is applied around that display centre, so the result is the exact
+    # horizontal reversal of the unmirrored columns (no double PAR division).
+    assert mirrored == _reversed_columns(plain, 4, 1)
+    assert mirrored != plain
+
+
+def test_mirrored_canvas_sized_layer_in_a_stack_is_not_an_identity_copy() -> None:
+    # The multi-layer accumulation path has an identity copy shortcut for a
+    # canvas-sized opaque layer. A mirrored layer is a flipped picture, so it
+    # must not take that shortcut.
+    lower = _layer(bytes(12), 4, 1)
+    upper = _layer(
+        bytes((10, 0, 0, 20, 0, 0, 30, 0, 0, 40, 0, 0)),
+        4,
+        1,
+        transform=ClipTransform(mirror_horizontal=True),
+    )
+
+    output = compose_program_canvas_layers(_canvas(4, 1), [lower, upper])
+
+    assert output == bytes((40, 0, 0, 30, 0, 0, 20, 0, 0, 10, 0, 0))

@@ -2115,6 +2115,7 @@ class _ClipCompositingPanel(QWidget):
 
     transform_committed = Signal(object, object)
     opacity_committed = Signal(object, object)
+    mirror_committed = Signal(object, object)
     blend_mode_committed = Signal(object, object)
     monitor_zoom_changed = Signal(float)
     # One slider gesture reports its candidate transform so the Program canvas
@@ -2165,6 +2166,7 @@ class _ClipCompositingPanel(QWidget):
         self._projection: ClipCompositingEditorProjection | None = None
         self._keyframe_projection: ClipKeyframeProjection | None = None
         self._blend_feedback_text = ""
+        self._mirror_feedback_text = ""
         self._fields: dict[str, QLineEdit] = {}
         # Last (project_revision, projected text) published per numeric field,
         # plus the exact target identity those publishes belong to. A repeated
@@ -2269,7 +2271,42 @@ class _ClipCompositingPanel(QWidget):
             slider.gesture_cancelled.connect(self._clear_parameter_draft)
             layout.addWidget(slider, row, 3)
             self._sliders[field_name] = slider
-        opacity_row = first_row + 4
+        # The horizontal mirror is a closed Clip Transform geometry switch, not
+        # a negative scale and not an animatable parameter, so it has one
+        # checkbox and one transaction per toggle.
+        mirror_row = first_row + 4
+        mirror_caption = QLabel(self.tr("Mirror"), self)
+        mirror_caption.setMinimumWidth(0)
+        mirror_caption.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        layout.addWidget(mirror_caption, mirror_row, 1)
+        self._mirror_check = QCheckBox(
+            self.tr("Horizontal mirror"), self
+        )
+        self._mirror_check.setObjectName("movix-preview-mirror-horizontal")
+        self._mirror_check.setAccessibleName(self.tr("Horizontal mirror"))
+        self._mirror_check.setToolTip(self.tr(
+            "Flip the picture horizontally. Position, scale and rotation are "
+            "unchanged; toggling again restores the original picture."
+        ))
+        self._mirror_check.setMinimumWidth(96)
+        self._mirror_check.setMaximumWidth(200)
+        self._mirror_check.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._mirror_check.toggled.connect(self._commit_mirror)
+        layout.addWidget(self._mirror_check, mirror_row, 2, 1, 2)
+        self._mirror_feedback = QLabel("", self)
+        self._mirror_feedback.setObjectName("movix-preview-mirror-feedback")
+        self._mirror_feedback.setAccessibleName(
+            self.tr("Mirror status")
+        )
+        self._mirror_feedback.setWordWrap(True)
+        self._mirror_feedback.setMinimumWidth(0)
+        self._mirror_feedback.setVisible(False)
+        layout.addWidget(self._mirror_feedback, mirror_row + 1, 0, 1, 4)
+        opacity_row = mirror_row + 2
         self._add_keyframe_dot(
             layout, opacity_row, AnimatableParameter.OPACITY,
             self.tr("Opacity"),
@@ -2477,7 +2514,7 @@ class _ClipCompositingPanel(QWidget):
             "movix-preview-reset-transform"
         )
         self._reset_transform_button.setToolTip(self.tr(
-            "Restore position, scale and rotation; keep opacity."
+            "Restore position, scale, rotation and mirror; keep opacity."
         ))
         self._reset_transform_button.clicked.connect(self._reset_transform)
         reset_layout = QVBoxLayout()
@@ -2594,6 +2631,11 @@ class _ClipCompositingPanel(QWidget):
             self._blend_combo.blockSignals(True)
             self._blend_combo.setCurrentIndex(0)
             self._blend_combo.blockSignals(False)
+            self._mirror_check.blockSignals(True)
+            self._mirror_check.setChecked(False)
+            self._mirror_check.blockSignals(False)
+            self._mirror_feedback_text = ""
+            self._show_mirror_feedback("")
             self._blend_feedback_text = ""
             self._show_blend_feedback("")
             self.setVisible(False)
@@ -2602,6 +2644,16 @@ class _ClipCompositingPanel(QWidget):
         self.setVisible(True)
         self._set_fields_enabled(not projection.track_locked)
         self.set_keyframe_projection(self._keyframe_projection)
+        self._mirror_check.blockSignals(True)
+        self._mirror_check.setChecked(projection.transform.mirror_horizontal)
+        self._mirror_check.blockSignals(False)
+        if projection.track_locked:
+            self._mirror_feedback_text = self.tr(
+                "Track is locked. Unlock it to change the mirror."
+            )
+        else:
+            self._mirror_feedback_text = ""
+        self._show_mirror_feedback(self._mirror_feedback_text)
         self._blend_combo.blockSignals(True)
         self._blend_combo.setCurrentIndex(
             next(
@@ -2698,6 +2750,7 @@ class _ClipCompositingPanel(QWidget):
         for slider in self._sliders.values():
             slider.set_enabled(enabled)
         self._opacity_slider.set_enabled(enabled)
+        self._mirror_check.setEnabled(enabled)
         self._blend_combo.setEnabled(enabled)
         self._reset_transform_button.setEnabled(enabled)
         self._reset_opacity_button.setEnabled(enabled)
@@ -2764,12 +2817,39 @@ class _ClipCompositingPanel(QWidget):
             return
         self.blend_mode_committed.emit(projection.clip_id, value)
 
+    def _commit_mirror(self, checked: bool) -> None:
+        projection = self._projection
+        if projection is None or projection.track_locked:
+            return
+        if bool(checked) == projection.transform.mirror_horizontal:
+            return
+        self.mirror_committed.emit(projection.clip_id, bool(checked))
+
+    def mirror_horizontal(self) -> bool | None:
+        projection = self._projection
+        if projection is None:
+            return None
+        return projection.transform.mirror_horizontal
+
+    def set_mirror_feedback(self, text: str) -> None:
+        """Show one bounded, static reason for the last mirror submission."""
+
+        self._mirror_feedback_text = text
+        self._show_mirror_feedback(text)
+
+    def _show_mirror_feedback(self, text: str) -> None:
+        self._mirror_feedback.setText(text)
+        self._mirror_feedback.setVisible(bool(text))
+
     def _reset_transform(self) -> None:
         projection = self._projection
         if projection is None:
             return
         self._drop_numeric_drafts()
         self.set_projection(projection)
+        # The identity Clip Transform includes the mirror switch, so Reset
+        # Transform restores the exact unmirrored, unrotated, unscaled frame
+        # while leaving Opacity and blend mode untouched.
         transform = ClipTransform()
         if transform != projection.transform:
             self.transform_committed.emit(projection.clip_id, transform)
@@ -2831,6 +2911,7 @@ class _ClipCompositingPanel(QWidget):
                 position_y=values["position_y"],
                 scale=values["scale"],
                 rotation_degrees_cw=values["rotation_degrees_cw"],
+                mirror_horizontal=projection.transform.mirror_horizontal,
             )
         except (TypeError, ValueError, CoreError):
             return
@@ -2920,6 +3001,7 @@ class _ClipCompositingPanel(QWidget):
                 position_y=values["position_y"],
                 scale=values["scale"],
                 rotation_degrees_cw=values["rotation_degrees_cw"],
+                mirror_horizontal=projection.transform.mirror_horizontal,
             )
         except (TypeError, ValueError, CoreError):
             # The value parsed but the Core range rules reject it. Restore only
@@ -2949,6 +3031,7 @@ class _ClipCompositingPanel(QWidget):
             "position_y": persisted.position_y,
             "scale": persisted.scale,
             "rotation_degrees_cw": persisted.rotation_degrees_cw,
+            "mirror_horizontal": persisted.mirror_horizontal,
         }
         for name, field in self._fields.items():
             candidate = dict(baseline)
@@ -4526,6 +4609,7 @@ class ReferencePreviewPanel(QWidget):
     clear_record_range_requested = Signal()
     clip_transform_committed = Signal(object, object)
     clip_opacity_committed = Signal(object, object)
+    clip_mirror_committed = Signal(object, object)
     clip_blend_mode_committed = Signal(object, object)
     effect_add_requested = Signal(object)
     effect_selection_changed = Signal(object, object)
@@ -5023,6 +5107,9 @@ class ReferencePreviewPanel(QWidget):
         self._compositing_panel.opacity_committed.connect(
             self.clip_opacity_committed.emit
         )
+        self._compositing_panel.mirror_committed.connect(
+            self.clip_mirror_committed.emit
+        )
         self._compositing_panel.blend_mode_committed.connect(
             self.clip_blend_mode_committed.emit
         )
@@ -5220,6 +5307,11 @@ class ReferencePreviewPanel(QWidget):
         """Show one bounded static reason on the blend control."""
 
         self._compositing_panel.set_blend_feedback(text)
+
+    def show_mirror_feedback(self, text: str) -> None:
+        """Show one bounded static reason on the mirror control."""
+
+        self._compositing_panel.set_mirror_feedback(text)
 
     def discard_clip_numeric_drafts(self) -> None:
         """Restore the Transform/Opacity fields to the accepted projection.

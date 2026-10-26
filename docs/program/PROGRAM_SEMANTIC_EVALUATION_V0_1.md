@@ -1064,7 +1064,7 @@ requirement描述忠实执行需要的能力，不描述当前机器、实时dea
 
 每个dependency内部`required_facts`按§14.1的`ProgramResourceFact`声明顺序排序并去重；不得按调用方发现顺序输出。
 
-上述所有字符串键按Unicode scalar value序列逐项升序比较，不使用locale、case folding或平台collation。optional requirement参数先规范为总序键：缺失ID/enum为`""`，缺失transform为`(-1, -1)`，存在transform为`(rotation_degrees_cw, 0或1的mirror)`；`Time`按精确有理数值比较。`ClipTransform`由精确`Fraction`四元组`(position_x, position_y, scale, rotation_degrees_cw)`参与该总序。由于每个capability rank的允许字段组合已经closed，这些sentinel只固定跨语言表示，不能形成新的合法DTO组合。
+上述所有字符串键按Unicode scalar value序列逐项升序比较，不使用locale、case folding或平台collation。optional requirement参数先规范为总序键：缺失ID/enum为`""`，缺失transform为`(-1, -1)`，存在transform为`(rotation_degrees_cw, 0或1的mirror)`；`Time`按精确有理数值比较。`ClipTransform`由精确`Fraction`四元组`(position_x, position_y, scale, rotation_degrees_cw)`加闭合布尔`mirror_horizontal`（规范为`0`/`1`）参与该总序；因此同一source的两个Clip只在镜像上不同时是两条不同requirement，不会被去重。由于每个capability rank的允许字段组合已经closed，这些sentinel只固定跨语言表示，不能形成新的合法DTO组合。
 
 实现可以内部用dict/set加速，但不得把其迭代顺序泄漏到DTO。
 

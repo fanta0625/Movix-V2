@@ -883,6 +883,8 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Rotation</source><translation>旋转</translation></message>
     <message><source>Clip opacity</source><translation>片段不透明度</translation></message>
     <message><source>The Project changed before the blend mode could be applied. Review the current mode.</source><translation>工程在应用混合模式前已发生变化。请查看当前模式。</translation></message>
+    <message><source>The Project changed before the mirror could be applied. Review the current mirror.</source><translation>工程在应用镜像前已发生变化。请查看当前镜像。</translation></message>
+    <message><source>The mirror could not be applied. Check the track lock and the project revision.</source><translation>无法应用镜像。请检查轨道锁定和工程修订状态。</translation></message>
     <message><source>Blend mode could not be applied. Check the track lock and project revision.</source><translation>无法应用混合模式。请检查轨道锁定和工程修订状态。</translation></message>
     <message><source>&amp;Copy Clips</source><translation>复制片段(&amp;C)</translation></message>
     <message><source>&amp;Paste Clips</source><translation>粘贴片段(&amp;P)</translation></message>
@@ -2396,7 +2398,12 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Monitor zoom</source><translation>监看视图缩放</translation></message>
     <message><source>Reset Transform</source><translation>重置变换</translation></message>
     <message><source>Reset Clip Opacity</source><translation>重置片段不透明度</translation></message>
-    <message><source>Restore position, scale and rotation; keep opacity.</source><translation>恢复默认位置、缩放和旋转，保留不透明度。</translation></message>
+    <message><source>Restore position, scale, rotation and mirror; keep opacity.</source><translation>恢复默认位置、缩放、旋转和镜像，保留不透明度。</translation></message>
+    <message><source>Mirror</source><translation>镜像</translation></message>
+    <message><source>Horizontal mirror</source><translation>水平镜像</translation></message>
+    <message><source>Mirror status</source><translation>镜像状态</translation></message>
+    <message><source>Flip the picture horizontally. Position, scale and rotation are unchanged; toggling again restores the original picture.</source><translation>水平翻转画面。位置、缩放和旋转保持不变；再次切换即恢复原画面。</translation></message>
+    <message><source>Track is locked. Unlock it to change the mirror.</source><translation>轨道已锁定。请解锁后再更改镜像。</translation></message>
     <message><source>Restore opacity to 100%; keep the transform.</source><translation>恢复为完全不透明，保留变换。</translation></message>
     <message><source>Blend mode</source><translation>混合模式</translation></message>
     <message><source>Normal</source><translation>正常</translation></message>

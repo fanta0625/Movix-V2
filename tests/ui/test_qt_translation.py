@@ -247,6 +247,47 @@ def test_blend_mode_strings_use_zh_catalogue_and_keep_source_fallback(
         fallback_owner.close()
 
 
+def test_mirror_strings_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "_ClipCompositingPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Mirror") == "镜像"
+        assert QCoreApplication.translate(context, "Horizontal mirror") == (
+            "水平镜像"
+        )
+        assert QCoreApplication.translate(context, "Mirror status") == "镜像状态"
+        assert QCoreApplication.translate(
+            context,
+            "Flip the picture horizontally. Position, scale and rotation are "
+            "unchanged; toggling again restores the original picture.",
+        ) == (
+            "水平翻转画面。位置、缩放和旋转保持不变；再次切换即恢复原画面。"
+        )
+        assert QCoreApplication.translate(
+            context, "Track is locked. Unlock it to change the mirror."
+        ) == "轨道已锁定。请解锁后再更改镜像。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The mirror could not be applied. Check the track lock and the "
+            "project revision.",
+        ) == "无法应用镜像。请检查轨道锁定和工程修订状态。"
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Mirror") == "Mirror"
+        assert QCoreApplication.translate(context, "Horizontal mirror") == (
+            "Horizontal mirror"
+        )
+    finally:
+        fallback_owner.close()
+
+
 def test_keyframe_strings_use_zh_catalogue_and_keep_source_fallback(
     qt_application: object,
 ) -> None:

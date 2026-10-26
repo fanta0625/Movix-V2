@@ -76,6 +76,7 @@ from movix.editing import (
     SetAudioElementMixEdit,
     SetClipAudioFadeEdit,
     SetClipBlendModeEdit,
+    SetClipMirrorEdit,
     SetClipColorEdit,
     SetTrackAudioLevelEdit,
     SetClipOpacityEdit,
@@ -323,6 +324,7 @@ class CommandId(str, Enum):
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIPS_TRANSFORM = "edit.set_clips_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
+    EDIT_SET_CLIP_MIRROR = "edit.set_clip_mirror"
     EDIT_SET_CLIP_BLEND_MODE = "edit.set_clip_blend_mode"
     EDIT_SET_CLIP_COLOR = "edit.set_clip_color"
     EDIT_SET_VIDEO_COLOR_INTERPRETATION = "edit.set_video_color_interpretation"
@@ -1161,6 +1163,25 @@ class SetClipBlendModeCommandPayload:
         _identity(self.clip_id, "clip_id")
         if not isinstance(self.blend_mode, ClipBlendMode):
             raise TypeError("blend_mode must be a ClipBlendMode")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipMirrorCommandPayload:
+    """Replace one video Clip's horizontal mirror flag (Contract §3.1/§5).
+
+    The target Clip is explicit; a UI selection is never used in its place. The
+    flag is a closed geometry switch, not a negative scale, so position, scale,
+    rotation, animation, opacity and blend mode are preserved exactly by its own
+    editing operation.
+    """
+
+    clip_id: EntityId
+    mirror_horizontal: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.mirror_horizontal, bool):
+            raise TypeError("mirror_horizontal must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2634,6 +2655,20 @@ _COMMAND_DEFINITIONS = (
         (SetClipOpacityCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_opacity",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_MIRROR,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipMirrorCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_mirror",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -5642,6 +5677,7 @@ class WorkspaceCommandRouter:
         if invocation.command_id in {
             CommandId.EDIT_SET_CLIP_TRANSFORM,
             CommandId.EDIT_SET_CLIP_OPACITY,
+            CommandId.EDIT_SET_CLIP_MIRROR,
             CommandId.EDIT_SET_CLIP_BLEND_MODE,
         }:
             if b_projection is None:
@@ -8338,7 +8374,8 @@ def _clip_compositing_edit_request(
         SetClipTransformCommandPayload
         | SetClipOpacityCommandPayload
         | SetClipAudioFadeCommandPayload
-    | SetClipBlendModeCommandPayload
+        | SetClipMirrorCommandPayload
+        | SetClipBlendModeCommandPayload
     ),
 ) -> ProjectEditRequest | str:
     """Resolve an explicit Clip Transform/Opacity submission (Contract §5).
@@ -8362,12 +8399,21 @@ def _clip_compositing_edit_request(
         return "clip_compositing_target_invalid"
     if isinstance(payload, SetClipTransformCommandPayload):
         operation: (
-            SetClipTransformEdit | SetClipOpacityEdit | SetClipBlendModeEdit
+            SetClipTransformEdit
+            | SetClipMirrorEdit
+            | SetClipOpacityEdit
+            | SetClipBlendModeEdit
         ) = SetClipTransformEdit(
             clip_id=payload.clip_id,
             transform=payload.transform,
         )
         name = "Set clip transform"
+    elif isinstance(payload, SetClipMirrorCommandPayload):
+        operation = SetClipMirrorEdit(
+            clip_id=payload.clip_id,
+            mirror_horizontal=payload.mirror_horizontal,
+        )
+        name = "Set clip mirror"
     elif isinstance(payload, SetClipBlendModeCommandPayload):
         operation = SetClipBlendModeEdit(
             clip_id=payload.clip_id,
@@ -9265,6 +9311,7 @@ __all__ = [
     "RemoveClipEffectCommandPayload",
     "SetClipAudioFadeCommandPayload",
     "SetClipBlendModeCommandPayload",
+    "SetClipMirrorCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetClipsTransformCommandPayload",
     "SetAudioMixCommandPayload",

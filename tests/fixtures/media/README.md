@@ -97,11 +97,19 @@ zero-order hold，而不是使用平均帧率索引。
 FFmpeg `unspecified`，用于固定`STANDARD_H264_SDR_V2`的受限
 `ASSUME_UNSPECIFIED_HD_BT709_LIMITED`路径；V1必须继续拒绝它。
 
-两者均为脚本生成的 CC0 测试图形/音调，不是编码质量素材。重新生成：
+`export_bt709_asymmetric.mp4` 与 `export_bt709_asymmetric_rotated.mp4` 是
+`FXK-UC-002` 水平镜像的对像素证据 fixture：160×96、25 fps、6 帧，画面为三段
+垂直色带 + 左对齐帧号与进度条（左右不对称，才能观察水平翻转），并显式写入
+BT.709 primaries/transfer/matrix、limited range。后者额外带顺时针 90° 的 MP4
+display matrix，用于“源已有旋转 + Crop + 镜像”的组合顺序证据。
+
+以上五个导出/方向 fixture 均为脚本生成的 CC0 测试图形/音调，不是编码质量素材。
+重新生成：
 
 ```powershell
 python -m pip install -e ".[media]"
 python tests\fixtures\media\generate_export_fixtures.py
+python tests\fixtures\media\generate_export_orientation_fixtures.py
 ```
 
 当前由 PyAV 17.1.0 / FFmpeg 8.1.1 生成，规范 hash 分别为
@@ -117,6 +125,8 @@ python tests\fixtures\media\generate_export_fixtures.py
 d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989  av_cfr_offset.mp4
 f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e  av_multistream.mp4
 74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b  av_sync_preview.mp4
+35d8ef548ad6903ff4670063e7ea2568ac914b0bec45f46f985c9180e60309df  export_bt709_asymmetric.mp4
+070da247ffc140fc6f28df117bad7f652ee2ef95d759d213103bfa33a725cc23  export_bt709_asymmetric_rotated.mp4
 1ee350b4ed53dce233defa67802b2d6c7797d243da41dd9f4565de7c8211264a  export_bt709_multistream.mp4
 c700668b054caec9b37b3746c1f7809a8fbda28693776d7710bc0d4526c18c46  export_bt709_vfr.mp4
 efd21cc271383aca1c20aaa5193016cf52020140291574df15991758c1b0dcf9  export_unspecified_hd_720p.mp4

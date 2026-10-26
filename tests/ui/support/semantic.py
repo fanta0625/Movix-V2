@@ -7453,6 +7453,53 @@ class PreviewDriver(QtSemanticDriver):
             )
         return editor.text()
 
+    def mirror_horizontal(self) -> bool | None:
+        """Return the mirror state projected by the real Inspector checkbox."""
+
+        from PySide6.QtWidgets import QCheckBox
+
+        checkbox = self._inspector_child(
+            QCheckBox, "movix-preview-mirror-horizontal"
+        )
+        if checkbox is None:
+            raise AssertionError("composition editor has no mirror control")
+        return checkbox.isChecked()
+
+    def mirror_enabled(self) -> bool:
+        from PySide6.QtWidgets import QCheckBox
+
+        checkbox = self._inspector_child(
+            QCheckBox, "movix-preview-mirror-horizontal"
+        )
+        if checkbox is None:
+            raise AssertionError("composition editor has no mirror control")
+        return checkbox.isEnabled()
+
+    def mirror_feedback_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self._inspector_child(QLabel, "movix-preview-mirror-feedback")
+        if label is None:
+            raise AssertionError("composition editor has no mirror feedback")
+        return label.text()
+
+    def set_mirror_horizontal(self, mirrored: bool) -> None:
+        """Toggle the real Inspector mirror checkbox through a click."""
+
+        from PySide6.QtWidgets import QCheckBox
+
+        checkbox = self._inspector_child(
+            QCheckBox, "movix-preview-mirror-horizontal"
+        )
+        if checkbox is None:
+            raise AssertionError("composition editor has no mirror control")
+        if not checkbox.isEnabled():
+            raise AssertionError("mirror control is disabled")
+        if checkbox.isChecked() == bool(mirrored):
+            return
+        self._click_widget(checkbox, description="movix-preview-mirror-horizontal")
+        self.process_events()
+
     def blend_mode(self) -> Any:
         """Return the current blend token projected by the real combo box."""
 

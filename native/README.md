@@ -36,9 +36,10 @@ cooperative cancellation, and RGB24 conversion.  Neither layer reads
 Track/Clip/Transition semantics, chooses contributions or source mapping, owns
 UI demand acceptance, or modifies the Project, history, dirty, revision, or
 selection.  The canonical conform/frame-selection rule stays in `movix.program`;
-Rust only decodes the exact sample time it is given.  Multiple visual contributions, transitions/effects, Clip Transform,
-Opacity and Normal/Multiply/Screen/Overlay blending are executed by the single
-shared `compositor.rs` implementation; decode input color normalization and
+Rust only decodes the exact sample time it is given.  Multiple visual contributions, transitions/effects, the Clip-owned horizontal
+mirror (inside `Clip Transform`, after the effect stack and before scale and
+rotation), Opacity and Normal/Multiply/Screen/Overlay blending are executed by
+the single shared `compositor.rs` implementation; decode input color normalization and
 strict physical presentation remain outside this boundary.
 
 ### Shared caption layout and rasterization

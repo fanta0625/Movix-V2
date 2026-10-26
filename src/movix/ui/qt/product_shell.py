@@ -129,6 +129,7 @@ from movix.app import (
     BatchClipKeyframeCommand,
     BatchClipTransformCommand,
     SetClipBlendModeCommandPayload,
+    SetClipMirrorCommandPayload,
     SetClipColorCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipsTransformCommandPayload,
@@ -3772,6 +3773,11 @@ class WorkspaceWindow(QMainWindow):
                 self._dispatch_clip_opacity(owned, clip_id, opacity)
             )
         )
+        preview_panel.clip_mirror_committed.connect(
+            lambda clip_id, mirror, owned=runtime: (
+                self._dispatch_clip_mirror(owned, clip_id, mirror)
+            )
+        )
         preview_panel.clip_blend_mode_committed.connect(
             lambda clip_id, mode, owned=runtime: (
                 self._dispatch_clip_blend_mode(owned, clip_id, mode)
@@ -5469,6 +5475,22 @@ class WorkspaceWindow(QMainWindow):
             SetClipOpacityCommandPayload(str(clip_id), opacity),
         )
 
+    def _dispatch_clip_mirror(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        mirror_horizontal: object,
+    ) -> WorkspaceCommandResult | None:
+        """Submit one horizontal mirror toggle as exactly one transaction."""
+
+        if not isinstance(mirror_horizontal, bool):
+            return None
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_MIRROR,
+            SetClipMirrorCommandPayload(str(clip_id), mirror_horizontal),
+        )
+
     def _dispatch_clip_blend_mode(
         self,
         runtime: _TabRuntime,
@@ -6472,6 +6494,26 @@ class WorkspaceWindow(QMainWindow):
                     self.tr(
                         "Blend mode could not be applied. Check the track "
                         "lock and project revision."
+                    )
+                )
+        if command_id is CommandId.EDIT_SET_CLIP_MIRROR:
+            if result.status is CommandResultStatus.EXECUTED:
+                runtime.preview_panel.show_mirror_feedback("")
+            elif result.status is CommandResultStatus.COMMAND_STATE_STALE:
+                runtime.preview_panel.show_mirror_feedback(
+                    self.tr(
+                        "The Project changed before the mirror could be "
+                        "applied. Review the current mirror."
+                    )
+                )
+            else:
+                # Re-project the accepted value so the checkbox never keeps a
+                # state the Project rejected.
+                self._refresh_clip_compositing_editor(runtime, tab)
+                runtime.preview_panel.show_mirror_feedback(
+                    self.tr(
+                        "The mirror could not be applied. Check the track "
+                        "lock and the project revision."
                     )
                 )
         if (command_id is CommandId.EDIT_SET_CLIP_AUDIO_FADE

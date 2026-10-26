@@ -476,7 +476,8 @@
                     "rotation_degrees_cw": {
                       "numerator": 0,
                       "denominator": 1
-                    }
+                    },
+                    "mirror_horizontal": false
                   },
                   "opacity": {
                     "numerator": 1,
@@ -574,7 +575,8 @@
                     "rotation_degrees_cw": {
                       "numerator": 0,
                       "denominator": 1
-                    }
+                    },
+                    "mirror_horizontal": false
                   },
                   "opacity": {
                     "numerator": 1,
@@ -656,7 +658,8 @@
                     "rotation_degrees_cw": {
                       "numerator": 45,
                       "denominator": 1
-                    }
+                    },
+                    "mirror_horizontal": false
                   },
                   "opacity": {
                     "numerator": 1,
@@ -754,7 +757,8 @@
                     "rotation_degrees_cw": {
                       "numerator": 0,
                       "denominator": 1
-                    }
+                    },
+                    "mirror_horizontal": false
                   },
                   "opacity": {
                     "numerator": 1,
@@ -867,7 +871,8 @@
                     "rotation_degrees_cw": {
                       "numerator": 0,
                       "denominator": 1
-                    }
+                    },
+                    "mirror_horizontal": false
                   },
                   "opacity": {
                     "numerator": 1,
@@ -1090,7 +1095,8 @@
               "rotation_degrees_cw": {
                 "numerator": 0,
                 "denominator": 1
-              }
+              },
+              "mirror_horizontal": false
             }
           },
           {
@@ -1118,7 +1124,8 @@
               "rotation_degrees_cw": {
                 "numerator": 45,
                 "denominator": 1
-              }
+              },
+              "mirror_horizontal": false
             }
           },
           {
@@ -1254,7 +1261,8 @@
                 "rotation_degrees_cw": {
                   "numerator": 0,
                   "denominator": 1
-                }
+                },
+                "mirror_horizontal": false
               },
               "opacity": {
                 "numerator": 1,
@@ -1329,7 +1337,8 @@
                 "rotation_degrees_cw": {
                   "numerator": 45,
                   "denominator": 1
-                }
+                },
+                "mirror_horizontal": false
               },
               "opacity": {
                 "numerator": 1,
@@ -1550,7 +1559,8 @@
               "rotation_degrees_cw": {
                 "numerator": 0,
                 "denominator": 1
-              }
+              },
+              "mirror_horizontal": false
             }
           },
           {
@@ -1578,7 +1588,8 @@
               "rotation_degrees_cw": {
                 "numerator": 45,
                 "denominator": 1
-              }
+              },
+              "mirror_horizontal": false
             }
           },
           {

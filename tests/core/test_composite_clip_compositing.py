@@ -142,6 +142,9 @@ def test_rotation_is_normalized_into_canonical_range(
         {"scale": Fraction(101)},
         {"scale": True},
         {"rotation_degrees_cw": "90"},
+        {"mirror_horizontal": 1},
+        {"mirror_horizontal": "yes"},
+        {"mirror_horizontal": None},
     ),
 )
 def test_invalid_transform_values_are_rejected(kwargs: dict[str, object]) -> None:
@@ -150,6 +153,19 @@ def test_invalid_transform_values_are_rejected(kwargs: dict[str, object]) -> Non
 
     assert error.value.code is ErrorCode.INVALID_CLIP
     assert error.value.details["reason"] == "invalid_clip_transform"
+
+
+def test_horizontal_mirror_is_a_closed_boolean_switch() -> None:
+    """Mirror is an explicit flag, never a negative scale or a float."""
+
+    mirrored = ClipTransform(mirror_horizontal=True)
+
+    assert mirrored.mirror_horizontal is True
+    assert mirrored.scale == 1
+    assert ClipTransform() == ClipTransform(mirror_horizontal=False)
+    # It is part of the evaluated Transform value, so every consumer that
+    # already carries the Transform carries the mirror unchanged.
+    assert ClipCompositing(transform=mirrored).transform is mirrored
 
 
 def test_min_and_max_scale_and_position_are_accepted() -> None:

@@ -215,6 +215,7 @@ __all__ = (
     "ReplaceProgramSettingsEdit",
     "SetClipBlendModeEdit",
     "SetClipAudioFadeEdit",
+    "SetClipMirrorEdit",
     "SetClipColorEdit",
     "SetClipOpacityEdit",
     "SetVideoColorInterpretationEdit",
@@ -928,6 +929,30 @@ class SetClipTransformEdit:
         )
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("transform must be a ClipTransform")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipMirrorEdit:
+    """Replace one video Clip's persistent horizontal mirror flag.
+
+    The flag is part of the Clip-owned :class:`ClipTransform`, but it has its own
+    operation so a mirror toggle can never silently rewrite position, scale,
+    rotation, animation, opacity or blend mode. ``True`` mirrors the
+    display-oriented picture about the source display rectangle center before
+    the user scale and rotation; toggling it back restores the exact picture.
+    An unchanged value is a no-op in the shared history engine, and a locked
+    Track or a Clip without a video Element is rejected with no side effects.
+    """
+
+    clip_id: EntityId
+    mirror_horizontal: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if not isinstance(self.mirror_horizontal, bool):
+            raise TypeError("mirror_horizontal must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2014,6 +2039,7 @@ GraphEditOperation = (
     | SetTrackSoloEdit
     | SetElementMuteEdit
     | SetClipTransformEdit
+    | SetClipMirrorEdit
     | SetClipOpacityEdit
     | SetClipBlendModeEdit
     | SetClipColorEdit
@@ -2099,6 +2125,7 @@ _DEFAULT_NAMES = {
     SetTrackSoloEdit: "Set Track Solo",
     SetElementMuteEdit: "Set Element Mute",
     SetClipTransformEdit: "Set Clip Transform",
+    SetClipMirrorEdit: "Set Clip Mirror",
     SetClipOpacityEdit: "Set Clip Opacity",
     SetClipBlendModeEdit: "Set Clip Blend Mode",
     SetClipColorEdit: "Set Clip Color",
@@ -2247,7 +2274,12 @@ def _remove_emptied_move_sources(
 
 def _apply_clip_compositing(
     editor: object,
-    operation: SetClipTransformEdit | SetClipOpacityEdit | SetClipBlendModeEdit,
+    operation: (
+        SetClipTransformEdit
+        | SetClipMirrorEdit
+        | SetClipOpacityEdit
+        | SetClipBlendModeEdit
+    ),
 ) -> None:
     """Rewrite one video Clip's persistent compositing in place.
 
@@ -2271,6 +2303,16 @@ def _apply_clip_compositing(
     if isinstance(operation, SetClipTransformEdit):
         updated_compositing = ClipCompositing(
             transform=operation.transform,
+            opacity=clip.compositing.opacity,
+            blend_mode=clip.compositing.blend_mode,
+            animation=clip.compositing.animation,
+        )
+    elif isinstance(operation, SetClipMirrorEdit):
+        updated_compositing = ClipCompositing(
+            transform=replace(
+                clip.compositing.transform,
+                mirror_horizontal=operation.mirror_horizontal,
+            ),
             opacity=clip.compositing.opacity,
             blend_mode=clip.compositing.blend_mode,
             animation=clip.compositing.animation,
@@ -3224,7 +3266,12 @@ def _apply_operation(
         return candidate
     if isinstance(
         operation,
-        (SetClipTransformEdit, SetClipOpacityEdit, SetClipBlendModeEdit),
+        (
+            SetClipTransformEdit,
+            SetClipMirrorEdit,
+            SetClipOpacityEdit,
+            SetClipBlendModeEdit,
+        ),
     ):
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)

@@ -24,7 +24,7 @@ def compose_program_canvas_layers(
 ```
 
 - `layers` 是 **bottom-to-top** 有序层序列；调用方负责层选择、层序与逐层参数的语义，本文边界不重选、不重排、重算。
-- `CanvasCompositorLayer` 携带：tightly packed RGB24 `raster` 与尺寸、Core `VideoDisplayTransform`、`source_pixel_aspect_ratio: Fraction`、Clip-owned `ClipTransform`/`opacity`/`ClipBlendMode`。`ClipBlendMode` 的四个 closed token（normal/multiply/screen/overlay）全部由同一物理实现执行；输入必须是调用方已归一化的 8-bit RGB24。
+- `CanvasCompositorLayer` 携带：tightly packed RGB24 `raster` 与尺寸、Core `VideoDisplayTransform`、`source_pixel_aspect_ratio: Fraction`、Clip-owned `ClipTransform`（含 `mirror_horizontal`）/`opacity`/`ClipBlendMode`。`ClipBlendMode` 的四个 closed token（normal/multiply/screen/overlay）全部由同一物理实现执行；输入必须是调用方已归一化的 8-bit RGB24。
 - 返回 tightly packed `round(CW · CP) × CH` RGB24 最终 Canvas 字节；无输入层时返回全黑画布。
 
 ## 3. 不变量与错误

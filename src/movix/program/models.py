@@ -1581,13 +1581,17 @@ def _capability_sort_key(
             Fraction(int(display_transform.mirrored_horizontally)),
         )
     if transform is None:
-        transform_key = (Fraction(-1),) * 4
+        transform_key = (Fraction(-1),) * 5
     else:
         transform_key = (
             transform.position_x,
             transform.position_y,
             transform.scale,
             transform.rotation_degrees_cw,
+            # The Clip-owned horizontal mirror is a fifth geometry fact: two
+            # Clips that share a source and only differ by it are distinct
+            # capability requirements, not one deduplicated entry.
+            Fraction(int(transform.mirror_horizontal)),
         )
     return (
         _CAPABILITY_SORT_RANK[requirement.kind],

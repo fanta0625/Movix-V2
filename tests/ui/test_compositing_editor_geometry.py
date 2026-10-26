@@ -32,11 +32,13 @@ from movix.ui._compositing_editor import (
     crop_handle_display_points,
     crop_insets_from_display_point,
     crop_window_display_points,
+    display_point_in_quad,
     display_point_to_source_normalized,
     effect_crop_window,
     rectangle_scale_from_corner,
     source_center_display,
     source_display_extent,
+    visible_quad_display,
 )
 
 
@@ -484,3 +486,120 @@ def test_canvas_selection_requires_a_primary_member() -> None:
             selected_clip_ids=("clip-1",),
             primary_clip_id="clip-2",
         )
+
+
+def test_mirror_swaps_composition_corners_in_place() -> None:
+    plain = composition_corners(_projection(ClipTransform()))
+    mirrored = composition_corners(
+        _projection(ClipTransform(mirror_horizontal=True))
+    )
+
+    # Same rectangle, no geometry change: only the corner labels swap sides.
+    assert mirrored[0] == pytest.approx(plain[1])
+    assert mirrored[1] == pytest.approx(plain[0])
+    assert mirrored[2] == pytest.approx(plain[3])
+    assert mirrored[3] == pytest.approx(plain[2])
+
+
+def test_mirror_flips_the_visible_crop_window_to_the_other_side() -> None:
+    params = CropEffectParams(left=Fraction(1, 4))
+    plain = crop_window_display_points(
+        _projection(ClipTransform()), params
+    )
+    mirrored = crop_window_display_points(
+        _projection(ClipTransform(mirror_horizontal=True)), params
+    )
+
+    plain_xs = sorted({round(point[0], 6) for point in plain})
+    mirrored_xs = sorted({round(point[0], 6) for point in mirrored})
+    # Crop removes the source display left quarter; the mirror then shows the
+    # remaining picture on the visual left, so the visible window moves.
+    assert plain_xs == pytest.approx([480.0, 1920.0])
+    assert mirrored_xs == pytest.approx([0.0, 1440.0])
+    # The visible box keeps the same width: mirror is not a scale.
+    assert (mirrored_xs[-1] - mirrored_xs[0]) == pytest.approx(
+        plain_xs[-1] - plain_xs[0]
+    )
+
+
+def test_mirror_hit_testing_follows_the_flipped_visible_window() -> None:
+    projection = _projection(ClipTransform(mirror_horizontal=True))
+    params = CropEffectParams(left=Fraction(1, 2))
+    quad = crop_window_display_points(projection, params)
+
+    # The cropped-away source left half is displayed on the right side, so the
+    # left half of the canvas is the visible, hittable picture.
+    assert display_point_in_quad(200.0, 540.0, quad)
+    assert not display_point_in_quad(1700.0, 540.0, quad)
+
+
+def test_crop_handle_round_trip_survives_mirror() -> None:
+    transform = ClipTransform(
+        position_x=Fraction(21, 2),
+        position_y=Fraction(-9),
+        scale=Fraction(4, 3),
+        rotation_degrees_cw=Fraction(23),
+        mirror_horizontal=True,
+    )
+    projection = _projection(
+        transform,
+        source_width=Fraction(160) * Fraction(3, 2),
+        source_height=Fraction(96),
+    )
+    params = CropEffectParams(
+        left=Fraction(1, 10),
+        top=Fraction(1, 8),
+        right=Fraction(1, 20),
+        bottom=Fraction(3, 20),
+    )
+    expected = crop_entry_window(params)
+    for name, display_x, display_y in crop_handle_display_points(
+        projection, params
+    ):
+        normalized_x, normalized_y = display_point_to_source_normalized(
+            projection, display_x, display_y
+        )
+        if name in ("left", "bottom_left", "top_left"):
+            assert normalized_x == pytest.approx(float(expected[0]))
+        if name in ("right", "top_right", "bottom_right"):
+            assert normalized_x == pytest.approx(float(expected[2]))
+        if name in ("top", "top_left", "top_right"):
+            assert normalized_y == pytest.approx(float(expected[1]))
+        if name in ("bottom", "bottom_left", "bottom_right"):
+            assert normalized_y == pytest.approx(float(expected[3]))
+        candidate = crop_insets_from_display_point(
+            projection,
+            params,
+            handle=name,
+            display_x=display_x,
+            display_y=display_y,
+        )
+        assert candidate == params
+
+
+def test_mirrored_crop_drag_edits_the_same_source_inset() -> None:
+    projection = _projection(ClipTransform(mirror_horizontal=True))
+    params = CropEffectParams()
+
+    # The source display left edge is drawn on the right of a mirrored object,
+    # so the visual-left handle is the source right inset. Dragging it to
+    # display x = 480 sets right = 1/4 and leaves the other insets alone.
+    by_name = {
+        name: (x, y)
+        for name, x, y in crop_handle_display_points(projection, params)
+    }
+    left_display = by_name["right"]
+    assert left_display[0] == pytest.approx(0.0)
+    candidate = crop_insets_from_display_point(
+        projection,
+        params,
+        handle="right",
+        display_x=480.0,
+        display_y=540.0,
+    )
+
+    assert isinstance(candidate, CropEffectParams)
+    assert candidate.right == Fraction(1, 4)
+    assert candidate.left == 0
+    assert candidate.top == 0
+    assert candidate.bottom == 0

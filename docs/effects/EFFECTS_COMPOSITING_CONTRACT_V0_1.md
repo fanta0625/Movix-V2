@@ -3,7 +3,7 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.10 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.10（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；§7.4 的 session-only monitor parameter draft
+- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.10 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线；Clip-owned 水平镜像（`FXK-UC-002`，`ClipTransform.mirror_horizontal`）自 §9.6 起同批接通 Core/codec/Program/共享 compositor/Preview/Export/Inspector，是显式几何开关而不是负 `scale`**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.10（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；§7.4 的 session-only monitor parameter draft
 （Transform/Opacity/effect 参数/静态 mask/图形对象/音频电平的未提交值实时呈现）已接线，并自 §9.5 起
 包含画布多选批量 Transform 的多目标草稿；颜色归一化、输入颜色解释与 Clip 基础校色由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有；本契约保留共享 compositor 的归一化后 RGB24 阶段边界（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
@@ -51,9 +51,11 @@ position_x:          Fraction   # 画布中心偏移，正方形显示像素；+
 position_y:          Fraction   # 画布中心偏移，正方形显示像素；+y 向下
 scale:               Fraction   # 等比缩放因子，> 0；默认 1
 rotation_degrees_cw: Fraction   # 顺时针角度（度）；规范化为 [0, 360)；默认 0
+mirror_horizontal:   bool       # Clip-owned 水平镜像；默认 false
 ```
 
-- **锚点固定为源显示矩形的中心**：变换只由 `(position_x, position_y, scale, rotation_degrees_cw)` 描述，不可有第二锚点或 per-edge 数值。默认（0, 0, 1, 0）表示源显示尺寸居中且不缩放、不旋转。
+- **锚点固定为源显示矩形的中心**：变换由 `(position_x, position_y, scale, rotation_degrees_cw)` 与一个闭合布尔开关 `mirror_horizontal` 描述，不可有第二锚点或 per-edge 数值。默认 `(0, 0, 1, 0, False)` 表示源显示尺寸居中且不缩放、不旋转、不镜像。
+- **`mirror_horizontal` 是显式几何开关，不是负 `scale`、不是 `scale` 的一部分，也不是可动画参数**：它表示把 display-oriented 画面围绕源显示矩形中心水平翻转，应用顺序固定在 effect stack 之后、用户 `scale`/`rotation`/`position` 之前（§6.4）。动画参数的 closed 集合（position/scale/rotation/opacity，§3.7）不因它扩大；它不进入关键帧轨道，也不写入或合并进 `VideoDisplayTransform`。
 - **单位**：`position` 是相对**画布显示坐标**中心的正方形显示像素；画布显示坐标为 `(CW * CP) × CH`（`CW/CH = canvas.width_pixels/height_pixels`，`CP = canvas.pixel_aspect_ratio`），x 向右、y 向下、单位 1 = 1 个正方形显示像素。非方形 Canvas PAR 因此被显式归一为正方形象素单位，`position` 不随 Canvas PAR 或窗口/DPI/zoom 改变。源像素宽高比（source PAR）是 admission 资源事实，只影响源显示尺寸，不改变 `position` 单位。
 - **旋转与源 metadata 旋转不是同一个值**：`VideoStream.display_transform`（Core 持久，mirror + 90° 步进 rotation）先执行；`ClipTransform.rotation_degrees_cw` 是用户 Transform 的连续角度，在 display transform **之后**、围绕源显示矩形中心应用。两者不得互相写入或合并为单一持久字段。
 - **默认不是自动 fit**：`scale = 1` 保持 display transform / PAR 后的原始显示尺寸；小素材不上采样放大，大素材不下采样缩小，超出 Canvas 的部分由 Canvas 裁切。
@@ -79,6 +81,7 @@ blend_mode: ClipBlendMode closed token，合法值 normal | multiply | screen | 
 | `position_x`、`position_y` | `abs(value) <= CLIP_TRANSFORM_POSITION_LIMIT = Fraction(100_000)` | 精确 `Fraction`（自动约分） |
 | `scale` | `CLIP_TRANSFORM_SCALE_MIN = Fraction(1, 100) <= scale <= CLIP_TRANSFORM_SCALE_MAX = Fraction(100)` | 精确 `Fraction` |
 | `rotation_degrees_cw` | 任意有限 `Fraction` | Core 规范化为 `value % 360`，落在 `[0, 360)`；`0` 保留为 `0` |
+| `mirror_horizontal` | JSON boolean / Python `bool` | 原样保留；非布尔（含 `int`、`None`、字符串）拒绝，不做 truthiness 转换 |
 | `opacity` | `0 <= opacity <= 1` | 精确 `Fraction` |
 | `blend_mode` | `normal` / `multiply` / `screen` / `overlay` | closed token，默认 `normal` |
 
@@ -95,7 +98,7 @@ compositing 是 Clip-owned 固定内容，不因时间编辑改变；以下为�
 
 | 编辑 | 规则 |
 | --- | --- |
-| move / slip / trim / ripple / roll | compositing 值逐值不变（同一 Clip 对象或等价重建） |
+| move / slip / trim / ripple / roll | compositing 值逐值不变（同一 Clip 对象或等价重建），镜像随它保留 |
 | split | 左右两侧按各自是否含视频 Element 决定：含视频的一侧复制原 compositing（值相等、无新身份）；不含视频的一侧为 `None`。跨越切点的视频 Element 会留在两侧，故两侧通常都有 compositing。 |
 | overwrite residues（`split_clip_residues`） | 每个 residue 按其保留的元素集合：含视频则复制原 compositing，否则 `None` |
 | copy / duplicate | 含视频的复制 Clip 复制原 compositing 值；新 Clip 获得新 `clip.id`，compositing 随宿主身份 |
@@ -105,7 +108,7 @@ compositing 是 Clip-owned 固定内容，不因时间编辑改变；以下为�
 | Remove video element（经由 detach/overwrite 使结果无视频） | 结果 Clip 的 compositing 被丢弃（`None`）；不得保留孤儿字段 |
 | Undo/Redo | 逐值恢复 compositing（含默认与 `None`） |
 
-实现必须在所有重建路径（`_clip_edit._rebuild`、`slip_clip`、`_detach._single_element_clip`、`_placement`、`_timeline_editor`、`app.timeline_editing`、compiler）显式传递或按上表清除该字段；不得依赖 dataclass 默认值静默丢失。
+实现必须在所有重建路径（`_clip_edit._rebuild`、`slip_clip`、`_detach._single_element_clip`、`_placement`、`_timeline_editor`、`app.timeline_editing`、compiler）显式传递或按上表清除该字段；不得依赖 dataclass 默认值静默丢失。水平镜像属于 `ClipTransform` 值本身，因此上述路径复制 Transform 时一并保留；任何只重建四个数值字段的路径（批量变换、单对象对齐、Inspector 数值提交、草稿）必须显式带上当前 `mirror_horizontal`，否则即为静默丢失镜像。
 
 ### 3.5 Timeline-owned transition
 
@@ -289,7 +292,8 @@ Transition {
     "position_x": {"numerator": 0, "denominator": 1},
     "position_y": {"numerator": 0, "denominator": 1},
     "scale": {"numerator": 1, "denominator": 1},
-    "rotation_degrees_cw": {"numerator": 0, "denominator": 1}
+    "rotation_degrees_cw": {"numerator": 0, "denominator": 1},
+    "mirror_horizontal": false
   },
   "opacity": {"numerator": 1, "denominator": 1},
   "blend_mode": "normal"
@@ -306,6 +310,7 @@ Transition {
   - `opacity` 满足 `0 <= numerator <= denominator`。
   - `scale` 满足 `CLIP_TRANSFORM_SCALE_MIN <= n/d <= CLIP_TRANSFORM_SCALE_MAX`；`position` 满足 `|n/d| <= CLIP_TRANSFORM_POSITION_LIMIT`。
   - `blend_mode` 是 closed token，只接受 `normal`/`multiply`/`screen`/`overlay`；缺失、重复、非字符串或未知 token 拒绝。
+  - `mirror_horizontal` 是 `transform` 闭合 mapping 内的布尔字段：writer 始终输出，reader 接受省略并读为 `false`（canonical 省略默认值，见 [Project JSON v0.12](../formats/PROJECT_JSON_V0_12.md) §5.3）；出现时必须是 boolean，非布尔值以 `INVALID_FIELD` 拒绝，不做 truthiness 转换。
   - reader 对缺失、多余、类型不符、非最简分式、越界、未知 `blend_mode`、compositing 与视频 Element 不匹配一律以 `ProjectFormatError`（`INVALID_FIELD`/`MISSING_FIELD`/`UNKNOWN_FIELD`）拒绝整个 document；不猜、不降级、不 fallback、不隐式默认。
 - 反向：writer 只输出一份 compositing；不得输出归一化前的重复字段或 UI/session 派生值（如 monitor zoom、编辑框像素坐标）。
 - 语义快照（revision/freshness 比较用）必须包含每个视频 Clip 的 compositing 全部字段，否则“仅改 Transform/Opacity”不被识别为 Project 内容变化。
@@ -317,7 +322,7 @@ Transition {
 - Reset Effect / Reset Mask 由 app 提交“对应默认值”的同一参数/  mask operation；no-op（值已等于默认）返回 unchanged，不产生 entry、不推进 revision、不改变 dirty。Remove Mask 在没有 mask 时也是 no-op；Delete Effect 删除 entry 与嵌入 mask 是一个 atom operation，Undo/Redo 逐值恢复 identity、顺序、参数、enabled 与 mask。
 - active monitor bypass 不是 Project mutation：它不经过 command/history，不改变 Project、revision、dirty、selection 或 Export；切换 Clip、切标签、删除目标 effect 后必须清理失效 bypass。
 
-- `movix.editing` 提供三个 Clip mutation：`SetClipTransformEdit`（整组 position/scale/rotation，或按用户提交的完整 `ClipTransform`）、`SetClipOpacityEdit`（只写 Clip Opacity）与 `SetClipBlendModeEdit`（只写 closed blend token），复用**同一** history engine 与 `ProjectChangeSet` 家族；不新建第二 history owner（[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)）。不提供会顺带重置 blend mode 的 opacity 写入路径。
+- `movix.editing` 提供四个 Clip mutation：`SetClipTransformEdit`（整组 position/scale/rotation，或按用户提交的完整 `ClipTransform`）、`SetClipMirrorEdit`（只写 `ClipTransform.mirror_horizontal`）、`SetClipOpacityEdit`（只写 Clip Opacity）与 `SetClipBlendModeEdit`（只写 closed blend token），复用**同一** history engine 与 `ProjectChangeSet` 家族；不新建第二 history owner（[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)）。不提供会顺带重置 blend mode 或镜像的 opacity/transform 写入路径：镜像有独立 operation，一次切换恰好一个事务；`SetClipTransformEdit` 携带完整值，因此调用方必须显式包含当前镜像。
 - Monitor 拖框与设置面板修改同一 Clip 的同一持久 Transform；成功提交只产生一个 entry；拖动预演与取消不写 Project；stale 拒绝无副作用。
 - Transform 命令字段使用 Core 的 `ClipTransform` 单位（正方形显示像素 / 等比 / 顺时针角度），**不得**从视图像素、窗口 zoom、DPI 或编辑框坐标推断 Project 单位。
 - 当前仅含视频 Element 的 Clip 可作为目标；target 必须显式 `(tab, sequence, clip_id)`，不能以“当前 selection”代替。目标 Track `locked` 或 `sync_locked` 适用既有锁定政策，拒绝时零副作用。
@@ -340,7 +345,7 @@ ProgramVideoLayer {
     source: ProgramSourceKey
     timeline_range, source_range
     conform
-    transform: ClipTransform
+    transform: ClipTransform          # 含 mirror_horizontal
     opacity:   Fraction
     blend_mode: normal | multiply | screen | overlay
     effects:   tuple[ClipEffect, ...]  # enabled entries, stack order
@@ -363,7 +368,7 @@ ProgramVideoLayer {
 
 | kind | 参数 | 触发谓词 |
 | --- | --- | --- |
-| `VIDEO_CLIP_TRANSFORM`（新增，替换 `VIDEO_CANVAS_FIT`） | `source` + 逐值 `ClipTransform` | 每个实际选择的 unique exact Video source（**含默认 identity**），因为默认原尺寸/居中/裁切与旧自动 fit 是不同语义 |
+| `VIDEO_CLIP_TRANSFORM`（新增，替换 `VIDEO_CANVAS_FIT`） | `source` + 逐值 `ClipTransform`（含 `mirror_horizontal`） | 每个实际选择的 unique exact Video source（**含默认 identity**），因为默认原尺寸/居中/裁切与旧自动 fit 是不同语义；同一 source 的两个 Clip 只在镜像上不同也必须是两个 requirement（Program canonical key 含该标志），不得被去重成一条 |
 | `VIDEO_LAYER_COMPOSITE`（新增） | 无 | 任一求值 instant 存在 ≥2 个重叠视频层，或任一视频层 `opacity < 1`，或任一视频层 `blend_mode != normal` |
 | `VIDEO_TRANSITION`（新增） | 无 | 任一 Program 区间包含 Cross Dissolve 或单侧 Fade 层；consumer 证明支持加权组与纯色 Fade |
 | `VIDEO_EFFECT_STACK`（新增） | 无 | 任一实际视频层的 enabled effect stack 非空（含 crop/blur/sharpen 与静态 mask）；consumer 证明该层已按 stack 顺序执行 effect 与 mask |
@@ -388,7 +393,7 @@ ProgramVideoLayer {
 3. display transform   Core VideoDisplayTransform：先水平镜像，再顺时针旋转
 4. source display extent  按 source pixel aspect 计算源显示矩形 (Dw, Dh)（见下）
 4b. effect stack       在 display-oriented 源栅格 (W' x H') 上按 tuple 顺序执行 enabled crop/blur/sharpen；每步可用静态 mask 与 pre-step 状态混合；crop 只改 alpha，blur/sharpen 只改 RGB/alpha，几何 extent 不变
-5. Clip Transform      以源显示矩形中心为锚点：等比 scale -> 顺时针 rotation -> 平移 position
+5. Clip Transform      以源显示矩形中心为锚点：Clip 水平镜像（若开启）-> 等比 scale -> 顺时针 rotation -> 平移 position
 6. canvas sampling     在画布显示坐标按逆变换取样，得到该像素颜色与覆盖分类
 7. coverage/opacity    按该层 blend mode（normal/multiply/screen/overlay）与精确opacity对下层合成；层外不参与
 8. final encode        无层覆盖处为节目黑；最终一次 8-bit 舍入；Preview->RGB24/QImage；Export->BT.709 limited 编码
@@ -401,7 +406,7 @@ ProgramVideoLayer {
 - **源像素宽高比是 admission 资源事实，不是用户可编辑的 Transform/节目参数**：source PAR 由 admission 观察为物理源事实，并作为 expected media baseline 的物理 stream 签名（`ExpectedMediaBaseline` / `pixel_aspect_ratio`，见 [`_expected_media_baseline_codec.py`](../../src/movix/core/_expected_media_baseline_codec.py) 与 [Expected Media Baseline §physical streams](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)）随 Project **持久记录**。它**不是** `ClipTransform` 字段、不改变 `position` 单位、也不由用户编辑；`position`/`scale`/`rotation` 都在该 admission PAR 确立的源显示矩形之上解释。因此“source PAR 不进入 Project”只对 Transform/节目参数成立，对 expected baseline 事实不成立，两者不得混称。缺失时的取值属于 §6.6 的政策决定：既有 Export/media 政策在缺失时按 square（`1/1`）归一化并不得在其他地方另猜比例；已声明但超出受支持 bounded anamorphic 范围时结构化拒绝。
 - **画布坐标、显示网格与输出光栅**：Program canvas 持久光栅为 `CW × CH` 像素、pixel aspect `CP`（有理数）。几何一律在连续**画布显示坐标**中进行：显示宽高精确为 `(Wd, Hd) = (CW · CP, CH)`（正方形显示像素），画布显示中心为 `(Wd/2, Hd/2)`，层 `position` 也在此坐标表达；不得在别处再次乘除 `CP`。compositor 的整数输出光栅为 `Rw × Rh = round(CW · CP) × CH`（与既有 `canvas_layout` 的舍入一致）；`round` 只用于选定输出光栅大小，**不重定义几何**，因此当 `CW · CP` 非整数时输出右边缘 `Rw` 与几何右边缘 `Wd` 可相差至多 `1/2` 个显示像素：几何中心、层位置与源显示矩形始终按精确 `(Wd, Hd)` 计算，输出第 `u` 列/第 `j` 行只在其中心 `p = (u + 1/2, j + 1/2)` 处取样。Program 持久光栅列 `k` 的中心为 `((k + 1/2) · CP, j + 1/2)`，仅在 `CP = 1` 时与 `u = k` 的输出列中心重合；`CP != 1` 时二者是按同一连续显示坐标表达的两套网格，不得互相替换。
 - **既有 native `scale_rgb24` 不是本契约的取样实现**：`native/movix_native/src/executor.rs::scale_rgb24` 当前使用 corner-align `(W-1)/(T-1)` 并把越界 tap 钳制到边缘像素，与 §6.5 的像素中心、透明边界定义不同；它只描述当前自动 fit 行为，**不得**作为新 compositor 的 oracle 或复用其采样核。共享 compositor 必须按 §6.5 重新实现并替换该采样。
-- **参考取样坐标（规范化 oracle）**：画布显示坐标原点在画布显示矩形左上角。前向映射为 `p = canvas_center + position + R(θ) · (scale · (s - source_center))`，其中 `s` 是源显示坐标、`θ` 是 `ClipTransform.rotation_degrees_cw`、`R(θ)` 由 `sin θ`/`cos θ` 给出。逆映射为 `s = source_center + (1/scale) · R(-θ) · (p - canvas_center - position)`，再按上表除以一次 `P` 得到源栅格坐标 `r`。`sin`/`cos` 是任意有理数角的确定性浮点近似，**不是**精确有理数；`θ ∈ {0, 90, 180, 270}` 时几何才精确有理。持久参数精确、物理取样与覆盖分类由共享 compositor 的确定性数值实现承担，二者是两层，不得混称，也不得一边禁止浮点中间值一边使用任意角仿射。
+- **参考取样坐标（规范化 oracle）**：画布显示坐标原点在画布显示矩形左上角。前向映射为 `p = canvas_center + position + R(θ) · (scale · M · (s - source_center))`，其中 `s` 是源显示坐标、`θ` 是 `ClipTransform.rotation_degrees_cw`、`R(θ)` 由 `sin θ`/`cos θ` 给出，`M(x, y) = (-x, y)` 当 `mirror_horizontal` 开启时否则为恒等（镜像关于源显示矩形中心，是其自身的逆）。逆映射为 `s = source_center + M · (1/scale) · R(-θ) · (p - canvas_center - position)`，再按上表除以一次 `P` 得到源栅格坐标 `r`。`sin`/`cos` 是任意有理数角的确定性浮点近似，**不是**精确有理数；`θ ∈ {0, 90, 180, 270}` 时几何才精确有理。持久参数精确、物理取样与覆盖分类由共享 compositor 的确定性数值实现承担，二者是两层，不得混称，也不得一边禁止浮点中间值一边使用任意角仿射。
 - **执行范围与依赖**：取样（bilinear）、覆盖 alpha、四种 blend 合成与单次舍入由 `movix.media` 本地边界的**唯一共享 compositor** 实现；Preview 与 Export 物理路径调用同一编译实现（§6.6/§8），不保留第二 compositor。该 compositor 复用 native 现有 RGB24 缓冲/预算/取消框架，并可用 FFmpeg swscale 完成解码格式到归一化 RGB24 的颜色转换；不引入第三方图形库、不实现每像素任意精度有理数、不实现解析多边形面积算法。任意角旋转在物理取样时用确定性 IEEE-754 double 权重完成；不把它描述为“精确像素”，也不得在文档同时保留精确有理数与浮点两套合成 oracle。已评估 libavfilter `rotate`/`scale`/`overlay`：它可独立实现单端构图，但无法在两端提供同一编译的覆盖/单次舍入语义，且会重新引入被删除的 Export filtergraph compositor，故不作为共享 compositor 的物理实现。
 - 非方形 Canvas PAR：Preview 支持任何正 `CP`，compositor 输出画布显示光栅 `round(CW · CP) × CH`；Export 现有 profile 在 plan 层以 `export_preset_unsupported` 拒绝 `CP != 1`，本契约不放宽该拒绝。
 
@@ -409,7 +414,7 @@ ProgramVideoLayer {
 
 在共享 compositor 的归一化 8-bit RGB24 画布显示光栅上，对每层 `i`（bottom-to-top）在每个输出像素中心 `p = (u + 1/2, j + 1/2)` 定义。
 
-**源栅格坐标与像素中心**：源栅格连续坐标 `r` 以左上角为原点、单位 1 = 1 个源栅格像素，栅格像素 `(x, y)` 覆盖 `[x, x+1) × [y, y+1)`，其**中心**为 `r = (x + 1/2, y + 1/2)`。逆映射 `r_i(p)` 由 §6.4 的参考取样坐标给出（先 `s = source_center + (1/scale)·R(-θ)·(p - canvas_center - position)`，再由 `s` 按旋转轴除一次 `P` 得 `r`），得到的是连续边缘原点坐标，不是像素索引；**不得遗漏 `source_center`**。
+**源栅格坐标与像素中心**：源栅格连续坐标 `r` 以左上角为原点、单位 1 = 1 个源栅格像素，栅格像素 `(x, y)` 覆盖 `[x, x+1) × [y, y+1)`，其**中心**为 `r = (x + 1/2, y + 1/2)`。逆映射 `r_i(p)` 由 §6.4 的参考取样坐标给出（先 `s = source_center + M·(1/scale)·R(-θ)·(p - canvas_center - position)`，再由 `s` 按旋转轴除一次 `P` 得 `r`），得到的是连续边缘原点坐标，不是像素索引；**不得遗漏 `source_center` 或镜像 `M`**。
 
 ```text
 o_i = on_i / od_i                           # 该层精确 opacity 分式，0 <= o_i <= 1
@@ -645,7 +650,7 @@ closed 值类型集，唯一 live 实例由每标签 `AVPreviewCoordinator` 持�
   - 拖动框体 = 平移 `(position_x, position_y)`；拖动角手柄 = 以源显示矩形中心为锚点等比缩放 `scale`；旋转仅由设置面板数值编辑（首批无旋转手柄）。
   - 拖动过程只更新 UI 草稿并即时预览；**释放时**才发出一次 command；Escape/Cancel/stale 丢弃草稿且零副作用（`FXK-REQ-053B`）。
   - 画布外编辑空间、构图框、手柄、素材越界部分**不进入** Program 像素或 Export；monitor zoom 不改变持久 Transform。
-- **设置面板**：选中 Clip 的 Transform 数值字段（position x/y、scale、rotation）与 opacity 字段，绑定当前 Project revision；提交走同一 command 与同一持久参数。
+- **设置面板**：选中 Clip 的 Transform 数值字段（position x/y、scale、rotation）、水平镜像开关与 opacity 字段，绑定当前 Project revision；提交走同一 command 族与同一持久参数。镜像是一个复选框而不是第五个数值字段：一次切换发出一个 `EDIT_SET_CLIP_MIRROR`，重复点击当前状态不产生命令，锁轨禁用并显示原因，stale 时按已接受 Project 重新投影。
   - 数值滑块（2026-10-26）：Transform 四个字段、Opacity、效果栈参数（Crop 四边、Blur radius、
     Sharpen amount）与静态 Mask 的五个数值各绑定一个滑块，滑块只把候选值写进该字段，提交仍只由字段
     自己的 `editingFinished`（Mask 为 `Set Mask`）承担。操作边界：拖动 press→preview / release→一次提交；
@@ -655,7 +660,7 @@ closed 值类型集，唯一 live 实例由每标签 `AVPreviewCoordinator` 持�
     其余参数只做数值即时联动，**没有**像素级实时预演：§12 禁止 UI-only 的 transform/opacity/blend 值
     进入渲染路径，滑块不改变持久参数、history 或 Export。窄面板由布局承担：每个参数独占
     `标签 / 数值框 / 滑块` 一行，标签不拉伸、数值框固定宽、滑块吸收余量。
-- **静态重置**（`FXK-REQ-043`、`046`）：Reset Transform 将 position x/y、scale、rotation 一次恢复为 `(0, 0, 1, 0)`，保留 Clip Opacity；Reset Clip Opacity 只恢复为 `1`，保留全部 Transform。两者复用已有 edit/command，各至多一个 history 事务；默认值 no-op、locked/stale 拒绝均零副作用。不改变其他 Clip、音频或 monitor zoom。当前没有动画字段，不增加删除 keyframe 或动画确认的假入口。
+- **静态重置**（`FXK-REQ-043`、`046`）：Reset Transform 将 position x/y、scale、rotation 与水平镜像一次恢复为 identity `(0, 0, 1, 0, false)`，保留 Clip Opacity；没有单独“Reset Mirror”入口，再次切换复选框即可恢复原画面；Reset Clip Opacity 只恢复为 `1`，保留全部 Transform。两者复用已有 edit/command，各至多一个 history 事务；默认值 no-op、locked/stale 拒绝均零副作用。不改变其他 Clip、音频或 monitor zoom。当前没有动画字段，不增加删除 keyframe 或动画确认的假入口。
 - 控件发现 stale（标签/Sequence/Clip/revision 变化）时丢弃草稿并按既有规则刷新，不提交。
 - 相同身份、revision 与值的重复投影不清除未提交草稿；实际 revision / 目标变化、隐藏监看区域或越界拖动取消手势，后续 release 不得提交旧值或部分有效草稿。
   该条自 2026-10-24 起在 `_ClipCompositingPanel` 内按 `(目标身份, project_revision, 投影文本)` 实现：同一
@@ -869,6 +874,36 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
   `tests/ui/test_qt_canvas_multi_selection_semantic.py`（真实 Workspace 点击/Shift/框选/按下仲裁/
   单对象与批量拖动/点击阈值/Crop 与构图框手柄/整组事务/Undo/锁轨/动画成员/Escape/切标签/Save-Reopen）、`tests/ui/test_qt_batch_transform_pixels.py`（真实共享 compositor 像素）。
 
+### 9.6 水平镜像（2026-10-26 交付）
+
+`FXK-UC-002`。本增量在已接受的 Clip-owned Transform 上增加一个闭合几何开关，不新增
+effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
+
+- **持久 owner**：`ClipTransform.mirror_horizontal`（§3.1）；无独立 identity，随 Clip 身份。
+  writer 始终输出、reader 接受省略为 `false`（[Project JSON v0.12](../formats/PROJECT_JSON_V0_12.md) §5.3）。
+- **唯一顺序**：源 metadata `VideoDisplayTransform`（镜像→旋转）→ 源显示矩形/PAR → effect stack
+  （Crop/Blur/Sharpen + 静态 mask，坐标仍在 source display 栅格）→ **Clip 水平镜像** → 用户
+  scale/rotation/position → 画布取样。因此 Crop/Mask 数值始终描述 source display 栅格，镜像翻转的是
+  效果结果整体；构图框、Crop 手柄、Mask 轮廓、命中测试、框选、批量变换与对齐全部走
+  `movix.ui._compositing_editor` 的同一条前向/逆映射（含 `M`），不会出现“像素翻了、手柄没翻”。
+- **事务与拒绝**：`SetClipMirrorEdit` 一个切换一个 history entry、一次 revision；相同值 no-op；
+  锁轨、无视频 Element 的 Clip、stale 均整条拒绝且零副作用。结构编辑（move/slip/trim/ripple/roll/
+  slide/split/detach/copy/duplicate/placement）按 §3.4 保留值；split/copy 两侧/副本继承镜像。
+- **Reset**：面板 Reset Transform 提交完整 identity，因此同时清除镜像（identity 含 `false`）；
+  关键帧/动画 Reset（`ResetClipCompositingEdit`）只重置 position/scale/rotation 数值与对应轨迹，保留镜像。
+  Reset Clip Opacity/Blend 不改镜像。
+- **Preview/Export**：`ProgramVideoLayer.transform` 已携带该值，Preview 的 native demand 与 Export 的
+  `VideoRenderSource` 都不新增字段；两端都经唯一共享 compositor 的同一 `M` 取样。
+- **范围外**：垂直镜像、镜像动画/关键帧、镜像作为独立 effect、跨 Graphics/Caption 的镜像、以及
+  用镜像替代 scale 的旋转语义讨论均不在本增量。
+- **验收入口**：`tests/core/test_composite_clip_compositing.py`、`tests/core/test_composite_clip_compositing_codec.py`、
+  `tests/core/test_clip_animation.py`、`tests/editing/test_clip_mirror_edit.py`、
+  `tests/program/test_program_video_layers.py`、`tests/media/test_program_canvas_compositor.py`、
+  `tests/ui/test_compositing_editor_geometry.py`、`tests/export/test_mirror_export_backend.py`、
+  `tests/ui/test_qt_clip_mirror_semantic.py`、`tests/ui/test_qt_clip_mirror_pixels.py`；
+  真实左右不对称 fixture 为 `tests/fixtures/media/export_bt709_asymmetric*.mp4`（生成器
+  `tests/fixtures/media/generate_export_orientation_fixtures.py`）。
+
 ## 10. 用户可见结果矩阵
 
 | 情况 | Project | history / dirty | Program | 新 Export |
@@ -879,6 +914,8 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 | 转场 handles 不足 / decode 失败 / stale | 不变（草稿不写入） | 不变 | 当前合法 Project 继续 | 当前合法 Project 继续 |
 | move/trim 会破坏转场且未确认 | 不变 | 不变 | 不变 | 不变 |
 | 用户确认删除转场并继续 | 删除与结构编辑同时改变 | 一个原子事务 | fresh 新结构 | 使用已提交结果 |
+| 切换水平镜像并改变值 | 成功后该 Clip 的 `ClipTransform.mirror_horizontal` 改变 | 一个事务；相同值 no-op | fresh 按同一 `M` 合成 | 使用同一 Program/共享 compositor 结果 |
+| 镜像提交被锁轨/stale/无视频目标拒绝 | 不变（没有草稿写入） | 不变 | 恢复已接受画面 | 不变 |
 | no-op（提交值 = 当前值） | 不变 | 不产生 entry、不推进 revision、dirty 不变；结果为 unchanged | 不变 | 不变 |
 | 非法 Transform/opacity 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | 当前合法 Project 继续正常 Preview | 当前合法 Project 继续可正常 Export |
 | 未支持/未知 blend 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | 当前合法 Project 继续正常 Preview | 当前合法 Project 继续可正常 Export |
@@ -921,6 +958,7 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 12. **转场 admission 与保护**：fresh 媒体事实与精确 handle 极值帧 decode 在可取消后台 owner 执行；请求携带 observation revision/evidence/baseline 身份，解码前后复核文件 revision；native cancel token 可中断 I/O 且工作线程释放，token 初始化失败直接 typed 终态且不打开 session；命令提交前严格比较 admission、expected 与当前 session/revision/scope 并复核同一身份；不足或变化整体拒绝；move/trim 拒绝或确认后同事务删除；locked/stale/cancel/failure/媒体替换零副作用；取消后控件恢复并可直接重试；active Export 冻结；确认摘要完整，既有中文 TS/QM 覆盖新文案。
 13. **effect stack / mask 闭环**：Core 参数/范围/身份/存在规则与 JSON round-trip；editing 单事务/零副作用/Undo/Redo/dirty/no-op；move/trim/split/detach/copy 的身份与内容规则；Crop/Blur/Sharpen 的可观察像素、顺序真实改变结果、Rectangle/Ellipse/feather/invert 边界；Reset Effect/Reset Mask/Delete Mask/Delete Effect 的独立语义；bypass 不改 Project/Export；正式 Workspace 真实控件、Save/Reopen、多标签；Preview 与 Export 共享同一 effect 实现。
 14. **blend mode 闭环**：四个 closed token 的 Core 构造/读取/写回与 unknown token typed 拒绝；editing 单事务、no-op、locked/stale/audio-only 零副作用；split/detach/residue/move/trim/slip/ripple/roll/slide 保留或清除；Program 有序层与 `VIDEO_LAYER_COMPOSITE` capability；Preview native 与 Export backend 的中间帧像素与共享 compositor 对齐且不是 Normal fallback；真实 Workspace 控件、锁定禁用、多选隐藏、Save/Reopen/Save As、i18n 与 Undo/Redo。
+15. **水平镜像闭环**：`ClipTransform.mirror_horizontal` 的 Core 构造/布尔校验/规范化、codec 往返与省略默认值、editing 单事务/no-op/locked/stale/audio-only 零副作用、结构编辑与 split/copy 传播、Program capability 身份（同源两 Clip 仅镜像不同不得去重）、共享 compositor 的“effect stack → 镜像 → scale/rotation”顺序与 PAR/源 display 旋转组合、构图几何/命中/Crop 手柄/批量变换与数值提交保留镜像、真实 Preview 像素、真实 Export 像素、Reset 清除镜像与 Save/Reopen。
 
 ## 12. 反向检查
 
@@ -938,6 +976,7 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 - `src/`、API Map 不含未实现候选名称；Core effect 值、`SetClipBlendModeEdit`、`SetClipBlendModeCommandPayload`、既有 effect operation 与 `movix.media.encode_native_effect` 均由 package `__all__` 导出并有真实生产 consumer；API Map 同批更新。
 - compositing 与视频 Element 的存在规则在 codec、Core 构造、editing、detach、placement 各路径一致，不产生孤儿字段。
 - 旋转值不写入 `VideoStream.display_transform`，display transform 不写入 `ClipTransform`。
+- 不存在用负 `scale`、源 display mirror 或 second writer 冒充水平镜像的路径；镜像只有一个持久字段 `ClipTransform.mirror_horizontal`，Preview/Export/几何/命中读取同一值，批量修饰与数值提交不静默清除它。
 - 不存在第二 transition owner/writer、相邻 Clip 猜测配对、session-only 转场或 Preview/Export 各自计算进度。
 - 不存在用“下层铺满 + 上层 opacity”近似 Cross Dissolve；组权重与纯色 Fade 由唯一共享 compositor 执行。
 

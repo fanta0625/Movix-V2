@@ -53,7 +53,9 @@ class CanvasCompositorLayer:
     normalized input representation.  ``display_transform`` is the Core
     ``VideoDisplayTransform`` (horizontal mirror first, then clockwise
     rotation) and ``source_pixel_aspect_ratio`` is the admission resource fact.
-    ``transform`` / ``opacity`` / ``blend_mode`` are the Clip-owned values.
+    ``transform`` / ``opacity`` / ``blend_mode`` are the Clip-owned values;
+    ``transform.mirror_horizontal`` is the Clip-owned geometry switch applied
+    by the compositor after the effect stack and before scale/rotation.
     """
 
     raster: bytes
@@ -250,6 +252,7 @@ def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
         blend_mode=layer.blend_mode.value,
         effects=[_to_native_effect(module, effect) for effect in layer.effects],
         color_grade=encode_native_color_grade(module, layer.color),
+        clip_mirrored_horizontally=transform.mirror_horizontal,
     )
 
 

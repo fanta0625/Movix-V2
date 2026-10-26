@@ -101,6 +101,89 @@ def test_single_layer_non_identity_transform_does_not_composite() -> None:
     assert layer.transform == ClipTransform(scale=Fraction(2))
 
 
+def test_single_layer_horizontal_mirror_rides_the_clip_transform() -> None:
+    """The mirror is part of the Clip Transform every consumer receives."""
+
+    compositing = ClipCompositing(
+        transform=ClipTransform(mirror_horizontal=True),
+    )
+    project = _project_with_video(compositing)
+    result = _success(
+        evaluate_full_program(project, correlation=make_correlation(project))
+    )
+
+    kinds = _kinds(result)
+    # A mirror alone is still a single idempotent Clip Transform: it must not
+    # be reported as a second compositing or effect capability.
+    assert ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM in kinds
+    assert ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE not in kinds
+    assert ProgramCapabilityKind.VIDEO_EFFECT_STACK not in kinds
+    layer = result.semantics.segments[0].video_layers[0]
+    assert layer.transform.mirror_horizontal is True
+    requirements = [
+        requirement
+        for requirement in result.capability_requirements
+        if requirement.kind is ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM
+    ]
+    assert len(requirements) == 1
+    assert requirements[0].transform == ClipTransform(mirror_horizontal=True)
+    # Mirrored and unmirrored layers of the same source are distinct
+    # capability requirements, not one silently deduplicated entry.
+    plain_project = _project_with_video()
+    plain = _success(
+        evaluate_full_program(
+            plain_project, correlation=make_correlation(plain_project)
+        )
+    )
+    assert requirements[0].transform != ClipTransform()
+    assert plain.capability_requirements != result.capability_requirements
+
+
+def test_two_clips_of_one_source_differing_only_by_mirror_stay_distinct() -> None:
+    """The mirror is part of the canonical capability key."""
+
+    project = make_project()
+    add_asset(project, asset_id="shared", video_id="stream")
+    add_track(project, "v1", TrackKind.MEDIA)
+    add_track(project, "v2", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="shared",
+        stream_id="stream",
+        clip_id="plain",
+        at=Time.zero(),
+        duration=Time.seconds(2),
+    )
+    insert_video(
+        project,
+        track_id="v2",
+        asset_id="shared",
+        stream_id="stream",
+        clip_id="mirrored",
+        at=Time.zero(),
+        duration=Time.seconds(2),
+        compositing=ClipCompositing(
+            transform=ClipTransform(mirror_horizontal=True)
+        ),
+    )
+
+    result = _success(
+        evaluate_full_program(project, correlation=make_correlation(project))
+    )
+
+    requirements = [
+        requirement
+        for requirement in result.capability_requirements
+        if requirement.kind is ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM
+    ]
+    assert len(requirements) == 2
+    assert {
+        requirement.transform.mirror_horizontal for requirement in requirements
+    } == {False, True}
+    assert ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE in _kinds(result)
+
+
 def test_single_layer_opacity_triggers_layer_composite() -> None:
     compositing = ClipCompositing(opacity=Fraction(1, 2))
     project = _project_with_video(compositing)

@@ -163,16 +163,22 @@ class ClipTransform:
     The anchor is the source display rectangle center. ``position`` is the
     center offset in square display pixels of the canvas display grid, ``+y``
     down; ``scale`` is a positive uniform factor; ``rotation_degrees_cw`` is a
-    clockwise angle in degrees normalized to ``[0, 360)``. The identity value
-    is ``(0, 0, 1, 0)`` and means original display size, centered, no scale or
-    rotation. All values are exact ``Fraction``; floats, booleans, out-of-range
-    positions and scales, and non-finite rotation are rejected here.
+    clockwise angle in degrees normalized to ``[0, 360)``.
+    ``mirror_horizontal`` is a closed geometry switch, **not** a negative
+    ``scale``: it flips the display-oriented picture about the source display
+    rectangle center before the user scale and rotation are applied, so it is a
+    distinct fact from the source metadata ``VideoDisplayTransform`` mirror and
+    cannot be animated. The identity value is ``(0, 0, 1, 0, False)`` and means
+    original display size, centered, no scale, rotation or mirror. All numeric
+    values are exact ``Fraction``; floats, booleans, out-of-range positions and
+    scales, non-finite rotation and a non-boolean mirror flag are rejected here.
     """
 
     position_x: Fraction = Fraction(0)
     position_y: Fraction = Fraction(0)
     scale: Fraction = Fraction(1)
     rotation_degrees_cw: Fraction = Fraction(0)
+    mirror_horizontal: bool = False
 
     def __post_init__(self) -> None:
         for field_name in ("position_x", "position_y"):
@@ -207,6 +213,12 @@ class ClipTransform:
             "rotation_degrees_cw",
             rotation % 360,
         )
+        if not isinstance(self.mirror_horizontal, bool):
+            _clip_transform_error(
+                "mirror_horizontal",
+                "ClipTransform mirror_horizontal must be a boolean",
+                self.mirror_horizontal,
+            )
 
 
 @dataclass(frozen=True, slots=True)

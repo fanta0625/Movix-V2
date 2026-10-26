@@ -1005,6 +1005,7 @@ def encode_native_video_layer(
         fade_green=None if layer.fade_color is None else layer.fade_color.green,
         fade_blue=None if layer.fade_color is None else layer.fade_color.blue,
         blend_mode=layer.blend_mode.value,
+        clip_mirrored_horizontally=transform.mirror_horizontal,
         effects=[
             encode_native_effect(module, effect) for effect in layer.effects
         ],

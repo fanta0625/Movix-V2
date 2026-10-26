@@ -5,6 +5,7 @@ from fractions import Fraction
 
 from movix.core import (
     AudioStream,
+    ClipEffect,
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
@@ -53,6 +54,8 @@ def make_backend_project(
     transform: VideoDisplayTransform = VideoDisplayTransform(),
     canvas: ProgramCanvas = ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
     bound: bool = True,
+    compositing: ClipCompositing | None = None,
+    effects: tuple[ClipEffect, ...] = (),
  ) -> tuple[Project, str]:
     project = Project.create(
         name="Backend",
@@ -145,7 +148,10 @@ def make_backend_project(
             TimeRange(Time.zero(), duration),
             tuple(elements),
             primary_element_id="video-left-element",
-            compositing=ClipCompositing(),
+            compositing=(
+                ClipCompositing() if compositing is None else compositing
+            ),
+            effects=effects,
         ),
     )
     return project, timeline.id

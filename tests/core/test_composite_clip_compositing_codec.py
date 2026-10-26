@@ -56,6 +56,7 @@ def _compositing() -> ClipCompositing:
             position_y=Fraction(5, 4),
             scale=Fraction(3, 2),
             rotation_degrees_cw=Fraction(45, 2),
+            mirror_horizontal=True,
         ),
         opacity=Fraction(1, 3),
     )
@@ -99,6 +100,7 @@ def test_compositing_round_trips_all_fields_exactly() -> None:
     assert restored.compositing == _compositing()
     assert restored.compositing.transform.position_x == Fraction(-3, 2)
     assert restored.compositing.transform.rotation_degrees_cw == Fraction(45, 2)
+    assert restored.compositing.transform.mirror_horizontal is True
     assert restored == source
 
 
@@ -234,10 +236,36 @@ def test_writer_does_not_emit_duplicate_or_derived_fields() -> None:
         "position_y",
         "scale",
         "rotation_degrees_cw",
+        "mirror_horizontal",
     }
+    assert compositing["transform"]["mirror_horizontal"] is True  # type: ignore[index]
     # A deep copy that only differs in a nested compositing value must not
     # round-trip to the original (canonical value equality).
     mutated = deepcopy(document)
     mutated["compositing"]["opacity"] = {"numerator": 1, "denominator": 2}  # type: ignore[index]
     assert parse_clip(mutated, "clip").compositing != _compositing()
     assert parse_clip(mutated, "clip").compositing.opacity == Fraction(1, 2)
+
+def test_mirror_omission_reads_as_the_unmirrored_identity() -> None:
+    """An additive canonical omission is one value, not a compatibility path."""
+
+    document = clip_document(_video_clip())
+    del document["compositing"]["transform"]["mirror_horizontal"]  # type: ignore[index]
+
+    restored = parse_clip(document, "clip")
+
+    assert restored.compositing is not None
+    assert restored.compositing.transform.mirror_horizontal is False
+
+
+@pytest.mark.parametrize("value", ("true", 1, None, ["no"]))
+def test_reader_rejects_non_boolean_mirror(value: object) -> None:
+    document = clip_document(_video_clip())
+    transform = document["compositing"]["transform"]  # type: ignore[index]
+    transform["mirror_horizontal"] = value
+
+    _expect_invalid(
+        document,
+        "clip.compositing.transform.mirror_horizontal",
+        ProjectFormatErrorCode.INVALID_FIELD,
+    )

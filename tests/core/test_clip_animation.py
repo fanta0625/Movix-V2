@@ -189,6 +189,24 @@ def test_rotation_interpolates_stored_values_without_shortest_path() -> None:
     assert comp.evaluate_transform(t(5)).rotation_degrees_cw == Fraction(180)
 
 
+def test_animation_evaluation_preserves_the_static_horizontal_mirror() -> None:
+    """Mirror is not animatable, so every evaluated frame keeps the flag."""
+
+    track = _scalar_track(
+        AnimatableParameter.SCALE,
+        ((0, Fraction(1)), (10, Fraction(2))),
+    )
+    comp = ClipCompositing(
+        transform=ClipTransform(mirror_horizontal=True),
+        animation=ClipAnimation(scale=track),
+    )
+
+    frame = comp.evaluate_transform(t(5))
+
+    assert frame.scale == Fraction(3, 2)
+    assert frame.mirror_horizontal is True
+
+
 def test_compositing_rejects_out_of_range_keyframes() -> None:
     with pytest.raises(CoreError):
         ClipCompositing(

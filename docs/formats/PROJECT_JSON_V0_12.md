@@ -145,6 +145,31 @@ v0.11 的每个 Track 文档新增一个必填字段 `graphics`：
 - 语义（分段、时间政策、与对象 Fade 相乘、split/trim 规则）见
   [Titles / Graphics Contract §10](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)。
 
+## 5.3 增量：`compositing.transform.mirror_horizontal`（可选 additive 字段）
+
+含视频 Element 的 Clip 的 `compositing.transform` 闭合 mapping 新增一个布尔字段：
+
+```json
+{
+  "transform": {
+    "position_x": {"numerator": 0, "denominator": 1},
+    "position_y": {"numerator": 0, "denominator": 1},
+    "scale": {"numerator": 1, "denominator": 1},
+    "rotation_degrees_cw": {"numerator": 0, "denominator": 1},
+    "mirror_horizontal": false
+  }
+}
+```
+
+- 这是 Clip-owned 的水平镜像开关（`FXK-UC-002`），**不是**负 `scale`，也不是源 metadata
+  `VideoStream.display_transform.mirrored_horizontally`。
+- writer 对每个含视频 Element 的 Clip 始终输出该字段；reader 接受省略并读为 `false`，与
+  “缺失 `effects` 表示空栈”同类，是 canonical 省略默认值，不是兼容 reader、migration 或第二 writer。
+- 出现时必须是 JSON boolean；字符串、数字、`null` 或数组被 `ProjectFormatError`
+  （`INVALID_FIELD`）拒绝，路径为 `compositing.transform.mirror_horizontal`。
+- 语义、求值顺序与编辑入口见
+  [Effects / Compositing Contract §3.1/§6.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
+
 ## 6. 相关 owner
 
 | 事实 | owner |

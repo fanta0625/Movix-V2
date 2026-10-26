@@ -183,6 +183,11 @@ pub struct CompositorLayer {
     pub position_y: Rational,
     pub scale: Rational,
     pub rotation_degrees_cw: Rational,
+    /// Second closed geometry switch: the user's horizontal mirror about the
+    /// source display rectangle center. It is applied after the enabled effect
+    /// stack and before the user scale/rotation/position, so it is neither a
+    /// negative scale nor the source metadata display-transform mirror.
+    pub clip_mirrored_horizontally: bool,
     pub opacity: Rational,
     /// Closed blend mode token (0 normal, 1 multiply, 2 screen, 3 overlay).
     /// It is applied when the layer is composited over the accumulated lower
@@ -264,6 +269,7 @@ struct PreparedLayer {
     scale: f64,
     cos: f64,
     sin: f64,
+    clip_mirrored_horizontally: bool,
     opacity: f64,
     blend_mode: u8,
     display_extent_w: f64,
@@ -409,6 +415,7 @@ fn prepare_layer(
         scale,
         cos,
         sin,
+        clip_mirrored_horizontally: layer.clip_mirrored_horizontally,
         opacity,
         blend_mode: layer.blend_mode,
         display_extent_w,
@@ -433,8 +440,17 @@ fn sample_prepared(
     let delta_y = pixel_y - canvas_center_y - prepared.position_y;
     let rotated_x = delta_x * prepared.cos + delta_y * prepared.sin;
     let rotated_y = -delta_x * prepared.sin + delta_y * prepared.cos;
-    let source_x = prepared.source_center_x + rotated_x / prepared.scale;
     let source_y = prepared.source_center_y + rotated_y / prepared.scale;
+    // The user mirror is the innermost Clip Transform stage: it flips the
+    // display-oriented picture about the source display rectangle centre
+    // before scale and rotation, so the inverse map negates x in display space
+    // before the single PAR division. The source metadata mirror already ran
+    // inside the display raster, so the two never substitute for each other.
+    let source_x = if prepared.clip_mirrored_horizontally {
+        prepared.display_extent_w - (prepared.source_center_x + rotated_x / prepared.scale)
+    } else {
+        prepared.source_center_x + rotated_x / prepared.scale
+    };
     let raster_x = (source_x / prepared.par_x) - 0.5;
     let raster_y = (source_y / prepared.par_y) - 0.5;
     sample_raster(prepared, raster_x, raster_y)
@@ -1486,8 +1502,13 @@ fn compose_single_layer(
     let columns: Vec<(f64, i64, f64)> = (0..width)
         .map(|x| {
             let delta = x as f64 + 0.5 - center_x - prepared.position_x;
-            let coordinate =
-                (prepared.source_center_x + delta / prepared.scale) / prepared.par_x - 0.5;
+            let source_x = if prepared.clip_mirrored_horizontally {
+                prepared.display_extent_w
+                    - (prepared.source_center_x + delta / prepared.scale)
+            } else {
+                prepared.source_center_x + delta / prepared.scale
+            };
+            let coordinate = source_x / prepared.par_x - 0.5;
             let floor = coordinate.floor();
             (coordinate, floor as i64, coordinate - floor)
         })
@@ -1631,6 +1652,9 @@ fn compose_layer(
         && prepared.scale == 1.0
         && prepared.cos == 1.0
         && prepared.sin == 0.0
+        // A Clip-owned horizontal mirror makes a canvas-sized layer a flipped
+        // picture, not an identity copy, so it must use the sampling path.
+        && !prepared.clip_mirrored_horizontally
     {
         compose_identity_layer(
             &prepared.payload,
@@ -1780,6 +1804,7 @@ mod tests {
             position_y: zero(),
             scale: one(),
             rotation_degrees_cw: zero(),
+            clip_mirrored_horizontally: false,
             opacity: one(),
             blend_mode: BLEND_NORMAL,
             group: NO_GROUP,
@@ -2219,6 +2244,7 @@ mod tests {
             position_y: zero(),
             scale: one(),
             rotation_degrees_cw: zero(),
+            clip_mirrored_horizontally: false,
             opacity: one(),
             blend_mode: BLEND_NORMAL,
             group: NO_GROUP,
@@ -2232,6 +2258,124 @@ mod tests {
         // Clockwise rotation puts the bottom (white) pixel on the left.
         assert_eq!(&output[0..3], &[255, 255, 255]);
         assert_eq!(&output[3..6], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn clip_mirror_flips_the_display_oriented_picture() {
+        // 2x1 source: left black, right white at its original display size.
+        let mut layer = identity_layer(vec![0, 0, 0, 255, 255, 255], 2, 1);
+        layer.clip_mirrored_horizontally = true;
+        let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
+            .expect("mirrored compose");
+        // The mirror is about the source display rectangle centre, so the
+        // picture flips in place (no negative scale and no geometry change).
+        assert_eq!(&output[0..3], &[255, 255, 255]);
+        assert_eq!(&output[3..6], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn clip_mirror_keeps_identity_and_toggle_restores_the_picture() {
+        let raster = identity_4x3();
+        let plain = identity_layer(raster.clone(), 4, 3);
+        let mut mirrored = identity_layer(raster, 4, 3);
+        mirrored.clip_mirrored_horizontally = true;
+        let once = compose_canvas_layers(4, 3, one(), &[mirrored.clone()], &never_cancel())
+            .expect("mirrored compose");
+        let mut second = identity_layer(once, 4, 3);
+        second.clip_mirrored_horizontally = true;
+        let twice = compose_canvas_layers(4, 3, one(), &[second], &never_cancel())
+            .expect("toggled back compose");
+        let expected = compose_canvas_layers(4, 3, one(), &[plain], &never_cancel())
+            .expect("plain compose");
+        // Toggling the flag back restores the exact picture: the mirror is its
+        // own inverse and never accumulates state.
+        assert_eq!(twice, expected);
+    }
+
+    #[test]
+    fn clip_mirror_runs_after_the_display_transform_and_effect_stack() {
+        // 4x1 source with four distinct colours; Crop keeps the right half.
+        let mut layer = identity_layer(
+            vec![10, 0, 0, 20, 0, 0, 30, 0, 0, 40, 0, 0],
+            4,
+            1,
+        );
+        layer.effects = vec![EffectSpec {
+            kind: EFFECT_CROP,
+            crop_left: Rational::new(1, 2),
+            crop_top: zero(),
+            crop_right: zero(),
+            crop_bottom: zero(),
+            blur_radius: zero(),
+            sharpen_amount: zero(),
+            mask: None,
+        }];
+        layer.clip_mirrored_horizontally = true;
+        let output = compose_canvas_layers(4, 1, one(), &[layer], &never_cancel())
+            .expect("mirrored crop compose");
+        // Crop keeps source x=2 (30) and x=3 (40) in source display space; the
+        // mirror then places the effect result on the left half in reverse
+        // order, so the stage order is effect stack -> mirror -> sampling.
+        assert_eq!(&output[0..3], &[40, 0, 0]);
+        assert_eq!(&output[3..6], &[30, 0, 0]);
+        // The cropped-away half stays transparent (black canvas), not shifted.
+        assert_eq!(&output[6..12], &[0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn mirrored_canvas_sized_layer_in_a_stack_is_not_an_identity_copy() {
+        // Two canvas-sized layers: the upper one is mirrored. The multi-layer
+        // accumulation path must not take the identity copy shortcut for it.
+        let lower = identity_layer(solid(4, 1, [0, 0, 0]), 4, 1);
+        let mut upper = identity_layer(
+            vec![10, 0, 0, 20, 0, 0, 30, 0, 0, 40, 0, 0],
+            4,
+            1,
+        );
+        upper.clip_mirrored_horizontally = true;
+        let output = compose_canvas_layers(4, 1, one(), &[lower, upper], &never_cancel())
+            .expect("stacked mirrored compose");
+        assert_eq!(&output[0..12], &[40, 0, 0, 30, 0, 0, 20, 0, 0, 10, 0, 0]);
+    }
+
+    #[test]
+    fn clip_mirror_composes_with_display_rotation_and_source_par() {
+        // 1x2 source: top black, bottom white; a 90 degree metadata rotation
+        // makes a 2x1 raster (left white, right black) at PAR 2, and the clip
+        // mirror flips that display raster horizontally.
+        let mut layer = CompositorLayer {
+            raster: vec![0, 0, 0, 255, 255, 255],
+            width: 1,
+            height: 2,
+            mirrored_horizontally: false,
+            display_rotation_degrees_cw: 90,
+            source_pixel_aspect: Rational::new(2, 1),
+            position_x: zero(),
+            position_y: zero(),
+            scale: one(),
+            rotation_degrees_cw: zero(),
+            clip_mirrored_horizontally: true,
+            opacity: one(),
+            blend_mode: BLEND_NORMAL,
+            group: NO_GROUP,
+            mix_weight: one(),
+            fade_color: None,
+            effects: Vec::new(),
+            grade: None,
+        };
+        let output = compose_canvas_layers(4, 1, one(), &[layer.clone()], &never_cancel())
+            .expect("mirrored rotated compose");
+        // The display-oriented raster is 2x1 (white, black) at display extent
+        // 2x2 and the object is centred on the 4x1 canvas, so columns 1 and 2
+        // are the two visible display columns. The clip mirror puts the white
+        // display column on the right, i.e. canvas column 2.
+        assert_eq!(&output[3..6], &[0, 0, 0]);
+        assert_eq!(&output[6..9], &[255, 255, 255]);
+        layer.clip_mirrored_horizontally = false;
+        let plain = compose_canvas_layers(4, 1, one(), &[layer], &never_cancel())
+            .expect("plain rotated compose");
+        assert_eq!(&plain[3..6], &[255, 255, 255]);
+        assert_eq!(&plain[6..9], &[0, 0, 0]);
     }
 
     fn blend_layer(

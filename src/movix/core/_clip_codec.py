@@ -144,6 +144,7 @@ _TRANSFORM_FIELDS = {
     "position_y",
     "scale",
     "rotation_degrees_cw",
+    "mirror_horizontal",
 }
 
 _MISSING = object()
@@ -666,6 +667,7 @@ def _compositing_document(compositing: ClipCompositing) -> dict[str, JSONValue]:
             "rotation_degrees_cw": _signed_rational_document(
                 transform.rotation_degrees_cw
             ),
+            "mirror_horizontal": transform.mirror_horizontal,
         },
         "opacity": _signed_rational_document(compositing.opacity),
         "blend_mode": compositing.blend_mode.value,
@@ -831,6 +833,18 @@ def _parse_compositing(value: object, path: str) -> ClipCompositing:
         ),
         f"{transform_path}.rotation_degrees_cw",
     )
+    # ``mirror_horizontal`` is a canonical additive flag in the same closed
+    # transform mapping: omission means the identity (no user mirror), exactly
+    # like the documented empty-effect-stack default, and the writer always
+    # emits it. It is deliberately not a negative ``scale``.
+    mirror_horizontal = (
+        _boolean(
+            transform["mirror_horizontal"],
+            f"{transform_path}.mirror_horizontal",
+        )
+        if "mirror_horizontal" in transform
+        else False
+    )
     opacity = _parse_signed_rational(
         _required(data, "opacity", f"{path}.opacity"),
         f"{path}.opacity",
@@ -874,6 +888,7 @@ def _parse_compositing(value: object, path: str) -> ClipCompositing:
                 position_y=position_y,
                 scale=scale,
                 rotation_degrees_cw=rotation,
+                mirror_horizontal=mirror_horizontal,
             ),
             opacity=opacity,
             blend_mode=blend_mode,

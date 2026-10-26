@@ -344,6 +344,9 @@ def _mapped_transform(
         position_y=position_y,
         scale=scale,
         rotation_degrees_cw=rotation,
+        # A batch gesture never changes the Clip's horizontal mirror; carrying
+        # it through keeps the candidate the exact picture the user sees.
+        mirror_horizontal=transform.mirror_horizontal,
     )
 
 
@@ -403,6 +406,7 @@ def _member_plan(
         position_y=position_value[1],
         scale=scale_value,
         rotation_degrees_cw=rotation_value,
+        mirror_horizontal=static.mirror_horizontal,
     )
     return BatchTransformMemberPlan(
         clip_id=member.clip_id,

@@ -312,6 +312,7 @@ impl NativeExecutionWindowVideo {
         blend_mode=None,
         effects=None,
         color_grade=None,
+        clip_mirrored_horizontally=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -349,6 +350,7 @@ impl NativeExecutionWindowVideo {
         blend_mode: Option<String>,
         effects: Option<Vec<Py<NativeEffect>>>,
         color_grade: Option<&Bound<'_, NativeColorGrade>>,
+        clip_mirrored_horizontally: bool,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -421,6 +423,7 @@ impl NativeExecutionWindowVideo {
                     clip_rotation_num,
                     clip_rotation_den,
                 ),
+                clip_mirrored_horizontally,
                 opacity: Rational::new(opacity_num, opacity_den),
                 blend_mode: blend_mode_token(blend_mode)?,
                 canvas_width_pixels,
@@ -2581,6 +2584,7 @@ struct NativeCompositorLayer {
     scale_den: i64,
     rotation_num: i64,
     rotation_den: i64,
+    clip_mirrored_horizontally: bool,
     opacity_num: i64,
     opacity_den: i64,
     blend_mode: u8,
@@ -2630,6 +2634,7 @@ impl NativeCompositorLayer {
         blend_mode=None,
         effects=None,
         color_grade=None,
+        clip_mirrored_horizontally=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2660,6 +2665,7 @@ impl NativeCompositorLayer {
         blend_mode: Option<String>,
         effects: Option<Vec<Py<NativeEffect>>>,
         color_grade: Option<&Bound<'_, NativeColorGrade>>,
+        clip_mirrored_horizontally: bool,
     ) -> PyResult<Self> {
         Ok(NativeCompositorLayer {
             raster,
@@ -2677,6 +2683,7 @@ impl NativeCompositorLayer {
             scale_den,
             rotation_num,
             rotation_den,
+            clip_mirrored_horizontally,
             opacity_num,
             opacity_den,
             blend_mode: blend_mode_token(blend_mode)?,
@@ -2760,6 +2767,7 @@ fn compose_canvas_layers(
                 layer.rotation_den,
                 "rotation_degrees_cw",
             )?,
+            clip_mirrored_horizontally: layer.clip_mirrored_horizontally,
             opacity: exact_rational(layer.opacity_num, layer.opacity_den, "opacity")?,
             blend_mode: layer.blend_mode,
             group: if layer.transition_group < 0 {

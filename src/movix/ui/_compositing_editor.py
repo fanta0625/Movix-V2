@@ -499,8 +499,16 @@ def _transform_local_points(
     transform = projection.transform
     scale = float(transform.scale)
     cos, sin = _clip_rotation(float(transform.rotation_degrees_cw))
+    mirrored = transform.mirror_horizontal
     points = []
     for local_x, local_y in local_points:
+        # The user mirror is the innermost Clip Transform stage: it flips the
+        # display-oriented picture about the source display rectangle centre
+        # before scale and rotation, exactly like the shared compositor's
+        # inverse map. It is not a negative scale and not the source metadata
+        # display transform, which is already inside the source display extent.
+        if mirrored:
+            local_x = -local_x
         scaled_x = local_x * scale
         scaled_y = local_y * scale
         points.append(
@@ -668,6 +676,11 @@ def display_point_to_source_normalized(
     delta_y = display_y - center_y
     local_x = (delta_x * cos + delta_y * sin) / scale
     local_y = (-delta_x * sin + delta_y * cos) / scale
+    # The mirror is its own inverse, so it is removed at the same stage it is
+    # applied in :func:`_transform_local_points`: in source display space
+    # before the normalized source rectangle is resolved.
+    if projection.transform.mirror_horizontal:
+        local_x = -local_x
     return (
         local_x / float(projection.source_display_width) + 0.5,
         local_y / float(projection.source_display_height) + 0.5,
@@ -860,6 +873,7 @@ def alignment_transform(
         position_y=candidate_y,
         scale=transform.scale,
         rotation_degrees_cw=transform.rotation_degrees_cw,
+        mirror_horizontal=transform.mirror_horizontal,
     )
 
 
@@ -926,6 +940,8 @@ def mask_boundary_points(
     points = []
     for nx, ny in normalized:
         local_x, local_y = local(nx, ny)
+        if transform.mirror_horizontal:
+            local_x = -local_x
         scaled_x = local_x * scale
         scaled_y = local_y * scale
         points.append(
