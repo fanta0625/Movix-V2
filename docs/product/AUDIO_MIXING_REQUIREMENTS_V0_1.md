@@ -480,3 +480,23 @@ Track-owned 意图不因 Clip 跨 Track 移动而复制；Clip-owned 意图随 C
 - Project mix字段、多标签runtime、Preview/Export consumer、source-independent decoder、共享mixer DSP、automation/effect/speed模型和Performance数值仍是实现缺口；统一Project history已经建立，不得再以Historical `TimelineEditSession`描述当前事实。
 - 当前阶段结束状态：**R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。**
 - 独立节目音频阶段状态：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`；Product结果已锁定，代码与产品入口未完成。**
+
+## UniCut 非 AI 对齐需求增量
+
+本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
+
+### AUD-UC-001 音频淡入与淡出
+
+细化 AUD-REQ-102 简单 Clip 头尾 fades，不增加 bus、任意曲线库或 crossfade 编辑器。
+- 用户显式设置头尾 Fade 时长，零表示关闭；数值与可见范围一致，超长/重叠政策在提交前清晰，不静默改写用户输入。
+- 复合 Clip 的适用音频成员、淡变包络与 Element/Track 电平相乘顺序由 Audio 契约确定；不把视频 Fade 作为音频淡变。
+- split/trim/变速后的范围传播明确；取消不改工程，接受一次事务，Undo/Redo 和 Save/Reopen 保持。
+- 验收：固定幅度及脉冲 PCM 的首/中/末样本、静音/电平组合、结构编辑、真实 Preview/Export 样本一致。实时拖动预听依赖 PM-UC-001，不以 fake mixer 作为最终证据。
+
+### AUD-UC-002 直接录制旁白
+
+- 正式 UI 提供设备选择、开始/停止、试听、重录、取消和确认添加；不包括 TTS、AI 降噪或语音识别。
+- 权限拒绝、设备丢失、写入失败、切/关标签与退出均有可恢复状态；无确认不得悄悄录音、导入或写 Timeline。
+- 录制结果先是受管理候选；确认添加经正式 Media admission 和显式 Timeline 目标/播放头规则，一次内容事务；失败不留半个 Asset/Clip。
+- 实施前明确录音文件的长期 owner、保存位置、发布与清理边界；取消只清自己的候选，Undo 不能删除仍被引用或可 Redo 的资源。
+- 验收：录制/停止/试听/重录/取消/确认全流程、设备失败与迟到回调、多标签、Undo/Redo、Save/Reopen 和 Export；注入 PCM 可覆盖逻辑但不得冒充物理麦克风证据。

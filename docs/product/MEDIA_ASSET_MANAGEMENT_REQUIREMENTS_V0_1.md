@@ -868,3 +868,21 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 - `OPEN-021`、`OPEN-025`及除`OPEN-051/053`外的既有Media决定继续保持原审核状态。旧统计只解释2026-07-24基线；`OPEN-051/053`已由`OPEN-051-R/053-R` supersede，本次不追溯重算全局历史统计。
 - 当前integration changeset的001A已删除Core/Project JSON/Simple Plan旧reader/migration/opaque路线；001B已完成media/program/shared preflight五态，001C1已完成唯一owner batch/provenance，001C2已删除app层Accept/legacy/opaque并切换storage/Open，001C3曾完成Qt Preview/Export batch-only runtime接线；本批又删除了只提供Asset列表、粗略baseline标签和独立Recheck的轻量Media Panel及其命令/交互路线。001C4已删除没有真实生产consumer的旧Import/Replace/Relink私有mutation/history foundation及其test-only oracle；后续正式Import、Media Panel observation、Strict Relink、Strict Replace与Strict Stream Reselect已通过当前Review/Router/ProjectSession路径接入，完整Media Panel仍属于后续独立Media产品阶段。
 - 正式Import、有效集合Project Import history、严格Relink与Strict Replace已形成当前自动实现闭环；Strict Stream Reselect已有实现路径和聚焦自动回归，但不关闭完整Media产品场景，且这些正式入口的物理Windows GUI仍为`DEFERRED`。代表缩略图已按 `MA-SC-020/021`、`MED-005` 和 `OPEN-008` 形成当前 Media Panel 子范围闭环；bins、search、proxy与multicam仍未形成完整产品闭环，本reset设计不完成这些能力。
+
+## UniCut 非 AI 对齐需求增量
+
+本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
+
+### MA-UC-001 收藏与常用资源
+
+- 对已支持的本地素材、音乐及真实可用预设提供收藏/取消收藏和常用入口；收藏能跨应用重启恢复，按稳定资源身份关联，不复制素材文件。
+- 取消收藏不删除资源或工程引用；资源缺失明确显示不可用并允许取消收藏/恢复定位，不自动换成同名文件。
+- 收藏属于用户资源组织状态，不改变当前工程内容、history 或 dirty；存储 owner 与路径/身份政策在实施前明确，不能偷偷依赖 UniCut 账号或云接口。
+- 验收：添加、取消、重启、重名资源、缺失/重定位、多工程使用及失败恢复；未实现类型不提供假收藏入口。
+
+### MA-UC-002 素材卡片预览
+
+- 音乐卡片提供显式试听、停止与进度定位；动画贴纸/动画预设的悬停预览在该类型真实实现后提供，离开停止。并不承诺所有视频素材自动悬停播放。
+- 浏览不导入、不添加 Timeline、不改 Project/history/dirty；显式添加沿用现有 Source/placement 入口。
+- 复用唯一 Preview 调度/监听互斥规则；不与 Program/Source 同时争抢声音。离开、切标签、关闭和资源变更撤销接受权，迟到结果不复活。
+- 验收：音乐试听/定位/停止、Program 播放期间切换、快速悬停切换、离线错误与资源预算；动态卡片必须有真实渲染证据，不能用静态缩略图称为动画预览。

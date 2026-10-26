@@ -948,3 +948,22 @@ Timeline
 首版范围边界（`26.1.1`）：等价性用例只在“每 Clip 至多一个视频 Element”的合法输入上验证；多视频输入由 Core/reader 拒绝。多音频 Element 的“多个 Audio 结果”可按元素级等价验证，其创建入口为正式 Source patch AUDIO 有序多选与四类 placement（[Workspace §29.8](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Timeline Requirements §26.1.1](#2611-首版支持范围决定2026-09-19用户确认)），已接线；不得用手写 fixture 冒充用户路径并宣称产品完成。
 
 人工门当前为 **DEFERRED（已实现，待正式 Windows GUI 验收）**。需在本地 Windows 正式入口 `movix PATH_TO_PROJECT` 打开按最终 schema 位于 `tests/` 的验收 fixture，逐项执行 `TE-SC-056`–`062`：检查单卡、右键菜单、紧邻新轨、纯垂直分离、真实拖动、波形/影片带、Undo/Redo/Save-Reopen，并实际听看 `TE-SC-060` 的输出、核对 Export 和控制台无 traceback。fixture 精确路径及执行结果由实现交付登记；offscreen 仅为自动回归证据，不代替这些人工结果。多批次硬切换按根规则使用 integration 分支或独立 worktree，最终 consumer/schema 原子接线并删除旧路线后才可关闭功能门。
+
+## UniCut 非 AI 对齐需求增量
+
+本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
+
+### TE-UC-001 恒定正向变速
+
+细化 OPEN-045 的恒定慢/快子范围，不撤销原长期 reverse 目标；本增量不含 reverse、曲线变速或自动换轨。
+- 输入正向恒定速度后，提交前能理解新节目时长与源范围；速度范围、精确舍入、尾部余量及碰撞政策在实施契约中闭合，非法值不得静默钳制。
+- Clip、关联音频、filmstrip、waveform、Preview 与 Export 消费一致时间映射；遵守 AUD-REQ-113 默认保调，无可用处理能力时明确失败。
+- 只改 timeline duration 不构成交付；成功一次事务，锁轨、碰撞、stale 或源范围不足整组拒绝；不暗移到其他轨。
+- 验收：1/2×、2×、恢复 1×，音视频同步与音高证据，split/trim/slip 后映射、Undo/Redo、Save/Reopen 和真实导出。
+
+### TE-UC-002 定格帧
+
+细化 OPEN-045 freeze 子范围；可从当前有效视频画面创建用户指定时长的定格结果，且保留可解释的来源时刻。
+- 实施前确定唯一正式 freeze 时间映射或受管理图片资源路线，并明确插入/替换对节目时长与原 Clip 的影响；不得用临时截图路径或 UI-only 帧缓存冒充持久结果。
+- 遵守 AUD-REQ-113：定格区间关联声音明确静音，不能循环冻结前声音。精确源帧身份、颜色、显示方向与 Preview/Export 一致。
+- 验收：有效帧、gap/EOS/离线拒绝，插入边界、锁轨/碰撞、一次 Undo/Redo、保存重开及导出；若生成资源，取消/失败、Undo 引用及清理生命周期必须可验证。

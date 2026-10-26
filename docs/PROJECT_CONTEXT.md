@@ -94,6 +94,8 @@ Recovery/Export，取消/目标或 revision 变化/拒绝/切标签都回收。�
 
 ## 4. 后续产品缺口
 
+UniCut 非 AI 对齐的后续目标已细化到 Preview、Effects、Timeline、Audio、Media、Titles、Color、Export 各自 PRD，覆盖实时参数预演/预听、可视化 Crop、水平镜像、恒定正向变速/定格，以及音频 Fade、收藏/卡片预览、画布多对象变换、录音、文字预设/逐字动画、LUT、绿幕、封面和 Lottie。需求与依赖导航见[实施交接](product/UNICUT_NON_AI_IMPLEMENTATION_HANDOFF.md)；除 `PM-UC-001`（实时参数预演与音量预听）外，这些仍是未完成目标，不是已实现声明。下一步按交接顺序推进 `FXK-UC-001` 可视化 Crop（复用已交付的草稿通道）；LUT 仍属 P2，Titles 新增能力不回写首次 P1 范围。
+
 | 能力方向 | 尚未完成 / 下一具体边界 | Product 入口 |
 | --- | --- | --- |
 | Timeline editing | 主音频轨正式 Track Add 入口仍未提供；字幕轨已可经 Inspector 创建/重命名/删除，Timeline 已显示并支持 cue 的选中同步、单 cue move 与双边 trim（多选批量与 split/merge/duplicate 仍在 Inspector）；正式物理 Windows GUI 复核 `DEFERRED`。 | [Timeline Requirements](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |

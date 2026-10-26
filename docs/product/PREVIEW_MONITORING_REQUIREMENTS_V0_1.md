@@ -432,3 +432,16 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 - R0、R1a、R1b、R1c已审核；R1d Preview / Source & Program Monitoring详细产品需求基线已于2026-07-24通过战略审核，八项产品决定保持锁定。本文不改变R0 Requirement ID、优先级或122条总数；行级统计保持`LOCKED / OPEN / DEFERRED = 113 / 3 / 6`。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Project JSON schema、Plan、Python、测试、example、`__init__.py` 或 API Map。
 - Architecture、Contract、composition、E2b2d2c3f1 与全部实现继续暂停；E、v0.12.2 与 v0.12 仍未完成，尚未进入 v0.12.3。
+
+## UniCut 非 AI 对齐需求增量
+
+本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
+
+### PM-UC-001 参数实时预演与音量预听
+
+产品方向为 session-only monitor parameter draft。草稿的唯一 owner、允许参数集、身份绑定与生命周期由 Effects/Audio/Preview 契约拥有（当前规范见 [Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 与 [A/V Preview §27.6](../app/AV_PREVIEW_COORDINATION_V0_1.md)）；实现状态由 [PROJECT_CONTEXT](../PROJECT_CONTEXT.md) 拥有。
+- 首批覆盖 Transform、Opacity、Crop/Blur/Sharpen/Mask 的受支持参数，以及现有 Audio Element/Track 电平；像素与音频样本须经过正式 Preview 共享处理路径。不得用构图框变化冒充画面效果、用数值变化冒充声音。
+- 拖动和离散操作均实时反馈；结束沿用字段或组合 Apply 边界提交一次，同值零事务。Mask 保留组合 Apply，不因预演改成逐字段提交。
+- Escape/Cancel、对象或选择集合变化、revision/generation 失效、切换/关闭标签均撤销草稿接受权，迟到结果不得复活；取消后焦点及窗口快捷键恢复。
+- 草稿不进入 Project/history/dirty/revision/Save/Recovery/Export 或导出冻结观察；Apply 后清草稿并呈现 accepted 结果，不产生第二 writer。
+- 验收：真实 Workspace 调整产生真实像素/PCM 差异；取消恢复，Apply 一次 Undo；草稿期间 Save/Reopen、Export 仍是 accepted 参数；快速切对象、切标签与迟到结果不串用。音量预听不改变既有监听音量 owner。

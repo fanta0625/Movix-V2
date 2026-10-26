@@ -421,3 +421,15 @@
 - Color Architecture、Contract、Project JSON/Core模型、Preview/Export重构、UI、渲染/转换库、GPU、scope算法、composition和全部代码实施继续暂停；E2b2d2c3f1状态不变。
 - E、v0.12.2 与 v0.12 仍未完成，尚未进入 v0.12.3。
 - 当前阶段结束状态：**R1g Color Management / Grading 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-037 保持锁定。**
+
+## UniCut 非 AI 对齐需求增量
+
+本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
+
+### COLR-UC-001 受控 LUT 滤镜库
+
+细化 COLR-REQ-112 的 P2 工作流，保持 OPEN-037 的 P0/首次 P1 禁止 LUT 入口限定；这不是 HDR/广色域支持声明。
+- 用户浏览真实可用 LUT、预览、显式应用、调强度、重置/移除；首批聚焦 SDR/BT.709 创意 LUT，不混淆 input/display LUT 或输入解释。
+- 在实现前闭合 LUT 格式/尺寸/插值、颜色域、与基础校色及合成的顺序、资源 identity/内容校验、保存可移植性和失败政策。
+- 资源丢失/损坏/不支持明确报告并阻止错误交付，不悄悄换同名 LUT 或无滤镜输出。浏览不改工程，Apply 一次事务，强度手势沿用 PM-UC-001。
+- 验收：恒等 LUT、已知颜色映射、强度 0/中值/1、缺失与损坏、Undo/Redo、Save/Reopen、真实 Preview/Export 像素和色彩 metadata。

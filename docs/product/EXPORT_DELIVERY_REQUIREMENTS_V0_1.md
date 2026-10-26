@@ -486,3 +486,15 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 - Workspace architecture、composition、E2b2d2c3f1和全部代码实施继续暂停；E、v0.12.2与v0.12仍未完成，尚未进入v0.12.3。
 - R1k Performance / Proxy / Cache产品基线已经审核，但本稿仍不授权其Architecture、Contract、benchmark或实现；Commands / Keyboard / Accessibility、Recovery / Diagnostics、Interchange / Extensibility及任何下一领域也未获授权。
 - 当前阶段状态：**R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，OPEN-010、OPEN-040与OPEN-070～OPEN-074保持锁定。**
+
+## UniCut 非 AI 对齐需求增量
+
+本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
+
+### EDL-UC-001 封面帧选择与管理
+
+- 从当前 Sequence 的有效 accepted 节目帧选择封面，预览、取消或确认；确认后可回显、替换，并在保存重开后保持可解释的来源身份和画面。
+- 封面不延长节目，不修改 Timeline Clip；不承诺容器内嵌封面、平台上传或额外海报文件导出。
+- 实施前明确封面属于工程的持久选择还是受管理派生资源、后续工程编辑时如何标记过期及显式刷新；不能只保存临时监视器截图路径。
+- 不捕获未提交 monitor draft、loading、错误占位或错误 revision 的帧；取消无副作用，确认一次事务，Undo/Redo 正确。资源发布失败不得产生不可恢复的封面引用。
+- 验收：精确选帧、取消/替换、草稿期间选择、gap/EOS/离线、stale、工程后续编辑、Save/Reopen 和 Undo/Redo。

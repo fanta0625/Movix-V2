@@ -41,6 +41,9 @@
 
 Product定义用户目标与可观察验收，不定义Python对象图；实现状态不在本表滚动登记。
 
+非 AI 对齐需求位于各领域 PRD 的“UniCut 非 AI 对齐需求增量”章节；
+[实施交接提示词](product/UNICUT_NON_AI_IMPLEMENTATION_HANDOFF.md)提供逐需求导航、依赖和可复制任务，不是新的产品或架构 authority。
+
 ## 3. Contract与当前API导航
 
 ### 3.1 Package API Map
