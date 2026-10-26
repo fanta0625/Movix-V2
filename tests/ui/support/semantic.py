@@ -2119,6 +2119,126 @@ class WorkspaceDriver(QtSemanticDriver):
     def apply_graphics(self) -> None:
         self.click_graphics_control("movix-graphics-apply")
 
+    def click_graphics_tool_button(self, object_name: str) -> None:
+        """Activate one real Title/Graphics panel tool button."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        self._click_widget(
+            self._graphics_widget(QToolButton, object_name),
+            description=object_name,
+        )
+
+    def graphics_presets_visible(self) -> bool:
+        """True when the style preset cards are offered for the selection."""
+
+        from PySide6.QtWidgets import QGroupBox
+
+        return bool(
+            self._graphics_widget(
+                QGroupBox, "movix-graphics-presets"
+            ).isVisible()
+        )
+
+    def graphics_text_animation_visible(self) -> bool:
+        from PySide6.QtWidgets import QGroupBox
+
+        return bool(
+            self._graphics_widget(
+                QGroupBox, "movix-graphics-animation"
+            ).isVisible()
+        )
+
+    def apply_graphics_style_preset(self, preset_id: str) -> None:
+        """Activate one delivered style card by its stable preset id."""
+
+        self.click_graphics_tool_button(
+            f"movix-graphics-preset-{preset_id}"
+        )
+
+    def _select_graphics_combo(
+        self, object_name: str, label: str
+    ) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._graphics_widget(QComboBox, object_name)
+        target_index = next(
+            (
+                index
+                for index in range(combo.count())
+                if combo.itemText(index) == label
+            ),
+            None,
+        )
+        if target_index is None:
+            raise AssertionError(f"{label!r} is not an available option")
+        combo.setFocus()
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target_index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def _type_graphics_spin(self, object_name: str, value: int) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSpinBox
+
+        spin = self._graphics_widget(QSpinBox, object_name)
+        spin.setFocus()
+        QTest.keyClick(
+            spin, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
+        )
+        QTest.keyClicks(spin, str(value))
+        QTest.keyClick(spin, Qt.Key.Key_Return)
+        self.process_events()
+
+    def set_graphics_text_animation(
+        self,
+        *,
+        preset_label: str,
+        frames: int,
+        easing_label: str = "Linear",
+    ) -> None:
+        """Choose one reveal preset, its duration and easing like a user."""
+
+        self._select_graphics_combo(
+            "movix-graphics-text-animation-preset", preset_label
+        )
+        self._type_graphics_spin(
+            "movix-graphics-text-animation-duration", frames
+        )
+        self._select_graphics_combo(
+            "movix-graphics-text-animation-easing", easing_label
+        )
+
+    def apply_graphics_text_animation(self) -> None:
+        self.click_graphics_control("movix-graphics-apply-text-animation")
+
+    def clear_graphics_text_animation(self) -> None:
+        self._select_graphics_combo(
+            "movix-graphics-text-animation-preset", "None"
+        )
+        self.apply_graphics_text_animation()
+
+    def graphics_feedback(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self._graphics_widget(
+            QLabel, "movix-graphics-feedback"
+        ).text()
+
+    def graphics_text_animation_max_frames(self) -> int:
+        from PySide6.QtWidgets import QSpinBox
+
+        return int(
+            self._graphics_widget(
+                QSpinBox, "movix-graphics-text-animation-duration"
+            ).maximum()
+        )
+
     def select_tab(self, index: int) -> None:
         if index < 0 or index >= self._tabs.count():
             raise IndexError(f"project tab index out of range: {index}")

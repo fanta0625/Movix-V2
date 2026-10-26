@@ -603,6 +603,7 @@ def _graphics_paint(target: object) -> object | None:
             GraphicsObjectPaint(
                 graphic=layer.graphics,
                 opacity=layer.alpha_at(timeline_time),
+                reveal_elapsed=layer.reveal_elapsed_at(timeline_time),
             )
             for layer in layers
         ),

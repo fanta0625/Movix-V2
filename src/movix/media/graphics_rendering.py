@@ -32,10 +32,12 @@ from movix.core import (
     GraphicsFont,
     GraphicsItem,
     GraphicsShapeStyle,
+    GraphicsTextAnimation,
     GraphicsTextBlock,
     GraphicsTextStyle,
     LowerThirdObject,
     ProgramCanvas,
+    Time,
     TitleObject,
 )
 
@@ -49,10 +51,18 @@ if TYPE_CHECKING:  # pragma: no cover - typing-only import
 
 @dataclass(frozen=True, slots=True)
 class GraphicsObjectPaint:
-    """One graphics object plus the exact alpha Fade resolved for this frame."""
+    """One graphics object plus the exact per-frame values resolved for it.
+
+    ``opacity`` is the object's own Fade alpha for this frame. ``reveal_elapsed``
+    is the per-character reveal elapsed time measured from the object's start
+    (``None`` when the object owns no text animation); the shared text stage
+    turns it into per-grapheme-cluster alpha, so Preview and Export never
+    compute their own reveal schedule.
+    """
 
     graphic: GraphicsItem
     opacity: Fraction = Fraction(1)
+    reveal_elapsed: Time | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -65,6 +75,10 @@ class GraphicsObjectPaint:
             raise TypeError("opacity must be an exact Fraction")
         if not (Fraction(0) <= self.opacity <= Fraction(1)):
             raise ValueError("opacity must stay inside 0..1")
+        if self.reveal_elapsed is not None and not isinstance(
+            self.reveal_elapsed, Time
+        ):
+            raise TypeError("reveal_elapsed must be a Time or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +226,26 @@ def _to_native_shape(module: ModuleType, shape: GraphicsShapeStyle) -> object:
     )
 
 
+def _native_reveal(
+    animation: GraphicsTextAnimation | None,
+    elapsed: Time | None,
+) -> tuple[str, int, int, int, int, str] | None:
+    """Encode one reveal as (preset, elapsed, duration, easing) exact values."""
+
+    if animation is None or elapsed is None:
+        return None
+    elapsed_fraction = elapsed.to_fraction()
+    duration_fraction = animation.duration.to_fraction()
+    return (
+        animation.preset.value,
+        elapsed_fraction.numerator,
+        elapsed_fraction.denominator,
+        duration_fraction.numerator,
+        duration_fraction.denominator,
+        animation.easing.value,
+    )
+
+
 def _to_native_graphics(
     module: ModuleType,
     paint: GraphicsPaint,
@@ -225,6 +259,10 @@ def _to_native_graphics(
     for index, item in enumerate(paint.objects):
         graphic = item.graphic
         override = None if fonts is None else fonts[index]
+        reveal = _native_reveal(
+            getattr(graphic, "text_animation", None),
+            item.reveal_elapsed,
+        )
         texts = []
         for block in _text_blocks(graphic):
             font = block.style.font if override is None else override
@@ -235,6 +273,7 @@ def _to_native_graphics(
                     block.style.line_spacing.denominator,
                     block.style.letter_spacing.numerator,
                     block.style.letter_spacing.denominator,
+                    reveal,
                 )
             )
         objects.append(

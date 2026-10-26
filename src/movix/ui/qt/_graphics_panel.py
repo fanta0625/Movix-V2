@@ -18,12 +18,14 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QLabel,
     QLineEdit,
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -55,6 +58,9 @@ from movix.core import (
     GraphicsShadow,
     GraphicsShape,
     GraphicsShapeStyle,
+    GraphicsTextAnimation,
+    GraphicsTextAnimationEasing,
+    GraphicsTextAnimationPreset,
     GraphicsTextBlock,
     GraphicsTextStyle,
     LowerThirdObject,
@@ -64,17 +70,32 @@ from movix.core import (
     TitleObject,
 )
 from movix.app import (
+    GRAPHICS_STYLE_PRESETS,
     AddGraphicsObjectCommandPayload,
     AddGraphicsTrackCommandPayload,
+    GraphicsStylePreset,
     RemoveGraphicsObjectsCommandPayload,
     SetGraphicsFadeCommandPayload,
     SetGraphicsObjectCommandPayload,
+    SetGraphicsTextAnimationCommandPayload,
+    apply_graphics_style_preset,
 )
 
 __all__ = ("_GraphicsPanel",)
 
 _FRACTION_SCALE = 1000
 """Widget step resolution: every edited fraction is an exact multiple of 1/1000."""
+
+_PRESET_PREVIEW_WIDTH = 480
+_PRESET_PREVIEW_HEIGHT = 144
+_PRESET_CARD_WIDTH = 160
+_PRESET_CARD_HEIGHT = 48
+_PRESET_CARD_BACKGROUND = (96, 96, 96)
+_PRESET_PREVIEW_SIZE_SCALE = Fraction(2)
+"""Cards show the preset style at a card-legible scale, not at object size."""
+
+_DEFAULT_ANIMATION_FRAMES = 12
+"""Spin-box default after choosing a reveal preset; never auto-committed."""
 
 
 def _to_fraction(value: float) -> Fraction:
@@ -118,6 +139,7 @@ class _GraphicsPanel(QGroupBox):
     object_requested = Signal(object)
     edit_requested = Signal(object)
     fade_requested = Signal(object)
+    animation_requested = Signal(object)
     delete_requested = Signal(object)
     object_selected = Signal(str)
     # Monitor-only echo of the current uncommitted object; None clears it.
@@ -177,6 +199,30 @@ class _GraphicsPanel(QGroupBox):
         self._objects.setObjectName("movix-graphics-objects")
         self._objects.setMaximumHeight(96)
         layout.addWidget(self._objects)
+
+        self._presets = QGroupBox(self.tr("Style presets"), self)
+        self._presets.setObjectName("movix-graphics-presets")
+        preset_layout = QGridLayout(self._presets)
+        preset_layout.setContentsMargins(6, 6, 6, 6)
+        preset_layout.setSpacing(4)
+        self._preset_buttons: list[QToolButton] = []
+        for index, preset in enumerate(GRAPHICS_STYLE_PRESETS):
+            button = QToolButton(self._presets)
+            button.setObjectName(f"movix-graphics-preset-{preset.preset_id}")
+            button.setText(self.tr(preset.label))
+            button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+            )
+            button.setIconSize(QSize(160, 48))
+            button.setMinimumWidth(0)
+            button.clicked.connect(
+                lambda _checked=False, value=preset: self._on_apply_preset(
+                    value
+                )
+            )
+            preset_layout.addWidget(button, index, 0)
+            self._preset_buttons.append(button)
+        layout.addWidget(self._presets)
 
         self._editor = QGroupBox(self.tr("Object"), self)
         self._editor.setObjectName("movix-graphics-editor")
@@ -384,6 +430,68 @@ class _GraphicsPanel(QGroupBox):
         self._apply_fade.setObjectName("movix-graphics-apply-fade")
         layout.addWidget(self._apply_fade)
 
+        self._animation = QGroupBox(self.tr("Text animation"), self)
+        self._animation.setObjectName("movix-graphics-animation")
+        animation_layout = QVBoxLayout(self._animation)
+        animation_layout.setContentsMargins(6, 6, 6, 6)
+        animation_form = QFormLayout()
+        animation_form.setRowWrapPolicy(
+            QFormLayout.RowWrapPolicy.WrapLongRows
+        )
+        animation_form.setContentsMargins(0, 0, 0, 0)
+        self._animation_preset = QComboBox(self._animation)
+        self._animation_preset.setObjectName(
+            "movix-graphics-text-animation-preset"
+        )
+        self._animation_preset.addItem(self.tr("None"), "")
+        self._animation_preset.addItem(
+            self.tr("Per character appear"),
+            GraphicsTextAnimationPreset.APPEAR.value,
+        )
+        self._animation_preset.addItem(
+            self.tr("Per character fade"),
+            GraphicsTextAnimationPreset.FADE.value,
+        )
+        self._animation_duration = QSpinBox(self._animation)
+        self._animation_duration.setObjectName(
+            "movix-graphics-text-animation-duration"
+        )
+        self._animation_duration.setRange(0, 100000)
+        self._animation_duration.setSuffix(self.tr(" frames"))
+        self._animation_easing = QComboBox(self._animation)
+        self._animation_easing.setObjectName(
+            "movix-graphics-text-animation-easing"
+        )
+        for label, easing in (
+            ("Linear", GraphicsTextAnimationEasing.LINEAR),
+            ("Ease in", GraphicsTextAnimationEasing.EASE_IN),
+            ("Ease out", GraphicsTextAnimationEasing.EASE_OUT),
+            ("Ease in and out", GraphicsTextAnimationEasing.EASE_IN_OUT),
+        ):
+            self._animation_easing.addItem(self.tr(label), easing.value)
+        animation_form.addRow(
+            self.tr("Reveal"), self._animation_preset
+        )
+        animation_form.addRow(
+            self.tr("Duration"), self._animation_duration
+        )
+        animation_form.addRow(self.tr("Easing"), self._animation_easing)
+        animation_layout.addLayout(animation_form)
+        self._apply_animation = QPushButton(
+            self.tr("Apply animation"), self._animation
+        )
+        self._apply_animation.setObjectName(
+            "movix-graphics-apply-text-animation"
+        )
+        self._apply_animation.setToolTip(
+            self.tr(
+                "Reveals the text one grapheme cluster at a time. The object "
+                "Fade stays independent and multiplies with the reveal."
+            )
+        )
+        animation_layout.addWidget(self._apply_animation)
+        layout.addWidget(self._animation)
+
         self._add_track.clicked.connect(self._on_add_track)
         self._add_title.clicked.connect(
             lambda: self._on_create("title")
@@ -398,8 +506,14 @@ class _GraphicsPanel(QGroupBox):
         self._reset.clicked.connect(self._on_cancel)
         self._delete.clicked.connect(self._on_delete)
         self._apply_fade.clicked.connect(self._on_apply_fade)
+        self._apply_animation.clicked.connect(self._on_apply_animation)
+        self._animation_preset.currentIndexChanged.connect(
+            self._update_animation_state
+        )
         self._connect_draft_signals()
+        self._refresh_preset_icons()
         self._set_editor_enabled(False)
+        self._update_animation_state()
         self._update_draft_state()
 
     def _connect_draft_signals(self) -> None:
@@ -466,6 +580,184 @@ class _GraphicsPanel(QGroupBox):
         self._pending.setText(self.tr("Unapplied edits") if pending else "")
         self._pending.setVisible(pending)
 
+    # -- style presets --------------------------------------------------
+
+    def _preset_icon(self, preset: GraphicsStylePreset) -> QIcon | None:
+        """Render one style card preview through the shared graphics stage.
+
+        The card is a real restricted-preview paint of the preset's declared
+        style, not a hand-drawn thumbnail: a machine whose installed fonts
+        cover the sample text shows the same pixels the Program stage produces.
+        A missing shared stage (no native module, no installed font) simply
+        leaves the card without an icon; the card label and the explicit apply
+        stay available.
+        """
+
+        try:
+            from movix.core import ProgramCanvas, TitleObject
+            from movix.media import (
+                GraphicsObjectPaint,
+                GraphicsPaint,
+                graphics_display_raster_size,
+                paint_graphics_preview_on_canvas,
+                resolve_graphics_fonts_for_preview,
+            )
+
+            canvas = ProgramCanvas(
+                _PRESET_PREVIEW_WIDTH, _PRESET_PREVIEW_HEIGHT, Fraction(1)
+            )
+            style = preset.style_for(
+                GraphicsTextStyle.default(
+                    font_family=self._font_family.currentText() or "Segoe UI",
+                    y_fraction=Fraction(1, 2),
+                    alignment=preset.alignment,
+                ),
+                size_scale=_PRESET_PREVIEW_SIZE_SCALE,
+            )
+            sample = TitleObject(
+                "preset-preview",
+                TimeRange(Time.zero(), Time.seconds(1)),
+                GraphicsFade(),
+                GraphicsTextBlock(self.tr("Title sample"), style),
+            )
+            paint = GraphicsPaint(
+                (GraphicsObjectPaint(sample, Fraction(1)),),
+                allow_fallback=True,
+            )
+            preview = resolve_graphics_fonts_for_preview(paint)
+            width, height = graphics_display_raster_size(canvas)
+            # A neutral mid-grey card keeps both light and dark preset text
+            # legible; the card is an observation surface, not program pixels.
+            base = bytes(_PRESET_CARD_BACKGROUND) * (width * height)
+            payload, _report = paint_graphics_preview_on_canvas(
+                base, canvas, preview
+            )
+        except Exception:
+            return None
+        image = QImage(
+            payload,
+            width,
+            height,
+            width * 3,
+            QImage.Format.Format_RGB888,
+        ).copy()
+        pixmap = QPixmap.fromImage(image).scaled(
+            _PRESET_CARD_WIDTH,
+            _PRESET_CARD_HEIGHT,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        return QIcon(pixmap)
+
+    def _refresh_preset_icons(self) -> None:
+        """Render one preview icon per style card once the widgets exist."""
+
+        for button, preset in zip(
+            self._preset_buttons, GRAPHICS_STYLE_PRESETS
+        ):
+            icon = self._preset_icon(preset)
+            if icon is not None:
+                button.setIcon(icon)
+
+    def _update_preset_state(self, item: GraphicsItem | None) -> None:
+        text_object = item is not None and not isinstance(item, GraphicObject)
+        self._presets.setVisible(text_object)
+        self._presets.setEnabled(text_object)
+        for button in self._preset_buttons:
+            button.setEnabled(text_object)
+
+    def _on_apply_preset(self, preset: GraphicsStylePreset) -> None:
+        """Commit one preset's declared style fields as one transaction.
+
+        Browsing a card changes nothing. Application targets the accepted object
+        value, so it never smuggles an uncommitted text or style draft into the
+        commit; when a draft exists the user is asked to Apply or Cancel it
+        first. Text, identity, range, Fade, background and the existing text
+        animation are preserved.
+        """
+
+        item = self._selected_item()
+        if item is None:
+            return
+        if isinstance(item, GraphicObject):
+            self.set_feedback(
+                self.tr("Style presets apply to Title and Lower Third objects.")
+            )
+            return
+        if self._draft_dirty:
+            self.set_feedback(
+                self.tr(
+                    "Apply or cancel the unapplied edits before applying a "
+                    "style preset."
+                )
+            )
+            return
+        row = self._row_for(item.id)
+        if row is None:
+            return
+        try:
+            edited = apply_graphics_style_preset(item, preset)
+        except ValueError:
+            self.set_feedback(
+                self.tr("This object cannot take a text style preset.")
+            )
+            return
+        self.set_feedback("")
+        self.edit_requested.emit(
+            SetGraphicsObjectCommandPayload(
+                track_id=row.track_id,
+                origin_id=item.id,
+                object=edited,
+            )
+        )
+
+    # -- text animation -------------------------------------------------
+
+    def _update_animation_state(self, *_args: object) -> None:
+        has_preset = bool(self._animation_preset.currentData())
+        self._animation_duration.setEnabled(has_preset)
+        self._animation_easing.setEnabled(has_preset)
+        if has_preset and self._animation_duration.value() <= 0:
+            self._animation_duration.setValue(
+                min(
+                    _DEFAULT_ANIMATION_FRAMES,
+                    self._animation_duration.maximum(),
+                )
+            )
+
+    def _on_apply_animation(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        row = self._row_for(item.id)
+        if row is None:
+            return
+        preset_value = self._animation_preset.currentData()
+        if not preset_value:
+            animation: GraphicsTextAnimation | None = None
+        else:
+            frames = self._animation_duration.value()
+            if frames <= 0:
+                self.set_feedback(
+                    self.tr("A text animation needs a positive duration.")
+                )
+                return
+            animation = GraphicsTextAnimation(
+                GraphicsTextAnimationPreset(preset_value),
+                self._fade_time(frames),
+                GraphicsTextAnimationEasing(
+                    self._animation_easing.currentData()
+                ),
+            )
+        self.set_feedback("")
+        self.animation_requested.emit(
+            SetGraphicsTextAnimationCommandPayload(
+                row.track_id,
+                item.id,
+                animation,
+            )
+        )
+
     # -- construction helpers -------------------------------------------
 
     def _fraction_spin(
@@ -487,6 +779,13 @@ class _GraphicsPanel(QGroupBox):
             widget.setEnabled(enabled)
         self._delete.setEnabled(enabled)
         self._apply_fade.setEnabled(enabled)
+        self._animation.setEnabled(enabled)
+        self._apply_animation.setEnabled(enabled)
+        if not enabled:
+            self._presets.setVisible(False)
+            self._presets.setEnabled(False)
+            for button in self._preset_buttons:
+                button.setEnabled(False)
 
     # -- projection -----------------------------------------------------
 
@@ -835,6 +1134,34 @@ class _GraphicsPanel(QGroupBox):
         self._fade_out.setMaximum(
             max(0, self._frames(item.timeline_range.duration))
         )
+        self._load_text_animation(item)
+
+    def _load_text_animation(self, item: GraphicsItem) -> None:
+        """Project the accepted text animation into its own explicit Apply."""
+
+        animation = getattr(item, "text_animation", None)
+        self._animation.setVisible(not isinstance(item, GraphicObject))
+        self._animation.setEnabled(not isinstance(item, GraphicObject))
+        index = self._animation_preset.findData(
+            "" if animation is None else animation.preset.value
+        )
+        self._animation_preset.setCurrentIndex(max(0, index))
+        duration = (
+            0 if animation is None else self._frames(animation.duration)
+        )
+        self._animation_duration.setMaximum(
+            max(0, self._frames(item.timeline_range.duration))
+        )
+        self._animation_duration.setValue(duration)
+        easing = (
+            GraphicsTextAnimationEasing.LINEAR
+            if animation is None
+            else animation.easing
+        )
+        easing_index = self._animation_easing.findData(easing.value)
+        self._animation_easing.setCurrentIndex(max(0, easing_index))
+        self._update_animation_state()
+        self._update_preset_state(item)
 
     def _frames(self, value: Time) -> int:
         rate = self._edit_rate

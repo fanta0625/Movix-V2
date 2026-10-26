@@ -13,6 +13,8 @@ through it, the sole Project reader/writer and the semantic snapshot.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from ._graphics import (
     GraphicObject,
     GraphicsAlignment,
@@ -24,6 +26,9 @@ from ._graphics import (
     GraphicsShadow,
     GraphicsShape,
     GraphicsShapeStyle,
+    GraphicsTextAnimation,
+    GraphicsTextAnimationEasing,
+    GraphicsTextAnimationPreset,
     GraphicsTextBlock,
     GraphicsTextStyle,
     GraphicsTrack,
@@ -69,6 +74,7 @@ OBJECT_DOCUMENT_FIELDS = frozenset(
         "secondary",
         "background",
         "shape",
+        "text_animation",
     }
 )
 TEXT_BLOCK_DOCUMENT_FIELDS = frozenset({"text", "style"})
@@ -105,6 +111,7 @@ SHAPE_DOCUMENT_FIELDS = frozenset(
     }
 )
 FADE_DOCUMENT_FIELDS = frozenset({"fade_in", "fade_out"})
+TEXT_ANIMATION_DOCUMENT_FIELDS = frozenset({"preset", "duration", "easing"})
 
 _TEXT_FIELDS = ("text", "primary", "secondary")
 _SHAPE_FIELDS = ("background", "shape")
@@ -156,6 +163,9 @@ def _object_document(item: object) -> dict[str, JSONValue]:
         document["shape"] = _shape_document(item.shape)
     else:  # pragma: no cover - GraphicsTrack rejects this earlier
         raise TypeError("graphics_document requires graphics object values")
+    animation = getattr(item, "text_animation", None)
+    if animation is not None:
+        document["text_animation"] = _text_animation_document(animation)
     return document
 
 
@@ -196,6 +206,16 @@ def _text_block_document(block: GraphicsTextBlock) -> dict[str, JSONValue]:
                 style.max_width_fraction
             ),
         },
+    }
+
+
+def _text_animation_document(
+    animation: GraphicsTextAnimation,
+) -> dict[str, JSONValue]:
+    return {
+        "preset": animation.preset.value,
+        "duration": _time_document(animation.duration),
+        "easing": animation.easing.value,
     }
 
 
@@ -265,6 +285,7 @@ def _parse_object(
     secondary = _optional_text_block(data, "secondary", path)
     background = _optional_shape(data, "background", path)
     shape = _optional_shape(data, "shape", path)
+    text_animation = _optional_text_animation(data, path)
     try:
         if kind is GraphicsKind.TITLE:
             _require_only(
@@ -285,6 +306,7 @@ def _parse_object(
                 fade,
                 text,
                 background,
+                text_animation,
             )
         if kind is GraphicsKind.LOWER_THIRD:
             _require_only(
@@ -305,6 +327,7 @@ def _parse_object(
                 primary,
                 secondary,
                 background,
+                text_animation,
             )
         _require_only(
             path,
@@ -316,6 +339,12 @@ def _parse_object(
             ),
             required=(),
         )
+        if text_animation is not None:
+            raise ProjectFormatError(
+                ProjectFormatErrorCode.INVALID_FIELD,
+                "A Graphic object does not accept a text animation",
+                path=f"{path}.text_animation",
+            )
         if shape is None:
             raise _missing_field(path, "shape")
         return GraphicObject(object_id, timeline_range, fade, shape)
@@ -371,6 +400,47 @@ def _optional_shape(
     if raw is None:
         return None
     return _parse_shape(raw, f"{path}.{field}")
+
+
+def _optional_text_animation(
+    data: object,
+    path: str,
+) -> GraphicsTextAnimation | None:
+    """Decode the optional per-character reveal of one text object.
+
+    The field is additive inside the current schema: an omitted field means
+    "no animation", so documents written before this capability stay valid.
+    """
+
+    if not isinstance(data, Mapping) or "text_animation" not in data:
+        return None
+    raw = data["text_animation"]
+    if raw is None:
+        return None
+    animation_path = f"{path}.text_animation"
+    mapping = _closed_mapping(raw, animation_path, None)
+    _require_closed_fields(
+        mapping, animation_path, set(TEXT_ANIMATION_DOCUMENT_FIELDS)
+    )
+    try:
+        return GraphicsTextAnimation(
+            preset=_parse_enum(
+                GraphicsTextAnimationPreset,
+                _required(mapping, "preset", f"{animation_path}.preset"),
+                f"{animation_path}.preset",
+            ),
+            duration=_parse_time(
+                _required(mapping, "duration", f"{animation_path}.duration"),
+                f"{animation_path}.duration",
+            ),
+            easing=_parse_enum(
+                GraphicsTextAnimationEasing,
+                _required(mapping, "easing", f"{animation_path}.easing"),
+                f"{animation_path}.easing",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _parse_fade(value: object, path: str) -> GraphicsFade:

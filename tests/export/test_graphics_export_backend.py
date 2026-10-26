@@ -334,3 +334,104 @@ def test_export_burns_graphics_over_a_black_gap_frame(tmp_path: Path) -> None:
         pytest.skip("the export plan does not extend past the media")
     red, green, blue = _pixel(frames[10], 100, 200)
     assert red >= 200 and green >= 200 and blue <= 60
+
+
+def _bright_count(frame: object) -> int:
+    raw = bytes(frame.planes[0])  # type: ignore[attr-defined]
+    line = frame.planes[0].line_size  # type: ignore[attr-defined]
+    bright = 0
+    for y in range(0, frame.height, 2):  # type: ignore[attr-defined]
+        for x in range(0, frame.width, 2):  # type: ignore[attr-defined]
+            offset = y * line + x * 3
+            if raw[offset] > 200 and raw[offset + 1] > 200:
+                bright += 1
+    return bright
+
+
+def _animated_title(animation: object | None) -> TitleObject:
+    style = GraphicsTextStyle.default(
+        font_family="Segoe UI",
+        x_fraction=Fraction(1, 2),
+        y_fraction=Fraction(1, 2),
+    )
+    return TitleObject(
+        "title-animated",
+        TimeRange(Time.zero(), _time(6)),
+        GraphicsFade(),
+        GraphicsTextBlock("ABCD", style),
+        None,
+        animation,
+    )
+
+
+def _changed_pixels(frame: object, control: object) -> int:
+    raw = bytes(frame.planes[0])  # type: ignore[attr-defined]
+    base = bytes(control.planes[0])  # type: ignore[attr-defined]
+    line = frame.planes[0].line_size  # type: ignore[attr-defined]
+    base_line = control.planes[0].line_size  # type: ignore[attr-defined]
+    changed = 0
+    for y in range(frame.height):  # type: ignore[attr-defined]
+        for x in range(frame.width):  # type: ignore[attr-defined]
+            offset = y * line + x * 3
+            control_offset = y * base_line + x * 3
+            if (
+                raw[offset] != base[control_offset]
+                or raw[offset + 1] != base[control_offset + 1]
+                or raw[offset + 2] != base[control_offset + 2]
+            ):
+                changed += 1
+    return changed
+
+
+def test_export_reveals_title_characters_progressively(
+    tmp_path: Path,
+) -> None:
+    from movix.core import (
+        GraphicsTextAnimation,
+        GraphicsTextAnimationPreset,
+    )
+
+    def _export_title(animation: object | None, name: str) -> Path:
+        project, timeline_id = make_backend_project(
+            audio_index=None,
+            duration=_time(6),
+        )
+        _add_graphics_track(
+            project, timeline_id, (_animated_title(animation),)
+        )
+        return _export(project, timeline_id, tmp_path / name).target_path
+
+    control_project, control_timeline = make_backend_project(
+        audio_index=None,
+        duration=_time(6),
+    )
+    control_frames = _frames(
+        _export(
+            control_project,
+            control_timeline,
+            tmp_path / "reveal-control.mp4",
+        ).target_path
+    )
+    animated_frames = _frames(
+        _export_title(
+            GraphicsTextAnimation(
+                GraphicsTextAnimationPreset.FADE, _time(4)
+            ),
+            "reveal.mp4",
+        )
+    )
+    diffs = [
+        _changed_pixels(frame, control)
+        for frame, control in zip(animated_frames, control_frames)
+    ]
+    # Lossy encoding jitters the exact per-frame pixel count, so the evidence
+    # is the reveal trend: the first frame carries a small part of the text and
+    # the finished reveal covers the whole block.
+    assert diffs[0] < diffs[1] < diffs[-1]
+    assert diffs[0] * 2 < diffs[-1]
+
+    # The reveal is a real per-frame backend result, not a constant overlay:
+    # the same Project without the animation paints the full block immediately.
+    static_frames = _frames(_export_title(None, "reveal-static.mp4"))
+    static_diff = _changed_pixels(static_frames[0], control_frames[0])
+    assert static_diff > diffs[0] * 2

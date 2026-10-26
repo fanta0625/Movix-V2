@@ -440,3 +440,228 @@ def test_unknown_object_is_a_typed_rejection() -> None:
     )
     assert result.status is ProjectEditStatus.REJECTED
     assert _reason(result) == "entity_not_found"
+
+
+# -- per-character text animation ---------------------------------------
+
+
+def _animation(frames: int = 10):
+    from movix.core import (
+        GraphicsTextAnimation,
+        GraphicsTextAnimationEasing,
+        GraphicsTextAnimationPreset,
+    )
+
+    return GraphicsTextAnimation(
+        GraphicsTextAnimationPreset.FADE,
+        _time(frames),
+        GraphicsTextAnimationEasing.EASE_IN_OUT,
+    )
+
+
+def test_set_and_clear_text_animation_is_one_reversible_transaction() -> None:
+    from movix.core import GraphicsTextAnimation
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    before = create_project_semantic_snapshot(state.project)
+    result = _run(
+        state,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "title-1", _animation(10)
+        ),
+    )
+    _committed(result, state)
+    assert len(result.history.entries) == 1
+    assert result.revision == state.revision + 1
+    committed = _track(result).object("title-1")
+    assert isinstance(committed.text_animation, GraphicsTextAnimation)
+    assert committed.text_animation.duration == _time(10)
+    assert committed.text.text == "你好 Movix"
+
+    cleared = _run(
+        result,
+        SetGraphicsTextAnimationEdit("track-graphics", "title-1", None),
+    )
+    _committed(cleared, result)
+    assert _track(cleared).object("title-1").text_animation is None
+
+    _, prepare_id = _ids_pair()
+    undone = undo(cleared, prepare_id=prepare_id)
+    assert _track(undone).object("title-1").text_animation is not None
+    _, prepare_id = _ids_pair()
+    undone = undo(undone, prepare_id=prepare_id)
+    assert create_project_semantic_snapshot(undone.project).sha256 == (
+        before.sha256
+    )
+
+
+def test_text_animation_longer_than_the_object_is_rejected() -> None:
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    result = _run(
+        state,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "title-1", _animation(60)
+        ),
+    )
+    assert result.status is ProjectEditStatus.REJECTED
+    assert _reason(result) == "graphics_text_animation_exceeds_duration"
+    assert _track(state).object("title-1").text_animation is None
+
+
+def test_graphic_objects_cannot_own_a_text_animation() -> None:
+    from movix.core import GraphicsTextAnimation
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    graphic_added = _run(
+        state,
+        InsertGraphicsObjectsEdit(
+            "track-graphics",
+            (
+                GraphicObject(
+                    "graphic-anim",
+                    TimeRange(_time(200), _time(25)),
+                    GraphicsFade(),
+                    GraphicsShapeStyle.solid(GraphicsColor(0, 0, 0, 255)),
+                ),
+            ),
+        ),
+    )
+    _committed(graphic_added, state)
+    result = _run(
+        graphic_added,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "graphic-anim", _animation(5)
+        ),
+    )
+    assert result.status is ProjectEditStatus.REJECTED
+    assert (
+        _reason(result) == "graphics_text_animation_requires_text"
+    )
+
+
+def test_trim_that_cannot_hold_the_text_animation_is_rejected() -> None:
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    animated = _run(
+        state,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "title-1", _animation(10)
+        ),
+    )
+    _committed(animated, state)
+    result = _run(
+        animated,
+        TrimGraphicsObjectEndEdit("track-graphics", "title-1", _time(9)),
+    )
+    assert result.status is ProjectEditStatus.REJECTED
+    assert _reason(result) == "graphics_text_animation_exceeds_duration"
+    assert _track(state).object("title-1").timeline_range == TimeRange(
+        _time(0), _time(50)
+    )
+
+
+def test_split_inside_a_text_animation_window_is_rejected() -> None:
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    animated = _run(
+        state,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "title-1", _animation(10)
+        ),
+    )
+    _committed(animated, state)
+    result = _run(
+        animated,
+        SplitGraphicsObjectEdit(
+            "track-graphics", "title-1", _time(5), "title-1-right"
+        ),
+    )
+    assert result.status is ProjectEditStatus.REJECTED
+    assert _reason(result) == "graphics_split_inside_text_animation"
+
+
+def test_split_after_the_reveal_keeps_it_on_the_left_half_only() -> None:
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    animated = _run(
+        state,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "title-1", _animation(10)
+        ),
+    )
+    _committed(animated, state)
+    result = _run(
+        animated,
+        SplitGraphicsObjectEdit(
+            "track-graphics", "title-1", _time(10), "title-1-right"
+        ),
+    )
+    _committed(result, state)
+    left = _track(result).object("title-1")
+    right = _track(result).object("title-1-right")
+    assert left.text_animation is not None
+    assert right.text_animation is None
+    assert left.text.text == right.text.text
+
+
+def test_duplicate_copies_the_text_animation() -> None:
+    from movix.editing import SetGraphicsTextAnimationEdit
+
+    state = fresh_state(_project(), session_id="session")
+    animated = _run(
+        state,
+        SetGraphicsTextAnimationEdit(
+            "track-graphics", "title-1", _animation(10)
+        ),
+    )
+    _committed(animated, state)
+    result = _run(
+        animated,
+        DuplicateGraphicsObjectEdit(
+            "track-graphics", "title-1", "title-1-copy", _time(200)
+        ),
+    )
+    _committed(result, state)
+    copy = _track(result).object("title-1-copy")
+    assert copy.text_animation == _track(result).object(
+        "title-1"
+    ).text_animation
+
+
+def test_split_of_a_graphic_object_still_works() -> None:
+    state = fresh_state(_project(), session_id="session")
+    added = _run(
+        state,
+        InsertGraphicsObjectsEdit(
+            "track-graphics",
+            (
+                GraphicObject(
+                    "graphic-split",
+                    TimeRange(_time(200), _time(20)),
+                    GraphicsFade(),
+                    GraphicsShapeStyle.solid(GraphicsColor(0, 0, 0, 255)),
+                ),
+            ),
+        ),
+    )
+    _committed(added, state)
+    result = _run(
+        added,
+        SplitGraphicsObjectEdit(
+            "track-graphics", "graphic-split", _time(210), "graphic-split-r"
+        ),
+    )
+    _committed(result, state)
+    assert _track(result).object("graphic-split").timeline_range.duration == (
+        _time(10)
+    )
+    assert _track(result).object("graphic-split-r").timeline_range.duration == (
+        _time(10)
+    )

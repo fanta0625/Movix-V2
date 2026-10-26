@@ -31,6 +31,7 @@ from movix.core import (
     GraphicObject,
     GraphicsFade,
     GraphicsItem,
+    GraphicsTextAnimation,
     GraphicsTrack,
     LowerThirdObject,
     TitleObject,
@@ -159,6 +160,7 @@ __all__ = (
     "RemoveGraphicsObjectsEdit",
     "SetGraphicsFadeEdit",
     "SetGraphicsObjectEdit",
+    "SetGraphicsTextAnimationEdit",
     "SplitGraphicsObjectEdit",
     "TrimGraphicsObjectEndEdit",
     "TrimGraphicsObjectStartEdit",
@@ -1799,6 +1801,33 @@ class SetGraphicsFadeEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SetGraphicsTextAnimationEdit:
+    """Set or clear the per-character reveal of one text graphics object."""
+
+    track_id: EntityId
+    object_id: EntityId
+    animation: GraphicsTextAnimation | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        if self.animation is not None and not isinstance(
+            self.animation, GraphicsTextAnimation
+        ):
+            raise TypeError(
+                "animation must be a GraphicsTextAnimation or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class MoveGraphicsObjectEdit:
     """Move one graphics object in program time, keeping content and Fade."""
 
@@ -2029,6 +2058,7 @@ GraphEditOperation = (
     | InsertGraphicsObjectsEdit
     | SetGraphicsObjectEdit
     | SetGraphicsFadeEdit
+    | SetGraphicsTextAnimationEdit
     | MoveGraphicsObjectEdit
     | TrimGraphicsObjectStartEdit
     | TrimGraphicsObjectEndEdit
@@ -2113,6 +2143,7 @@ _DEFAULT_NAMES = {
     InsertGraphicsObjectsEdit: "Add Graphics Object",
     SetGraphicsObjectEdit: "Update Graphics Object",
     SetGraphicsFadeEdit: "Set Graphics Fade",
+    SetGraphicsTextAnimationEdit: "Set Graphics Text Animation",
     MoveGraphicsObjectEdit: "Move Graphics Object",
     TrimGraphicsObjectStartEdit: "Trim Graphics Object Start",
     TrimGraphicsObjectEndEdit: "Trim Graphics Object End",
@@ -2946,6 +2977,7 @@ def _apply_operation(
             InsertGraphicsObjectsEdit,
             SetGraphicsObjectEdit,
             SetGraphicsFadeEdit,
+            SetGraphicsTextAnimationEdit,
             MoveGraphicsObjectEdit,
             TrimGraphicsObjectStartEdit,
             TrimGraphicsObjectEndEdit,
@@ -3418,6 +3450,19 @@ def _apply_graphics_operation(
     if isinstance(operation, SetGraphicsFadeEdit):
         item = graphics.object(operation.object_id)
         return graphics.replace_object(item.with_fade(operation.fade))
+    if isinstance(operation, SetGraphicsTextAnimationEdit):
+        item = graphics.object(operation.object_id)
+        if not hasattr(item, "with_text_animation"):
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "A Graphic object has no text to animate",
+                entity_id=item.id,
+                path=f"graphics.objects.{item.id}.text_animation",
+                details={"reason": "graphics_text_animation_requires_text"},
+            )
+        return graphics.replace_object(
+            item.with_text_animation(operation.animation)
+        )
     if isinstance(operation, MoveGraphicsObjectEdit):
         item = graphics.object(operation.object_id)
         return graphics.replace_object(
@@ -3502,16 +3547,37 @@ def _apply_graphics_operation(
                     "at": repr(operation.at),
                 },
             )
+        animation = getattr(item, "text_animation", None)
+        if animation is not None and operation.at < (
+            item.timeline_range.start + animation.duration
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "Splitting inside a text animation window cannot preserve the "
+                "per-frame reveal result",
+                entity_id=item.id,
+                path=f"graphics.objects.{item.id}.text_animation",
+                details={
+                    "reason": "graphics_split_inside_text_animation",
+                    "at": repr(operation.at),
+                },
+            )
         left = item.with_timeline_range(
             TimeRange.from_start_end(item.timeline_range.start, operation.at)
         ).with_fade(GraphicsFade(fade.fade_in, Time.zero()))
-        right = (
-            item.with_identity(operation.right_object_id)
-            .with_timeline_range(
-                TimeRange.from_start_end(operation.at, item.timeline_range.end)
-            )
-            .with_fade(GraphicsFade(Time.zero(), fade.fade_out))
-        )
+        right = item.with_identity(operation.right_object_id)
+        if animation is not None:
+            # Cleared before the trimmed value is built: the right half may be
+            # shorter than the animation, and a copied reveal would restart.
+            right = right.with_text_animation(None)
+        right = right.with_timeline_range(
+            TimeRange.from_start_end(operation.at, item.timeline_range.end)
+        ).with_fade(GraphicsFade(Time.zero(), fade.fade_out))
+        if animation is not None:
+            # The left half keeps the reveal (which already finished before the
+            # split); the right half starts its own visible range and therefore
+            # must not restart a copied reveal.
+            left = left.with_text_animation(animation)
         return graphics.with_objects(
             (
                 *(value for value in graphics.objects if value.id != item.id),

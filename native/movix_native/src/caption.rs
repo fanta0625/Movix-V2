@@ -174,6 +174,115 @@ pub(crate) struct TextBlockSpec {
     pub style: CaptionStyleSpec,
     pub line_spacing: f64,
     pub letter_spacing: f64,
+    pub reveal: Option<TextRevealSpec>,
+}
+
+/// Closed per-character reveal presets of one text block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextRevealPreset {
+    /// Snap each grapheme cluster on at its slot start.
+    Appear,
+    /// Ramp each grapheme cluster over exactly one slot.
+    Fade,
+}
+
+impl TextRevealPreset {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "appear" => Some(TextRevealPreset::Appear),
+            "fade" => Some(TextRevealPreset::Fade),
+            _ => None,
+        }
+    }
+}
+
+/// Closed easing set applied to the whole reveal progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextRevealEasing {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+}
+
+impl TextRevealEasing {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "linear" => Some(TextRevealEasing::Linear),
+            "ease_in" => Some(TextRevealEasing::EaseIn),
+            "ease_out" => Some(TextRevealEasing::EaseOut),
+            "ease_in_out" => Some(TextRevealEasing::EaseInOut),
+            _ => None,
+        }
+    }
+
+    /// Apply this easing to one already-clamped progress value in `[0, 1]`.
+    fn apply(self, progress: f64) -> f64 {
+        let u = progress.clamp(0.0, 1.0);
+        match self {
+            TextRevealEasing::Linear => u,
+            TextRevealEasing::EaseIn => u * u,
+            TextRevealEasing::EaseOut => 1.0 - (1.0 - u) * (1.0 - u),
+            TextRevealEasing::EaseInOut => {
+                if u < 0.5 {
+                    2.0 * u * u
+                } else {
+                    1.0 - 2.0 * (1.0 - u) * (1.0 - u)
+                }
+            }
+        }
+    }
+}
+
+/// One resolved per-character reveal of a text block for one program frame.
+///
+/// `elapsed` and `duration` are exact rational seconds measured from the
+/// owning object's start; the text stage owns the grapheme segmentation, the
+/// slot schedule and the alpha policy, so Preview and Export resolve one frame
+/// identically without a second Python implementation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextRevealSpec {
+    pub preset: TextRevealPreset,
+    pub easing: TextRevealEasing,
+    pub elapsed: Rational,
+    pub duration: Rational,
+}
+
+impl TextRevealSpec {
+    /// The reveal progress in `[0, 1]` after easing, or `None` when the exact
+    /// duration is not a usable positive value.
+    fn eased_progress(&self) -> Option<f64> {
+        if self.duration.den == 0 || self.duration.num <= 0 {
+            return None;
+        }
+        if self.elapsed.den == 0 {
+            return None;
+        }
+        let elapsed = self.elapsed.num as f64 / self.elapsed.den as f64;
+        let duration = self.duration.num as f64 / self.duration.den as f64;
+        if !elapsed.is_finite() || !duration.is_finite() || duration <= 0.0 {
+            return None;
+        }
+        Some(self.easing.apply((elapsed / duration).clamp(0.0, 1.0)))
+    }
+
+    /// Alpha of one grapheme slot at the eased progress.
+    fn slot_alpha(&self, progress: f64, slot: usize, slots: usize) -> f64 {
+        if slots == 0 {
+            return 1.0;
+        }
+        let position = progress * slots as f64 - slot as f64;
+        match self.preset {
+            TextRevealPreset::Appear => {
+                if position >= 0.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            TextRevealPreset::Fade => position.clamp(0.0, 1.0),
+        }
+    }
 }
 
 /// Font observation used by reliability gating before a burn-in.
@@ -465,6 +574,7 @@ struct PlacedGlyph {
     physical: cosmic_text::PhysicalGlyph,
     missing: bool,
     fallback: bool,
+    reveal: f64,
 }
 
 struct RunLayout {
@@ -472,6 +582,43 @@ struct RunLayout {
     baseline_offset: f32,
     glyphs: Vec<cosmic_text::LayoutGlyph>,
     text: String,
+}
+
+/// Assign one reveal slot to every grapheme cluster of the laid-out text.
+///
+/// A glyph keeps its cluster range (glyph.start..glyph.end) from the shaper, so
+/// combining marks, emoji sequences and ligatures that expand to several glyphs
+/// share one slot instead of being cut per code unit. Whitespace-only clusters
+/// (spaces, tabs, and the implicit line boundaries between runs) advance the
+/// layout but consume no slot, so a reveal never waits on invisible characters.
+/// Returns one slot index per glyph (``None`` for whitespace) and the total.
+fn reveal_slot_indices(runs: &[RunLayout]) -> (Vec<Vec<Option<usize>>>, usize) {
+    let mut slots_by_run: Vec<Vec<Option<usize>>> = Vec::with_capacity(runs.len());
+    let mut next_slot = 0usize;
+    for run in runs {
+        let mut slots: Vec<Option<usize>> = Vec::with_capacity(run.glyphs.len());
+        let mut previous: Option<(usize, usize)> = None;
+        let mut current: Option<usize> = None;
+        for glyph in &run.glyphs {
+            let start = glyph.start.min(run.text.len());
+            let end = glyph.end.min(run.text.len()).max(start);
+            if previous == Some((start, end)) {
+                slots.push(current);
+                continue;
+            }
+            previous = Some((start, end));
+            let cluster = &run.text[start..end];
+            if cluster.chars().any(|character| !character.is_whitespace()) {
+                current = Some(next_slot);
+                next_slot += 1;
+            } else {
+                current = None;
+            }
+            slots.push(current);
+        }
+        slots_by_run.push(slots);
+    }
+    (slots_by_run, next_slot)
 }
 
 /// Paint one caption over an existing tightly packed RGB24 canvas.
@@ -526,6 +673,7 @@ pub fn paint_rgb24(
         style: request.style.clone(),
         line_spacing: CAPTION_LINE_HEIGHT_SCALE,
         letter_spacing: 0.0,
+        reveal: None,
     };
     catch_unwind(AssertUnwindSafe(|| {
         with_runtime(|runtime| {
@@ -658,6 +806,8 @@ pub(crate) fn paint_text_block(
         0
     };
 
+    let (reveal_slots, reveal_slot_count) = reveal_slot_indices(&runs);
+    let reveal_progress = block.reveal.and_then(|spec| spec.eased_progress());
     let mut placed: Vec<PlacedGlyph> = Vec::new();
     for (line_index, run) in runs.iter().enumerate() {
         let line_top = block_top + line_index as f64 * line_height;
@@ -668,7 +818,7 @@ pub(crate) fn paint_text_block(
             CaptionAlignment::Right => (layout_width_f - run.line_w).max(0.0),
         };
         let mut origin_x = (block_left + line_offset as f64) as f32;
-        for glyph in &run.glyphs {
+        for (glyph_index, glyph) in run.glyphs.iter().enumerate() {
             let start = glyph.start.min(run.text.len());
             let end = glyph.end.min(run.text.len()).max(start);
             let cluster = &run.text[start..end];
@@ -677,10 +827,21 @@ pub(crate) fn paint_text_block(
                     .chars()
                     .any(|character| missing.contains(&(character as u32)));
             let fallback = glyph.font_id != face.id;
+            let reveal = match (block.reveal, reveal_progress) {
+                (Some(spec), Some(progress)) => reveal_slots
+                    .get(line_index)
+                    .and_then(|slots| slots.get(glyph_index))
+                    .and_then(|slot| *slot)
+                    .map_or(1.0, |slot| {
+                        spec.slot_alpha(progress, slot, reveal_slot_count)
+                    }),
+                _ => 1.0,
+            };
             placed.push(PlacedGlyph {
                 physical: glyph.physical((origin_x, baseline), 1.0),
                 missing: missing_glyph,
                 fallback,
+                reveal,
             });
             if letter_spacing_px != 0.0 && run.text[start..end].chars().next().is_some() {
                 origin_x += letter_spacing_px;
@@ -758,7 +919,7 @@ pub(crate) fn paint_text_block(
             cache_key,
             Color::rgba(255, 255, 255, 255),
             |x, y, color| {
-                let alpha = color.a();
+                let alpha = round_half_up(color.a() as f32 * glyph.reveal as f32);
                 if alpha == 0 {
                     return;
                 }

@@ -258,3 +258,37 @@ def test_graphics_track_does_not_become_a_media_layer() -> None:
     semantics = _instant(_stacked_project(), 20)
     assert semantics.video_layers == ()
     assert semantics.audio_contributions == ()
+
+
+def test_reveal_elapsed_is_resolved_from_the_object_start_per_frame() -> None:
+    from movix.core import (
+        GraphicsTextAnimation,
+        GraphicsTextAnimationPreset,
+    )
+
+    project = _base_project()
+    animation = GraphicsTextAnimation(
+        GraphicsTextAnimationPreset.FADE, _time(10)
+    )
+    animated = TitleObject(
+        "animated-title",
+        _range(5, 25),
+        GraphicsFade(),
+        GraphicsTextBlock("逐字", _style()),
+        None,
+        animation,
+    )
+    project.edit_timeline(project.timeline.id).add_track(
+        track_id="track-animated",
+        name="Titles",
+        kind=TrackKind.GRAPHICS,
+        graphics=GraphicsTrack((animated,)),
+    )
+    layer = _instant(project, 5).graphics_layers[0]
+    assert layer.reveal_elapsed_at(_time(5)) == Time.zero()
+    assert layer.reveal_elapsed_at(_time(8)) == _time(3)
+    assert layer.reveal_elapsed_at(_time(20)) == _time(15)
+    assert layer.reveal_elapsed_at(_time(4)) == Time.zero()
+
+    static = _instant(_stacked_project(), 20).graphics_layers[0]
+    assert static.reveal_elapsed_at(_time(20)) is None

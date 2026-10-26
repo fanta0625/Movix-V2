@@ -3452,6 +3452,11 @@ class WorkspaceWindow(QMainWindow):
                 owned, payload
             )
         )
+        graphics_panel.animation_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
         graphics_panel.delete_requested.connect(
             lambda payload, owned=runtime: self._dispatch_graphics(
                 owned, payload
@@ -6338,6 +6343,9 @@ class WorkspaceWindow(QMainWindow):
         "AddGraphicsObjectCommandPayload": "EDIT_ADD_GRAPHICS_OBJECT",
         "SetGraphicsObjectCommandPayload": "EDIT_SET_GRAPHICS_OBJECT",
         "SetGraphicsFadeCommandPayload": "EDIT_SET_GRAPHICS_FADE",
+        "SetGraphicsTextAnimationCommandPayload": (
+            "EDIT_SET_GRAPHICS_TEXT_ANIMATION"
+        ),
         "MoveGraphicsObjectCommandPayload": "EDIT_MOVE_GRAPHICS_OBJECT",
         "TrimGraphicsObjectCommandPayload": "EDIT_TRIM_GRAPHICS_OBJECT",
         "SplitGraphicsObjectCommandPayload": "EDIT_SPLIT_GRAPHICS_OBJECT",

@@ -13,6 +13,9 @@
 | 持久文档形状 | `movix.core._graphics_codec` + `_timeline_codec`（Project JSON v0.12） |
 | 编辑事务与历史 | `movix.editing._edits` 的 Graphics 操作，经统一 `ProjectEditRequest`/transaction |
 | 节目可见性与叠放 | `movix.program`（`ProgramGraphicsLayer`） |
+| 逐字动画持久参数与校验 | `movix.core._graphics`（`GraphicsTextAnimation`） |
+| 逐字动画分段、调度与逐帧 alpha | Rust `movix_native` 的 `caption::paint_text_block`（唯一文字阶段） |
+| 内置文字样式预设库 | `movix.app.graphics_presets`（`GRAPHICS_STYLE_PRESETS`） |
 | 文字排版、字形光栅化、形状填充与 alpha 合成 | Rust `movix_native`：`caption::paint_text_block`（唯一文字光栅器）+ `graphics::paint_rgb24` |
 | 媒体侧纯值入口、字体可靠性、预览替换政策 | `movix.media.graphics_rendering` |
 | Burn-in 像素与字体阻塞 | `movix.export._pyav_backend` |
@@ -28,6 +31,7 @@
 - `GraphicsTextStyle(font, size_fraction, color, alignment, line_spacing, letter_spacing, outline, shadow, x_fraction, y_fraction, max_width_fraction)`：闭合受控参数集，无富文本、无逐字样式、无内部图层树。
 - `GraphicsShapeStyle(shape, x_fraction, y_fraction, width_fraction, height_fraction, color, opacity)`：`rectangle`/`ellipse`/`solid`；`solid` 是整画布纯色背景，几何固定为 `(0,0,1,1)`。
 - `GraphicsFade(fade_in, fade_out)`：对象自身的固定 Fade，精确 `Time`；不是 Clip keyframe、transition 或 effect stack 条目。
+- `GraphicsTextAnimation(preset, duration, easing)`：Title / Lower Third 对象级的逐字揭示参数（`appear` / `fade`，精确正 `Time`，闭合缓动集）；`None` 表示关闭。`GraphicObject` 无文字，不持有该字段（见 §10）。
 
 不变量（构造期强制，失败即结构化拒绝且零副作用）：
 
@@ -40,11 +44,12 @@
 | 位置 ∈ [0,1]²；形状尺寸 ∈ (1/1000, 1] | `invalid_graphics_shape` / `invalid_graphics_style` |
 | `solid` 形状必须整画布 | `invalid_graphics_shape` |
 | `fade_in + fade_out ≤ timeline_range.duration` | `graphics_fade_exceeds_duration` |
+| `text_animation.duration > 0` 且 `≤ timeline_range.duration` | `graphics_text_animation_zero_duration` / `graphics_text_animation_exceeds_duration` |
 | 同轨对象不重叠 | `graphics_overlap` |
 | Graphics 轨不持有 Clip/Caption payload，无 audio level / mute / solo | `invalid_track` / `track_type_mismatch` |
 | 对象 ID 在 Track 与 Timeline 内唯一，且不与 Clip/Element/Caption cue 冲突 | `duplicate_id` |
 
-编辑期补充：`validate_graphics_objects_against_program` 要求对象边界与**非零** Fade 时长都对齐 Sequence edit rate（`frame_misaligned`）。
+编辑期补充：`validate_graphics_objects_against_program` 要求对象边界、**非零** Fade 时长与逐字动画时长都对齐 Sequence edit rate（`frame_misaligned`）。
 
 ## 3. Fade 政策（唯一实现）
 
@@ -72,6 +77,7 @@ alpha = min(两项) 且截断到 [0, 1]
 | `InsertGraphicsObjectsEdit` | 追加对象；重叠/身份非法即整体拒绝 |
 | `SetGraphicsObjectEdit` | 用完整对象值替换文字/样式/背景/时间（不做部分字段写入） |
 | `SetGraphicsFadeEdit` | 设置、清除或重置 Fade |
+| `SetGraphicsTextAnimationEdit` | 设置或清除对象级逐字动画；Graphic 对象结构化拒绝 |
 | `MoveGraphicsObjectEdit` | 改起点保时长，携带内容与 Fade |
 | `TrimGraphicsObjectStartEdit` / `TrimGraphicsObjectEndEdit` | 改可见范围；Fade 容量不足即拒绝 |
 | `SplitGraphicsObjectEdit` | 合法帧切分，左右 identity 见 §3 |
@@ -168,3 +174,123 @@ i18n（已完成）：`i18n/movix_zh_CN.ts` 新增 `_GraphicsPanel` 上下文 44
 ### UI 创建位置
 
 Inspector 与功能库的显式 Title/Lower Third/Graphic 添加读取当前标签已接受的 Program playhead，保留精确 Time 和现有帧对齐校验；不再固定为 0。拖放添加继续使用解析后的落点时间。选择新对象、重叠/locked/stale 拒绝与单事务 history 规则不变。
+
+## 10. 逐字动画（TGC-UC-002，2026-10-29 交付）
+
+状态：**已交付的 Titles 动画增量**（`TGC-REQ-042` 的后续强约束内部实现，不改变首次 P1 的“无逐字动画”历史边界，也不扩到 Caption）。
+
+### 10.1 持久值与 owner
+
+- `GraphicsTextAnimation(preset, duration, easing)` 由 `movix.core._graphics` 拥有，字段闭合：
+  `preset ∈ {appear, fade}`、`easing ∈ {linear, ease_in, ease_out, ease_in_out}`、`duration` 是精确 `Time`。
+- 归属：Title / Lower Third 的**对象级**字段 `text_animation`。整个对象共用一套预设、时长与缓动；
+  Title 的一段文字、Lower Third 的主/次两段文字各自按本段字素簇数量解析槽位，不因对象有两个文字块而切换两套动画。
+  Lower Third 次文字缺失时不影响主文字动画。
+- `None` 是唯一“关闭”表达；零时长没有语义，`GraphicsTextAnimation` 构造即拒绝
+  （`graphics_text_animation_zero_duration`），不提供隐式默认值。
+- `duration` 从对象自身 `timeline_range.start` 起算，并必须 `≤` 对象可见时长；trim 后容纳不下时对象构造拒绝
+  （`graphics_text_animation_exceeds_duration`），不静默缩短、拉伸或删除动画。
+- `GraphicObject` 不持有该字段；`SetGraphicsTextAnimationEdit` 对 Graphic 返回
+  `invalid_operation` / `graphics_text_animation_requires_text`，不提供空操作伪支持。
+
+持久文档见 [Project JSON v0.12 §5.2](../formats/PROJECT_JSON_V0_12.md)。编辑器入口 `SetGraphicsTextAnimationEdit`
+经唯一 `ProjectEditRequest`/transaction：一次设置或清除 = 一个 history entry、一次 revision 推进。
+
+### 10.2 分段与时间政策（唯一实现）
+
+“字”= **Unicode 字素簇**，由共享文字阶段的 cosmic-text 排版结果给出，不按 code unit、code point 或 UTF-16 单元切割：
+
+- 一个 glyph 的 `[start, end)` 簇范围就是它的槽位身份；同一簇展开成多个 glyph（连字、组合音标、ZWJ emoji 序列、
+  代理对）共享同一槽位，绝不把组合记号或代理对拆成两次出现。
+- 只含空白（空格、制表符、行边界）的簇不占槽位：换行与空格推进排版但不消耗揭示时间，因此不产生“等待空白”。
+  若文本没有任何可见簇（不可能通过 Core 非空白校验，但渲染层防御），整块 alpha 恒为 1。
+- 设可见槽位数为 `N`，`p = clamp(elapsed / duration, 0, 1)`，`e = ease(p)`：
+  - `appear`：槽位 `i` 在 `e · N ≥ i` 时整字出现（`alpha = 1`），否则 `0`；
+  - `fade`：槽位 `i` 的 `alpha = clamp(e · N − i, 0, 1)`，即每个字在一个槽位窗口内淡入。
+- 缓动只作用于整段进度 `p`：`linear = u`、`ease_in = u²`、`ease_out = 1 − (1 − u)²`、
+  `ease_in_out = u < 1/2 ? 2u² : 1 − 2(1 − u)²`。
+- 渲染 alpha 与对象自身 Fade **相乘**：`对象 Fade（Core `graphics_fade_alpha`）× 逐字 alpha`。两者是独立因子、
+  没有第二个 alpha owner；Fade 只作用于整体可见性，逐字动画只作用于字素槽位。
+- 结果对同一输入字节确定；预览与导出对同一节目帧得到同一结果。
+
+### 10.3 求值与消费者
+
+- Core 拥有持久值、闭合 token 集、时长预算与帧对齐；Program 只在 `ProgramGraphicsLayer.reveal_elapsed_at(at)` 给出
+  `at − 对象起点`（无动画时为 `None`），不复制缓动或分段算法。
+- `movix.media.graphics_rendering` 把 `GraphicsObjectPaint.reveal_elapsed`、预设与缓动编码进唯一
+  `NativeGraphicsObject`/`TextBlockSpec`；Rust `caption::paint_text_block` 拥有分段、槽位、缓动与逐帧 alpha。
+- Preview 由 `_ProgramPreviewProjection._graphics_request` 携带 `reveal_elapsed`，Export 由
+  `_pyav_backend._graphics_paint` 携带同一值；两者都来自同一个 `ProgramGraphicsLayer`，因此不存在“预览自算斜率”。
+- Burn-in 字体可靠性规则不变：缺字体/缺字形仍以 `export_graphics_font_unavailable` 阻塞，不因动画而放宽。
+
+### 10.4 与结构编辑、模型变更的关系
+
+- `trim`：起点变化会重基动画起点；终点变化只要容不下 `duration` 即结构化拒绝。
+- `split`：落在动画窗口内（`at < start + duration`）以 `invalid_operation` /
+  `graphics_split_inside_text_animation` 拒绝，因为两侧无法同时复现原逐帧结果。合法切分时左对象保留动画、
+  右对象清除动画（右对象从自己的新起点开始，复制动画会错误重启）。
+- `Duplicate`/`Insert`/`SetGraphicsObjectEdit` 按完整对象值传播；文字修改后自然按新文本的簇数重新解析槽位，
+  不持久化任何中间分段或像素结果。
+- 动画不进入 Clip keyframe、transition、effect stack、Caption 或 Program overlay；它不是第二产品路径。
+
+### 10.5 验证入口
+
+- Core/Codec：`tests/core/test_graphics_model.py`（零时长、超时长、帧对齐、round-trip、Graphic 文档拒绝、字段缺失即关闭）。
+- Editing：`tests/editing/test_graphics_edits.py`（设置/清除一次事务与 Undo/Redo、超长拒绝、trim 与 split 政策、duplicate 传播）。
+- Program：`tests/program/test_program_graphics.py`（`reveal_elapsed_at` 的帧精确起点与无动画 `None`）。
+- 共享渲染像素：`tests/media/test_graphics_rendering.py`（首/中/末帧递进、缓动差异、空白不占槽位、组合音标与 emoji 簇、确定性）。
+- 真实 Preview 像素：`tests/ui/test_qt_preview_graphics_pixels.py`（同一真实媒体控件下逐帧揭示像素差递增）。
+- 真实 Export 像素：`tests/export/test_graphics_export_backend.py`（同项目有/无动画的逐帧差异与终帧覆盖）。
+- 真实 Workspace 控件：`tests/ui/test_qt_graphics_presets_animation_semantic.py`（显式 Apply 一次事务、清除、Undo、Graphic 隐藏入口）。
+
+未覆盖：正式物理 Windows GUI/DPI、严格 present、性能与 HDR/广色域仍按根规则 `DEFERRED`；自定义缓动曲线、
+按字逐样式、逐词时间轴与 Caption 逐字动画不在本增量。
+
+## 11. 文字样式预设（TGC-UC-001，2026-10-29 交付）
+
+状态：**已交付的静态样式预设增量**（`TGC-REQ-041` 的后续扩展；不回写首次 P1 为“已支持花字库”）。
+
+### 11.1 资源与 owner
+
+- `movix.app.graphics_presets` 拥有内置预设库：稳定 `preset_id`、i18n 源标签、声明字段与
+  `secondary_scale`。预设是纯值，不含 Qt、字体文件、图片或运行期状态。
+- 预设只声明既有 Core 样式能力：`font.weight`、`size_fraction`、`color`、`alignment`、`line_spacing`、
+  `letter_spacing`、一个 `outline` 与一个 `shadow`。
+- 预设**不改变字体族、位置 `x/y_fraction` 与 `max_width_fraction`**：位置是构图而非样式，且沿用当前字体族
+  意味着一台机器不会因为预设作者选的字体缺失而突然无法可靠输出。缺字体/缺字形仍走 §7 的既有可靠性路径。
+- 预设资源由本项目自行编写（颜色、字重、间距、描边数值），不含第三方字体或素材，可合法分发且跨机器稳定复现；
+  自定义预设保存与资源打包不在首批范围。
+
+### 11.2 应用语义
+
+- 浏览卡片零事务：悬停、点击卡片前不修改 Project/history/dirty/revision。
+- 应用是一次显式的完整对象替换：`apply_graphics_style_preset(item, preset)` 只改声明字段，保留文字内容、
+  对象 identity、`timeline_range`、自身 Fade、背景与 `text_animation`；随后由既有
+  `SetGraphicsObjectEdit`（payload `SetGraphicsObjectCommandPayload`）经唯一 Router 提交为**一个** history entry。
+- Lower Third 两行同享预设视觉身份：主文字直接使用预设 `size_fraction`，次文字乘以预设 `secondary_scale`
+  （截断到 Core 字号范围），保持层级而不是把两行压成同一字号。
+- `GraphicObject` 无文字块：入口隐藏，`apply_graphics_style_preset` 也拒绝，不提供静默无操作。
+- 面板存在未提交的文字/样式草稿时拒绝应用并提示先 Apply 或 Cancel，避免把用户草稿夹带进预设事务。
+- 预设不会生成任何隐藏图片、独立文字对象或第二渲染路径；应用后仍由同一可编辑 `GraphicsTextBlock` 渲染。
+
+### 11.3 入口与并发
+
+- Inspector `_GraphicsPanel` 的 `Style presets` 卡片按 `GRAPHICS_STYLE_PRESETS` 生成，`objectName` 为
+  `movix-graphics-preset-<preset_id>`；卡片图是同一共享图形阶段对预设样式的受限预览栅格，不是手绘缩略图。
+  卡片按 `size_scale = 2` 放大字号以保持可读，因此它预览的是预设的颜色/描边/阴影/间距/字重与相对字号差异，
+  不是对象最终绝对字号；卡片背景是中灰观察底色，不写入 Project。
+- 应用失败（锁轨、重叠、stale、revision 变化）沿用既有 Graphics 拒绝反馈，零副作用。
+- 预设与逐字动画互不覆盖：预设只触碰样式字段，动画只触碰 `text_animation`。
+
+### 11.4 验证入口
+
+- 库与应用语义：`tests/app/test_graphics_presets.py`（预设合法域、只改声明字段、层级缩放、Graphic 拒绝、
+  真实 Router 单事务）。
+- 真实 Workspace：`tests/ui/test_qt_graphics_presets_animation_semantic.py`（真实卡片点击、保留文字与时间、
+  一次 Undo/Redo、草稿拒绝、Graphic 隐藏入口）。
+- 中英文/多行/长文本由上述用例使用中文与多行正文覆盖；真实 Preview/Export 像素由 §10.5 的同一共享阶段用例覆盖
+  （预设改的是同一 `GraphicsTextStyle`，不引入第二像素路径）。
+- 中文文案：`i18n/movix_zh_CN.ts` 的 `_GraphicsPanel` 新增预设名、动画入口与提示，`lrelease` 重建
+  `movix_zh_CN.qm`，`tests/ui/test_qt_translation.py` 断言运行期 catalogue 生效。
+
+未覆盖：自定义预设库/导入导出/资源打包、预设字体族覆盖与第三方字体分发、正式物理 GUI/DPI 验收（`DEFERRED`）。

@@ -564,6 +564,23 @@ class ProgramGraphicsLayer:
 
         return graphics_fade_alpha(self.timeline_range, self.graphics.fade, at)
 
+    def reveal_elapsed_at(self, at: Time) -> Time | None:
+        """Return this object's per-character reveal elapsed time, or ``None``.
+
+        The reveal is measured from the object's own persistent start and only
+        exists when the object owns a ``text_animation``. Preview and Export
+        both read this one value instead of computing their own offset, so the
+        shared text stage resolves the same frame to the same reveal progress.
+        """
+
+        animation = getattr(self.graphics, "text_animation", None)
+        if animation is None:
+            return None
+        elapsed = at - self.timeline_range.start
+        if elapsed < Time.zero():
+            return Time.zero()
+        return elapsed
+
 
 @dataclass(frozen=True, slots=True)
 class ProgramAudioSpan:

@@ -211,16 +211,18 @@ class PreviewGraphicsObject:
 
     Every value comes from the exact ``movix.program.ProgramGraphicsLayer``
     value the Program execution window resolved for this frame: the owning Track
-    and object identity, the Core-owned object value with its own Fade, and the
-    Fade alpha already resolved for this frame by the one Core policy.  It
-    carries no glyph, layout or pixel result, so the shared native graphics stage
-    stays the only owner of graphics pixels.
+    and object identity, the Core-owned object value with its own Fade, the
+    Fade alpha already resolved for this frame by the one Core policy, and the
+    per-character reveal elapsed time (``None`` when the object owns no text
+    animation).  It carries no glyph, layout or pixel result, so the shared
+    native graphics stage stays the only owner of graphics pixels.
     """
 
     track_id: EntityId
     object_id: EntityId
     graphic: GraphicsItem
     opacity: Fraction
+    reveal_elapsed: Time | None = None
     fallback_allowed: bool = True
 
     def __post_init__(self) -> None:
@@ -238,6 +240,10 @@ class PreviewGraphicsObject:
             raise TypeError("opacity must be an exact Fraction")
         if not (Fraction(0) <= self.opacity <= Fraction(1)):
             raise ValueError("opacity must stay inside 0..1")
+        if self.reveal_elapsed is not None and not isinstance(
+            self.reveal_elapsed, Time
+        ):
+            raise TypeError("reveal_elapsed must be a Time or None")
         if not isinstance(self.fallback_allowed, bool):
             raise TypeError("fallback_allowed must be a boolean")
 

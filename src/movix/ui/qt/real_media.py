@@ -1177,7 +1177,11 @@ def _prepare_graphics_paint(
 
     paint = GraphicsPaint(
         objects=tuple(
-            GraphicsObjectPaint(graphic=item.graphic, opacity=item.opacity)
+            GraphicsObjectPaint(
+                graphic=item.graphic,
+                opacity=item.opacity,
+                reveal_elapsed=item.reveal_elapsed,
+            )
             for item in objects
             if item.fallback_allowed
         ),

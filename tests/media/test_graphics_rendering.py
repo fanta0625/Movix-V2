@@ -362,3 +362,129 @@ def test_fade_policy_is_shared_with_the_renderer() -> None:
     painted, _ = paint_graphics_on_canvas(_canvas_bytes(_CANVAS), _CANVAS, paint)
     red, _, _ = _pixel(painted, _CANVAS, 5, 5)
     assert 90 <= red <= 110
+
+
+# -- per-character reveal ------------------------------------------------
+
+
+def _reveal(
+    preset: str,
+    frames: int = 10,
+    easing: str = "linear",
+):
+    from movix.core import (
+        GraphicsTextAnimation,
+        GraphicsTextAnimationEasing,
+        GraphicsTextAnimationPreset,
+    )
+
+    return GraphicsTextAnimation(
+        GraphicsTextAnimationPreset(preset),
+        _time(frames),
+        GraphicsTextAnimationEasing(easing),
+    )
+
+
+def _animated_title(text: str, animation, *, family: str | None = None) -> TitleObject:
+    style = _style(family=family)
+    return TitleObject(
+        "title-animated",
+        _range(25),
+        GraphicsFade(),
+        GraphicsTextBlock(text, style),
+        None,
+        animation,
+    )
+
+
+def _bright_pixels(payload: bytes) -> int:
+    return sum(
+        1
+        for index in range(0, len(payload), 3)
+        if payload[index] > 200
+        and payload[index + 1] > 200
+        and payload[index + 2] > 200
+    )
+
+
+def _paint_at(title: TitleObject, frames: int):
+    painted, report = paint_graphics_on_canvas(
+        _canvas_bytes(_CANVAS),
+        _CANVAS,
+        _paint(
+            GraphicsObjectPaint(
+                title,
+                Fraction(1),
+                reveal_elapsed=_time(frames),
+            )
+        ),
+    )
+    assert report.painted_objects == 1
+    return _bright_pixels(painted)
+
+
+def test_per_character_fade_reveals_progressively_and_is_deterministic() -> None:
+    title = _animated_title("ABCDE", _reveal("fade"))
+    counts = [_paint_at(title, frames) for frames in (0, 2, 5, 8, 9, 12)]
+    assert counts[0] == 0
+    assert counts == sorted(counts)
+    assert counts[-1] > counts[0]
+    assert _paint_at(title, 12) == counts[-1]
+    full = _paint_at(_animated_title("ABCDE", None), 12)
+    assert counts[-1] == full
+
+
+def test_per_character_appear_snaps_clusters_in_order() -> None:
+    title = _animated_title("ABCDE", _reveal("appear"))
+    counts = [_paint_at(title, frames) for frames in (0, 2, 5, 8, 9, 12)]
+    assert counts[0] > 0
+    assert counts == sorted(counts)
+    assert counts[-1] == _paint_at(_animated_title("ABCDE", None), 12)
+
+
+def test_easing_changes_the_reveal_schedule() -> None:
+    linear = _animated_title("ABCDE", _reveal("fade", easing="linear"))
+    eased = _animated_title("ABCDE", _reveal("fade", easing="ease_out"))
+    assert _paint_at(eased, 5) > _paint_at(linear, 5)
+    ease_in = _animated_title("ABCDE", _reveal("fade", easing="ease_in"))
+    assert _paint_at(ease_in, 5) < _paint_at(linear, 5)
+
+
+def test_whitespace_clusters_do_not_consume_a_reveal_slot() -> None:
+    # "A B" has two visible clusters; at half progress both are on. If the space
+    # consumed a slot the second line would still be hidden.
+    spaced = _animated_title("A B", _reveal("appear"))
+    packed = _animated_title("AB", _reveal("appear"))
+    assert _paint_at(spaced, 5) == _paint_at(packed, 5)
+    assert _paint_at(spaced, 5) == _paint_at(_animated_title("A B", None), 5)
+
+
+def test_combining_mark_cluster_reveals_as_one_slot() -> None:
+    # "e" + U+0301 + "x" is two grapheme clusters; per-code-unit cutting would
+    # reveal the accent as a third slot and leave "x" hidden at half progress.
+    composed = _animated_title("e\u0301x", _reveal("appear"))
+    assert _paint_at(composed, 5) == _paint_at(
+        _animated_title("e\u0301x", None), 5
+    )
+
+
+def test_emoji_cluster_reveals_without_a_code_unit_cut() -> None:
+    import pytest
+
+    from movix.core import CaptionFont
+    from movix.media import caption_font_families, caption_missing_glyphs
+
+    sample = "\U0001f642\U0001f642"
+    family = None
+    for candidate in caption_font_families():
+        if not caption_missing_glyphs(CaptionFont(candidate), [sample]):
+            family = candidate
+            break
+    if family is None:
+        pytest.skip("no installed font covers the emoji fixture")
+    animated = _animated_title(sample, _reveal("appear"), family=family)
+    hidden = _paint_at(animated, 0)
+    revealed = _paint_at(animated, 5)
+    full = _paint_at(_animated_title(sample, None, family=family), 5)
+    assert revealed > hidden
+    assert revealed == full

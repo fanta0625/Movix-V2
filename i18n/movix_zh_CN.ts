@@ -3574,7 +3574,132 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The graphics change was not saved. Check the Track lock, the object overlap, the Fade length and the project revision.</source>
         <translation>图文修改未保存。请检查轨道锁定、对象重叠、淡入淡出时长与工程修订。</translation>
     </message>
-    </context>
+        <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Style presets</source>
+        <translation>样式预设</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Clean White</source>
+        <translation>净白</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Bold Shadow</source>
+        <translation>粗体阴影</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Yellow Pop</source>
+        <translation>亮黄描边</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Red Outline</source>
+        <translation>红色描边</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Editorial Light</source>
+        <translation>轻盈标题</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Ink on Light</source>
+        <translation>浅底墨字</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Text animation</source>
+        <translation>文字动画</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>None</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Per character appear</source>
+        <translation>逐字出现</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Per character fade</source>
+        <translation>逐字淡入</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Reveal</source>
+        <translation>出现方式</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Duration</source>
+        <translation>时长</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Easing</source>
+        <translation>缓动</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Linear</source>
+        <translation>线性</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Ease in</source>
+        <translation>缓入</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Ease out</source>
+        <translation>缓出</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Ease in and out</source>
+        <translation>缓入缓出</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Apply animation</source>
+        <translation>应用动画</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Reveals the text one grapheme cluster at a time. The object Fade stays independent and multiplies with the reveal.</source>
+        <translation>以字素簇为单位逐字显示；对象自身的淡入淡出保持独立并与之相乘。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Title sample</source>
+        <translation>标题示例</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Style presets apply to Title and Lower Third objects.</source>
+        <translation>样式预设仅适用于标题与下三分之一。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Apply or cancel the unapplied edits before applying a style preset.</source>
+        <translation>应用样式预设前请先应用或取消未提交的修改。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>This object cannot take a text style preset.</source>
+        <translation>该对象无法使用文字样式预设。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>A text animation needs a positive duration.</source>
+        <translation>文字动画需要正数时长。</translation>
+    </message>
+</context>
 <context>
     <name>_WorkspaceLibrary</name>
     <message>

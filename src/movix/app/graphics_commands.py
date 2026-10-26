@@ -19,6 +19,7 @@ from movix.core import (
     GraphicsItem,
     GraphicsShape,
     GraphicsShapeStyle,
+    GraphicsTextAnimation,
     GraphicsTextBlock,
     GraphicsTextStyle,
     GraphicsColor,
@@ -38,6 +39,7 @@ from movix.editing import (
     RemoveGraphicsObjectsEdit,
     SetGraphicsFadeEdit,
     SetGraphicsObjectEdit,
+    SetGraphicsTextAnimationEdit,
     SplitGraphicsObjectEdit,
     TrimGraphicsObjectEndEdit,
     TrimGraphicsObjectStartEdit,
@@ -51,6 +53,7 @@ __all__ = (
     "RemoveGraphicsObjectsCommandPayload",
     "SetGraphicsFadeCommandPayload",
     "SetGraphicsObjectCommandPayload",
+    "SetGraphicsTextAnimationCommandPayload",
     "SplitGraphicsObjectCommandPayload",
     "TrimGraphicsObjectCommandPayload",
     "build_graphics_track_request",
@@ -243,6 +246,25 @@ class SetGraphicsFadeCommandPayload:
 
 
 @dataclass(frozen=True, slots=True)
+class SetGraphicsTextAnimationCommandPayload:
+    """Set or clear the per-character reveal of one text graphics object."""
+
+    track_id: EntityId
+    object_id: EntityId
+    animation: GraphicsTextAnimation | None
+
+    def __post_init__(self) -> None:
+        _require_id(self.track_id, "track_id")
+        _require_id(self.object_id, "object_id")
+        if self.animation is not None and not isinstance(
+            self.animation, GraphicsTextAnimation
+        ):
+            raise TypeError(
+                "animation must be a GraphicsTextAnimation or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class MoveGraphicsObjectCommandPayload:
     track_id: EntityId
     object_id: EntityId
@@ -392,6 +414,17 @@ def build_graphics_object_request(
                 payload.fade,
             ),
             "Set graphics fade",
+            payload.object_id,
+        )
+    if isinstance(payload, SetGraphicsTextAnimationCommandPayload):
+        return _request(
+            version,
+            SetGraphicsTextAnimationEdit(
+                payload.track_id,
+                payload.object_id,
+                payload.animation,
+            ),
+            "Set graphics text animation",
             payload.object_id,
         )
     if isinstance(payload, MoveGraphicsObjectCommandPayload):

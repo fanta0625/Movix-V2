@@ -357,6 +357,7 @@ mod tests {
             },
             line_spacing: 1.2,
             letter_spacing: 0.0,
+            reveal: None,
         }
     }
 

@@ -173,6 +173,7 @@ from .graphics_commands import (
     RemoveGraphicsObjectsCommandPayload,
     SetGraphicsFadeCommandPayload,
     SetGraphicsObjectCommandPayload,
+    SetGraphicsTextAnimationCommandPayload,
     SplitGraphicsObjectCommandPayload,
     TrimGraphicsObjectCommandPayload,
     build_graphics_object_request,
@@ -393,6 +394,7 @@ class CommandId(str, Enum):
     EDIT_ADD_GRAPHICS_OBJECT = "edit.add_graphics_object"
     EDIT_SET_GRAPHICS_OBJECT = "edit.set_graphics_object"
     EDIT_SET_GRAPHICS_FADE = "edit.set_graphics_fade"
+    EDIT_SET_GRAPHICS_TEXT_ANIMATION = "edit.set_graphics_text_animation"
     EDIT_MOVE_GRAPHICS_OBJECT = "edit.move_graphics_object"
     EDIT_TRIM_GRAPHICS_OBJECT = "edit.trim_graphics_object"
     EDIT_SPLIT_GRAPHICS_OBJECT = "edit.split_graphics_object"
@@ -3146,6 +3148,20 @@ _COMMAND_DEFINITIONS = (
         "project_edit",
     ),
     _definition(
+        CommandId.EDIT_SET_GRAPHICS_TEXT_ANIMATION,
+        _C,
+        None,
+        _LOCAL,
+        (SetGraphicsTextAnimationCommandPayload,),
+        _NO_RESUME,
+        "editing.set_graphics_text_animation",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_text_animation",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.EDIT_MOVE_GRAPHICS_OBJECT,
         _C,
         None,
@@ -3319,6 +3335,7 @@ _GRAPHICS_OBJECT_COMMANDS = frozenset(
         CommandId.EDIT_ADD_GRAPHICS_OBJECT,
         CommandId.EDIT_SET_GRAPHICS_OBJECT,
         CommandId.EDIT_SET_GRAPHICS_FADE,
+        CommandId.EDIT_SET_GRAPHICS_TEXT_ANIMATION,
         CommandId.EDIT_MOVE_GRAPHICS_OBJECT,
         CommandId.EDIT_TRIM_GRAPHICS_OBJECT,
         CommandId.EDIT_SPLIT_GRAPHICS_OBJECT,

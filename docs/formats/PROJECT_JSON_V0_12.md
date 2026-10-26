@@ -44,6 +44,7 @@ v0.11 的每个 Track 文档新增一个必填字段 `graphics`：
 `@
 
 对象文档是**闭合**的：`id`/`kind`/`timeline_range`/`fade`/`text`/`primary`/`secondary`/`background`/`shape` 九个字段必须全部出现，未知字段被拒绝。
+`text_animation` 是同一闭合文档内的**可选**增量字段（见 §5.2）：省略即关闭，writer 只在存在时输出。
 
 按 `kind` 的字段矩阵（其余字段必须为 null）：
 
@@ -120,6 +121,29 @@ v0.11 的每个 Track 文档新增一个必填字段 `graphics`：
   `invalid_clip_audio_fade` 拒绝。可见时长预算（`fade_in + fade_out <= Clip 时长`）在显式编辑
   命令提交时校验，不进入 codec（结构性 trim 保留原值），语义见
   [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md#clip-头尾淡入淡出2026-10-26-交付)。
+
+## 5.2 增量：graphics object 的 `text_animation`（可选 additive 字段）
+
+与 Clip `audio_fade` 同类，`tracks[].graphics.objects[]` 可以在同一 schema 内携带一个可选的闭合 mapping
+`text_animation`：
+
+```json
+{
+  "text_animation": {
+    "preset": "appear" | "fade",
+    "duration": {"value": 6, "timescale": 25},
+    "easing": "linear" | "ease_in" | "ease_out" | "ease_in_out"
+  }
+}
+```
+
+- 省略或 `null` 都表示“无逐字动画”；writer 只在非 `None` 时输出该字段，因此不含该字段的既有 v0.12 文档
+  仍是当前合法文档。
+- 只允许出现在 `kind` 为 `title` / `lower_third` 的对象上；`graphic` 对象携带该字段被结构化拒绝。
+- `duration` 是普通 Time 编码的精确正值，`> 0` 且 `≤` 对象 `timeline_range.duration`；出现时三个字段必须齐全，
+  未知字段、未知 token 与零/负时长被结构化拒绝。
+- 语义（分段、时间政策、与对象 Fade 相乘、split/trim 规则）见
+  [Titles / Graphics Contract §10](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)。
 
 ## 6. 相关 owner
 

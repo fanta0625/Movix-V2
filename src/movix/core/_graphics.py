@@ -28,6 +28,11 @@ Key invariants owned here:
   size, color, alignment, line spacing, letter spacing, one outline, one shadow,
   normalised canvas position) with no rich text, no per-word style, no internal
   layer tree and no effect stack entry;
+* a Title / Lower Third may additionally own one object-level per-character
+  reveal (`GraphicsTextAnimation`: closed preset, exact positive duration and
+  closed easing). This value owns only the persistent, validated parameters;
+  grapheme segmentation, the slot schedule, easing and per-frame alpha belong to
+  the one shared text rasterizer so Preview and Export cannot diverge;
 * a Fade that cannot fit the object's own duration is rejected at construction
   time, so trim/split can never silently shorten or drop it;
 * the per-frame Fade alpha policy lives here once, because Preview and Export
@@ -75,6 +80,9 @@ __all__ = (
     "GraphicsShadow",
     "GraphicsShape",
     "GraphicsShapeStyle",
+    "GraphicsTextAnimation",
+    "GraphicsTextAnimationEasing",
+    "GraphicsTextAnimationPreset",
     "GraphicsTextBlock",
     "GraphicsTextStyle",
     "GraphicsTrack",
@@ -100,6 +108,21 @@ GRAPHICS_WEIGHTS = (100, 200, 300, 400, 500, 600, 700, 800, 900)
 
 GRAPHICS_FADE_PARTS = ("fade_in", "fade_out")
 """The two fixed Fade properties every graphics object owns."""
+
+GRAPHICS_TEXT_ANIMATION_PRESETS = ("appear", "fade")
+"""The closed per-character reveal presets a text object may own.
+
+``appear`` snaps one grapheme cluster on at its slot start; ``fade`` ramps it
+over exactly one slot. The slot schedule itself is shared by both presets.
+"""
+
+GRAPHICS_TEXT_ANIMATION_EASINGS = (
+    "linear",
+    "ease_in",
+    "ease_out",
+    "ease_in_out",
+)
+"""The closed easing set applied to the whole reveal progress."""
 
 _FONT_FAMILY_MAX_CHARACTERS = 128
 
@@ -285,6 +308,22 @@ class GraphicsKind(str, Enum):
     GRAPHIC = "graphic"
 
 
+class GraphicsTextAnimationPreset(str, Enum):
+    """Closed per-character reveal preset set of one text-bearing object."""
+
+    APPEAR = "appear"
+    FADE = "fade"
+
+
+class GraphicsTextAnimationEasing(str, Enum):
+    """Closed easing set applied to the reveal progress."""
+
+    LINEAR = "linear"
+    EASE_IN = "ease_in"
+    EASE_OUT = "ease_out"
+    EASE_IN_OUT = "ease_in_out"
+
+
 @dataclass(frozen=True, slots=True)
 class GraphicsOutline:
     """One controlled outline around every glyph of a graphics text block."""
@@ -353,7 +392,8 @@ class GraphicsTextStyle:
     """The closed visual style of one Title / Lower Third text block.
 
     The parameter set is deliberately small: no rich text, no per-word style, no
-    keyframes, no animation and no effect stack entry. Position is the normalised
+    keyframes, no style-level animation and no effect stack entry. Position is the
+    normalised
     canvas anchor of the block: x is the alignment edge and y is the vertical
     centre, so monitor zoom, fit, window resize and DPI only change how the canvas
     is observed.
@@ -647,12 +687,72 @@ class GraphicsFade:
         return GraphicsFade(self.fade_in, fade_out)
 
 
+@dataclass(frozen=True, slots=True)
+class GraphicsTextAnimation:
+    """The per-character reveal of one text-bearing graphics object.
+
+    The value is object-level, so a Title animates its one text block and a
+    Lower Third animates both lines with the same preset, duration and easing
+    (each line resolves its own grapheme slots). ``duration`` is measured from
+    the object's own start and must fit that object's visible duration, so a
+    trim can never silently stretch or drop it.
+
+    Grapheme segmentation, the slot schedule and the easing curve are rendering
+    facts evaluated by the single shared text rasterizer; this value owns only
+    the persistent, validated parameters. The reveal multiplies the object's
+    own Fade alpha, so Fade In/Out and the per-character reveal compose without
+    a second alpha owner.
+    """
+
+    preset: GraphicsTextAnimationPreset
+    duration: Time
+    easing: GraphicsTextAnimationEasing = GraphicsTextAnimationEasing.LINEAR
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.preset, GraphicsTextAnimationPreset):
+            raise _graphics_error(
+                "invalid_graphics_text_animation",
+                "Graphics text animation preset is not a controlled token",
+                path="graphics.text_animation.preset",
+                details={"preset": repr(self.preset)},
+            )
+        if not isinstance(self.easing, GraphicsTextAnimationEasing):
+            raise _graphics_error(
+                "invalid_graphics_text_animation",
+                "Graphics text animation easing is not a controlled token",
+                path="graphics.text_animation.easing",
+                details={"easing": repr(self.easing)},
+            )
+        duration = _require_time(
+            self.duration,
+            field="graphics.text_animation.duration",
+            reason="invalid_graphics_text_animation",
+        )
+        if duration <= Time.zero():
+            raise _graphics_error(
+                "graphics_text_animation_zero_duration",
+                "Graphics text animation duration must be positive; use None "
+                "to clear the animation",
+                path="graphics.text_animation.duration",
+                details={"duration": repr(duration)},
+            )
+
+    def with_duration(self, duration: Time) -> "GraphicsTextAnimation":
+        return GraphicsTextAnimation(self.preset, duration, self.easing)
+
+
 def _validate_object_common(
     *,
     object_id: object,
     timeline_range: object,
     fade: object,
-) -> tuple[EntityId, TimeRange, GraphicsFade]:
+    text_animation: object = None,
+) -> tuple[
+    EntityId,
+    TimeRange,
+    GraphicsFade,
+    GraphicsTextAnimation | None,
+]:
     resolved_id = validate_entity_id(object_id)  # type: ignore[arg-type]
     resolved_range = validate_entity_time_range(
         timeline_range,
@@ -680,7 +780,32 @@ def _validate_object_common(
                 "fade_out": str(fade.fade_out.to_fraction()),
             },
         )
-    return resolved_id, resolved_range, fade
+    resolved_animation: GraphicsTextAnimation | None = None
+    if text_animation is not None:
+        if not isinstance(text_animation, GraphicsTextAnimation):
+            raise _graphics_error(
+                "invalid_graphics_text_animation",
+                "Graphics text animation must be a GraphicsTextAnimation or "
+                "None",
+                entity_id=resolved_id,
+                path="graphics.text_animation",
+                details={"value_type": type(text_animation).__name__},
+            )
+        if text_animation.duration > resolved_range.duration:
+            raise _graphics_error(
+                "graphics_text_animation_exceeds_duration",
+                "Graphics text animation must fit the object duration",
+                entity_id=resolved_id,
+                path="graphics.text_animation.duration",
+                details={
+                    "duration": str(text_animation.duration.to_fraction()),
+                    "object_duration": str(
+                        resolved_range.duration.to_fraction()
+                    ),
+                },
+            )
+        resolved_animation = text_animation
+    return resolved_id, resolved_range, fade, resolved_animation
 
 
 def _require_background(
@@ -723,6 +848,7 @@ class TitleObject:
     fade: GraphicsFade
     text: GraphicsTextBlock
     background: GraphicsShapeStyle | None
+    text_animation: GraphicsTextAnimation | None
 
     def __init__(
         self,
@@ -731,11 +857,18 @@ class TitleObject:
         fade: GraphicsFade,
         text: GraphicsTextBlock,
         background: GraphicsShapeStyle | None = None,
+        text_animation: GraphicsTextAnimation | None = None,
     ) -> None:
-        resolved_id, resolved_range, resolved_fade = _validate_object_common(
+        (
+            resolved_id,
+            resolved_range,
+            resolved_fade,
+            resolved_animation,
+        ) = _validate_object_common(
             object_id=id,
             timeline_range=timeline_range,
             fade=fade,
+            text_animation=text_animation,
         )
         if not isinstance(text, GraphicsTextBlock):
             raise _graphics_error(
@@ -758,6 +891,7 @@ class TitleObject:
                 allowed=_BACKGROUND_SHAPES,
             ),
         )
+        object.__setattr__(self, "text_animation", resolved_animation)
 
     kind = GraphicsKind.TITLE
 
@@ -773,7 +907,12 @@ class TitleObject:
 
     def with_timeline_range(self, timeline_range: TimeRange) -> "TitleObject":
         return TitleObject(
-            self.id, timeline_range, self.fade, self.text, self.background
+            self.id,
+            timeline_range,
+            self.fade,
+            self.text,
+            self.background,
+            self.text_animation,
         )
 
     def with_identity(self, object_id: EntityId) -> "TitleObject":
@@ -783,11 +922,29 @@ class TitleObject:
             self.fade,
             self.text,
             self.background,
+            self.text_animation,
         )
 
     def with_fade(self, fade: GraphicsFade) -> "TitleObject":
         return TitleObject(
-            self.id, self.timeline_range, fade, self.text, self.background
+            self.id,
+            self.timeline_range,
+            fade,
+            self.text,
+            self.background,
+            self.text_animation,
+        )
+
+    def with_text_animation(
+        self, text_animation: GraphicsTextAnimation | None
+    ) -> "TitleObject":
+        return TitleObject(
+            self.id,
+            self.timeline_range,
+            self.fade,
+            self.text,
+            self.background,
+            text_animation,
         )
 
 
@@ -806,6 +963,7 @@ class LowerThirdObject:
     primary: GraphicsTextBlock
     secondary: GraphicsTextBlock | None
     background: GraphicsShapeStyle | None
+    text_animation: GraphicsTextAnimation | None
 
     def __init__(
         self,
@@ -815,11 +973,18 @@ class LowerThirdObject:
         primary: GraphicsTextBlock,
         secondary: GraphicsTextBlock | None = None,
         background: GraphicsShapeStyle | None = None,
+        text_animation: GraphicsTextAnimation | None = None,
     ) -> None:
-        resolved_id, resolved_range, resolved_fade = _validate_object_common(
+        (
+            resolved_id,
+            resolved_range,
+            resolved_fade,
+            resolved_animation,
+        ) = _validate_object_common(
             object_id=id,
             timeline_range=timeline_range,
             fade=fade,
+            text_animation=text_animation,
         )
         if not isinstance(primary, GraphicsTextBlock):
             raise _graphics_error(
@@ -854,6 +1019,7 @@ class LowerThirdObject:
                 allowed=_BACKGROUND_SHAPES,
             ),
         )
+        object.__setattr__(self, "text_animation", resolved_animation)
 
     kind = GraphicsKind.LOWER_THIRD
 
@@ -877,6 +1043,7 @@ class LowerThirdObject:
             self.primary,
             self.secondary,
             self.background,
+            self.text_animation,
         )
 
     def with_identity(self, object_id: EntityId) -> "LowerThirdObject":
@@ -887,6 +1054,7 @@ class LowerThirdObject:
             self.primary,
             self.secondary,
             self.background,
+            self.text_animation,
         )
 
     def with_fade(self, fade: GraphicsFade) -> "LowerThirdObject":
@@ -897,6 +1065,20 @@ class LowerThirdObject:
             self.primary,
             self.secondary,
             self.background,
+            self.text_animation,
+        )
+
+    def with_text_animation(
+        self, text_animation: GraphicsTextAnimation | None
+    ) -> "LowerThirdObject":
+        return LowerThirdObject(
+            self.id,
+            self.timeline_range,
+            self.fade,
+            self.primary,
+            self.secondary,
+            self.background,
+            text_animation,
         )
 
 
@@ -916,7 +1098,12 @@ class GraphicObject:
         fade: GraphicsFade,
         shape: GraphicsShapeStyle,
     ) -> None:
-        resolved_id, resolved_range, resolved_fade = _validate_object_common(
+        (
+            resolved_id,
+            resolved_range,
+            resolved_fade,
+            _unused_animation,
+        ) = _validate_object_common(
             object_id=id,
             timeline_range=timeline_range,
             fade=fade,
@@ -1174,3 +1361,18 @@ def validate_graphics_objects_against_program(
                     path=f"tracks.{track_id}.graphics.objects.{item.id}.fade",
                     details={"time": repr(value), "part": name},
                 )
+        animation = getattr(item, "text_animation", None)
+        if animation is None:
+            continue
+        if not edit_rate.is_aligned(animation.duration):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Graphics text animation duration is not aligned to the "
+                "Sequence edit rate",
+                entity_id=item.id,
+                path=(
+                    f"tracks.{track_id}.graphics.objects.{item.id}."
+                    "text_animation.duration"
+                ),
+                details={"time": repr(animation.duration)},
+            )

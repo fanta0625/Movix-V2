@@ -1089,6 +1089,20 @@ def test_zh_cn_titles_graphics_inspector_strings_use_runtime_catalogue(
             "A lower third needs a non-empty primary line.": (
                 "姓名条需要非空的主文字。"
             ),
+            "Style presets": "样式预设",
+            "Clean White": "净白",
+            "Yellow Pop": "亮黄描边",
+            "Text animation": "文字动画",
+            "Per character appear": "逐字出现",
+            "Per character fade": "逐字淡入",
+            "Reveal": "出现方式",
+            "Easing": "缓动",
+            "Ease in and out": "缓入缓出",
+            "Apply animation": "应用动画",
+            "A text animation needs a positive duration.": "文字动画需要正数时长。",
+            "Apply or cancel the unapplied edits before applying a style preset.": (
+                "应用样式预设前请先应用或取消未提交的修改。"
+            ),
         }
         for source, translation in expected.items():
             assert (

@@ -120,6 +120,13 @@ copy cache 与 Paste/Duplicate 计划都属于当前标签的 session-only 值�
 
 恢复 owner 是 application-global 单实例：它拥有候选调度、目录/manifest、保留与清理，以及恢复内容交付；它不拥有 Project、history、dirty、revision 或 Save，只消费 `ProjectSession` 的不可变持久事实与不可变捕获。`RecoveryCandidate`/`RecoveryProtection` 是只读投影，Widget 不得据此反推 Project 状态。`RecoverySource` 是候选来源链的唯一身份（Core `project_id` + 起始文档 kind 与绝对路径 + 可选持久 `lineage` token，`document_identity` 暴露不含 token 的文档身份）；分组、生命周期标记、Save 覆盖与 `cleanup_source` 只用它，不用名称、路径片段或 Core ID 单独判定。恢复请求 `RestoreRecoveredProjectRequest` 属于 §2.2 Workspace lifecycle。
 
+### 2.15 Title/Graphics 命令 payload 与文字样式预设
+
+| Owner module | 当前公共名称 | 详细 Contract / 测试 |
+| --- | --- | --- |
+| `movix.app.graphics_commands` | `AddGraphicsTrackCommandPayload`, `AddGraphicsObjectCommandPayload`, `SetGraphicsObjectCommandPayload`, `SetGraphicsFadeCommandPayload`, `SetGraphicsTextAnimationCommandPayload`, `MoveGraphicsObjectCommandPayload`, `TrimGraphicsObjectCommandPayload`, `SplitGraphicsObjectCommandPayload`, `DuplicateGraphicsObjectCommandPayload`, `RemoveGraphicsObjectsCommandPayload`, `build_graphics_track_request`, `build_graphics_object_request`, `graphics_default_title`, `graphics_default_lower_third`, `graphics_default_graphic` | [Titles / Graphics Contract](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/app/test_graphics_drop_commands.py`、`tests/editing/test_graphics_edits.py` |
+| `movix.app.graphics_presets` | `GraphicsStylePreset`, `GRAPHICS_STYLE_PRESETS`, `graphics_style_preset`, `apply_graphics_style_preset` | [Titles / Graphics Contract §11](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/app/test_graphics_presets.py`、`tests/ui/test_qt_graphics_presets_animation_semantic.py` |
+
 ## 3. 公开边界说明
 
 - `ProjectSession`是每标签Project、history、saved baseline、dirty、Project revision与commit的唯一owner。

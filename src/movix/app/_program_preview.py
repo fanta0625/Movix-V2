@@ -231,6 +231,7 @@ class _ProgramPreviewProjection:
                 object_id=layer.object_id,
                 graphic=self._graphics_value(layer),
                 opacity=layer.alpha_at(at),
+                reveal_elapsed=layer.reveal_elapsed_at(at),
                 fallback_allowed=True,
             )
             for layer in layers

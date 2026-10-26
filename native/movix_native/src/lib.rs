@@ -2372,10 +2372,17 @@ impl NativeGraphicsObject {
         opacity_num: i64,
         opacity_den: i64,
         shapes: Vec<PyRef<'_, NativeGraphicsShape>>,
-        texts: Vec<(PyRef<'_, NativeCaptionLayer>, i64, i64, i64, i64)>,
+        texts: Vec<(
+            PyRef<'_, NativeCaptionLayer>,
+            i64,
+            i64,
+            i64,
+            i64,
+            Option<(String, i64, i64, i64, i64, String)>,
+        )>,
     ) -> PyResult<Self> {
         let mut resolved_texts = Vec::with_capacity(texts.len());
-        for (layer, line_num, line_den, letter_num, letter_den) in texts {
+        for (layer, line_num, line_den, letter_num, letter_den, reveal) in texts {
             let line_spacing = caption_rational(line_num, line_den, "line_spacing")?;
             let letter_spacing =
                 caption_rational(letter_num, letter_den, "letter_spacing")?;
@@ -2383,12 +2390,38 @@ impl NativeGraphicsObject {
             // The graphics object owns its explicit background shapes, so the
             // per-text-block caption background stays disabled here.
             style.background.enabled = false;
+            let reveal = match reveal {
+                None => None,
+                Some((preset, elapsed_num, elapsed_den, duration_num, duration_den, easing)) => {
+                    let preset = caption::TextRevealPreset::parse(&preset).ok_or_else(|| {
+                        caption::CaptionError::new(
+                            caption::CAPTION_INVALID_STYLE,
+                            format!("unknown text reveal preset '{preset}'"),
+                        )
+                    })
+                    .map_err(caption_pyerr)?;
+                    let easing = caption::TextRevealEasing::parse(&easing).ok_or_else(|| {
+                        caption::CaptionError::new(
+                            caption::CAPTION_INVALID_STYLE,
+                            format!("unknown text reveal easing '{easing}'"),
+                        )
+                    })
+                    .map_err(caption_pyerr)?;
+                    Some(caption::TextRevealSpec {
+                        preset,
+                        easing,
+                        elapsed: caption_rational(elapsed_num, elapsed_den, "reveal_elapsed")?,
+                        duration: caption_rational(duration_num, duration_den, "reveal_duration")?,
+                    })
+                }
+            };
             resolved_texts.push(caption::TextBlockSpec {
                 text: layer.request.text.clone(),
                 style,
                 line_spacing: line_spacing.num as f64 / line_spacing.den as f64,
                 letter_spacing: letter_spacing.num as f64
                     / letter_spacing.den as f64,
+                reveal,
             });
         }
         Ok(NativeGraphicsObject {

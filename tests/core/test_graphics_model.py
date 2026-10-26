@@ -353,3 +353,190 @@ def test_frame_alignment_of_objects_and_fade_is_validated_against_program() -> N
             misaligned, edit_rate=_rate, track_id="track-1"
         )
     assert error.value.code is ErrorCode.FRAME_MISALIGNED
+
+
+# -- per-character text animation ---------------------------------------
+
+
+def _animation(
+    *,
+    preset: "GraphicsTextAnimationPreset" = None,
+    frames: int = 10,
+    easing: "GraphicsTextAnimationEasing" = None,
+) -> "GraphicsTextAnimation":
+    from movix.core import (
+        GraphicsTextAnimation,
+        GraphicsTextAnimationEasing,
+        GraphicsTextAnimationPreset,
+    )
+
+    return GraphicsTextAnimation(
+        preset or GraphicsTextAnimationPreset.FADE,
+        _time(frames),
+        easing or GraphicsTextAnimationEasing.LINEAR,
+    )
+
+
+def test_text_animation_duration_must_be_positive_and_fit_the_object() -> None:
+    from movix.core import (
+        GraphicsTextAnimation,
+        GraphicsTextAnimationPreset,
+    )
+
+    with pytest.raises(CoreError) as error:
+        GraphicsTextAnimation(GraphicsTextAnimationPreset.APPEAR, Time.zero())
+    assert error.value.details["reason"] == (
+        "graphics_text_animation_zero_duration"
+    )
+
+    with pytest.raises(CoreError) as error:
+        TitleObject(
+            "t",
+            _range(0, 10),
+            GraphicsFade(),
+            _block(),
+            None,
+            _animation(frames=11),
+        )
+    assert error.value.details["reason"] == (
+        "graphics_text_animation_exceeds_duration"
+    )
+
+
+def test_only_text_objects_carry_a_text_animation() -> None:
+    title = TitleObject(
+        "t", _range(0, 10), GraphicsFade(), _block(), None, _animation(frames=10)
+    )
+    assert title.text_animation is not None
+    clear = title.with_text_animation(None)
+    assert clear.text_animation is None
+    # Structural helpers preserve the animation.
+    assert title.with_timeline_range(_range(2, 20)).text_animation is not None
+    assert title.with_fade(GraphicsFade(_time(2), Time.zero())).text_animation
+    assert title.with_identity("t2").text_animation is not None
+
+    graphic = _graphic()
+    assert getattr(graphic, "text_animation", None) is None
+
+
+def test_text_animation_is_persisted_and_absent_when_cleared() -> None:
+    project = _project()
+    timeline = project.timeline
+    title = timeline.get_graphics_object("title-1")
+    editor = project.edit_timeline(timeline.id)
+    editor.replace_graphics(
+        "track-graphics",
+        GraphicsTrack(
+            (
+                title.with_text_animation(_animation(frames=10)),
+                *_other_objects(timeline),
+            )
+        ),
+    )
+    animated = project
+    document = project_to_dict(animated, target_context=_CONTEXT)
+    objects = document["timeline"]["tracks"][0]["graphics"]["objects"]
+    assert objects[0]["text_animation"] == {
+        "preset": "fade",
+        "duration": {"value": 10, "timescale": 25},
+        "easing": "linear",
+    }
+    restored = project_from_dict(document, source_context=_CONTEXT)
+    assert (
+        restored.timeline.get_graphics_object("title-1").text_animation
+        == title.with_text_animation(_animation(frames=10)).text_animation
+    )
+    assert create_project_semantic_snapshot(restored).sha256 == (
+        create_project_semantic_snapshot(animated).sha256
+    )
+
+    cleared = project_to_dict(_project(), target_context=_CONTEXT)
+    assert "text_animation" not in (
+        cleared["timeline"]["tracks"][0]["graphics"]["objects"][0]
+    )
+
+
+def test_graphic_document_rejects_a_text_animation() -> None:
+    from movix.core._project_document_fields import ProjectFormatError
+
+    document = project_to_dict(_project(), target_context=_CONTEXT)
+    objects = document["timeline"]["tracks"][0]["graphics"]["objects"]
+    objects[2]["text_animation"] = {
+        "preset": "appear",
+        "duration": {"value": 5, "timescale": 25},
+        "easing": "linear",
+    }
+    with pytest.raises(ProjectFormatError):
+        project_from_dict(document, source_context=_CONTEXT)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("preset", "slide"),
+        ("easing", "bounce"),
+        ("duration", {"value": -5, "timescale": 25}),
+        ("extra", 1),
+    ),
+)
+def test_invalid_text_animation_document_is_rejected(
+    field: str, value: object
+) -> None:
+    from movix.core._project_document_fields import ProjectFormatError
+
+    document = project_to_dict(_project(), target_context=_CONTEXT)
+    objects = document["timeline"]["tracks"][0]["graphics"]["objects"]
+    animation = {
+        "preset": "fade",
+        "duration": {"value": 5, "timescale": 25},
+        "easing": "linear",
+    }
+    animation[field] = value
+    objects[0]["text_animation"] = animation
+    with pytest.raises(ProjectFormatError):
+        project_from_dict(document, source_context=_CONTEXT)
+
+
+def _other_objects(timeline: object) -> tuple[object, ...]:
+    return tuple(
+        item
+        for item in timeline.tracks[0].graphics.objects
+        if item.id != "title-1"
+    )
+
+
+def test_text_animation_frame_alignment_is_validated_against_program() -> None:
+    aligned = GraphicsTrack(
+        (
+            TitleObject(
+                "t",
+                _range(0, 50),
+                GraphicsFade(),
+                _block(),
+                None,
+                _animation(frames=10),
+            ),
+        )
+    )
+    validate_graphics_objects_against_program(
+        aligned, edit_rate=_rate, track_id="track-1"
+    )
+    unaligned = GraphicsTrack(
+        (
+            TitleObject(
+                "t",
+                _range(0, 50),
+                GraphicsFade(),
+                _block(),
+                None,
+                type(_animation(frames=10))(
+                    _animation(frames=10).preset, Time(1, 7)
+                ),
+            ),
+        )
+    )
+    with pytest.raises(CoreError) as error:
+        validate_graphics_objects_against_program(
+            unaligned, edit_rate=_rate, track_id="track-1"
+        )
+    assert error.value.code is ErrorCode.FRAME_MISALIGNED

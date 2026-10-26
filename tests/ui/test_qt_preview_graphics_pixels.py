@@ -369,3 +369,88 @@ def test_preview_keeps_the_caption_above_the_graphics(
     # graphics frame while the far-away regions stay identical.
     assert _band_changed(graphics_only, with_caption) > 0
     assert _pixel(graphics_only, 960, 200) == _pixel(with_caption, 960, 200)
+
+
+def _title_style_document() -> dict[str, object]:
+    return {
+        "font": {"family": "Segoe UI", "weight": 700},
+        "size_fraction": _rational(Fraction(8, 100)),
+        "color": {"red": 255, "green": 255, "blue": 255, "alpha": 255},
+        "alignment": "center",
+        "line_spacing": _rational(Fraction(6, 5)),
+        "letter_spacing": _rational(Fraction(0)),
+        "outline": {
+            "enabled": False,
+            "width_fraction": _rational(Fraction(1, 500)),
+            "color": {"red": 0, "green": 0, "blue": 0, "alpha": 255},
+        },
+        "shadow": {
+            "enabled": False,
+            "offset_x_fraction": _rational(Fraction(0)),
+            "offset_y_fraction": _rational(Fraction(0)),
+            "color": {"red": 0, "green": 0, "blue": 0, "alpha": 255},
+        },
+        "x_fraction": _rational(Fraction(1, 2)),
+        "y_fraction": _rational(Fraction(1, 2)),
+        "max_width_fraction": _rational(Fraction(4, 5)),
+    }
+
+
+def _reveal_title_document() -> dict[str, object]:
+    return {
+        "id": "title-preview",
+        "kind": "title",
+        "timeline_range": {
+            "start": _time_document(GRAPHIC_START_FRACTION),
+            "duration": _time_document(GRAPHIC_DURATION_FRACTION),
+        },
+        "fade": {
+            "fade_in": {"value": 0, "timescale": 1},
+            "fade_out": {"value": 0, "timescale": 1},
+        },
+        "text": {"text": "ABCD", "style": _title_style_document()},
+        "primary": None,
+        "secondary": None,
+        "background": None,
+        "shape": None,
+        "text_animation": {
+            "preset": "fade",
+            "duration": _time_document(Fraction(4, 25)),
+            "easing": "linear",
+        },
+    }
+
+
+def _changed_pixels(first: bytes, second: bytes) -> int:
+    changed = 0
+    for index in range(0, len(first), 3):
+        if first[index : index + 3] != second[index : index + 3]:
+            changed += 1
+    return changed
+
+
+def test_preview_reveals_title_characters_per_frame(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    control_project, _caption_project = preview_caption_projects(
+        tmp_path,
+        family="Segoe UI",
+    )
+    reveal_project = _graphics_project(
+        control_project,
+        tmp_path / "preview_title_reveal.movix.json",
+        object_document=_reveal_title_document(),
+    )
+    times = (
+        GRAPHIC_START_FRACTION,
+        GRAPHIC_START_FRACTION + Fraction(1, 25),
+        GRAPHIC_START_FRACTION + Fraction(4, 25),
+    )
+    control = _capture_frames(qt_application, control_project, times)
+    revealed = _capture_frames(qt_application, reveal_project, times)
+    diffs = [
+        _changed_pixels(_raw(control[at]), _raw(revealed[at])) for at in times
+    ]
+    assert diffs[0] < diffs[1] < diffs[-1]
+    assert diffs[0] * 2 < diffs[-1]

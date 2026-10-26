@@ -246,6 +246,12 @@ from .caption_commands import (
     SetMainCaptionTrackCommandPayload,
     SplitCaptionCueCommandPayload,
 )
+from .graphics_presets import (
+    GRAPHICS_STYLE_PRESETS,
+    GraphicsStylePreset,
+    apply_graphics_style_preset,
+    graphics_style_preset,
+)
 from .graphics_commands import (
     AddGraphicsObjectCommandPayload,
     AddGraphicsTrackCommandPayload,
@@ -254,6 +260,7 @@ from .graphics_commands import (
     RemoveGraphicsObjectsCommandPayload,
     SetGraphicsFadeCommandPayload,
     SetGraphicsObjectCommandPayload,
+    SetGraphicsTextAnimationCommandPayload,
     SplitGraphicsObjectCommandPayload,
     TrimGraphicsObjectCommandPayload,
     graphics_default_graphic,
@@ -382,9 +389,14 @@ __all__ = [
     "MoveGraphicsObjectCommandPayload",
     "RemoveGraphicsObjectsCommandPayload",
     "SetGraphicsFadeCommandPayload",
+    "SetGraphicsTextAnimationCommandPayload",
     "SetGraphicsObjectCommandPayload",
     "SplitGraphicsObjectCommandPayload",
     "TrimGraphicsObjectCommandPayload",
+    "GRAPHICS_STYLE_PRESETS",
+    "GraphicsStylePreset",
+    "apply_graphics_style_preset",
+    "graphics_style_preset",
     "graphics_default_graphic",
     "graphics_default_lower_third",
     "graphics_default_title",

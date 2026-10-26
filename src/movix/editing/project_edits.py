@@ -31,6 +31,7 @@ from ._edits import (
     RemoveGraphicsObjectsEdit,
     SetGraphicsFadeEdit,
     SetGraphicsObjectEdit,
+    SetGraphicsTextAnimationEdit,
     SplitGraphicsObjectEdit,
     TrimGraphicsObjectEndEdit,
     TrimGraphicsObjectStartEdit,
