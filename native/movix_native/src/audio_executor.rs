@@ -24,6 +24,15 @@ use pyo3::prelude::*;
 
 use crate::rational::Rational;
 
+/// One Clip-owned audio fade resolved to its Clip's program anchors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowAudioFade {
+    pub fade_in: Rational,
+    pub fade_out: Rational,
+    pub clip_start: Rational,
+    pub clip_duration: Rational,
+}
+
 /// One resolved audio contribution from the Program execution window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowAudioContribution {
@@ -41,6 +50,7 @@ pub struct WindowAudioContribution {
     pub binding_kind: String,
     pub container_stream_index: i64,
     pub format_stream_id: Option<i64>,
+    pub fade: Option<WindowAudioFade>,
 }
 
 /// One exact audio execution demand derived from the Program execution window.

@@ -13,6 +13,7 @@ from shiboken6 import isValid
 try:
     from PySide6.QtCore import (
         QCoreApplication,
+        QStandardPaths,
         QElapsedTimer,
         QEvent,
         QEventLoop,
@@ -55,6 +56,7 @@ from movix.app import (
     ClipPasteAdmissionLifecycle,
     ClipPasteAdmissionRunner,
     ClipPasteKind,
+    MediaFavoritesOwner,
     PasteClipsCommandPayload,
     begin_clip_paste_admission,
     capture_clip_copy,
@@ -1064,6 +1066,7 @@ class WorkspaceWindow(QMainWindow):
         workspace: Workspace | None = None,
         *,
         _diagnostics_runtime: object | None = None,
+        _media_favorites: MediaFavoritesOwner | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1073,6 +1076,11 @@ class WorkspaceWindow(QMainWindow):
         else:
             self._workspace = workspace
         self._diagnostics_runtime = _diagnostics_runtime
+        self._media_favorites = (
+            self._create_media_favorites_owner()
+            if _media_favorites is None
+            else _media_favorites
+        )
         self._command_router = WorkspaceCommandRouter(self._workspace)
         self._diagnostics_observer = None
         if self._diagnostics_runtime is not None:
@@ -1873,6 +1881,7 @@ class WorkspaceWindow(QMainWindow):
                 5_000,
             )
             return None
+        previous_media_key = asset.semantic_media_target.normalized_absolute_path
         invocation = WorkspaceCommandInvocation(
             f"media-relink-invocation-{uuid4().hex}",
             CommandId.MEDIA_RELINK,
@@ -1885,6 +1894,7 @@ class WorkspaceWindow(QMainWindow):
         edit_result = result.project_edit_result
         if accepted and edit_result is not None:
             if getattr(edit_result.status, "value", None) == "committed":
+                self._remap_relinked_favorite(asset_id, previous_media_key)
                 if runtime.source_runtime is not None:
                     runtime.source_runtime.on_media_relinked(
                         asset_id,
@@ -1901,6 +1911,105 @@ class WorkspaceWindow(QMainWindow):
                     8_000,
                 )
         return result
+
+    def _create_media_favorites_owner(self) -> MediaFavoritesOwner:
+        """Create the per-user favorite store in the application data area.
+
+        The Qt composition root owns the platform path; the app owner only
+        receives it. An unavailable location disables persistence instead of
+        writing somewhere unexpected.
+        """
+
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )
+        path = (
+            Path(location) / "media_favorites.json" if location else None
+        )
+        return MediaFavoritesOwner(path)
+
+    def _refresh_media_favorites(self) -> None:
+        """Project one favorite snapshot onto every open Media Panel."""
+
+        keys = self._media_favorites.favorites()
+        for runtime in tuple(self._tabs_by_id.values()):
+            panel_runtime = runtime.media_panel_runtime
+            if panel_runtime is not None:
+                panel_runtime.set_favorites(keys)
+
+    def _toggle_media_favorite(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> None:
+        """Toggle one Asset favorite without touching Project or history."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        panel_runtime = runtime.media_panel_runtime
+        if panel_runtime is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        ).observe()
+        project = session.project
+        if project is None:
+            return
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            return
+        key = asset.semantic_media_target.normalized_absolute_path
+        favorite = self._media_favorites.toggle(key)
+        self._refresh_media_favorites()
+        if self._media_favorites.status.error_code:
+            panel_runtime.panel.show_feedback(
+                self.tr(
+                    "Favorites could not be saved; this change only lasts "
+                    "for this session."
+                )
+            )
+            return
+        panel_runtime.panel.show_feedback(
+            self.tr("Added to favorites.")
+            if favorite
+            else self.tr("Removed from favorites.")
+        )
+
+    def _remap_relinked_favorite(
+        self, asset_id: str, previous_key: str
+    ) -> None:
+        """Follow one explicit Strict Relink so the favorite keeps its media.
+
+        Only the accepted relink path calls this; nothing matches a missing
+        favorite to another file by name. When the old key was not a favorite,
+        nothing changes.
+        """
+
+        runtime = self._current_runtime()
+        if runtime is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        ).observe()
+        project = session.project
+        if project is None:
+            return
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            return
+        new_key = asset.semantic_media_target.normalized_absolute_path
+        if new_key == previous_key:
+            return
+        if self._media_favorites.relocate(previous_key, new_key):
+            self._refresh_media_favorites()
 
     def _replace_media(
         self,
@@ -3194,6 +3303,10 @@ class WorkspaceWindow(QMainWindow):
             import_action=self._actions["import_media"],
             parent=page,
         )
+        media_panel_runtime.set_favorites(self._media_favorites.favorites())
+        media_panel_runtime.panel.favorites_only_changed.connect(
+            media_panel_runtime.set_favorites_only
+        )
         playback_arbiter = PlaybackExclusionArbiter()
         source_panel = SourceMonitorPanel(page)
         source_runtime = _WorkspaceSourceRuntime(
@@ -3268,6 +3381,16 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         audio_panel.level_draft_previewed.connect(
+            lambda draft, owned=runtime: self._preview_monitor_draft(
+                owned, draft
+            )
+        )
+        audio_panel.fade_requested.connect(
+            lambda payload: self._dispatch_clip_compositing(
+                runtime, CommandId.EDIT_SET_CLIP_AUDIO_FADE, payload,
+            )
+        )
+        audio_panel.fade_draft_previewed.connect(
             lambda draft, owned=runtime: self._preview_monitor_draft(
                 owned, draft
             )
@@ -3412,6 +3535,11 @@ class WorkspaceWindow(QMainWindow):
             lambda asset_id, owned_runtime=runtime: self._open_source_monitor(
                 owned_runtime,
                 asset_id,
+            )
+        )
+        media_panel_runtime.panel.favorite_toggled.connect(
+            lambda asset_id, owned=runtime: self._toggle_media_favorite(
+                owned, asset_id
             )
         )
         media_panel_runtime.panel.relink_requested.connect(
@@ -6071,6 +6199,16 @@ class WorkspaceWindow(QMainWindow):
                         "lock and project revision."
                     )
                 )
+        if (command_id is CommandId.EDIT_SET_CLIP_AUDIO_FADE
+                and runtime.audio_mix_panel is not None
+                and result.status is not CommandResultStatus.EXECUTED):
+            runtime.audio_mix_panel.discard_drafts()
+            runtime.audio_mix_panel.fade_feedback.setText(
+                runtime.audio_mix_panel.tr(
+                    "The audio fade could not be applied. Check the track "
+                    "lock, the Clip length and the project revision."
+                )
+            )
         if (command_id is CommandId.EDIT_SET_AUDIO_MIX
                 and runtime.audio_mix_panel is not None
                 and result.status is not CommandResultStatus.EXECUTED):

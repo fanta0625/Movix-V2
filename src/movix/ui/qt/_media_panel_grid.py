@@ -39,6 +39,7 @@ try:
         QSizePolicy,
         QStyle,
         QStyleOption,
+        QToolButton,
         QToolTip,
         QVBoxLayout,
         QWidget,
@@ -128,6 +129,7 @@ class _MediaCardContent:
     display_aspect_ratio: Fraction | None
     accessible_text: str
     tooltip: str
+    is_favorite: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,6 +467,7 @@ class _MediaAssetCard(QWidget):
 
     selection_requested = Signal(str)
     activation_requested = Signal(str)
+    favorite_toggled = Signal(str)
     press_started = Signal(str)
     drag_started = Signal(str)
     drag_moved = Signal(object)
@@ -512,6 +515,13 @@ class _MediaAssetCard(QWidget):
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Fixed,
         )
+        self._favorite = QToolButton(self)
+        self._favorite.setObjectName("media-card-favorite")
+        self._favorite.setCheckable(True)
+        self._favorite.setAutoRaise(True)
+        self._favorite.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._favorite.setFixedSize(_STATUS_ICON_PIXELS, _STATUS_ICON_PIXELS)
+        self._favorite.clicked.connect(self._emit_favorite_toggled)
         self._status = QLabel(self)
         self._status.setObjectName(_STATUS_OBJECT_NAME)
         self._status.setSizePolicy(
@@ -525,6 +535,7 @@ class _MediaAssetCard(QWidget):
         status_layout.setSpacing(4)
         status_layout.addWidget(self._status_icon)
         status_layout.addWidget(self._status, 1)
+        status_layout.addWidget(self._favorite)
         self._status_row = status_row
 
         card_layout = QVBoxLayout(self)
@@ -576,6 +587,20 @@ class _MediaAssetCard(QWidget):
             accessible_text=content.accessible_text,
             tooltip=content.tooltip,
         )
+        self._favorite.blockSignals(True)
+        try:
+            self._favorite.setChecked(content.is_favorite)
+        finally:
+            self._favorite.blockSignals(False)
+        self._favorite.setText("★" if content.is_favorite else "☆")
+        self._favorite.setToolTip(
+            self.tr("Remove from favorites")
+            if content.is_favorite
+            else self.tr("Add to favorites")
+        )
+        self._favorite.setAccessibleName(
+            self.tr("Favorite {name}").format(name=content.name)
+        )
         self._apply_tooltip()
         needed = self.preferred_height(max(self.width(), _MIN_CARD_WIDTH))
         if self.height() != needed:
@@ -594,6 +619,13 @@ class _MediaAssetCard(QWidget):
             return
         self._tooltip_suppressed = suppressed
         self._apply_tooltip()
+
+    def _emit_favorite_toggled(self) -> None:
+        """Report the favorite intent without touching Project state."""
+
+        content = self._content
+        if content is not None:
+            self.favorite_toggled.emit(content.asset_id)
 
     def _apply_tooltip(self) -> None:
         content = self._content
@@ -775,6 +807,7 @@ class _MediaGridView(QAbstractScrollArea):
 
     selection_intended = Signal(str)
     asset_activated = Signal(str)
+    favorite_toggled = Signal(str)
     remove_requested = Signal(str)
     card_pressed = Signal(str)
     drag_started = Signal(str)
@@ -838,6 +871,7 @@ class _MediaGridView(QAbstractScrollArea):
                 card = _MediaAssetCard(content, self.viewport())
                 card.selection_requested.connect(self._on_selection_requested)
                 card.activation_requested.connect(self.asset_activated.emit)
+                card.favorite_toggled.connect(self.favorite_toggled.emit)
                 card.press_started.connect(self.card_pressed.emit)
                 card.drag_started.connect(self._on_card_drag_started)
                 card.drag_moved.connect(self._on_card_drag_moved)

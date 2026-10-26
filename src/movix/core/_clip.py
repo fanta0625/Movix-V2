@@ -42,7 +42,7 @@ from ._animation import (
     ScalarKeyframe,
     evaluate_track_value,
 )
-from ._audio_mix import AudioElementMix
+from ._audio_mix import AudioElementMix, ClipAudioFade
 from ._color import ClipColorAdjustments
 from ._effects import ClipEffect
 from ._types import EntityId, JSONValue, Metadata
@@ -68,6 +68,7 @@ __all__ = (
     "AudioElement",
     "Clip",
     "ClipAnimation",
+    "ClipAudioFade",
     "ClipCompositing",
     "ClipEffect",
     "ClipElement",
@@ -541,6 +542,7 @@ class Clip:
     compositing: ClipCompositing | None = None
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments | None = None
+    audio_fade: ClipAudioFade | None = None
 
     def __init__(
         self,
@@ -554,6 +556,7 @@ class Clip:
         compositing: ClipCompositing | None = None,
         effects: Sequence[ClipEffect] = (),
         color: ClipColorAdjustments | None = None,
+        audio_fade: ClipAudioFade | None = None,
     ) -> None:
         clip_id = validate_entity_id(id)
         resolved_name = _require_text(
@@ -754,9 +757,35 @@ class Clip:
             )
         else:
             resolved_color = None
+        # Audio fade existence rule: a Clip fade envelops the Clip's audio
+        # members, so it may exist only while the Clip still owns at least one
+        # Audio Element. Structural rebuilds must pass it through explicitly
+        # while an Audio Element remains and drop it otherwise.
+        if audio_fade is not None and not isinstance(audio_fade, ClipAudioFade):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip audio_fade must be a ClipAudioFade or None",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.audio_fade",
+                details={
+                    "reason": "invalid_clip_audio_fade",
+                    "audio_fade": repr(audio_fade),
+                },
+            )
+        if audio_fade is not None and not any(
+            isinstance(element, AudioElement) for element in element_values
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip without an audio element must not carry an audio fade",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.audio_fade",
+                details={"reason": "invalid_clip_audio_fade"},
+            )
         object.__setattr__(self, "compositing", compositing)
         object.__setattr__(self, "effects", effect_values)
         object.__setattr__(self, "color", resolved_color)
+        object.__setattr__(self, "audio_fade", audio_fade)
 
     @property
     def metadata(self) -> Metadata:

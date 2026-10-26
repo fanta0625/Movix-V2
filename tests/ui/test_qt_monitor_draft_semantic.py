@@ -36,7 +36,7 @@ from movix.app import (  # noqa: E402
     MonitorAudioLevelDraft,
     MonitorVideoParameterDraft,
 )
-from movix.core import FrameRate, Time  # noqa: E402
+from movix.core import FrameRate, Time, TimeRange  # noqa: E402
 from movix.ui.qt import WorkspaceWindow  # noqa: E402
 from tests.ui.support.semantic import WorkspaceDriver  # noqa: E402
 from tests.ui.test_qt_monitor_draft_pixels import (  # noqa: E402
@@ -384,6 +384,79 @@ def test_audio_level_slider_publishes_and_reclaims_the_monitor_draft(
         assert session.observe().project.timeline.get_track(
             "track-a1"
         ).audio_level_db < 0
+    finally:
+        _dispose_window(window, qt_application)
+
+
+def test_audio_fade_slider_publishes_and_reclaims_the_monitor_draft(
+    qt_application, tmp_path: Path,
+) -> None:
+    from movix.app import MonitorAudioFadeDraft
+
+    project = _real_audio_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        assert window.open_project(project) is not None
+        window.resize(1_920, 1_080)
+        window.show()
+        qt_application.processEvents()
+        driver = WorkspaceDriver(window, application=qt_application)
+        driver.open_audio_mix()
+        session = _session(window)
+        before = session.observe()
+        coordinator = _coordinator(window)
+        assert session.observe().editing.history.entry_count == 0
+
+        driver.press_slider("audioFadeInSlider")
+        driver.move_slider("audioFadeInSlider", fraction=0.5)
+        driver.wait_for(
+            lambda: coordinator._monitor_draft is not None,
+            description="the fade gesture to publish the monitor draft",
+        )
+        draft = coordinator._monitor_draft
+        assert isinstance(draft, MonitorAudioFadeDraft)
+        assert draft.clip_id == "clip-audio-draft"
+        assert draft.fade is not None and draft.fade.fade_in > Time.zero()
+        assert draft.clip_range == TimeRange(Time.zero(), Time.seconds(4))
+        # A draft is never Project content or history.
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().project.timeline.get_clip(
+            "clip-audio-draft"
+        ).audio_fade is None
+
+        # Escape reclaims the draft and restores the accepted fields.
+        driver.escape_slider_drag("audioFadeInSlider")
+        driver.wait_for(
+            lambda: coordinator._monitor_draft is None,
+            description="Escape to reclaim the monitor fade draft",
+        )
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().project.timeline.get_clip(
+            "clip-audio-draft"
+        ).audio_fade is None
+
+        # A release is the single commit boundary.
+        driver.press_slider("audioFadeInSlider")
+        driver.move_slider("audioFadeInSlider", fraction=0.5)
+        driver.wait_for(
+            lambda: coordinator._monitor_draft is not None,
+            description="the second fade gesture to publish the draft",
+        )
+        driver.release_slider("audioFadeInSlider", fraction=0.5)
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count
+            == before.editing.history.entry_count + 1,
+            description="the fade release to commit exactly one entry",
+        )
+        clip = session.observe().project.timeline.get_clip(
+            "clip-audio-draft"
+        )
+        assert clip.audio_fade is not None
+        assert clip.audio_fade.fade_in > Time.zero()
+        driver.wait_for(
+            lambda: coordinator._monitor_draft is None,
+            description="the accepted fade to reclaim the monitor draft",
+        )
     finally:
         _dispose_window(window, qt_application)
 

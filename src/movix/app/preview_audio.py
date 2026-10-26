@@ -6,6 +6,7 @@ from enum import Enum
 from typing import TypeAlias
 
 from movix.core import (
+    AudioFadeEnvelope,
     ContainerStreamBinding,
     EntityId,
     LocalSemanticMediaTarget,
@@ -35,6 +36,7 @@ class ResolvedPreviewAudioContent:
     physical_first_presentation_time: Time
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
 
 @dataclass(frozen=True, slots=True)

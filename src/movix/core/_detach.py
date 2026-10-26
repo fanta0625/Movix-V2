@@ -31,7 +31,13 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from ._animation import copy_animation_for_new_clip
-from ._clip import Clip, ClipCompositing, ClipElement, VideoElement
+from ._clip import (
+    AudioElement,
+    Clip,
+    ClipCompositing,
+    ClipElement,
+    VideoElement,
+)
 from ._effects import _copy_effects_for_new_clip
 from ._types import EntityId
 from ._validation import validate_entity_id
@@ -234,6 +240,14 @@ def detach_clip_elements(
             )
             else ()
         ),
+        audio_fade=(
+            clip.audio_fade
+            if any(
+                isinstance(element, AudioElement)
+                for element in remaining_elements
+            )
+            else None
+        ),
     )
     results = [
         _single_element_clip(clip, element, new_id)
@@ -283,6 +297,9 @@ def _single_element_clip(
             _copy_effects_for_new_clip(clip.effects, clip_id)
             if isinstance(element, VideoElement)
             else ()
+        ),
+        audio_fade=(
+            clip.audio_fade if isinstance(element, AudioElement) else None
         ),
     )
 

@@ -40,10 +40,12 @@ from movix.core import (
     CaptionLanguage,
     CaptionStyle,
     CaptionTrack,
+    AudioElement,
     AudioElementMix,
     BlurEffectParams,
     Clip,
     ClipAnimation,
+    ClipAudioFade,
     ClipBlendMode,
     ClipColorAdjustments,
     ClipCompositing,
@@ -210,6 +212,7 @@ __all__ = (
     "SplitCaptionCueEdit",
     "ReplaceProgramSettingsEdit",
     "SetClipBlendModeEdit",
+    "SetClipAudioFadeEdit",
     "SetClipColorEdit",
     "SetClipOpacityEdit",
     "SetVideoColorInterpretationEdit",
@@ -877,6 +880,30 @@ class SetTrackAudioLevelEdit:
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
         AudioElementMix(self.level_db)
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipAudioFadeEdit:
+    """Replace one Clip's head/tail audio fade (Audio Contract).
+
+    The fade is Clip-owned: it envelops every Audio Element of the Clip over the
+    Clip's visible program range. ``None`` disables both sides; a value with
+    both sides zero is refused by :class:`ClipAudioFade` so there is exactly one
+    representation of "no fade". The commit-time budget rule (``fade_in +
+    fade_out`` no longer than the visible Clip duration) is enforced by the
+    editor before any candidate is published, so an over-long or overlapping
+    value is refused instead of being silently shortened.
+    """
+
+    clip_id: EntityId
+    audio_fade: ClipAudioFade | None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        if self.audio_fade is not None and not isinstance(
+            self.audio_fade, ClipAudioFade
+        ):
+            raise TypeError("audio_fade must be a ClipAudioFade or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1961,6 +1988,7 @@ GraphEditOperation = (
     | SetClipOpacityEdit
     | SetClipBlendModeEdit
     | SetClipColorEdit
+    | SetClipAudioFadeEdit
     | SetVideoColorInterpretationEdit
     | RemoveVideoColorInterpretationEdit
     | AddClipKeyframeEdit
@@ -2044,6 +2072,7 @@ _DEFAULT_NAMES = {
     SetClipOpacityEdit: "Set Clip Opacity",
     SetClipBlendModeEdit: "Set Clip Blend Mode",
     SetClipColorEdit: "Set Clip Color",
+    SetClipAudioFadeEdit: "Set Clip Audio Fade",
     SetVideoColorInterpretationEdit: "Set Video Color Interpretation",
     RemoveVideoColorInterpretationEdit: "Remove Video Color Interpretation",
     AddClipKeyframeEdit: "Add Keyframe",
@@ -2238,6 +2267,8 @@ def _apply_clip_compositing(
         metadata=clip.metadata,
         compositing=updated_compositing,
         effects=clip.effects,
+        color=clip.color,
+        audio_fade=clip.audio_fade,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2273,6 +2304,63 @@ def _apply_clip_color(
         compositing=clip.compositing,
         effects=clip.effects,
         color=operation.color,
+        audio_fade=clip.audio_fade,
+    )
+    editor._replace_item(track, updated)  # type: ignore[attr-defined]
+
+
+def _apply_clip_audio_fade(
+    editor: object,
+    operation: SetClipAudioFadeEdit,
+) -> None:
+    """Rewrite one Clip's head/tail audio fade in place.
+
+    The existing _locked_owner guard rejects a locked Track with zero side
+    effects. Only a Clip that still owns an Audio Element is a legal target;
+    the Core Clip value enforces that existence rule. An over-long or
+    overlapping fade is refused with the stable ``clip_audio_fade_exceeds_clip``
+    reason instead of being clamped, and a value equal to the current one is a
+    no-op in the shared history engine.
+    """
+
+    track, clip = editor._locked_owner(  # type: ignore[attr-defined]
+        operation.clip_id
+    )
+    if not any(isinstance(element, AudioElement) for element in clip.elements):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip audio fade requires a Clip with an Audio Element",
+            entity_id=clip.id,
+            path=f"clips.{clip.id}.audio_fade",
+            details={"reason": "clip_has_no_audio_element"},
+        )
+    fade = operation.audio_fade
+    if fade is not None:
+        budget = clip.timeline_range.duration
+        if fade.fade_in + fade.fade_out > budget:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "Audio fade durations must fit inside the visible Clip",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.audio_fade",
+                details={
+                    "reason": "clip_audio_fade_exceeds_clip",
+                    "clip_duration": repr(budget),
+                    "fade_in": repr(fade.fade_in),
+                    "fade_out": repr(fade.fade_out),
+                },
+            )
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=clip.compositing,
+        effects=clip.effects,
+        color=clip.color,
+        audio_fade=fade,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2387,6 +2475,8 @@ def _apply_clip_effects(
         metadata=clip.metadata,
         compositing=clip.compositing,
         effects=tuple(effects),
+        color=clip.color,
+        audio_fade=clip.audio_fade,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2593,6 +2683,8 @@ def _replace_clip_with_compositing(
         metadata=clip.metadata,
         compositing=compositing,
         effects=clip.effects,
+        color=clip.color,
+        audio_fade=clip.audio_fade,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -3105,6 +3197,12 @@ def _apply_operation(
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)
         _apply_clip_compositing(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetClipAudioFadeEdit):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_audio_fade(editor, operation)
         candidate.validate()
         return candidate
     if isinstance(operation, SetClipColorEdit):

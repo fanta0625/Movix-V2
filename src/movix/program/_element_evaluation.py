@@ -52,6 +52,7 @@ from fractions import Fraction
 from movix.core import CoreError, ErrorCode, Time, TimeRange
 from movix.core import (
     AudioElement,
+    ClipAudioFade,
     Clip,
     ClipBlendMode,
     ClipColorAdjustments,
@@ -69,6 +70,7 @@ from movix.core import (
     transition_program_range,
     transition_required_handles,
 )
+from .models import AudioFadeEnvelope
 
 __all__ = (
     "ElementAudioContribution",
@@ -124,6 +126,7 @@ class ElementAudioContribution:
     source_range: TimeRange
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -603,6 +606,7 @@ def select_audio_contributions(
                         key=_key(track, item, element),
                         level_db=element.mix.level_db + track.audio_level_db,
                         channels=element.mix.channels,
+                        fade=_program_audio_fade(item),
                         timeline_range=timeline_range,
                         source_range=TimeRange(
                             start=(
@@ -614,6 +618,20 @@ def select_audio_contributions(
                     )
                 )
     return tuple(contributions)
+
+
+def _program_audio_fade(clip: object) -> AudioFadeEnvelope | None:
+    """Resolve one Clip's persistent audio fade to its program anchors.
+
+    Every Audio Element of a composite Clip shares this one Clip-owned envelope,
+    so a Clip never gets one fade pair per member. A Clip without a fade yields
+    ``None`` and the shared DSP applies no envelope.
+    """
+
+    fade = getattr(clip, "audio_fade", None)
+    if not isinstance(fade, ClipAudioFade):
+        return None
+    return AudioFadeEnvelope(fade=fade, clip_range=clip.timeline_range)
 
 
 def presentation_source_range(

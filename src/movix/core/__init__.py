@@ -10,6 +10,9 @@ from ._audio_mix import (
     AUDIO_LEVEL_MAX_DB,
     AUDIO_LEVEL_MIN_DB,
     AudioElementMix,
+    AudioFadeEnvelope,
+    ClipAudioFade,
+    audio_fade_gain,
 )
 from ._caption import (
     CAPTION_BACKGROUND_PADDING_FRACTION_MAX,
@@ -209,6 +212,9 @@ __all__ = [
     "AUDIO_LEVEL_MIN_DB",
     "AUDIO_LEVEL_MAX_DB",
     "AudioElementMix",
+    "AudioFadeEnvelope",
+    "ClipAudioFade",
+    "audio_fade_gain",
     "CAPTION_BACKGROUND_PADDING_FRACTION_MAX",
     "CAPTION_MAX_WIDTH_FRACTION_MAX",
     "CAPTION_MAX_WIDTH_FRACTION_MIN",

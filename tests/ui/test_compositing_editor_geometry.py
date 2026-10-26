@@ -7,20 +7,33 @@ on-screen frame corners; no Qt and no Project state are involved.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
 
 from movix.core import (
     ClipBlendMode,
+    ClipEffect,
+    ClipEffectKind,
     ClipTransform,
+    CropEffectParams,
     ProgramCanvas,
+    Time,
     VideoDisplayTransform,
 )
 from movix.ui._compositing_editor import (
+    CROP_DRAG_INVALID,
+    CROP_HANDLE_NAMES,
     ClipCompositingEditorProjection,
     canvas_display_extent,
     composition_corners,
+    crop_entry_window,
+    crop_handle_display_points,
+    crop_insets_from_display_point,
+    crop_window_display_points,
+    display_point_to_source_normalized,
+    effect_crop_window,
     rectangle_scale_from_corner,
     source_center_display,
     source_display_extent,
@@ -112,3 +125,201 @@ def test_canvas_display_extent_applies_par() -> None:
     assert canvas_display_extent(
         ProgramCanvas(1920, 1080, Fraction(3, 2))
     ) == (Fraction(2880), Fraction(1080))
+
+
+def test_crop_window_maps_through_scale_rotation_and_position() -> None:
+    transform = ClipTransform(
+        position_x=Fraction(20),
+        position_y=Fraction(-10),
+        scale=Fraction(1, 2),
+        rotation_degrees_cw=Fraction(0),
+    )
+    projection = _projection(transform)
+    params = CropEffectParams(
+        left=Fraction(1, 4),
+        top=Fraction(1, 8),
+        right=Fraction(1, 4),
+        bottom=Fraction(1, 8),
+    )
+    assert crop_entry_window(params) == (
+        Fraction(1, 4),
+        Fraction(1, 8),
+        Fraction(3, 4),
+        Fraction(7, 8),
+    )
+    # The source is 1920x1080 shown at half scale, centered at (980, 530).
+    corners = crop_window_display_points(projection, params)
+    assert corners[0] == pytest.approx((740.0, 327.5))
+    assert corners[2] == pytest.approx((1220.0, 732.5))
+    handles = crop_handle_display_points(projection, params)
+    assert tuple(name for name, _x, _y in handles) == CROP_HANDLE_NAMES
+    by_name = {name: (x, y) for name, x, y in handles}
+    assert by_name["left"] == pytest.approx((740.0, 530.0))
+    assert by_name["bottom_right"] == pytest.approx((1220.0, 732.5))
+
+
+def test_crop_handle_round_trip_survives_rotation_scale_and_par() -> None:
+    """Every handle maps forward and back through the same exact geometry."""
+
+    transform = ClipTransform(
+        position_x=Fraction(37, 2),
+        position_y=Fraction(-13),
+        scale=Fraction(3, 2),
+        rotation_degrees_cw=Fraction(37),
+    )
+    projection = _projection(
+        transform,
+        source_width=Fraction(160) * Fraction(3, 2),
+        source_height=Fraction(96),
+    )
+    params = CropEffectParams(
+        left=Fraction(1, 10),
+        top=Fraction(1, 8),
+        right=Fraction(1, 20),
+        bottom=Fraction(3, 20),
+    )
+    for name, display_x, display_y in crop_handle_display_points(
+        projection, params
+    ):
+        normalized_x, normalized_y = display_point_to_source_normalized(
+            projection, display_x, display_y
+        )
+        # The forward point of the matching inset is recovered within the
+        # exact-Fraction resolution used by the drag.
+        expected = crop_entry_window(params)
+        if name in ("left", "top_left", "bottom_left"):
+            assert normalized_x == pytest.approx(float(expected[0]))
+        if name in ("right", "top_right", "bottom_right"):
+            assert normalized_x == pytest.approx(float(expected[2]))
+        if name in ("top", "top_left", "top_right"):
+            assert normalized_y == pytest.approx(float(expected[1]))
+        if name in ("bottom", "bottom_left", "bottom_right"):
+            assert normalized_y == pytest.approx(float(expected[3]))
+        candidate = crop_insets_from_display_point(
+            projection,
+            params,
+            handle=name,
+            display_x=display_x,
+            display_y=display_y,
+        )
+        assert isinstance(candidate, CropEffectParams)
+        assert candidate == params
+
+
+def test_edge_drag_changes_only_its_own_inset() -> None:
+    projection = _projection(ClipTransform())
+    params = CropEffectParams(left=Fraction(1, 4))
+    # Drag the left edge to 3/4 of the source width, i.e. left inset 3/4.
+    candidate = crop_insets_from_display_point(
+        projection,
+        params,
+        handle="left",
+        display_x=0.75 * 1920.0,
+        display_y=540.0,
+    )
+    assert candidate == CropEffectParams(left=Fraction(3, 4))
+    # Top/bottom/right insets are untouched by a left edge drag.
+    assert isinstance(candidate, CropEffectParams)
+    assert candidate.top == params.top
+    assert candidate.right == params.right
+    assert candidate.bottom == params.bottom
+
+
+def test_crop_drag_refuses_a_window_without_visible_pixels() -> None:
+    projection = _projection(ClipTransform())
+    params = CropEffectParams()
+    candidate = crop_insets_from_display_point(
+        projection,
+        params,
+        handle="left",
+        display_x=1920.0,
+        display_y=540.0,
+    )
+    assert candidate == CROP_DRAG_INVALID
+    candidate = crop_insets_from_display_point(
+        projection,
+        params,
+        handle="top",
+        display_x=960.0,
+        display_y=1080.0,
+    )
+    assert candidate == CROP_DRAG_INVALID
+
+
+def test_crop_drag_clamps_the_pointer_to_the_source_rectangle() -> None:
+    projection = _projection(ClipTransform())
+    params = CropEffectParams(left=Fraction(1, 4), top=Fraction(1, 4))
+    candidate = crop_insets_from_display_point(
+        projection,
+        params,
+        handle="left",
+        display_x=-500.0,
+        display_y=-500.0,
+    )
+    assert candidate == CropEffectParams(top=Fraction(1, 4))
+    candidate = crop_insets_from_display_point(
+        projection,
+        params,
+        handle="top_left",
+        display_x=-500.0,
+        display_y=2_500.0,
+    )
+    # The corner handle clamps each axis independently and keeps a visible
+    # region by refusing the impossible bottom inset.
+    assert candidate == CROP_DRAG_INVALID
+
+
+def test_crop_mode_uses_one_entry_window_not_the_intersection() -> None:
+    first = ClipEffect(
+        "crop-a", ClipEffectKind.CROP, CropEffectParams(left=Fraction(1, 4))
+    )
+    second = ClipEffect(
+        "crop-b", ClipEffectKind.CROP, CropEffectParams(right=Fraction(1, 2))
+    )
+    projection = replace(
+        _projection(ClipTransform()), effects=(first, second)
+    )
+    assert effect_crop_window(projection.effects, local_time=Time.zero()) == (
+        Fraction(1, 4),
+        Fraction(0),
+        Fraction(1, 2),
+        Fraction(1),
+    )
+    assert crop_entry_window(first.params) == (
+        Fraction(1, 4),
+        Fraction(0),
+        Fraction(1),
+        Fraction(1),
+    )
+
+
+def test_crop_participation_uses_the_half_open_active_range() -> None:
+    from movix.core import TimeRange
+
+    active_range = TimeRange(
+        Time.seconds(1), Time.seconds(2) - Time.seconds(1)
+    )
+    entry = ClipEffect(
+        "crop-range",
+        ClipEffectKind.CROP,
+        CropEffectParams(left=Fraction(1, 4)),
+        active_range=active_range,
+    )
+    effects = (entry,)
+    # Start is inside [start, end); the end instant itself is outside.
+    assert effect_crop_window(
+        effects, local_time=Time.seconds(1)
+    ) == (Fraction(1, 4), Fraction(0), Fraction(1), Fraction(1))
+    assert effect_crop_window(
+        effects, local_time=Time.seconds(2)
+    ) == (Fraction(0), Fraction(0), Fraction(1), Fraction(1))
+    # A persistently disabled entry never participates either.
+    disabled = ClipEffect(
+        "crop-disabled",
+        ClipEffectKind.CROP,
+        CropEffectParams(left=Fraction(1, 4)),
+        enabled=False,
+    )
+    assert effect_crop_window(
+        (disabled,), local_time=Time.seconds(1)
+    ) == (Fraction(0), Fraction(0), Fraction(1), Fraction(1))

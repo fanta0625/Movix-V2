@@ -9,7 +9,9 @@ surface family:
 * :class:`MonitorVideoParameterDraft` — uncommitted Clip Transform, Clip
   Opacity and/or effect-stack entries of exactly one video Clip,
 * :class:`MonitorAudioLevelDraft` — an uncommitted Audio Element and/or Media
-  Track level adjustment.
+  Track level adjustment,
+* :class:`MonitorAudioFadeDraft` — an uncommitted Clip-owned head/tail audio
+  fade.
 
 Nothing here is Project content. A draft never enters the Project, history,
 dirty state, revision, Save/Reopen, recovery candidates or the Export plan and
@@ -39,6 +41,7 @@ from movix.core import (
     AUDIO_LEVEL_MAX_DB,
     AUDIO_LEVEL_MIN_DB,
     BlurEffectParams,
+    ClipAudioFade,
     ClipEffectKind,
     ClipTransform,
     CropEffectParams,
@@ -47,6 +50,7 @@ from movix.core import (
     EntityId,
     GraphicsItem,
     SharpenEffectParams,
+    TimeRange,
 )
 
 #: The one parameter value type each closed effect kind accepts, mirroring the
@@ -213,14 +217,40 @@ class MonitorAudioLevelDraft:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class MonitorAudioFadeDraft:
+    """Uncommitted head/tail audio fade of exactly one Clip.
+
+    The fade is Clip-owned, so the draft names one ``clip_id`` and carries the
+    Clip's own visible range as the envelope anchor (the shared DSP needs it to
+    express the ramp without looking up the Project again). ``fade=None`` means
+    "no fade" and is only meaningful as a candidate for turning both sides off.
+    """
+
+    clip_id: EntityId
+    fade: ClipAudioFade | None
+    clip_range: TimeRange
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        if self.fade is not None and not isinstance(self.fade, ClipAudioFade):
+            raise TypeError("fade must be a ClipAudioFade or None")
+        if not isinstance(self.clip_range, TimeRange):
+            raise TypeError("clip_range must be a TimeRange")
+
+
 MonitorDraft = (
-    MonitorGraphicsDraft | MonitorVideoParameterDraft | MonitorAudioLevelDraft
+    MonitorGraphicsDraft
+    | MonitorVideoParameterDraft
+    | MonitorAudioLevelDraft
+    | MonitorAudioFadeDraft
 )
 
 _DRAFT_TYPES = (
     MonitorGraphicsDraft,
     MonitorVideoParameterDraft,
     MonitorAudioLevelDraft,
+    MonitorAudioFadeDraft,
 )
 
 
@@ -242,6 +272,7 @@ def _require_monitor_draft(value: object | None) -> MonitorDraft | None:
 
 
 __all__ = [
+    "MonitorAudioFadeDraft",
     "MonitorAudioLevelDraft",
     "MonitorDraft",
     "MonitorEffectDraft",

@@ -30,7 +30,9 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from ._animation import ClipAnimation, copy_animation_for_new_clip
+from ._audio_mix import ClipAudioFade
 from ._clip import (
+    AudioElement,
     Clip,
     ClipColorAdjustments,
     ClipCompositing,
@@ -184,6 +186,16 @@ def _copy_compositing_for_result(
     return None
 
 
+def _retained_audio_fade(
+    clip: Clip, elements: Sequence[ClipElement]
+) -> ClipAudioFade | None:
+    """Retain the Clip-owned audio fade only while an audio member remains."""
+
+    if any(isinstance(element, AudioElement) for element in elements):
+        return clip.audio_fade
+    return None
+
+
 def _rebuild(
     clip: Clip,
     *,
@@ -235,6 +247,7 @@ def _rebuild(
         compositing=compositing,
         effects=effects,
         color=_retained_color(clip, element_values),
+        audio_fade=_retained_audio_fade(clip, element_values),
     )
 
 
@@ -485,6 +498,7 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         compositing=clip.compositing,
         effects=clip.effects,
         color=clip.color,
+        audio_fade=clip.audio_fade,
     )
 
 
@@ -904,4 +918,5 @@ def copy_clip(
         compositing=compositing,
         effects=effects,
         color=_retained_color(clip, elements),
+        audio_fade=_retained_audio_fade(clip, elements),
     )

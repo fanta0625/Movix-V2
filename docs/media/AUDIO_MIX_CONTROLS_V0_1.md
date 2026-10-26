@@ -79,6 +79,55 @@ Workspace 音频面板的提交边界（2026-10-24 起）：
 - 草稿不进入 Project、codec、history、dirty、revision、Save/Reopen、recovery、meter 缓存或
   Export plan 与冻结输入；Export 只读已接受电平。不存在第二份电平草稿或第二 mix owner。
 
+## Clip 头尾淡入淡出（2026-10-26 交付）
+
+`AUD-UC-001`（`AUD-REQ-102` 细化）的实现契约。只增加简单 Clip 头尾 fade，不引入 bus、
+任意曲线库或 crossfade 编辑器。
+
+- **owner 与持久值**：Core `Clip.audio_fade: ClipAudioFade | None`，
+  `ClipAudioFade { fade_in: Time, fade_out: Time }`，两侧都是非负精确 `Time`；两侧同时为 0
+  被拒绝，`None` 是“无淡变”的唯一表示。淡变属于 **Clip 容器**，不是 Element 字段：一个复合
+  Clip 的**每个** Audio Element 都共享同一对头尾时长，不按成员各存一份。Clip 必须仍含至少一个
+  Audio Element 才能持有该值（无音频的重建结果必须清除，和 compositing/effects 的存在规则一致）。
+- **单位与锚点**：`fade_in` 从 Clip 可见起点度量，`fade_out` 从 Clip 可见终点向前度量；数值与
+  Workspace 显示的 Clip 可见长度使用同一精确时间。视频转场的 Fade 与视频层无关，不得当作音频淡变。
+- **包络政策（单一 owner：Core `audio_fade_gain` / `AudioFadeEnvelope.gain_at`）**：
+  `gain_in = min(1, (t - start) / fade_in)`，`gain_out = min(1, (end - t) / fade_out)`，
+  两者相乘。重叠时保留乘积而不是改写用户值；`0` 表示该侧关闭；可见范围之外增益为 0。
+  增益顺序为 **fade 包络 × Element dB × Track dB**，最终仍在共享 DSP 的 float64 累加后一次性饱和。
+- **提交期预算**：显式提交时要求 `fade_in + fade_out <= 可见 Clip 长度`；超长/重叠被结构化拒绝
+  （`clip_audio_fade_exceeds_clip`），不静默钳制、不改写输入；UI 在提交前显示该预算与拒绝说明。
+- **结构编辑传播**：move/slip/trim/ripple/roll/slide/split/residue/detach/copy/duplicate 保留已存值
+  不变（与 Clip-local keyframe 的“范围外值不永久删除”一致）；trim 使总和超出可见长度时，包络按上述
+  规则在可见范围内求值，延长后恢复。detach/overwrite 结果不再含 Audio Element 时清除该值，
+  含音频的结果保留。
+- **编辑事务**：`movix.editing.SetClipAudioFadeEdit` 走唯一 history；locked/stale/非法值零副作用，
+  同值 no-op 不产生 entry/revision/dirty；Undo/Redo、Save/Reopen 与语义快照逐值恢复。
+  ``SetClipAudioFadeCommandPayload``（`EDIT_SET_CLIP_AUDIO_FADE`）携带 `expected` 版本。
+- **Program / Preview / Export**：Core `AudioFadeEnvelope` 由 Program 按贡献解析到
+  Clip 绝对区间（`fade` 字段），进入 instant/segment/execution window；`movix.media` 只在共享 DSP
+  边界把它换算成输出帧网格上的 4 个整数端点；Preview 与 Export 使用同一 `decode_and_mix_audio`
+  与同一 Rust `mix_controlled_pcm` 每帧增益。
+- **实时预听（PM-UC-001）**：Workspace 音频面板的 fade 滑块发布
+  `MonitorAudioFadeDraft(clip_id, fade, clip_range)`；Preview 只按 `clip_id` 替换该 Clip 的包络，
+  且要求草稿的 Clip 区间覆盖当前请求窗口。草稿不进入 Project/history/dirty/revision/Save/Recovery/
+  Export；Escape、目标/选择/revision 变化、拒绝与切标签都回收。
+- **UI 入口**：Audio mix 面板的 `Fade in` / `Fade out` 是**精确文本字段**（分数或小数，如 `1/3`、
+  `0.5`），独立滑块、`Clear audio fade` 与预算反馈；`0` 秒表示关闭该侧，两侧都 0 即 `None`。
+  锁轨显示原因并拒绝。
+- **精确性不变量（2026-10-26 返修）**：字段显示与提交都用 accepted `Time` 的精确值，不使用会
+  四舍五入的浮点控件；聚焦/失焦、Enter、修改另一侧而未提交等“无实际输入”的边界不得产生事务或
+  改变 accepted 值。字段没有控件范围，不得把结构性 trim 后保留的超长值静默裁剪或改写；超预算只
+  显示原因并拒绝提交。
+- **滑块同步不变量**：滑块是 accepted 值的第二视图。Undo/Redo、Save/Reopen、切换 Track/Clip/
+  Element、Escape 取消手势后，字段文本与滑块句柄都必须在同一次投影内回到 accepted 值；下一次
+  滑块操作从该值开始并只提交一次。
+- **验收**：Core 包络/存在规则/传播、codec 往返、editing 单事务/拒绝矩阵、Program 解析、
+  共享 DSP 首/中/尾样本（固定幅度 WAV）、真实 fixture 的 Program→DSP 采样比、
+  真实 PyAV Export backend 的 AAC 输出包络（有损按窗口/容差）、Workspace 精确字段/滑块同步/
+  清除/Undo/Redo/Save-Reopen/切对象/取消与中文 catalogue。回归入口：
+  `tests/ui/test_qt_audio_fade_field_semantic.py`、`tests/export/test_audio_fade_export_backend.py`。
+
 ## Meter observation
 
 shared mixer 从最终饱和前的真实 PCM 产生每个 Track 和 master 的 sample peak（按设备/导出协商的 mono/stereo 输出声道）；

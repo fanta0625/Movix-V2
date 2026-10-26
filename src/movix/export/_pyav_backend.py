@@ -1181,6 +1181,7 @@ def _mix_audio_chunk(
                 track_id=source.track_id,
                 level_db=source.level_db,
                 channels=source.channels,
+                fade=source.fade,
                 media_path=_local_media_path(source.media_target),
                 source_range=TimeRange(source_start, timeline_range.duration),
                 binding=source.binding,

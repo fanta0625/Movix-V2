@@ -9,6 +9,7 @@ from movix.core._project_snapshot import (
     ProjectSemanticSnapshot,
 )
 from movix.core import (
+    AudioFadeEnvelope,
     CaptionLanguage,
     CaptionStyle,
     ClipBlendMode,
@@ -574,6 +575,7 @@ class ProgramAudioSpan:
     source_range: TimeRange
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -596,6 +598,10 @@ class ProgramAudioSpan:
             raise ValueError(
                 "audio timeline_range and source_range durations must match"
             )
+        if self.fade is not None and not isinstance(
+            self.fade, AudioFadeEnvelope
+        ):
+            raise TypeError("fade must be a AudioFadeEnvelope or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -737,6 +743,7 @@ class ProgramInstantAudio:
     source_time: Time
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -749,6 +756,17 @@ class ProgramInstantAudio:
         )
         _require_non_negative_time(self.program_time, field_name="program_time")
         _require_non_negative_time(self.source_time, field_name="source_time")
+        if self.fade is not None and not isinstance(
+            self.fade, AudioFadeEnvelope
+        ):
+            raise TypeError("fade must be a AudioFadeEnvelope or None")
+
+    def fade_gain_at(self, at: Time) -> Fraction:
+        """Return the exact linear fade gain of this contribution at ``at``."""
+
+        if self.fade is None:
+            return Fraction(1)
+        return self.fade.gain_at(at)
 
 
 def _frame_time_at(at: Time, edit_rate: FrameRate) -> Time:

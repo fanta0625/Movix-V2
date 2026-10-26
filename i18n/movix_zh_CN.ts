@@ -2022,6 +2022,11 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Append the selected media to the timeline. The Source patch target track and its stream selection decide where it lands.</source>
         <translation>把选中素材追加到时间线。落点由源监视器的补丁目标轨与流选择决定。</translation>
     </message>
+    <message><source>★ Favorites</source><translation>★ 收藏</translation></message>
+    <message><source>Show favorite assets only</source><translation>仅显示收藏素材</translation></message>
+    <message><source>Favorites could not be saved; this change only lasts for this session.</source><translation>收藏无法保存；此更改仅在本次会话中有效。</translation></message>
+    <message><source>Added to favorites.</source><translation>已加入收藏。</translation></message>
+    <message><source>Removed from favorites.</source><translation>已从收藏中移除。</translation></message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
@@ -2366,6 +2371,21 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Element level slider</source>
         <translation>元素电平滑块</translation>
     </message>
+    <message><source>Clip audio fade</source><translation>片段音频淡入淡出</translation></message>
+    <message><source>No Clip selected</source><translation>未选择片段</translation></message>
+    <message><source>{clip} · visible length {seconds:.3f} s</source><translation>{clip} · 可见长度 {seconds:.3f} 秒</translation></message>
+    <message><source>Fade in</source><translation>淡入</translation></message>
+    <message><source>Fade out</source><translation>淡出</translation></message>
+    <message><source>Clear audio fade</source><translation>清除音频淡入淡出</translation></message>
+    <message><source>Audio fade in slider</source><translation>音频淡入滑块</translation></message>
+    <message><source>Audio fade out slider</source><translation>音频淡出滑块</translation></message>
+    <message><source>The Clip is on a locked track; unlock it to edit its fade.</source><translation>该片段位于锁定轨道上；请解锁后再编辑其淡入淡出。</translation></message>
+    <message><source>Fade in plus fade out must fit inside the Clip's visible length ({seconds:.3f} s). Nothing was changed; lower one of them.</source><translation>淡入加淡出必须位于片段的可见长度（{seconds:.3f} 秒）内。未修改任何内容；请减小其中一个。</translation></message>
+    <message><source>Fade in and fade out are measured from the Clip's visible start and end; 0 s turns that side off.</source><translation>淡入和淡出分别从片段可见起点和终点计算；0 秒表示关闭该侧。</translation></message>
+    <message><source>Fade in seconds</source><translation>淡入秒数</translation></message>
+    <message><source>Fade out seconds</source><translation>淡出秒数</translation></message>
+    <message><source>Fade duration in seconds (fraction or decimal); 0 turns this side off.</source><translation>淡变时长（秒，可用分数或小数）；0 表示关闭该侧。</translation></message>
+    <message><source>Enter a non-negative fade duration in seconds, for example 0.5 or 1/3.</source><translation>请输入非负的淡变时长（秒），例如 0.5 或 1/3。</translation></message>
 </context>
   <context>
     <name>_ClipCompositingPanel</name>
@@ -3294,6 +3314,13 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Restricted caption preview for caption track {track}. This frame is not a reliable caption result.</source>
         <translation>字幕轨 {track} 的字幕预览受限。此帧不是可靠的字幕结果。</translation>
     </message>
+    <message><source>Crop mode: drag an edge or corner on the Program Monitor, or type exact inset values. Releasing applies once; Escape cancels.</source><translation>裁剪模式：在节目监视器上拖动边或角，或输入精确裁切值。释放后提交一次；按 Esc 取消。</translation></message>
+    <message><source>This Crop is disabled. It stays in the effect stack but does not affect this frame, so it cannot be dragged.</source><translation>此裁剪已停用。它仍保留在效果栈中，但不影响当前帧，因此无法拖动。</translation></message>
+    <message><source>This Crop is not active at the current frame. It stays in the effect stack; move the playhead into its range to drag it.</source><translation>此裁剪在当前帧不生效。它仍保留在效果栈中；将播放头移入其生效范围后即可拖动。</translation></message>
+    <message><source>This Crop cannot be dragged on the canvas right now. It stays in the effect stack.</source><translation>当前无法在画布上拖动此裁剪。它仍保留在效果栈中。</translation></message>
+    <message><source>This crop would remove the whole visible picture, so the drag was cancelled and nothing was changed.</source><translation>该裁剪会移除全部可见画面，因此已取消拖动，未修改任何内容。</translation></message>
+    <message><source>This Crop does not affect the current frame, so it cannot be dragged. It stays in the effect stack.</source><translation>此裁剪不影响当前帧，因此无法拖动。它仍保留在效果栈中。</translation></message>
+    <message><source>The Clip is on a locked track, so its Crop cannot be dragged. Unlock the track to edit it.</source><translation>该片段位于锁定轨道上，无法拖动其裁剪。请解锁轨道后再编辑。</translation></message>
 </context>
 <context>
     <name>WorkspaceWindow</name>
@@ -4497,5 +4524,11 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The alignment was refused.</source>
         <translation>对齐被拒绝。</translation>
     </message>
+  </context>
+  <context>
+    <name>_MediaAssetCard</name>
+    <message><source>Add to favorites</source><translation>加入收藏</translation></message>
+    <message><source>Remove from favorites</source><translation>从收藏中移除</translation></message>
+    <message><source>Favorite {name}</source><translation>收藏 {name}</translation></message>
   </context>
 </TS>

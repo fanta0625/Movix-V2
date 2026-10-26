@@ -525,6 +525,89 @@ def test_crop_draft_repaints_only_its_own_region(
         _dispose_window(window, qt_application)
 
 
+def _canvas_widget_point(
+    preview: Any, display_x: float, display_y: float,
+) -> tuple[float, float]:
+    """Map one canvas display pixel to a widget position by hand.
+
+    The Program canvas is fitted inside the preview label, so the test derives
+    the widget position from the published canvas rectangle instead of asking
+    the production geometry for its own expected value.
+    """
+
+    box = preview._composition_label().canvas_rect()
+    scale = box.width() / 1_920.0
+    return box.x() + display_x * scale, box.y() + display_y * scale
+
+
+def test_canvas_crop_drag_repaints_then_commits_once(
+    qt_application, tmp_path: Path,
+) -> None:
+    project = _derived_project(
+        tmp_path, name="crop-canvas-drag.movix.json", effects=(_crop_entry(),)
+    )
+    window = WorkspaceWindow()
+    driver = WorkspaceDriver(window, application=qt_application)
+    points = (_LEFT, _RIGHT)
+    try:
+        preview = _open(window, driver, project)
+        runtime = window._current_runtime()
+        session = window.workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        )
+        before = session.observe()
+        accepted = _samples(preview, points)
+        assert accepted is not None
+        driver.open_inspector_page("effects")
+        preview.root.effects_panel().select_effect("effect-crop")
+        driver.wait_for(
+            lambda: preview.crop_mode_active() and preview.crop_drag_enabled(),
+            description="the selected Crop entry to enter canvas crop mode",
+            timeout_ms=10_000,
+        )
+
+        # The left Crop handle sits on the source edge; dragging it to the
+        # source center previews a half-width crop through the shared monitor
+        # draft path, so the real Program pixels change left of the center.
+        _start_x, handle_y = preview.crop_handle_point("left")
+        center_x, _center_y = _canvas_widget_point(preview, 960.0, 540.0)
+        preview.press_crop_handle("left")
+        preview.move_crop_handle_to(center_x, handle_y)
+        changed = _wait_for_change(driver, preview, accepted, points=points)
+        assert changed[0] != accepted[0]
+        assert changed[1] == accepted[1]
+        assert session.observe().editing.history.entry_count == (
+            before.editing.history.entry_count
+        )
+        assert session.observe().project.timeline.get_clip(
+            _OVERLAY_CLIP
+        ).effects[0].params.left == Fraction(0)
+
+        # Escape restores the accepted picture and writes nothing.
+        preview.escape_crop_drag()
+        _wait_for_restore(driver, preview, accepted, points=points)
+        assert session.observe().editing.history.entry_count == (
+            before.editing.history.entry_count
+        )
+
+        # A real release is the single commit boundary for the same entry.
+        preview.drag_crop_handle_to("left", center_x, handle_y)
+        driver.wait_for(
+            lambda: session.observe().project.timeline.get_clip(
+                _OVERLAY_CLIP
+            ).effects[0].params.left > Fraction(1, 3),
+            description="the Crop release to commit the dragged inset once",
+            observe=lambda: session.observe().project.timeline.get_clip(
+                _OVERLAY_CLIP
+            ).effects[0].params.left,
+        )
+        assert session.observe().editing.history.entry_count == (
+            before.editing.history.entry_count + 1
+        )
+    finally:
+        _dispose_window(window, qt_application)
+
+
 def test_mask_draft_repaints_while_set_mask_stays_the_commit(
     qt_application, tmp_path: Path,
 ) -> None:

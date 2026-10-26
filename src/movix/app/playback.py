@@ -15,6 +15,7 @@ from movix.core import (
     TimeRange,
 )
 from movix.media import AudioOutputSpec
+from movix.core import AudioFadeEnvelope
 from movix.program import ProgramExecutionWindowVideoSample
 from movix.ui import PreviewRequest
 
@@ -166,6 +167,7 @@ class AudioDecodeContribution:
     track_id: EntityId = ""
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_range, TimeRange):
@@ -184,6 +186,8 @@ class AudioDecodeContribution:
             raise ValueError("binding must identify an exact AUDIO stream")
         if not isinstance(self.media_target, LocalSemanticMediaTarget):
             raise TypeError("media_target must be a LocalSemanticMediaTarget")
+        if self.fade is not None and not isinstance(self.fade, AudioFadeEnvelope):
+            raise TypeError("fade must be a AudioFadeEnvelope or None")
 
 
 @dataclass(frozen=True, slots=True)

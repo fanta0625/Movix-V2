@@ -3,7 +3,7 @@
 from fractions import Fraction
 from math import log10
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -11,7 +11,9 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QProgressBar,
     QVBoxLayout,
@@ -19,15 +21,30 @@ from PySide6.QtWidgets import (
 )
 
 from movix.app import (
-    AVPreviewState, MonitorAudioLevelDraft, PlaybackStatus,
+    AVPreviewState,
+    MonitorAudioFadeDraft,
+    MonitorAudioLevelDraft,
+    PlaybackStatus,
     SetAudioMixCommandPayload,
+    SetClipAudioFadeCommandPayload,
 )
 from movix.core import (
-    AUDIO_LEVEL_MAX_DB, AUDIO_LEVEL_MIN_DB, AudioElement, AudioElementMix,
-    Project, TrackKind,
+    AUDIO_LEVEL_MAX_DB,
+    AUDIO_LEVEL_MIN_DB,
+    AudioElement,
+    AudioElementMix,
+    ClipAudioFade,
+    CoreError,
+    Project,
+    Time,
+    TrackKind,
 )
+from movix.ui._numeric_text import _fraction_text, _parse_fraction
 
 from ._inspector_slider import _InspectorSliderField
+
+# Sentinel for fade field text that cannot express a legal ClipAudioFade.
+_INVALID_FADE = object()
 
 
 class _AudioMixPanel(QGroupBox):
@@ -36,7 +53,13 @@ class _AudioMixPanel(QGroupBox):
     # parameter draft of this Track/Element, so Program Preview already plays the
     # drafted gain. ``None`` reclaims it.
     level_draft_previewed = Signal(object)
-    # True while one of this panel's level slider operations owns Escape.
+    # One finished Clip audio-fade edit: the whole Clip-owned fade value is
+    # submitted as one history transaction, ``None`` turning both sides off.
+    fade_requested = Signal(object)
+    # One fade slider gesture publishes its candidate as the session-only
+    # monitor draft so Preview already plays the drafted envelope.
+    fade_draft_previewed = Signal(object)
+    # True while one of this panel's level/fade slider operations owns Escape.
     gesture_active = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -65,6 +88,11 @@ class _AudioMixPanel(QGroupBox):
         # is only published when a draft really exists, so an ordinary
         # projection never flushes another surface's pending candidate.
         self._draft_published = False
+        # The Clip-owned audio fade this panel published as a monitor draft and
+        # the single-gesture record of the value it already submitted.
+        self._fade_draft_published = False
+        self._committed_fade: tuple[str, ClipAudioFade | None] | None = None
+        self._loading_fade = False
         self._meter_labels: dict[str, QLabel] = {}
         self._meter_bars: dict[str, tuple[QProgressBar, ...]] = {}
         layout = QVBoxLayout(self)
@@ -78,6 +106,13 @@ class _AudioMixPanel(QGroupBox):
         self.element_level = self._level("audioMixElementLevel")
         self.channels = QComboBox(self)
         self.channels.setObjectName("audioMixChannels")
+        # The narrow Inspector must stay readable at raised font scale and in
+        # longer locales: the combo may elide its longest preset instead of
+        # forcing the whole panel wider than its page.
+        self.channels.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.channels.setMinimumContentsLength(1)
         for label, value in (
             (self.tr("Automatic mono / stereo"), None),
             (self.tr("Stereo: left / right"), (0, 1)),
@@ -128,6 +163,41 @@ class _AudioMixPanel(QGroupBox):
             self.tr("Element level slider")
         )
         form.addRow("", self.element_level_slider)
+        self.fade_clip_label = QLabel(self.tr("No Clip selected"), self)
+        self.fade_clip_label.setObjectName("audioFadeClip")
+        self.fade_clip_label.setWordWrap(True)
+        form.addRow(self.tr("Clip audio fade"), self.fade_clip_label)
+        self.fade_in = self._fade_duration(
+            "audioFadeIn", self.tr("Fade in seconds")
+        )
+        self.fade_out = self._fade_duration(
+            "audioFadeOut", self.tr("Fade out seconds")
+        )
+        form.addRow(self.tr("Fade in"), self.fade_in)
+        self.fade_in_slider = _InspectorSliderField(
+            self.fade_in, minimum=0.0, maximum=1.0, steps=100, parent=self,
+        )
+        self.fade_in_slider.slider.setObjectName("audioFadeInSlider")
+        self.fade_in_slider.slider.setAccessibleName(
+            self.tr("Audio fade in slider")
+        )
+        form.addRow("", self.fade_in_slider)
+        form.addRow(self.tr("Fade out"), self.fade_out)
+        self.fade_out_slider = _InspectorSliderField(
+            self.fade_out, minimum=0.0, maximum=1.0, steps=100, parent=self,
+        )
+        self.fade_out_slider.slider.setObjectName("audioFadeOutSlider")
+        self.fade_out_slider.slider.setAccessibleName(
+            self.tr("Audio fade out slider")
+        )
+        form.addRow("", self.fade_out_slider)
+        self.fade_clear = QPushButton(self.tr("Clear audio fade"), self)
+        self.fade_clear.setObjectName("audioFadeClear")
+        form.addRow(self.fade_clear)
+        self.fade_feedback = QLabel(self)
+        self.fade_feedback.setObjectName("audioFadeFeedback")
+        self.fade_feedback.setWordWrap(True)
+        form.addRow(self.fade_feedback)
         form.addRow(self.tr("Source channels"), self.channels)
         form.addRow(self.tr("Left source channel"), self.left_channel)
         form.addRow(self.tr("Right source channel"), self.right_channel)
@@ -180,6 +250,23 @@ class _AudioMixPanel(QGroupBox):
         self.element_level_slider.gesture_changed.connect(
             self.gesture_active.emit
         )
+        self.fade_in.editingFinished.connect(self._commit_fade_in)
+        self.fade_out.editingFinished.connect(self._commit_fade_out)
+        self.fade_in_slider.slider.valueChanged.connect(
+            lambda _position: self._preview_fade()
+        )
+        self.fade_out_slider.slider.valueChanged.connect(
+            lambda _position: self._preview_fade()
+        )
+        self.fade_in_slider.gesture_cancelled.connect(self._clear_fade_draft)
+        self.fade_out_slider.gesture_cancelled.connect(self._clear_fade_draft)
+        self.fade_in_slider.gesture_changed.connect(
+            self.gesture_active.emit
+        )
+        self.fade_out_slider.gesture_changed.connect(
+            self.gesture_active.emit
+        )
+        self.fade_clear.clicked.connect(self._clear_fade)
         self.channels.currentIndexChanged.connect(
             self._channel_draft_changed
         )
@@ -189,6 +276,33 @@ class _AudioMixPanel(QGroupBox):
             "Levels commit when you finish editing the field. Apply commits the "
             "source channel mapping together with the current levels."
         ))
+
+    def _fade_duration(self, name: str, accessible: str) -> QLineEdit:
+        """Build one exact fade-duration editor.
+
+        The field is a plain line edit so the accepted exact ``Fraction``
+        round-trips losslessly: a spin box would round ``1/3`` to ``0.333`` and
+        then submit that rounded value on the next focus-out. It also has no
+        widget range, so a persisted value longer than the (possibly trimmed)
+        Clip stays visible instead of being silently clamped.
+        """
+
+        editor = QLineEdit(self)
+        editor.setObjectName(name)
+        editor.setAccessibleName(accessible)
+        editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+        editor.setMinimumWidth(48)
+        editor.setMaximumWidth(96)
+        editor.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        editor.setToolTip(
+            self.tr(
+                "Fade duration in seconds (fraction or decimal); 0 turns this "
+                "side off."
+            )
+        )
+        return editor
 
     def _level(self, name: str) -> QDoubleSpinBox:
         editor = QDoubleSpinBox(self)
@@ -307,6 +421,7 @@ class _AudioMixPanel(QGroupBox):
         self._clear_level_draft()
         if target is None:
             self.feedback.clear()
+            self._load_fade()
             return
         clip_id, element_id = target
         mix = self._project.timeline.get_clip(clip_id).element(element_id).mix
@@ -325,6 +440,7 @@ class _AudioMixPanel(QGroupBox):
             self._channel_mode_changed()
         finally:
             self._loading_element = False
+        self._load_fade()
         self.feedback.clear()
 
     def _channel_data(self, index: int) -> tuple[int, int] | str | None:
@@ -395,6 +511,237 @@ class _AudioMixPanel(QGroupBox):
             )
         )
 
+    def _fade_target(self) -> tuple[object, object] | None:
+        """Return the ``(clip, track)`` the fade fields address, if any.
+
+        The fade is Clip-owned, so the selected Audio Element only identifies
+        its Clip; one element of that Clip is enough to address the same
+        envelope every audio member shares.
+        """
+
+        target = self.element.currentData()
+        track_id = self.track.currentData()
+        if self._project is None or target is None or track_id is None:
+            return None
+        return (
+            self._project.timeline.get_clip(target[0]),
+            self._project.timeline.get_track(track_id),
+        )
+
+    def _set_fade_controls_enabled(self, enabled: bool) -> None:
+        for widget in (self.fade_in, self.fade_out, self.fade_clear):
+            widget.setEnabled(enabled)
+        self.fade_in_slider.set_enabled(enabled)
+        self.fade_out_slider.set_enabled(enabled)
+
+    def _load_fade(self) -> None:
+        """Rebind the Clip audio-fade fields from the accepted Project.
+
+        The field text is the accepted exact value, never a rounded decimal, so
+        focusing or leaving the field cannot submit a different value. The two
+        sliders are rebound to the Clip's visible length and then synchronised
+        from the fields, so Undo/Redo, Save/Reopen, a relink or a target switch
+        never leave a stale handle behind.
+        """
+
+        self._committed_fade = None
+        self._clear_fade_draft()
+        resolved = None if self._project is None else self._fade_target()
+        if resolved is None:
+            self._set_fade_controls_enabled(False)
+            self.fade_clip_label.setText(self.tr("No Clip selected"))
+            self.fade_feedback.clear()
+            self._loading_fade = True
+            try:
+                for editor in (self.fade_in, self.fade_out):
+                    editor.setText("0")
+            finally:
+                self._loading_fade = False
+            for slider in (self.fade_in_slider, self.fade_out_slider):
+                slider.sync_from_editor()
+            return
+        clip, track = resolved
+        seconds = float(clip.timeline_range.duration.to_fraction())
+        self.fade_clip_label.setText(
+            self.tr("{clip} · visible length {seconds:.3f} s").format(
+                clip=clip.name, seconds=seconds
+            )
+        )
+        steps = max(1, min(600, int(round(seconds * 100))))
+        for slider in (self.fade_in_slider, self.fade_out_slider):
+            slider.set_range(
+                minimum=0.0, maximum=max(0.001, seconds), steps=steps
+            )
+        accepted = clip.audio_fade
+        self._loading_fade = True
+        try:
+            self.fade_in.setText(
+                "0" if accepted is None
+                else _fraction_text(accepted.fade_in.to_fraction())
+            )
+            self.fade_out.setText(
+                "0" if accepted is None
+                else _fraction_text(accepted.fade_out.to_fraction())
+            )
+        finally:
+            self._loading_fade = False
+        for slider in (self.fade_in_slider, self.fade_out_slider):
+            slider.sync_from_editor()
+        self._set_fade_controls_enabled(not track.locked)
+        self._update_fade_feedback()
+
+    def _fade_candidate(self) -> ClipAudioFade | None | object:
+        """Return the fade value the two duration fields currently express.
+
+        Both fields are components of one Clip-owned value, so any finish
+        boundary submits exactly what they show; both zero means "no fade" and
+        is represented as ``None``. Unparseable or negative text returns the
+        module sentinel so every caller can refuse the candidate instead of
+        guessing a value.
+        """
+
+        fade_in = _parse_fraction(self.fade_in.text())
+        fade_out = _parse_fraction(self.fade_out.text())
+        if fade_in is None or fade_out is None:
+            return _INVALID_FADE
+        if fade_in < 0 or fade_out < 0:
+            return _INVALID_FADE
+        if fade_in == 0 and fade_out == 0:
+            return None
+        try:
+            return ClipAudioFade(
+                fade_in=Time.seconds(fade_in),
+                fade_out=Time.seconds(fade_out),
+            )
+        except CoreError:
+            return _INVALID_FADE
+
+    def _fade_fits_clip(self, fade: ClipAudioFade | None, clip: object) -> bool:
+        if fade is None:
+            return True
+        return fade.fade_in + fade.fade_out <= clip.timeline_range.duration
+
+    def _update_fade_feedback(self) -> None:
+        """State the commit-time fade budget before the field is submitted."""
+
+        resolved = None if self._project is None else self._fade_target()
+        if resolved is None:
+            self.fade_feedback.clear()
+            return
+        clip, track = resolved
+        if track.locked:
+            self.fade_feedback.setText(self.tr(
+                "The Clip is on a locked track; unlock it to edit its fade."
+            ))
+            return
+        candidate = self._fade_candidate()
+        if candidate is _INVALID_FADE:
+            self.fade_feedback.setText(self.tr(
+                "Enter a non-negative fade duration in seconds, for example "
+                "0.5 or 1/3."
+            ))
+            return
+        if not self._fade_fits_clip(candidate, clip):
+            seconds = float(clip.timeline_range.duration.to_fraction())
+            self.fade_feedback.setText(self.tr(
+                "Fade in plus fade out must fit inside the Clip's visible "
+                "length ({seconds:.3f} s). Nothing was changed; lower one of "
+                "them."
+            ).format(seconds=seconds))
+            return
+        self.fade_feedback.setText(self.tr(
+            "Fade in and fade out are measured from the Clip's visible start "
+            "and end; 0 s turns that side off."
+        ))
+
+    def _preview_fade(self) -> None:
+        """Publish the current fade candidate as the monitor fade draft."""
+
+        if self._loading_fade or self._version is None:
+            return
+        resolved = self._fade_target()
+        if resolved is None:
+            return
+        clip, track = resolved
+        if track.locked:
+            return
+        candidate = self._fade_candidate()
+        self._update_fade_feedback()
+        if candidate is _INVALID_FADE or not self._fade_fits_clip(
+            candidate, clip
+        ):
+            self._clear_fade_draft()
+            return
+        self._fade_draft_published = True
+        self.fade_draft_previewed.emit(
+            MonitorAudioFadeDraft(clip.id, candidate, clip.timeline_range)
+        )
+
+    def _clear_fade_draft(self) -> None:
+        """Reclaim the monitor fade draft this panel published, if any."""
+
+        if not self._fade_draft_published:
+            return
+        self._fade_draft_published = False
+        self.fade_draft_previewed.emit(None)
+
+    def _commit_fade(self) -> None:
+        """Submit the Clip-owned fade as one history transaction."""
+
+        if self._version is None or self._loading_fade:
+            return
+        resolved = self._fade_target()
+        if resolved is None:
+            return
+        clip, track = resolved
+        self._update_fade_feedback()
+        if track.locked:
+            self._load_fade()
+            self._update_fade_feedback()
+            return
+        candidate = self._fade_candidate()
+        if candidate is _INVALID_FADE:
+            # Unparseable text never becomes a value: restore the accepted one
+            # and explain why nothing was submitted.
+            self._load_fade()
+            self.fade_feedback.setText(self.tr(
+                "Enter a non-negative fade duration in seconds, for example "
+                "0.5 or 1/3."
+            ))
+            return
+        if not self._fade_fits_clip(candidate, clip):
+            # The value cannot be expressed: keep the accepted value visible
+            # and let the feedback explain why nothing was submitted.
+            self._load_fade()
+            self._update_fade_feedback()
+            return
+        if candidate == clip.audio_fade:
+            self._clear_fade_draft()
+            return
+        if self._committed_fade == (clip.id, candidate):
+            return
+        self._committed_fade = (clip.id, candidate)
+        self.fade_requested.emit(SetClipAudioFadeCommandPayload(
+            self._version, clip.id, candidate,
+        ))
+
+    def _commit_fade_in(self) -> None:
+        self._commit_fade()
+
+    def _commit_fade_out(self) -> None:
+        self._commit_fade()
+
+    def _clear_fade(self) -> None:
+        """Turn both fade sides off with one commit boundary."""
+
+        self._loading_fade = True
+        try:
+            self.fade_in.setText("0")
+            self.fade_out.setText("0")
+        finally:
+            self._loading_fade = False
+        self._commit_fade()
+
     def _clear_level_draft(self) -> None:
         """Reclaim the monitor level draft this panel published, if any."""
 
@@ -414,10 +761,13 @@ class _AudioMixPanel(QGroupBox):
 
         self._committed_track_level = None
         self._committed_element_level = None
+        self._committed_fade = None
         self._clear_level_draft()
+        self._clear_fade_draft()
         if self._project is None:
             return
         self._load_track()
+        self._load_fade()
 
     def _channel_draft_changed(self, *_args: object) -> None:
         """Show that the channel mapping is a draft until Apply writes it."""

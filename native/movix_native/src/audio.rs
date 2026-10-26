@@ -1300,27 +1300,82 @@ pub fn mix_pcm_payloads(
 
 pub type MeterPeaks = Vec<(String, Vec<f64>)>;
 
+/// One contribution's linear audio-fade envelope on the output frame grid.
+///
+/// All four values are output frame indices relative to the mixed window's
+/// first sample; they may be negative or beyond the window, and the per-sample
+/// gain clamps them. The head ramp runs from `start` to `fade_in_end`, the tail
+/// ramp from `fade_out_start` to `end`, and the two multiply where they
+/// overlap, so a preserved fade that outlives a shortened Clip stays
+/// deterministic instead of being rewritten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FadeEnvelope {
+    pub start: i64,
+    pub fade_in_end: i64,
+    pub fade_out_start: i64,
+    pub end: i64,
+}
+
+impl FadeEnvelope {
+    fn validate(self) -> Result<Self, AudioError> {
+        if self.start > self.fade_in_end || self.fade_out_start > self.end {
+            return Err(AudioError::new(
+                "media_audio_mix_invalid",
+                "Invalid audio fade envelope ordering",
+            ));
+        }
+        Ok(self)
+    }
+
+    /// The exact linear fade gain of one output frame inside this window.
+    pub fn gain_at(self, sample: i64) -> f64 {
+        let mut gain = 1.0f64;
+        let fade_in = self.fade_in_end - self.start;
+        if fade_in > 0 {
+            let position = (sample - self.start) as f64 / fade_in as f64;
+            gain *= position.clamp(0.0, 1.0);
+        }
+        let fade_out = self.end - self.fade_out_start;
+        if fade_out > 0 {
+            let remaining = (self.end - sample) as f64 / fade_out as f64;
+            gain *= remaining.clamp(0.0, 1.0);
+        }
+        gain
+    }
+}
+
 pub fn mix_controlled_pcm(
-    payloads: &[Vec<u8>], controls: &[(String, f64)], frame_count: i64,
+    payloads: &[Vec<u8>], controls: &[(String, f64)],
+    envelopes: &[Option<FadeEnvelope>], frame_count: i64,
     output: &AudioSpec, block_frames: usize,
 ) -> Result<(Vec<u8>, Vec<MeterPeaks>), AudioError> {
-    if frame_count < 0 || block_frames == 0 || payloads.len() != controls.len() {
+    if frame_count < 0 || block_frames == 0 || payloads.len() != controls.len()
+        || payloads.len() != envelopes.len()
+    {
         return Err(AudioError::new("media_audio_mix_invalid", "Invalid controlled mix dimensions"));
     }
     let channels = output.channel_count as usize;
     let items = frame_count as usize * channels;
     let mut totals = vec![0.0f64; items];
     let mut tracks: Vec<(String, Vec<f64>)> = Vec::new();
-    for (payload, (track, db)) in payloads.iter().zip(controls) {
+    for ((payload, (track, db)), envelope) in payloads.iter().zip(controls).zip(envelopes) {
         if payload.len() != items * 4 || !db.is_finite() || *db < -120.0 || *db > 48.0 {
             return Err(AudioError::new("media_audio_mix_invalid", "Invalid controlled contribution"));
         }
+        let envelope = match envelope {
+            Some(value) => Some(value.validate()?),
+            None => None,
+        };
         let index = tracks.iter().position(|(id, _)| id == track).unwrap_or_else(|| {
             tracks.push((track.clone(), vec![0.0; items])); tracks.len() - 1
         });
         let gain = 10.0f64.powf(db / 20.0);
         for (i, bytes) in payload.chunks_exact(4).enumerate() {
-            let value = f32::from_le_bytes(bytes.try_into().unwrap()) as f64 * gain;
+            // ``i`` is the interleaved sample index; the fade is a per-frame
+            // envelope, so it uses the frame index on the output grid.
+            let frame = (i / channels) as i64;
+            let fade = envelope.map_or(1.0, |value| value.gain_at(frame));
+            let value = f32::from_le_bytes(bytes.try_into().unwrap()) as f64 * gain * fade;
             if !value.is_finite() {
                 return Err(AudioError::new("media_audio_mix_invalid", "Non-finite PCM sample"));
             }

@@ -34,6 +34,7 @@ from .document_child_lifecycle import (
 )
 from .magnetic import plan_magnetic_insert
 from .monitor_draft import (
+    MonitorAudioFadeDraft,
     MonitorAudioLevelDraft,
     MonitorDraft,
     MonitorEffectDraft,
@@ -71,6 +72,10 @@ from .playback_fakes import (
     FakeVideoDecoder,
 )
 from .preview import PreviewCoordinator
+from .media_favorites import (
+    MediaFavoritesOwner,
+    MediaFavoritesStatus,
+)
 from .media_observation_planning import (
     MediaObservationBatchPlan,
     build_media_observation_batch_plan,
@@ -306,6 +311,7 @@ from .workspace_commands import (
     ResetClipEffectMaskCommandPayload,
     ResetClipEffectCommandPayload,
     RemoveClipEffectCommandPayload,
+    SetClipAudioFadeCommandPayload,
     SetClipBlendModeCommandPayload,
     SetClipColorCommandPayload,
     SetClipOpacityCommandPayload,
@@ -406,6 +412,7 @@ __all__ = [
     "plan_magnetic_insert",
     "AVPlaybackTuning",
     "AVPreviewCoordinator",
+    "MonitorAudioFadeDraft",
     "MonitorAudioLevelDraft",
     "MonitorDraft",
     "MonitorEffectDraft",
@@ -465,6 +472,7 @@ __all__ = [
     "ResetClipEffectMaskCommandPayload",
     "ResetClipEffectCommandPayload",
     "RemoveClipEffectCommandPayload",
+    "SetClipAudioFadeCommandPayload",
     "SetClipBlendModeCommandPayload",
     "SetClipColorCommandPayload",
     "SetClipOpacityCommandPayload",
@@ -528,6 +536,8 @@ __all__ = [
     "MediaAssetRemovalCheck",
     "MediaAssetRemovalReasonCode",
     "MediaAssetRemovalReference",
+    "MediaFavoritesOwner",
+    "MediaFavoritesStatus",
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
     "MediaRemoveAssetConfirmation",

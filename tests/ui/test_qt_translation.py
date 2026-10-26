@@ -1223,3 +1223,55 @@ def test_unicut_parameter_entries_use_zh_catalogue_and_keep_source_fallback(
         ) == "Add keyframe"
     finally:
         fallback_owner.close()
+
+
+def test_unicut_crop_fade_and_favorite_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    """The Unicut-alignment additions keep the single zh_CN catalogue path."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "ReferencePreviewPanel",
+            "Crop mode: drag an edge or corner on the Program Monitor, or "
+            "type exact inset values. Releasing applies once; Escape cancels.",
+        ) == (
+            "裁剪模式：在节目监视器上拖动边或角，或输入精确裁切值。"
+            "释放后提交一次；按 Esc 取消。"
+        )
+        assert QCoreApplication.translate(
+            "_AudioMixPanel", "Clip audio fade"
+        ) == "片段音频淡入淡出"
+        assert QCoreApplication.translate(
+            "_AudioMixPanel", "Clear audio fade"
+        ) == "清除音频淡入淡出"
+        assert QCoreApplication.translate(
+            "_AudioMixPanel",
+            "Enter a non-negative fade duration in seconds, for example "
+            "0.5 or 1/3.",
+        ) == "请输入非负的淡变时长（秒），例如 0.5 或 1/3。"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Show favorite assets only"
+        ) == "仅显示收藏素材"
+        assert QCoreApplication.translate(
+            '_MediaAssetCard', 'Add to favorites'
+        ) == "加入收藏"
+        assert QCoreApplication.translate(
+            '_MediaAssetCard', 'Remove from favorites'
+        ) == "从收藏中移除"
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_AudioMixPanel", "Clip audio fade"
+        ) == "Clip audio fade"
+        assert QCoreApplication.translate(
+            '_MediaAssetCard', 'Add to favorites'
+        ) == "Add to favorites"
+    finally:
+        fallback_owner.close()

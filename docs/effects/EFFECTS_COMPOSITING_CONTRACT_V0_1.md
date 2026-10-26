@@ -770,6 +770,38 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 - 切换 Clip、多选、audio-only Clip、锁定 Track、删除目标、切标签或关闭标签后，列表/字段/选中/bypass/错误必须按新的 Project 与 session 状态重建；不得跨标签复用 bypass 或草稿。
 - 所有新增用户可见静态文案走既有 Qt i18n（source English、zh_CN catalogue）；技术 token（crop/blur/sharpen、矩形/椭圆本地化名称除外）和时间码不翻译。
 
+### 9.4 可视化 Crop 画布模式（2026-10-26 交付）
+
+`FXK-UC-001`。它不新增持久模型：该模式只是已接受 `Clip.effects` 中**一个被显式选中的 Crop entry**
+的第二视图，数值仍由 Inspector 与 Canvas 共同编辑同一 entry。
+
+- **模式归属**：Effects 列表（或 Timeline 效果覆盖条）中选中一个 Crop entry 即进入裁剪模式；
+  画布不隐式新建、启用、禁用或改选其他效果。选中其他 kind / 无选择 / 切换 Clip / 关闭标签即退出，
+  并清空选中态的呈现（不改 Project）。
+- **几何 owner**：`movix.ui._compositing_editor` 提供 `crop_entry_window`、
+  `crop_window_display_points`、`crop_handle_display_points`、
+  `display_point_to_source_normalized` 与 `crop_insets_from_display_point`，与构图框共享同一条
+  source display → Clip Transform → canvas display 前向映射及其精确逆映射。因此旋转、scale、
+  `VideoDisplayTransform` 的镜像/旋转换轴、非方形 PAR、监视器 zoom 与 DPI 缩放下命中与反算一致；
+  画布坐标只用于呈现，持久值仍是 normalized source-display `Fraction`。
+- **八个手柄**：四条边中点 + 四个角；边手柄只改自己那一侧 inset，角手柄改相接的两侧。指针在源矩形外
+  时钳制到可见源边界（拖动语义的边界，不是对用户输入值的静默改写）。
+- **非法候选**：候选使 `left + right >= 1` 或 `top + bottom >= 1`（Core 拒绝）时，整个手势被丢弃并显示
+  静态本地化说明，零 Project/history/dirty/revision 副作用；不提交部分结果。
+- **生效判定**：只有 `ClipEffect.active_at(current_clip_local_time)` 接受的 entry 可拖动；`enabled=false`
+  或 `active_range` 之外（半开区间：起点在、终点不在）的 Crop 仍保留在栈中，以灰色虚线轮廓和说明呈现，
+  且在该帧拒绝拖动，不会静默改为编辑另一效果。Clip-local 时间来自 Inspector keyframe projection 的
+  同一来源，不另算一份时间。
+- **草稿与提交**：拖动通过 PM-UC-001 的唯一草稿通道发布 `MonitorEffectDraft`：预览已按裁剪后的真实像素
+  合成，数值字段同步显示同一候选；释放是一次事务（`EDIT_SET_CLIP_EFFECT_PARAMS`），同值不产生 history；
+  Escape、对象/选择/revision 变化、拒绝、切/关标签都恢复已接受画面。锁轨在画布与命令边界都被拒绝。
+- **不变量**：Crop 模式不新增第二 writer、第二渲染路线或 UI-only 持久值；构图框变化不得冒充裁剪结果；
+  未拖动时画布不改变像素；`ClipEffect.active_range` 的求解仍由 Core 拥有。
+- **验收入口**：`tests/ui/test_compositing_editor_geometry.py`（前向/逆映射、旋转+PAR 往返、半开边界、
+  多 Crop 交集 vs 单 entry 窗口）、`tests/ui/test_qt_visual_crop_semantic.py`（真实 Workspace 选中、
+  拖动草稿、Escape、释放一次事务、未生效拒绝、Undo/Redo、Save/Reopen）、
+  `tests/ui/test_qt_monitor_draft_pixels.py`（真实共享 compositor 像素）。
+
 ## 10. 用户可见结果矩阵
 
 | 情况 | Project | history / dirty | Program | 新 Export |

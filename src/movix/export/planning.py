@@ -286,6 +286,7 @@ def _program_render_segment(
             AudioRenderSource(
                 level_db=audio_span.level_db,
                 channels=audio_span.channels,
+                fade=audio_span.fade,
                 track_id=audio_span.track_id,
                 clip_id=audio_span.clip_id,
                 asset_id=audio_span.source.asset_id,

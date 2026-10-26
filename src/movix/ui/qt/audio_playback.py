@@ -34,7 +34,14 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
 )
-from movix.core import ContainerStreamBinding, StreamKind, Time, TimeRange
+from movix.core import (
+    AudioFadeEnvelope,
+    ClipAudioFade,
+    ContainerStreamBinding,
+    StreamKind,
+    Time,
+    TimeRange,
+)
 from movix.media import (
     AudioDecodeCancelled,
     AudioMixContribution,
@@ -879,12 +886,28 @@ def _encode_native_audio_demand(
         source_start = contribution.source_range.start.to_fraction()
         source_duration = contribution.source_range.duration.to_fraction()
         first_pts = contribution.physical_first_presentation_time.to_fraction()
+        fade = contribution.fade
+        fade_values = (
+            None
+            if fade is None
+            else (
+                fade.fade.fade_in.value,
+                fade.fade.fade_in.timescale,
+                fade.fade.fade_out.value,
+                fade.fade.fade_out.timescale,
+                fade.clip_range.start.value,
+                fade.clip_range.start.timescale,
+                fade.clip_range.duration.value,
+                fade.clip_range.duration.timescale,
+            )
+        )
         contributions.append(
             module.NativeAudioContribution(
                 track_id=contribution.track_id,
                 level_db_num=contribution.level_db.numerator,
                 level_db_den=contribution.level_db.denominator,
                 channels=contribution.channels,
+                fade=fade_values,
                 clip_id=contribution.clip_id,
                 asset_id=contribution.asset_id,
                 stream_id=contribution.stream_id,
@@ -948,6 +971,20 @@ def _mix_request_from_demand(demand: object) -> AudioMixRequest:
                     contribution.level_db_num, contribution.level_db_den,
                 ),
                 channels=contribution.channels,
+                fade=(
+                    None
+                    if contribution.fade is None
+                    else AudioFadeEnvelope(
+                        fade=ClipAudioFade(
+                            Time(contribution.fade[0], contribution.fade[1]),
+                            Time(contribution.fade[2], contribution.fade[3]),
+                        ),
+                        clip_range=TimeRange(
+                            Time(contribution.fade[4], contribution.fade[5]),
+                            Time(contribution.fade[6], contribution.fade[7]),
+                        ),
+                    )
+                ),
                 media_path=Path(contribution.media_path),
                 source_range=TimeRange(
                     _time_from_rational(

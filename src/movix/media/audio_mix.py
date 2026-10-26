@@ -33,7 +33,13 @@ from fractions import Fraction
 from dataclasses import dataclass
 from pathlib import Path
 
-from movix.core import ContainerStreamBinding, StreamKind, Time, TimeRange
+from movix.core import (
+    AudioFadeEnvelope,
+    ContainerStreamBinding,
+    StreamKind,
+    Time,
+    TimeRange,
+)
 
 from ._native import load_native_module
 from .audio_time import (
@@ -65,6 +71,7 @@ class AudioMixContribution:
     track_id: str = ""
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -94,6 +101,8 @@ class AudioMixContribution:
                 "media_audio_timing_unavailable",
                 "Mix contribution source_sample_rate must be positive",
             )
+        if self.fade is not None and not isinstance(self.fade, AudioFadeEnvelope):
+            raise TypeError("fade must be an AudioFadeEnvelope or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +292,10 @@ def decode_and_mix_audio(
         payloads,
         [(value.track_id, float(value.level_db))
          for value in request.contributions],
+        [
+            _fade_envelope_frames(value, request)
+            for value in request.contributions
+        ],
         frame_count,
         request.output_spec.sample_rate,
         request.output_spec.channel_count,
@@ -302,6 +315,48 @@ def decode_and_mix_audio(
             block_target=request.block_target,
             peaks=peaks,
         ),
+    )
+
+
+def _fade_envelope_frames(
+    contribution: AudioMixContribution,
+    request: AudioMixRequest,
+) -> tuple[int, int, int, int] | None:
+    """Express one Clip fade envelope on the request's output frame grid.
+
+    The four indices are relative to the mixed window's first output frame, so
+    the shared DSP can apply the exact per-sample ramp without knowing about
+    Timeline time. The head ramp starts at the Clip's visible start and ends at
+    ``start + fade_in``; the tail ramp starts at ``end - fade_out`` and ends at
+    the Clip's visible end. Zero durations collapse to the anchor itself.
+    """
+
+    fade = contribution.fade
+    if fade is None:
+        return None
+    rate = request.output_spec.sample_rate
+    window_start = audio_sample_index_at_or_after(
+        request.timeline_range.start, rate
+    )
+    start = audio_sample_index_at_or_after(fade.clip_range.start, rate)
+    end = audio_sample_index_at_or_after(fade.clip_range.end, rate)
+    if fade.fade.fade_in > Time.zero():
+        fade_in_end = audio_sample_index_at_or_after(
+            fade.clip_range.start + fade.fade.fade_in, rate
+        )
+    else:
+        fade_in_end = start
+    if fade.fade.fade_out > Time.zero():
+        fade_out_start = audio_sample_index_at_or_after(
+            fade.clip_range.end - fade.fade.fade_out, rate
+        )
+    else:
+        fade_out_start = end
+    return (
+        start - window_start,
+        fade_in_end - window_start,
+        fade_out_start - window_start,
+        end - window_start,
     )
 
 

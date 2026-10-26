@@ -132,6 +132,7 @@ def _card_content(
         display_aspect_ratio=projection.display_aspect_ratio,
         accessible_text=_accessible_row_text(projection),
         tooltip=_card_tooltip(projection),
+        is_favorite=projection.is_favorite,
     )
 
 
@@ -179,6 +180,7 @@ class _MediaPanelAssetProjection:
     thumbnail_text: str
     thumbnail_artifact: RepresentativeThumbnailArtifact | None
     display_aspect_ratio: Fraction | None
+    is_favorite: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +230,8 @@ class _WorkspaceMediaPanel(QWidget):
 
     selection_intended = Signal(str)
     asset_activated = Signal(str)
+    favorite_toggled = Signal(str)
+    favorites_only_changed = Signal(bool)
     recheck_requested = Signal(str)
     relink_requested = Signal(str)
     replace_requested = Signal(str)
@@ -496,6 +500,24 @@ class _WorkspaceMediaPanel(QWidget):
             self._filter_combos.append(combo)
             filter_row.addWidget(combo)
         toolbar_layout.addLayout(filter_row)
+        favorites_row = QHBoxLayout()
+        favorites_row.setContentsMargins(0, 0, 0, 0)
+        favorites_row.setSpacing(4)
+        self._favorites_only = QToolButton(self._toolbar)
+        self._favorites_only.setObjectName(
+            "movix-media-panel-favorites-only"
+        )
+        self._favorites_only.setCheckable(True)
+        self._favorites_only.setText(self.tr("★ Favorites"))
+        self._favorites_only.setToolTip(self.tr("Show favorite assets only"))
+        self._favorites_only.setAccessibleName(
+            self.tr("Show favorite assets only")
+        )
+        self._favorites_only.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._favorites_only.toggled.connect(self.favorites_only_changed.emit)
+        favorites_row.addWidget(self._favorites_only)
+        favorites_row.addStretch(1)
+        toolbar_layout.addLayout(favorites_row)
         toolbar_layout.addLayout(action_row)
         self._feedback = _ElidedTextLabel(self._toolbar)
         self._feedback.setObjectName("movix-media-panel-feedback")
@@ -544,6 +566,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._asset_view = _MediaGridView(self)
         self._asset_view.selection_intended.connect(self._selection_changed)
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
+        self._asset_view.favorite_toggled.connect(self.favorite_toggled.emit)
         self._asset_view.remove_requested.connect(self.remove_requested.emit)
         self._list_page = QWidget(self)
         self._list_page.setObjectName("movix-media-panel-list")
@@ -872,6 +895,8 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._type_filter = "all"
         self._availability_filter = "all"
         self._usage_filter = "all"
+        self._favorites_only = False
+        self._favorite_keys: frozenset[str] = frozenset()
         self._sort_field = _MediaPanelSortField.IMPORT_ORDER
         self._sort_direction = _MediaPanelSortDirection.ASCENDING
         self.panel.selection_intended.connect(self.select_asset)
@@ -879,6 +904,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self.panel.search_changed.connect(self.set_search_text)
         self.panel.sort_changed.connect(self.set_sort)
         self.panel.filters_changed.connect(self.set_filters)
+        self.panel.favorites_only_changed.connect(self.set_favorites_only)
         self._start(project, self._project_revision)
 
     @property
@@ -1515,6 +1541,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 checking=asset.id in self._checking_asset_ids,
                 thumbnail_state=self._thumbnail_states.get(asset.id),
                 thumbnail_artifact=self._thumbnail_artifacts.get(asset.id),
+                is_favorite=self._is_favorite_asset(asset),
             )
             for asset in project.assets
         }
@@ -1539,12 +1566,60 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             for asset in visible
             if asset.id in self._rows
             and self._matches_filters(asset, used_asset_ids)
+            and (
+                not self._favorites_only
+                or self._rows[asset.id].is_favorite
+            )
         )
         self.panel.set_projections(
             rows,
             selected_asset_id=self._selected_asset_id,
             total_asset_count=len(self._project.assets),
         )
+
+    def set_favorites(self, resource_keys: frozenset[str]) -> None:
+        """Apply one immutable favorite-key snapshot from the app owner.
+
+        Favorites are user organization state owned by
+        ``movix.app.media_favorites``; this runtime only projects them, so the
+        Media Panel never becomes a second persistent owner.
+        """
+
+        if self._closed:
+            return
+        keys = frozenset(resource_keys)
+        if keys == self._favorite_keys:
+            return
+        self._favorite_keys = keys
+        self._refresh_rows()
+
+    def set_favorites_only(self, favorites_only: bool) -> None:
+        """Filter to favorite assets without changing media or Project state."""
+
+        if self._closed:
+            return
+        value = bool(favorites_only)
+        if value == self._favorites_only:
+            return
+        self._favorites_only = value
+        self._publish_rows()
+
+    def _is_favorite_asset(self, asset: Asset) -> bool:
+        key = asset.semantic_media_target.normalized_absolute_path
+        return key in self._favorite_keys
+
+    def _refresh_rows(self) -> None:
+        if self._closed:
+            return
+        for asset in self._project.assets:
+            row = self._rows.get(asset.id)
+            if row is None:
+                continue
+            favorite = self._is_favorite_asset(asset)
+            if row.is_favorite == favorite:
+                continue
+            self._rows[asset.id] = replace(row, is_favorite=favorite)
+        self._publish_rows()
 
     def _matches_filters(
         self, asset: Asset, used_asset_ids: set[str]
@@ -1743,6 +1818,7 @@ def _projection_for_asset(
     checking: bool,
     thumbnail_state: MediaSampleState | None = None,
     thumbnail_artifact: RepresentativeThumbnailArtifact | None = None,
+    is_favorite: bool = False,
 ) -> _MediaPanelAssetProjection:
     target = asset.semantic_media_target
     path = target.normalized_absolute_path
@@ -1784,6 +1860,7 @@ def _projection_for_asset(
         thumbnail_text=_thumbnail_text(resolved_thumbnail_state),
         thumbnail_artifact=thumbnail_artifact,
         display_aspect_ratio=_display_aspect_ratio(asset, observation),
+        is_favorite=is_favorite,
     )
 
 

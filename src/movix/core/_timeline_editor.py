@@ -588,7 +588,8 @@ class TimelineEditor:
             ),
             primary_element_id=clip.primary_element_id,
             metadata=clip.metadata, compositing=clip.compositing,
-            effects=clip.effects,
+            effects=clip.effects, color=clip.color,
+            audio_fade=clip.audio_fade,
         )
         self._replace_item(track, updated)
         return updated
@@ -654,6 +655,8 @@ class TimelineEditor:
             metadata=clip.metadata,
             compositing=clip.compositing,
             effects=clip.effects,
+            color=clip.color,
+            audio_fade=clip.audio_fade,
         )
         self._replace_item(track, updated)
         return updated
@@ -779,6 +782,8 @@ class TimelineEditor:
             metadata=clip.metadata,
             compositing=clip.compositing,
             effects=clip.effects,
+            color=clip.color,
+            audio_fade=clip.audio_fade,
         )
         if source_track.id == target_track.id:
             remaining = tuple(

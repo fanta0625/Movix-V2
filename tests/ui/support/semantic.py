@@ -1639,6 +1639,27 @@ class WorkspaceDriver(QtSemanticDriver):
         QTest.keyClick(combo, Qt.Key.Key_Return)
         self.process_events()
 
+    def select_audio_mix_track(self, track_id: str) -> None:
+        """Select one Media Track through the real audio-mix combo."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._tabs.currentWidget().findChild(QComboBox, "audioMixTrack")
+        index = next(
+            (i for i in range(combo.count())
+             if combo.itemData(i) == track_id),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError(f"audio mix has no track {track_id!r}")
+        self._click_widget(combo, description="audio track selection")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
     def select_audio_mix_element(self, element_id: str) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -1653,6 +1674,49 @@ class WorkspaceDriver(QtSemanticDriver):
             QTest.keyClick(combo, Qt.Key.Key_Down)
         QTest.keyClick(combo, Qt.Key.Key_Return)
         self.process_events()
+
+    def audio_fade_editor(self, side: str) -> Any:
+        """Return the real Clip audio-fade duration editor for one side."""
+        from PySide6.QtWidgets import QLineEdit
+
+        name = "audioFadeIn" if side == "in" else "audioFadeOut"
+        return self.find_child(
+            QLineEdit, name, semantic=f"audio fade {side} field"
+        )
+
+    def audio_fade_text(self, side: str) -> str:
+        return self.audio_fade_editor(side).text()
+
+    def set_audio_fade(self, side: str, text: str) -> None:
+        """Edit one fade duration through the real spin-box editor."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        editor = self.audio_fade_editor(side)
+        self._click_widget(editor, description=f"audio fade {side}")
+        QTest.keyClick(
+            editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
+        )
+        QTest.keyClicks(editor, text)
+        QTest.keyClick(editor, Qt.Key.Key_Tab)
+        self.process_events()
+
+    def clear_audio_fade(self) -> None:
+        """Turn both fade sides off through the real clear button."""
+        from PySide6.QtWidgets import QPushButton
+
+        button = self.find_child(
+            QPushButton, "audioFadeClear", semantic="clear audio fade"
+        )
+        self._click_widget(button, description="clear audio fade")
+
+    def audio_fade_feedback(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(
+            QLabel, "audioFadeFeedback", semantic="audio fade feedback"
+        )
+        return label.text()
 
     def apply_audio_mix(self) -> None:
         from PySide6.QtWidgets import QPushButton
@@ -6550,6 +6614,82 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(label, Qt.Key.Key_Escape)
         self.process_events()
 
+    def crop_mode_active(self) -> bool:
+        return self.root.crop_mode_active()
+
+    def crop_drag_enabled(self) -> bool:
+        return self.root.crop_drag_enabled()
+
+    def crop_frame_points(self) -> tuple[tuple[float, float], ...]:
+        return self.root.crop_frame_points()
+
+    def crop_handle_points(self) -> tuple[tuple[str, float, float], ...]:
+        return self.root.crop_handle_points()
+
+    def crop_handle_point(self, name: str) -> tuple[float, float]:
+        for handle, x, y in self.crop_handle_points():
+            if handle == name:
+                return x, y
+        raise AssertionError(f"crop mode has no {name!r} handle")
+
+    def is_dragging_crop(self) -> bool:
+        return self.root.is_dragging_crop()
+
+    def crop_draft_params(self) -> Any | None:
+        return self._composition_label().crop_draft_params()
+
+    def crop_feedback_text(self) -> str:
+        return self.root.effects_panel().crop_feedback_text()
+
+    def press_crop_handle(self, name: str) -> QPoint:
+        """Press one real Crop handle without moving the pointer yet."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        x, y = self.crop_handle_point(name)
+        point = QPoint(int(round(x)), int(round(y)))
+        QTest.mousePress(label, Qt.MouseButton.LeftButton, pos=point)
+        self.process_events()
+        return point
+
+    def move_crop_handle_to(self, x: float, y: float) -> None:
+        """Move the pressed Crop handle to one canvas widget position."""
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        QTest.mouseMove(label, QPoint(int(round(x)), int(round(y))))
+        self.process_events()
+
+    def release_crop_handle(self, x: float, y: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        QTest.mouseRelease(
+            label,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(round(x)), int(round(y))),
+        )
+        self.process_events()
+
+    def drag_crop_handle_to(self, name: str, x: float, y: float) -> None:
+        """Drag one Crop handle to a canvas widget position with real events."""
+
+        self.press_crop_handle(name)
+        self.move_crop_handle_to(x, y)
+        self.release_crop_handle(x, y)
+
+    def escape_crop_drag(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyClick(self._composition_label(), Qt.Key.Key_Escape)
+        self.process_events()
+
     def focus_composition(self) -> None:
         """Focus the Program canvas the way a user click does, without a drag."""
 
@@ -7347,6 +7487,71 @@ class PreviewDriver(QtSemanticDriver):
         raise AssertionError("Workspace has no Timeline keyframe lane")
 
 
+class MediaRelinkDialogDriver(QtSemanticDriver):
+    """Drive the modal Media Relink review through its real buttons.
+
+    The dialog runs in its own ``exec()`` loop, so a caller schedules drive
+    steps before clicking the Media Panel entry. Every action here is a real
+    ``QTest`` click on a production button: Choose Candidate… (its native file
+    chooser is substituted by the caller), Confirm Relink and Cancel.
+    """
+
+    _OBJECT_NAME = "movix-media-relink-review"
+
+    @classmethod
+    def find(
+        cls, application: Any | None = None
+    ) -> "MediaRelinkDialogDriver | None":
+        instance = _application(application)
+        for widget in instance.topLevelWidgets():
+            if (
+                widget.objectName() == cls._OBJECT_NAME
+                and widget.isVisible()
+            ):
+                return cls(widget, application=instance)
+        return None
+
+    def is_open(self) -> bool:
+        return bool(self.root.isVisible())
+
+    def _button(self, object_name: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self.find_child(
+            QPushButton, object_name, semantic=object_name
+        )
+
+    def choose_button(self) -> Any:
+        return self._button("movix-media-relink-choose")
+
+    def confirm_button(self) -> Any:
+        return self._button("movix-media-relink-confirm")
+
+    def cancel_button(self) -> Any:
+        return self._button("movix-media-relink-cancel")
+
+    def confirm_enabled(self) -> bool:
+        return bool(self.confirm_button().isEnabled())
+
+    def compatibility_text(self) -> str:
+        """Read the visible compatibility sentence (no action, no state write)."""
+
+        return str(self.root._compatibility.text())
+
+    def choose_candidate(self) -> None:
+        self._click_widget(
+            self.choose_button(), description="Choose Relink Candidate"
+        )
+
+    def confirm(self) -> None:
+        self._click_widget(
+            self.confirm_button(), description="Confirm Relink"
+        )
+
+    def cancel(self) -> None:
+        self._click_widget(self.cancel_button(), description="Cancel Relink")
+
+
 class MediaPanelDriver(QtSemanticDriver):
     """Drive Media Panel card intents and inspect its frozen projections."""
 
@@ -7385,6 +7590,67 @@ class MediaPanelDriver(QtSemanticDriver):
         if rect.isEmpty():
             raise AssertionError(f"Media Panel Asset card {asset_id!r} has no geometry")
         return card.mapToGlobal(rect.center())
+
+    def favorite_button(self, asset_id: str) -> Any:
+        """Return the real favorite toggle of one Asset card."""
+        from PySide6.QtWidgets import QToolButton
+
+        card = self.card(asset_id)
+        button = card.findChild(QToolButton, "media-card-favorite")
+        if button is None:
+            raise AssertionError(
+                f"Media Panel card {asset_id!r} has no favorite entry"
+            )
+        return button
+
+    def click_favorite(self, asset_id: str) -> None:
+        self._click_widget(
+            self.favorite_button(asset_id),
+            description=f"favorite {asset_id}",
+        )
+
+    def is_favorite(self, asset_id: str) -> bool:
+        return bool(self.row(asset_id).is_favorite)
+
+    def favorites_only_button(self) -> Any:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.root.findChild(
+            QToolButton, "movix-media-panel-favorites-only"
+        )
+        if button is None:
+            raise AssertionError("Media Panel has no favorites filter")
+        return button
+
+    def click_favorites_only(self) -> None:
+        self._click_widget(
+            self.favorites_only_button(), description="favorites filter"
+        )
+
+    def favorites_only_checked(self) -> bool:
+        return bool(self.favorites_only_button().isChecked())
+
+    def visible_asset_ids(self) -> tuple[str, ...]:
+        return tuple(self._asset_grid().asset_ids())
+
+    def relink_button(self) -> Any:
+        """Return the real Media Panel Strict Relink entry."""
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.root.findChild(
+            QToolButton, "movix-media-panel-relink"
+        )
+        if button is None:
+            raise AssertionError("Media Panel has no Relink entry")
+        return button
+
+    def relink_enabled(self) -> bool:
+        return bool(self.relink_button().isEnabled())
+
+    def click_relink(self) -> None:
+        self._click_widget(
+            self.relink_button(), description="Media Relink entry"
+        )
 
     def hover_asset(self, asset_id: str) -> None:
         """Hover one Asset card with the real pointer."""

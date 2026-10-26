@@ -24,6 +24,7 @@ from movix.core import (
     ClipBlendMode,
     ClipEffect,
     ClipTransform,
+    CoreError,
     CropEffectParams,
     EffectMask,
     EffectMaskShape,
@@ -36,13 +37,22 @@ from movix.core import (
 __all__ = [
     "CLIP_ALIGNMENT_NOT_VISIBLE",
     "CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE",
+    "CROP_DRAG_INACTIVE",
+    "CROP_DRAG_INVALID",
+    "CROP_HANDLE_NAMES",
+    "CROP_SOURCE_WINDOW",
     "ClipAlignment",
     "ClipCompositingEditorProjection",
     "alignment_position_delta",
     "alignment_transform",
     "canvas_display_extent",
     "composition_corners",
+    "crop_entry_window",
+    "crop_handle_display_points",
+    "crop_insets_from_display_point",
+    "crop_window_display_points",
     "display_delta_to_fraction",
+    "display_point_to_source_normalized",
     "effect_crop_window",
     "mask_boundary_points",
     "rectangle_scale_from_corner",
@@ -55,6 +65,25 @@ __all__ = [
 #: Refusal reasons one alignment returns instead of a candidate Transform.
 CLIP_ALIGNMENT_NOT_VISIBLE = "clip_alignment_not_visible"
 CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE = "clip_alignment_position_out_of_range"
+#: One visual Crop drag that cannot express a legal entry (zero side effects).
+CROP_DRAG_INVALID = "crop_drag_invalid"
+#: One visual Crop drag on an entry that does not participate on this frame.
+CROP_DRAG_INACTIVE = "crop_drag_inactive"
+
+#: The eight draggable Crop handles: four edges and four corners.
+CROP_HANDLE_NAMES = (
+    "left",
+    "top",
+    "right",
+    "bottom",
+    "top_left",
+    "top_right",
+    "bottom_right",
+    "bottom_left",
+)
+
+#: The whole admitted source display rectangle in normalized coordinates.
+CROP_SOURCE_WINDOW = (Fraction(0), Fraction(0), Fraction(1), Fraction(1))
 
 
 class ClipAlignment(str, Enum):
@@ -321,6 +350,184 @@ def effect_crop_window(
         right = min(right, 1 - params.right)
         bottom = min(bottom, 1 - params.bottom)
     return left, top, right, bottom
+
+
+def crop_entry_window(
+    params: CropEffectParams,
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    """Return one Crop entry's own visible window in normalized coordinates.
+
+    Unlike :func:`effect_crop_window`, this is the entry's own inset rectangle
+    (``left, top, 1 - right, 1 - bottom``) rather than the intersection of every
+    participating entry, because the visual Crop mode edits exactly this entry.
+    """
+
+    if not isinstance(params, CropEffectParams):
+        raise TypeError("params must be a CropEffectParams")
+    return (
+        params.left,
+        params.top,
+        Fraction(1) - params.right,
+        Fraction(1) - params.bottom,
+    )
+
+
+def _source_normalized_points_display(
+    projection: ClipCompositingEditorProjection,
+    normalized: tuple[tuple[Fraction, Fraction], ...],
+) -> tuple[tuple[float, float], ...]:
+    """Map normalized source-display points through the Clip Transform."""
+
+    display_w = float(projection.source_display_width)
+    display_h = float(projection.source_display_height)
+    local = tuple(
+        ((float(nx) - 0.5) * display_w, (float(ny) - 0.5) * display_h)
+        for nx, ny in normalized
+    )
+    return _transform_local_points(projection, local)
+
+
+def crop_window_display_points(
+    projection: ClipCompositingEditorProjection,
+    params: CropEffectParams,
+) -> tuple[tuple[float, float], ...]:
+    """Return the entry's own Crop rectangle corners in canvas display pixels.
+
+    The rectangle lives in normalized source-display coordinates and is mapped
+    through the same forward geometry the shared compositor uses, so rotation,
+    scale, source display direction and non-square pixels all match the pixels.
+    """
+
+    if not isinstance(projection, ClipCompositingEditorProjection):
+        raise TypeError("projection must be a ClipCompositingEditorProjection")
+    left, top, right, bottom = crop_entry_window(params)
+    return _source_normalized_points_display(
+        projection,
+        ((left, top), (right, top), (right, bottom), (left, bottom)),
+    )
+
+
+def crop_handle_display_points(
+    projection: ClipCompositingEditorProjection,
+    params: CropEffectParams,
+) -> tuple[tuple[str, float, float], ...]:
+    """Return the eight Crop handles as ``(name, x, y)`` display points.
+
+    Edge handles sit at the middle of their own side so a single inset can be
+    dragged without changing the two perpendicular ones; corner handles move
+    exactly the two insets that meet there.
+    """
+
+    left, top, right, bottom = crop_entry_window(params)
+    mid_x = (left + right) / 2
+    mid_y = (top + bottom) / 2
+    normalized = {
+        "left": (left, mid_y),
+        "top": (mid_x, top),
+        "right": (right, mid_y),
+        "bottom": (mid_x, bottom),
+        "top_left": (left, top),
+        "top_right": (right, top),
+        "bottom_right": (right, bottom),
+        "bottom_left": (left, bottom),
+    }
+    points = _source_normalized_points_display(
+        projection,
+        tuple(normalized[name] for name in CROP_HANDLE_NAMES),
+    )
+    return tuple(
+        (name, point[0], point[1])
+        for name, point in zip(CROP_HANDLE_NAMES, points, strict=True)
+    )
+
+
+def display_point_to_source_normalized(
+    projection: ClipCompositingEditorProjection,
+    display_x: float,
+    display_y: float,
+) -> tuple[float, float]:
+    """Map one canvas display point back to normalized source display coords.
+
+    This is the exact inverse of :func:`_transform_local_points`: remove the
+    canvas center and Clip position, rotate back by the Clip rotation, divide by
+    the Clip scale and normalize by the admitted display extent. The result may
+    fall outside ``[0, 1]``; the Crop drag clamp is applied by its only caller so
+    this helper stays a faithful inverse.
+    """
+
+    if not isinstance(projection, ClipCompositingEditorProjection):
+        raise TypeError("projection must be a ClipCompositingEditorProjection")
+    if not math.isfinite(display_x) or not math.isfinite(display_y):
+        raise ValueError("display point must be finite")
+    scale = float(projection.transform.scale)
+    if scale <= 0.0:
+        raise ValueError("Clip scale must be positive")
+    center_x, center_y = source_center_display(projection)
+    cos, sin = _clip_rotation(
+        float(projection.transform.rotation_degrees_cw)
+    )
+    delta_x = display_x - center_x
+    delta_y = display_y - center_y
+    local_x = (delta_x * cos + delta_y * sin) / scale
+    local_y = (-delta_x * sin + delta_y * cos) / scale
+    return (
+        local_x / float(projection.source_display_width) + 0.5,
+        local_y / float(projection.source_display_height) + 0.5,
+    )
+
+
+def _clamped_normalized_coordinate(value: float) -> Fraction:
+    """Return a bounded exact normalized coordinate for one drag axis."""
+
+    if not math.isfinite(value):
+        raise ValueError("normalized coordinate must be finite")
+    bounded = min(1.0, max(0.0, value))
+    return Fraction(bounded).limit_denominator(1_000_000)
+
+
+def crop_insets_from_display_point(
+    projection: ClipCompositingEditorProjection,
+    params: CropEffectParams,
+    *,
+    handle: str,
+    display_x: float,
+    display_y: float,
+) -> CropEffectParams | str:
+    """Return the Crop insets one handle drag to a display point expresses.
+
+    The pointer is mapped through the exact inverse geometry and clamped to the
+    admitted source rectangle, so a drag that leaves the picture stops at its
+    boundary instead of failing. A candidate that would remove the whole visible
+    region (``left + right >= 1`` or ``top + bottom >= 1``) is refused with
+    :data:`CROP_DRAG_INVALID` rather than silently rewritten, so the gesture
+    owner can drop the draft with zero side effects.
+    """
+
+    if handle not in CROP_HANDLE_NAMES:
+        raise ValueError("handle must be one of the eight Crop handles")
+    normalized_x, normalized_y = display_point_to_source_normalized(
+        projection, display_x, display_y
+    )
+    x = _clamped_normalized_coordinate(normalized_x)
+    y = _clamped_normalized_coordinate(normalized_y)
+    left = params.left
+    top = params.top
+    right = params.right
+    bottom = params.bottom
+    if handle in ("left", "top_left", "bottom_left"):
+        left = x
+    elif handle in ("right", "top_right", "bottom_right"):
+        right = Fraction(1) - x
+    if handle in ("top", "top_left", "top_right"):
+        top = y
+    elif handle in ("bottom", "bottom_left", "bottom_right"):
+        bottom = Fraction(1) - y
+    try:
+        return CropEffectParams(
+            left=left, top=top, right=right, bottom=bottom
+        )
+    except (TypeError, ValueError, CoreError):
+        return CROP_DRAG_INVALID
 
 
 def visible_quad_display(

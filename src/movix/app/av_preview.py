@@ -1518,6 +1518,7 @@ class AVPreviewCoordinator:
                         track_id=content.track_id,
                         level_db=content.level_db,
                         channels=content.channels,
+                        fade=content.fade,
                         clip_id=content.clip_id,
                         asset_id=content.asset_id,
                         stream_id=content.stream_id,

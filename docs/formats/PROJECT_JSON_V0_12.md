@@ -98,6 +98,29 @@ v0.11 的每个 Track 文档新增一个必填字段 `graphics`：
 
 解码在单一 Core 边界内把 `CoreError` 转成 `ProjectFormatError`；缺失 `graphics` 字段、未知 Track kind、未知对象 kind、未知/闭合外字段、非法形状、Fade 超出对象时长、同轨对象重叠、重复 identity 都被结构化拒绝，且不产生部分 Project。
 
+## 5.1 增量：Clip `audio_fade`（可选 additive 字段）
+
+与 `compositing.animation`、effect `active_range`/`mask` 同类，`tracks[].items[]`
+（Clip 文档）可以在同一 schema 内携带一个可选的闭合 mapping `audio_fade`：
+
+```json
+{
+  "audio_fade": {
+    "fade_in": {"value": 1, "timescale": 2},
+    "fade_out": {"value": 3, "timescale": 4}
+  }
+}
+```
+
+- 省略与 `null` 都表示“无淡变”；writer 只在非 `None` 时输出该字段，因此不含该字段的既有
+  v0.12 文档仍是当前合法文档。
+- 出现时必须是闭合 mapping（仅 `fade_in`/`fade_out`），两侧是普通 Time 编码的非负精确值，
+  且至少一侧为正；未知字段、负值或两侧为 0 被结构化拒绝。
+- 该值只允许出现在仍含至少一个 Audio Element 的 Clip 上；无音频的 Clip 带该字段会被 Core
+  `invalid_clip_audio_fade` 拒绝。可见时长预算（`fade_in + fade_out <= Clip 时长`）在显式编辑
+  命令提交时校验，不进入 codec（结构性 trim 保留原值），语义见
+  [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md#clip-头尾淡入淡出2026-10-26-交付)。
+
 ## 6. 相关 owner
 
 | 事实 | owner |

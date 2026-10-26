@@ -38,6 +38,7 @@ from movix.core import (
 )
 
 from .models import (
+    AudioFadeEnvelope,
     ProgramCanvasIntent,
     ProgramCaptionLayer,
     ProgramGraphicsLayer,
@@ -299,6 +300,7 @@ class ProgramExecutionWindowAudio:
     sample_rate: int | None
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -330,6 +332,8 @@ class ProgramExecutionWindowAudio:
             raise ValueError(
                 "sample_rate must be a non-bool positive integer or None"
             )
+        if self.fade is not None and not isinstance(self.fade, AudioFadeEnvelope):
+            raise TypeError("fade must be a AudioFadeEnvelope or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -718,6 +722,7 @@ def _audio_contribution(
     *,
     level_db: Fraction,
     channels: tuple[int, int] | None,
+    fade: AudioFadeEnvelope | None,
     track_id: EntityId,
     clip_id: EntityId,
     element_id: EntityId,
@@ -729,6 +734,7 @@ def _audio_contribution(
     return ProgramExecutionWindowAudio(
         level_db=level_db,
         channels=channels,
+        fade=fade,
         track_id=track_id,
         clip_id=clip_id,
         element_id=element_id,
@@ -835,6 +841,7 @@ def compile_program_execution_window(
                 contribution.source,
                 level_db=contribution.level_db,
                 channels=contribution.channels,
+                fade=contribution.fade,
                 track_id=contribution.track_id,
                 clip_id=contribution.clip_id,
                 element_id=contribution.element_id,

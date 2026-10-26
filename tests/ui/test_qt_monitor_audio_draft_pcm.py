@@ -39,13 +39,16 @@ from movix.app import (  # noqa: E402
     FakeAudioDevice,
     FakePlaybackClock,
     FakeVideoDecoder,
+    MonitorAudioFadeDraft,
     MonitorAudioLevelDraft,
     resolve_preview_audio_at,
 )
 from movix.core import (  # noqa: E402
+    ClipAudioFade,
     MediaPathFlavor,
     ProjectDocumentContext,
     Time,
+    TimeRange,
     create_project_semantic_snapshot,
 )
 from movix.core._project_codec import project_from_bytes  # noqa: E402
@@ -246,5 +249,46 @@ def test_element_level_draft_changes_the_real_mixed_pcm(
             )
         )
         assert abs(Fraction(foreign, accepted) - 1) < Fraction(1, 50)
+    finally:
+        rig.close()
+
+
+def test_audio_fade_draft_changes_the_real_mixed_pcm(
+    qt_application: object,
+) -> None:
+    project = _load_project()
+    program = _program(project)
+    snapshot = create_project_semantic_snapshot(project)
+    rig = _Rig(program)
+    try:
+        accepted = rig.play_at(_TRACK_ONLY_TIME)
+        # Clip a1 covers 0..4 s; a 4 s tail fade is 3/4 open at 1 s, so the
+        # first consumed block peaks at that hand-computed gain.
+        drafted = rig.draft_peak(
+            MonitorAudioFadeDraft(
+                "multi-audio-clip-a1",
+                ClipAudioFade(fade_out=Time.seconds(4)),
+                TimeRange(Time.zero(), Time.seconds(4)),
+            )
+        )
+        ratio = Fraction(drafted, accepted)
+        assert abs(ratio - Fraction(3, 4)) < Fraction(1, 50), (
+            accepted,
+            drafted,
+            float(ratio),
+        )
+        # The Project and the Program resolution stay at the accepted value.
+        assert create_project_semantic_snapshot(project) == snapshot
+        resolution = resolve_preview_audio_at(program, _TRACK_ONLY_TIME)
+        assert resolution.fade is None
+        restored = rig.coordinator.set_monitor_draft(None)
+        wait_for(
+            lambda: any(
+                block.generation == restored.generation
+                for block in rig.device.accepted_blocks
+            ),
+            description="the accepted audio fade to come back",
+            timeout_ms=30_000,
+        )
     finally:
         rig.close()

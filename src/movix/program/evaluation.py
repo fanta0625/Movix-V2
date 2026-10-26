@@ -45,6 +45,7 @@ from ._element_evaluation import (
     ElementContributionKey,
     ProgramTransitionContext,
     VisibleVideoLayer,
+    _program_audio_fade,
     collect_boundaries,
     select_audio_contributions,
     select_video_layers,
@@ -665,9 +666,16 @@ def _select_audio_contributions_for_interval(
                 source_range=contribution.source_range,
                 level_db=contribution.level_db,
                 channels=contribution.channels,
+                fade=contribution.fade,
             )
         )
     return tuple(contributions)
+
+
+def _clip_audio_fade(clip: object) -> "AudioFadeEnvelope | None":
+    """Resolve one Clip's persistent audio fade to its program anchors."""
+
+    return _program_audio_fade(clip)
 
 
 def _select_instant_audio(
@@ -711,6 +719,7 @@ def _select_instant_audio(
                         ),
                         level_db=element.mix.level_db + track.audio_level_db,
                         channels=element.mix.channels,
+                        fade=_clip_audio_fade(item),
                         program_time=at,
                         source_time=(
                             element.source_range.start + (at - absolute.start)

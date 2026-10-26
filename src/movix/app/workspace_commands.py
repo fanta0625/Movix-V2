@@ -15,6 +15,7 @@ from movix.core import (
     Asset,
     AudioElementMix,
     BlurEffectParams,
+    ClipAudioFade,
     ClipBlendMode,
     ClipEffect,
     ClipEffectKind,
@@ -73,6 +74,7 @@ from movix.editing import (
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
     SetAudioElementMixEdit,
+    SetClipAudioFadeEdit,
     SetClipBlendModeEdit,
     SetClipColorEdit,
     SetTrackAudioLevelEdit,
@@ -402,6 +404,7 @@ class CommandId(str, Enum):
     EDIT_PASTE = "edit.paste"
     EDIT_DUPLICATE = "edit.duplicate"
     EDIT_APPLY_CLIP_ANIMATION_PRESET = "edit.apply_clip_animation_preset"
+    EDIT_SET_CLIP_AUDIO_FADE = "edit.set_clip_audio_fade"
 
 
 class CommandReasonCode(str, Enum):
@@ -993,6 +996,29 @@ class SetAudioMixCommandPayload:
                 raise ValueError("element identity and mix require a Clip")
         else:
             SetAudioElementMixEdit(self.clip_id, self.element_id, self.mix)
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipAudioFadeCommandPayload:
+    """Replace one Clip's head/tail audio fade (Audio Contract).
+
+    The target Clip is explicit; a UI selection is never used in its place. The
+    Clip-owned fade envelops every Audio Element of that Clip, and the editing
+    engine refuses an over-long or overlapping value instead of clamping it.
+    """
+
+    expected: ProjectEditVersion
+    clip_id: EntityId
+    audio_fade: ClipAudioFade | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        _identity(self.clip_id, "clip_id")
+        if self.audio_fade is not None and not isinstance(
+            self.audio_fade, ClipAudioFade
+        ):
+            raise TypeError("audio_fade must be a ClipAudioFade or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -3247,6 +3273,20 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_AUDIO_FADE,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipAudioFadeCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_audio_fade",
+        (_T, _P),
+        _PRODUCT,
+        "audio_mix",
+        "edit",
+        "project_edit",
+    ),
 )
 
 _COMMAND_REGISTRY = MappingProxyType(
@@ -5497,6 +5537,32 @@ class WorkspaceCommandRouter:
                 )
             request_or_reason = _clip_compositing_edit_request(
                 b_projection, invocation.payload
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_SET_CLIP_AUDIO_FADE:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip audio fade command requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, SetClipAudioFadeCommandPayload):
+                raise AssertionError(
+                    "Clip audio fade payload gate accepted invalid data"
+                )
+            request_or_reason = _clip_audio_fade_edit_request(
+                b_projection, payload
             )
             if isinstance(request_or_reason, str):
                 return self._command_rejected(
@@ -8132,7 +8198,8 @@ def _clip_compositing_edit_request(
     payload: (
         SetClipTransformCommandPayload
         | SetClipOpacityCommandPayload
-        | SetClipBlendModeCommandPayload
+        | SetClipAudioFadeCommandPayload
+    | SetClipBlendModeCommandPayload
     ),
 ) -> ProjectEditRequest | str:
     """Resolve an explicit Clip Transform/Opacity submission (Contract §5).
@@ -8178,6 +8245,35 @@ def _clip_compositing_edit_request(
         projection.session.editing.version,
         (operation,),
         name,
+        impact_summary=(payload.clip_id,),
+    )
+
+
+def _clip_audio_fade_edit_request(
+    projection: _TabProjection,
+    payload: SetClipAudioFadeCommandPayload,
+) -> ProjectEditRequest | str:
+    """Resolve one explicit Clip audio-fade submission (Audio Contract).
+
+    The target is the payload's explicit ``clip_id``. A missing Clip, or one
+    without an Audio Element, is rejected with a stable code and zero side
+    effects; the Clip-owned visible-duration budget is enforced by the editing
+    operation itself, which refuses an over-long value instead of clamping it.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    try:
+        clip = project.timeline.get_clip(payload.clip_id)
+    except CoreError:
+        return "clip_target_invalid"
+    if not clip.audio_elements:
+        return "clip_audio_target_invalid"
+    return ProjectEditRequest(
+        payload.expected,
+        (SetClipAudioFadeEdit(payload.clip_id, payload.audio_fade),),
+        "Set clip audio fade",
         impact_summary=(payload.clip_id,),
     )
 
@@ -8972,6 +9068,7 @@ __all__ = [
     "ResetClipEffectMaskCommandPayload",
     "ResetClipEffectCommandPayload",
     "RemoveClipEffectCommandPayload",
+    "SetClipAudioFadeCommandPayload",
     "SetClipBlendModeCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetAudioMixCommandPayload",

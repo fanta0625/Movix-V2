@@ -111,6 +111,28 @@ class _InspectorSliderField(QWidget):
         self.slider.installEventFilter(self)
         self.sync_from_editor()
 
+    def set_range(
+        self, *, minimum: float, maximum: float, steps: int
+    ) -> None:
+        """Rebind the slider to a new bounded range (dynamic target scale).
+
+        The editor keeps owning the value; this only replaces the slider's own
+        discrete grid, so a shorter Clip can make its fade sliders cover
+        exactly the visible range without a second validation owner.
+        """
+
+        if maximum <= minimum or steps <= 0:
+            raise ValueError("slider range must be positive and bounded")
+        self._minimum = float(minimum)
+        self._maximum = float(maximum)
+        self._steps = int(steps)
+        self.slider.blockSignals(True)
+        try:
+            self.slider.setRange(0, self._steps)
+        finally:
+            self.slider.blockSignals(False)
+        self.sync_from_editor()
+
     def set_enabled(self, enabled: bool) -> None:
         if not enabled:
             self._discard_pending()

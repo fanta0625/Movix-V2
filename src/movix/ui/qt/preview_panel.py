@@ -10,6 +10,7 @@ try:
         QObject,
         QPointF,
         QRect,
+        QRectF,
         QSize,
         QT_TRANSLATE_NOOP,
         QTimer,
@@ -86,15 +87,21 @@ from movix.app import (
 )
 from movix.ui import PreviewRequest, PreviewState, PreviewStatus
 from movix.ui._compositing_editor import (
+    CROP_DRAG_INACTIVE,
+    CROP_DRAG_INVALID,
     ClipAlignment,
     ClipCompositingEditorProjection,
     canvas_display_extent,
     composition_corners,
+    crop_handle_display_points,
+    crop_insets_from_display_point,
+    crop_window_display_points,
     display_delta_to_fraction,
     mask_boundary_points,
     rectangle_scale_from_corner,
     source_center_display,
 )
+from movix.ui._numeric_text import _fraction_text, _parse_fraction
 from movix.ui._keyframe_editor import (
     ANIMATABLE_PARAMETERS,
     ClipKeyframeProjection,
@@ -172,23 +179,6 @@ _PREVIEW_TRANSPORT_HEIGHT = 30
 _PREVIEW_RECORD_BAR_HEIGHT = 3
 
 
-def _fraction_text(value: Fraction) -> str:
-    if value.denominator == 1:
-        return str(value.numerator)
-    return f"{value.numerator}/{value.denominator}"
-
-
-def _parse_fraction(text: str) -> Fraction | None:
-    candidate = text.strip()
-    if not candidate:
-        return None
-    try:
-        value = Fraction(candidate)
-    except (ValueError, ZeroDivisionError):
-        return None
-    return value
-
-
 def _percent_as_fraction_text(percent: float) -> str:
     """Render a 0..100 slider position as the field's exact opacity text."""
 
@@ -218,6 +208,14 @@ class _PreviewCanvasLabel(QLabel):
 
     composition_committed = Signal(object, object)
     composition_drag_changed = Signal(bool)
+    # Visual Crop mode: one selected Crop entry's own rectangle is dragged on the
+    # Program canvas. A preview publishes the candidate parameters as the
+    # session-only monitor draft of this Clip; a release is the single commit
+    # boundary and a refusal drops the whole gesture with no side effect.
+    crop_params_previewed = Signal(object, object, object)
+    crop_params_committed = Signal(object, object, object)
+    crop_drag_changed = Signal(bool)
+    crop_drag_refused = Signal(str)
     # One context-menu request at a global position; the Workspace owns the menu
     # because it owns the QActions and their command-state projection.
     context_menu_requested = Signal(object)
@@ -238,6 +236,10 @@ class _PreviewCanvasLabel(QLabel):
         self._monitor_zoom: float = 1.0
         self._draft_transform = None
         self._mask_overlay = None
+        self._crop_effect: ClipEffect | None = None
+        self._crop_active: bool = False
+        self._crop_draft: CropEffectParams | None = None
+        self._crop_handle: str | None = None
         self._drag_mode: str | None = None
         self._drag_corner: int | None = None
         self._drag_origin_transform = None
@@ -340,6 +342,7 @@ class _PreviewCanvasLabel(QLabel):
                     text,
                 )
         self._paint_composition_frame(painter, canvas_box)
+        self._paint_crop_overlay(painter, canvas_box)
         self._paint_mask_overlay(painter, canvas_box)
         painter.end()
 
@@ -393,6 +396,157 @@ class _PreviewCanvasLabel(QLabel):
         painter.drawPolygon(polygon)
         painter.restore()
 
+    def _paint_crop_overlay(
+        self, painter: QPainter, canvas_box: QRect
+    ) -> None:
+        """Draw the selected Crop entry's own rectangle and its eight handles.
+
+        Presentation only: the rectangle is the same normalized window the
+        shared compositor clears alpha outside of, mapped through the same Clip
+        Transform. An entry that does not participate at this Clip-local instant
+        stays visible as a dashed outline without draggable handles, so the user
+        can see that it is kept in the stack but inactive here.
+        """
+
+        projection = self._compositing_projection
+        params = self._active_crop_params()
+        if projection is None or params is None or canvas_box.isEmpty():
+            return
+        points = [
+            self._display_to_widget(x, y)
+            for x, y in crop_window_display_points(projection, params)
+        ]
+        active = self._crop_active
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = painter.pen()
+        pen.setColor(
+            QColor(80, 200, 255) if active else QColor(150, 150, 150)
+        )
+        pen.setWidthF(1.5)
+        pen.setStyle(
+            Qt.PenStyle.SolidLine if active else Qt.PenStyle.DashLine
+        )
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
+        if active:
+            painter.setBrush(QColor(80, 200, 255))
+            for _name, x, y in self._crop_widget_handles():
+                painter.drawRect(QRectF(x - 4.0, y - 4.0, 8.0, 8.0))
+        painter.restore()
+
+    def _active_crop_params(self) -> CropEffectParams | None:
+        """Return the crop insets the overlay currently shows (draft or accepted)."""
+
+        if self._crop_draft is not None:
+            return self._crop_draft
+        effect = self._crop_effect
+        params = None if effect is None else effect.params
+        return params if isinstance(params, CropEffectParams) else None
+
+    def _crop_widget_handles(self) -> tuple[tuple[str, float, float], ...]:
+        projection = self._compositing_projection
+        params = self._active_crop_params()
+        if projection is None or params is None:
+            return ()
+        return tuple(
+            (name, *self._display_to_widget(x, y))
+            for name, x, y in crop_handle_display_points(projection, params)
+        )
+
+    def set_crop_selection(
+        self, effect: ClipEffect | None, *, active: bool
+    ) -> None:
+        """Bind the visual Crop mode to one selected stack entry.
+
+        The entry itself is the mode owner: what the canvas drags is exactly the
+        entry the Inspector has selected, never an implicit new or different
+        effect. ``active`` is the Core ``ClipEffect.active_at`` answer for the
+        current Clip-local instant; an inactive entry keeps its outline but
+        cannot be dragged.
+        """
+
+        if effect is not None and (
+            not isinstance(effect, ClipEffect)
+            or not isinstance(effect.params, CropEffectParams)
+        ):
+            raise TypeError("crop selection must be a Crop ClipEffect or None")
+        if not isinstance(active, bool):
+            raise TypeError("active must be a bool")
+        self._cancel_crop_drag()
+        if effect == self._crop_effect and active == self._crop_active:
+            return
+        self._crop_effect = effect
+        self._crop_active = active and effect is not None
+        self.update()
+
+    def clear_crop_selection(self) -> None:
+        self.set_crop_selection(None, active=False)
+
+    def crop_selection(self) -> ClipEffect | None:
+        return self._crop_effect
+
+    def is_crop_mode(self) -> bool:
+        return self._crop_effect is not None
+
+    def is_crop_active(self) -> bool:
+        return self._crop_active
+
+    def crop_frame_points(self) -> tuple[tuple[float, float], ...]:
+        projection = self._compositing_projection
+        params = self._active_crop_params()
+        if projection is None or params is None:
+            return ()
+        return tuple(
+            self._display_to_widget(x, y)
+            for x, y in crop_window_display_points(projection, params)
+        )
+
+    def crop_handle_points(self) -> tuple[tuple[str, float, float], ...]:
+        return self._crop_widget_handles()
+
+    def is_dragging_crop(self) -> bool:
+        return self._crop_handle is not None
+
+    def crop_draft_params(self) -> CropEffectParams | None:
+        return self._crop_draft
+
+    def _crop_hit_test(self, x: float, y: float) -> str | None:
+        if not self._crop_active:
+            return None
+        return self._crop_boundary_hit_test(x, y)
+
+    def _crop_boundary_hit_test(self, x: float, y: float) -> str | None:
+        """Return the Crop handle under the pointer, active frame or not."""
+
+        handles = self._crop_widget_handles()
+        if not handles:
+            return None
+        ordered = sorted(
+            handles, key=lambda item: 0 if "_" in item[0] else 1
+        )
+        for name, hx, hy in ordered:
+            if (hx - x) ** 2 + (hy - y) ** 2 <= (self._HANDLE_RADIUS + 3) ** 2:
+                return name
+        return None
+
+    def _cancel_crop_drag(self) -> None:
+        """Drop an in-flight Crop gesture and reclaim its monitor draft."""
+
+        was_dragging = self._crop_handle is not None
+        had_draft = self._crop_draft is not None
+        projection = self._compositing_projection
+        clip_id = None if projection is None else projection.clip_id
+        effect_id = None if self._crop_effect is None else self._crop_effect.id
+        self._crop_handle = None
+        self._crop_draft = None
+        if was_dragging:
+            self.update()
+            self.crop_drag_changed.emit(False)
+        if had_draft and clip_id is not None and effect_id is not None:
+            self.crop_params_previewed.emit(clip_id, effect_id, None)
+
     def compositing_projection(self) -> ClipCompositingEditorProjection | None:
         return self._compositing_projection
 
@@ -414,6 +568,7 @@ class _PreviewCanvasLabel(QLabel):
         if self._nudge_active:
             # A pending arrow-key draft belongs to the previous target/revision.
             self._cancel_nudge()
+        self._cancel_crop_drag()
         self._compositing_projection = projection
         self._draft_transform = None
         self.update()
@@ -520,6 +675,29 @@ class _PreviewCanvasLabel(QLabel):
             super().mousePressEvent(event)
             return
         pos = event.position()
+        handle = self._crop_hit_test(pos.x(), pos.y())
+        if handle is None and self._crop_effect is not None:
+            if self._crop_boundary_hit_test(pos.x(), pos.y()) is not None:
+                # An inactive Crop entry keeps its outline so the user can see
+                # it in the stack, but it cannot be dragged here: the gesture is
+                # refused explicitly instead of silently moving the object.
+                self.crop_drag_refused.emit(CROP_DRAG_INACTIVE)
+                event.accept()
+                return
+        if handle is not None:
+            # The Crop handles take priority over the composition frame: the
+            # explicit Crop entry selection is what this drag edits.
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            if self._nudge_active:
+                self._cancel_nudge()
+            if self._drag_mode is not None:
+                self._cancel_composition_drag()
+            self._crop_handle = handle
+            self._crop_draft = None
+            self.crop_drag_changed.emit(True)
+            self.update()
+            event.accept()
+            return
         hit = self._hit_test(pos.x(), pos.y())
         if hit is None:
             super().mousePressEvent(event)
@@ -537,6 +715,9 @@ class _PreviewCanvasLabel(QLabel):
         self.update()
 
     def mouseMoveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        if self._crop_handle is not None:
+            self._move_crop_drag(event)
+            return
         projection = self._compositing_projection
         if self._drag_mode is None or projection is None:
             super().mouseMoveEvent(event)
@@ -577,6 +758,10 @@ class _PreviewCanvasLabel(QLabel):
         self.update()
 
     def mouseReleaseEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        if self._crop_handle is not None:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._release_crop_drag()
+            return
         if self._drag_mode is None:
             super().mouseReleaseEvent(event)
             return
@@ -605,6 +790,12 @@ class _PreviewCanvasLabel(QLabel):
             self.composition_committed.emit(clip_id, draft)
 
     def keyPressEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        if (
+            self._crop_handle is not None
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            self._cancel_crop_drag()
+            return
         if (
             self._drag_mode is not None
             and event.key() == Qt.Key.Key_Escape
@@ -744,7 +935,67 @@ class _PreviewCanvasLabel(QLabel):
     def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802
         self._cancel_composition_drag()
         self._cancel_nudge()
+        self._cancel_crop_drag()
         super().hideEvent(event)
+
+    def _move_crop_drag(self, event: QEvent) -> None:
+        """Publish one visual Crop candidate as the Clip's monitor draft."""
+
+        projection = self._compositing_projection
+        effect = self._crop_effect
+        handle = self._crop_handle
+        if projection is None or effect is None or handle is None:
+            self._cancel_crop_drag()
+            return
+        pos = event.position()
+        display_x, display_y = self._widget_to_display(pos.x(), pos.y())
+        candidate = crop_insets_from_display_point(
+            projection,
+            effect.params,
+            handle=handle,
+            display_x=display_x,
+            display_y=display_y,
+        )
+        if isinstance(candidate, str):
+            # An illegal crop window is refused explicitly: the whole gesture
+            # is dropped and nothing is previewed or committed.
+            self._cancel_crop_drag()
+            self.crop_drag_refused.emit(CROP_DRAG_INVALID)
+            return
+        if candidate == effect.params:
+            if self._crop_draft is not None:
+                self._crop_draft = None
+                self.crop_params_previewed.emit(
+                    projection.clip_id, effect.id, None
+                )
+            self.update()
+            return
+        if candidate != self._crop_draft:
+            self._crop_draft = candidate
+            self.crop_params_previewed.emit(
+                projection.clip_id, effect.id, candidate
+            )
+        self.update()
+        event.accept()
+
+    def _release_crop_drag(self) -> None:
+        """Commit one visual Crop gesture as a single history transaction."""
+
+        projection = self._compositing_projection
+        effect = self._crop_effect
+        draft = self._crop_draft
+        self._crop_handle = None
+        self._crop_draft = None
+        self.update()
+        self.crop_drag_changed.emit(False)
+        if projection is None or effect is None:
+            return
+        if draft is None or draft == effect.params:
+            self.crop_params_previewed.emit(projection.clip_id, effect.id, None)
+            return
+        self.crop_params_committed.emit(
+            projection.clip_id, effect.id, draft
+        )
 
     def _cancel_composition_drag(self) -> None:
         was_dragging = self._drag_mode is not None
@@ -2322,10 +2573,115 @@ class _ClipEffectsPanel(QWidget):
         self._bypass_label.setObjectName("movix-effect-bypass-range")
         self._bypass_label.setWordWrap(True)
         layout.addWidget(self._bypass_label, 6, 0, 1, 4)
+        # Visual Crop mode feedback: says whether the selected Crop entry can be
+        # dragged on the Program canvas at the current frame, and why not.
+        self._crop_hint = QLabel("", self)
+        self._crop_hint.setObjectName("movix-effect-crop-hint")
+        self._crop_hint.setWordWrap(True)
+        self._crop_hint.setVisible(False)
+        layout.addWidget(self._crop_hint, 7, 0, 1, 4)
         self.setVisible(False)
 
     def projection(self) -> ClipCompositingEditorProjection | None:
         return self._projection
+
+    def set_crop_feedback(self, text: str) -> None:
+        """Project the visual Crop mode state as one localized sentence."""
+
+        value = text if isinstance(text, str) else ""
+        self._crop_hint.setText(value)
+        self._crop_hint.setVisible(bool(value))
+
+    def crop_feedback_text(self) -> str:
+        return self._crop_hint.text()
+
+    def _set_crop_field_text(self, params: CropEffectParams) -> None:
+        """Mirror one visual Crop draft into the exact numeric fields."""
+
+        self._updating = True
+        try:
+            for field_name, _object_name in self._CROP_FIELDS:
+                editor = self._crop_editors[field_name]
+                if editor.isVisible():
+                    editor.setText(
+                        _fraction_text(getattr(params, field_name))
+                    )
+        finally:
+            self._updating = False
+            self._sync_param_sliders()
+
+    def preview_crop_params(
+        self, clip_id: object, effect_id: object, params: object,
+    ) -> None:
+        """Publish one canvas Crop candidate as this Clip's monitor draft.
+
+        The canvas is a second view of the same entry: the numeric fields show
+        the candidate, Preview composites it through the shared monitor draft
+        path, and nothing is written to the Project before the release commit.
+        """
+
+        projection = self._projection
+        effect = self.selected_effect()
+        if (
+            projection is None
+            or effect is None
+            or projection.clip_id != clip_id
+            or effect.id != effect_id
+            or not isinstance(effect.params, CropEffectParams)
+        ):
+            return
+        if params is None:
+            # Cancelling the canvas gesture restores the accepted insets in the
+            # exact fields, so the panel never shows a value the Project does
+            # not hold (and a following typed commit parses accepted + user
+            # input only).
+            self._set_crop_field_text(effect.params)
+            self._clear_parameter_draft()
+            return
+        if not isinstance(params, CropEffectParams) or not effect.enabled:
+            return
+        self._set_crop_field_text(params)
+        if params == effect.params:
+            self._clear_parameter_draft()
+            return
+        try:
+            candidate = MonitorEffectDraft(
+                effect_id=effect.id,
+                kind=effect.kind,
+                params=params,
+                mask=effect.mask,
+            )
+        except (TypeError, ValueError):
+            self._clear_parameter_draft()
+            return
+        self._draft_binding = (projection.clip_id, projection.project_revision)
+        self.parameter_draft_previewed.emit(
+            MonitorVideoParameterDraft(
+                projection.clip_id, effects=(candidate,),
+            )
+        )
+
+    def commit_crop_params(
+        self, clip_id: object, effect_id: object, params: object,
+    ) -> None:
+        """Submit one visual Crop release as a single history transaction."""
+
+        projection = self._projection
+        effect = self.selected_effect()
+        if (
+            projection is None
+            or effect is None
+            or projection.clip_id != clip_id
+            or effect.id != effect_id
+            or not isinstance(params, CropEffectParams)
+        ):
+            return
+        if params == effect.params:
+            self._clear_parameter_draft()
+            return
+        self.effect_params_committed.emit(
+            projection.clip_id, effect.id, params
+        )
 
     def select_effect(self, effect_id: str) -> None:
         """Select the entry addressed by a Timeline overlay."""
@@ -2452,6 +2808,7 @@ class _ClipEffectsPanel(QWidget):
                 label.setVisible(effect is not None and effect.kind == kind)
             if projection is None or effect is None:
                 self._bypass_label.clear()
+                self.set_crop_feedback("")
                 self._mask_set.setVisible(False)
                 self._mask_reset.setVisible(False)
                 self._mask_delete.setVisible(False)
@@ -2539,6 +2896,8 @@ class _ClipEffectsPanel(QWidget):
                     "Selected effect only. Bypass affects Program Preview "
                     "without changing the project."
                 ))
+            if not isinstance(effect.params, CropEffectParams):
+                self.set_crop_feedback("")
         finally:
             self._updating = False
             self._sync_param_sliders()
@@ -3750,6 +4109,9 @@ class ReferencePreviewPanel(QWidget):
         self._effects_panel.effect_selection_changed.connect(
             self.effect_selection_changed.emit
         )
+        self._effects_panel.effect_selection_changed.connect(
+            lambda _clip_id, _effect_id: self._refresh_crop_mode()
+        )
         self._effects_panel.effect_add_requested.connect(
             self.effect_add_requested.emit
         )
@@ -3826,6 +4188,20 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.composition_drag_changed.connect(
             self.parameter_gesture_changed.emit
         )
+        # Visual Crop mode: the selected Crop entry's own rectangle is edited on
+        # the canvas and previewed through the same session-only monitor draft.
+        self._preview_label.crop_params_previewed.connect(
+            self._effects_panel.preview_crop_params
+        )
+        self._preview_label.crop_params_committed.connect(
+            self._effects_panel.commit_crop_params
+        )
+        self._preview_label.crop_drag_changed.connect(
+            self.parameter_gesture_changed.emit
+        )
+        self._preview_label.crop_drag_refused.connect(
+            self._on_crop_drag_refused
+        )
         self._preview_label.context_menu_requested.connect(
             self.canvas_context_menu_requested.emit
         )
@@ -3899,6 +4275,7 @@ class ReferencePreviewPanel(QWidget):
         self._preview_label.set_compositing_projection(projection)
         self._compositing_panel.set_projection(projection)
         self._effects_panel.set_projection(projection)
+        self._refresh_crop_mode()
         self._refresh_animation_preset_state()
 
     def clip_compositing_projection(
@@ -4061,6 +4438,7 @@ class ReferencePreviewPanel(QWidget):
             self._keyframe_edit_rate = edit_rate
         self._keyframe_panel.set_projection(projection)
         self._compositing_panel.set_keyframe_projection(projection)
+        self._refresh_crop_mode()
         self._refresh_animation_preset_state()
 
     def clip_keyframe_projection(self) -> ClipKeyframeProjection | None:
@@ -4106,6 +4484,107 @@ class ReferencePreviewPanel(QWidget):
         if text is None:
             text = self.tr("The animation preset was refused.")
         self._animation_preset_panel.set_feedback(text)
+
+    def _refresh_crop_mode(self) -> None:
+        """Bind the Program canvas Crop mode to the selected stack entry.
+
+        The selected Crop entry is the only mode owner, and Core
+        ``ClipEffect.active_at`` decides whether it participates at the current
+        Clip-local instant. An inactive entry keeps its outline and a truthful
+        explanation instead of silently editing a different effect or frame.
+        """
+
+        projection = self._preview_label.compositing_projection()
+        selected = self._effects_panel.selected_effect()
+        if (
+            projection is None
+            or selected is None
+            or not isinstance(selected.params, CropEffectParams)
+        ):
+            self._preview_label.clear_crop_selection()
+            self._effects_panel.set_crop_feedback("")
+            return
+        keyframes = self._keyframe_panel.projection()
+        local_time = (
+            keyframes.local_time
+            if keyframes is not None
+            and keyframes.clip_id == projection.clip_id
+            else None
+        )
+        active = (
+            local_time is not None
+            and not projection.track_locked
+            and selected.active_at(local_time)
+        )
+        self._preview_label.set_crop_selection(selected, active=active)
+        self._effects_panel.set_crop_feedback(
+            self._crop_mode_text(selected, active, projection.track_locked)
+        )
+
+    def _crop_mode_text(
+        self, effect: ClipEffect, active: bool, track_locked: bool = False
+    ) -> str:
+        """Return the localized state sentence of the visual Crop mode."""
+
+        if track_locked:
+            return self.tr(
+                "The Clip is on a locked track, so its Crop cannot be dragged. "
+                "Unlock the track to edit it."
+            )
+        if active:
+            return self.tr(
+                "Crop mode: drag an edge or corner on the Program Monitor, or "
+                "type exact inset values. Releasing applies once; Escape "
+                "cancels."
+            )
+        if not effect.enabled:
+            return self.tr(
+                "This Crop is disabled. It stays in the effect stack but does "
+                "not affect this frame, so it cannot be dragged."
+            )
+        if effect.active_range is not None:
+            return self.tr(
+                "This Crop is not active at the current frame. It stays in "
+                "the effect stack; move the playhead into its range to drag "
+                "it."
+            )
+        return self.tr(
+            "This Crop cannot be dragged on the canvas right now. It stays in "
+            "the effect stack."
+        )
+
+    def _on_crop_drag_refused(self, reason: str) -> None:
+        """Report a refused Crop drag as static localized text."""
+
+        if reason == CROP_DRAG_INACTIVE:
+            self._effects_panel.set_crop_feedback(
+                self.tr(
+                    "This Crop does not affect the current frame, so it cannot "
+                    "be dragged. It stays in the effect stack."
+                )
+            )
+            return
+        self._effects_panel.set_crop_feedback(
+            self.tr(
+                "This crop would remove the whole visible picture, so the "
+                "drag was cancelled and nothing was changed."
+            )
+        )
+
+    def crop_mode_active(self) -> bool:
+        return self._preview_label.is_crop_mode()
+
+    def crop_drag_enabled(self) -> bool:
+        return self._preview_label.is_crop_active()
+
+    def crop_frame_points(self) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.crop_frame_points()
+
+    def crop_handle_points(self) -> tuple[tuple[str, float, float], ...]:
+        return self._preview_label.crop_handle_points()
+
+    def is_dragging_crop(self) -> bool:
+        return self._preview_label.is_dragging_crop()
 
     def _refresh_animation_preset_state(self) -> None:
         """Bind the preset entry to the current single-Clip frame budget."""

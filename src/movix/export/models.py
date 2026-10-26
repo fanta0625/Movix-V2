@@ -6,6 +6,7 @@ from fractions import Fraction
 from typing import TypeAlias
 
 from movix.core import (
+    AudioFadeEnvelope,
     ClipBlendMode,
     ClipColorAdjustments,
     ClipEffect,
@@ -265,6 +266,7 @@ class AudioRenderSource:
     source_sample_window: AudioSampleWindow | None
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
+    fade: AudioFadeEnvelope | None = None
 
 
 @dataclass(frozen=True, slots=True)

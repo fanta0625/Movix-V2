@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from fractions import Fraction
 
-from ._audio_mix import AudioElementMix
+from ._audio_mix import AudioElementMix, ClipAudioFade
 from ._animation import (
     AnimatableParameter,
     ClipAnimation,
@@ -106,6 +106,7 @@ _CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {
     "compositing",
     "effects",
     "color",
+    "audio_fade",
 }
 _COLOR_FIELDS = {
     "exposure_stops",
@@ -154,6 +155,7 @@ _MEDIA_ELEMENT_FIELDS = _ELEMENT_IDENTITY_FIELDS | {
     "conform",
 }
 _AUDIO_ELEMENT_FIELDS = _MEDIA_ELEMENT_FIELDS | {"muted", "mix"}
+_AUDIO_FADE_FIELDS = {"fade_in", "fade_out"}
 
 
 
@@ -184,7 +186,20 @@ def clip_document(clip: Clip) -> dict[str, JSONValue]:
         document["color"] = _color_document(
             clip.color or ClipColorAdjustments()
         )
+    if clip.audio_fade is not None:
+        document["audio_fade"] = _audio_fade_document(clip.audio_fade)
     return document
+
+
+def _audio_fade_document(fade: ClipAudioFade | None) -> JSONValue:
+    """Encode the Clip-owned audio fade as ``null`` or a closed mapping."""
+
+    if fade is None:
+        return None
+    return {
+        "fade_in": _time_document(fade.fade_in),
+        "fade_out": _time_document(fade.fade_out),
+    }
 
 
 def _color_document(color: ClipColorAdjustments) -> dict[str, JSONValue]:
@@ -320,6 +335,9 @@ def parse_clip(
     )
     effects = _resolve_clip_effects(data, path, elements=elements)
     color = _resolve_clip_color(data, path, elements=elements)
+    audio_fade = _resolve_clip_audio_fade(
+        data, path, elements=elements
+    )
 
     try:
         return Clip(
@@ -348,6 +366,7 @@ def parse_clip(
             compositing=compositing,
             effects=effects,
             color=color,
+            audio_fade=audio_fade,
         )
     except CoreError as error:
         raise _format_from_core(error) from error
@@ -384,6 +403,41 @@ def _resolve_clip_compositing(
             path=f"{path}.compositing",
         )
     return None
+
+
+def _resolve_clip_audio_fade(
+    data: Mapping[str, object],
+    path: str,
+    *,
+    elements: list[ClipElement],
+) -> ClipAudioFade | None:
+    """Decode the optional Clip-owned audio fade (Audio Contract).
+
+    Absence and ``null`` both mean "no fade", mirroring the other optional
+    additive Clip mappings (``compositing.animation``, effect ``mask`` /
+    ``active_range``); a document written before this field existed therefore
+    stays a valid document of the current schema. The Clip constructor owns the
+    "audio member required" invariant instead of duplicating it here.
+    """
+
+    value = data.get("audio_fade", _MISSING)
+    mapping_path = f"{path}.audio_fade"
+    if value is _MISSING or value is None:
+        return None
+    mapping = _closed_mapping(value, mapping_path, _AUDIO_FADE_FIELDS)
+    try:
+        return ClipAudioFade(
+            fade_in=_parse_time(
+                _required(mapping, "fade_in", f"{mapping_path}.fade_in"),
+                f"{mapping_path}.fade_in",
+            ),
+            fade_out=_parse_time(
+                _required(mapping, "fade_out", f"{mapping_path}.fade_out"),
+                f"{mapping_path}.fade_out",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _resolve_clip_effects(

@@ -146,6 +146,7 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
         "source_range",
         "level_db",
         "channels",
+        "fade",
     )
     assert tuple(field.name for field in fields(ProgramInstantAudio)) == (
         "track_id",
@@ -156,6 +157,7 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
         "source_time",
         "level_db",
         "channels",
+        "fade",
     )
     assert not hasattr(span, "link_id")
     assert not hasattr(span, "linked_video_source")

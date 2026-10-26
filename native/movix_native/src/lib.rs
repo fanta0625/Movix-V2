@@ -1094,6 +1094,7 @@ impl NativeAudioContribution {
         level_db_num=0,
         level_db_den=1,
         channels=None,
+        fade=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1115,6 +1116,7 @@ impl NativeAudioContribution {
         level_db_num: i64,
         level_db_den: i64,
         channels: Option<(i64, i64)>,
+        fade: Option<(i64, i64, i64, i64, i64, i64, i64, i64)>,
     ) -> PyResult<Self> {
         if level_db_den == 0 || source_start_den == 0
             || source_duration_den == 0
@@ -1124,6 +1126,35 @@ impl NativeAudioContribution {
                 "rational denominator must be non-zero",
             ));
         }
+        let fade = match fade {
+            Some((
+                fade_in_num,
+                fade_in_den,
+                fade_out_num,
+                fade_out_den,
+                clip_start_num,
+                clip_start_den,
+                clip_duration_num,
+                clip_duration_den,
+            )) => {
+                if fade_in_den == 0
+                    || fade_out_den == 0
+                    || clip_start_den == 0
+                    || clip_duration_den == 0
+                {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "audio fade rational denominator must be non-zero",
+                    ));
+                }
+                Some(audio_executor::WindowAudioFade {
+                    fade_in: Rational::new(fade_in_num, fade_in_den),
+                    fade_out: Rational::new(fade_out_num, fade_out_den),
+                    clip_start: Rational::new(clip_start_num, clip_start_den),
+                    clip_duration: Rational::new(clip_duration_num, clip_duration_den),
+                })
+            }
+            None => None,
+        };
         Ok(NativeAudioContribution {
             inner: WindowAudioContribution {
                 track_id,
@@ -1143,8 +1174,23 @@ impl NativeAudioContribution {
                 binding_kind,
                 container_stream_index,
                 format_stream_id,
+                fade,
             },
         })
+    }
+
+    #[getter]
+    fn fade(&self) -> Option<(i64, i64, i64, i64, i64, i64, i64, i64)> {
+        self.inner.fade.as_ref().map(|fade| (
+            fade.fade_in.num,
+            fade.fade_in.den,
+            fade.fade_out.num,
+            fade.fade_out.den,
+            fade.clip_start.num,
+            fade.clip_start.den,
+            fade.clip_duration.num,
+            fade.clip_duration.den,
+        ))
     }
 
     #[getter]
@@ -1747,12 +1793,19 @@ impl NativeAudioMixer {
 
     fn mix_controlled_pcm(
         &self, py: Python<'_>, payloads: Vec<Vec<u8>>, controls: Vec<(String, f64)>,
+        envelopes: Vec<Option<(i64, i64, i64, i64)>>,
         frame_count: i64, output_sample_rate: i64, output_channel_count: i64,
         output_sample_format: String, block_frames: usize,
     ) -> PyResult<(Py<PyBytes>, Vec<audio::MeterPeaks>)> {
         let output = audio_spec(output_sample_rate, output_channel_count, &output_sample_format)?;
+        let envelopes: Vec<Option<audio::FadeEnvelope>> = envelopes
+            .into_iter()
+            .map(|value| value.map(|(start, fade_in_end, fade_out_start, end)| audio::FadeEnvelope {
+                start, fade_in_end, fade_out_start, end,
+            }))
+            .collect();
         let (pcm, meters) = py.detach(|| audio::mix_controlled_pcm(
-            &payloads, &controls, frame_count, &output, block_frames,
+            &payloads, &controls, &envelopes, frame_count, &output, block_frames,
         )).map_err(to_audio_pyerr)?;
         Ok((PyBytes::new(py, &pcm).unbind(), meters))
     }

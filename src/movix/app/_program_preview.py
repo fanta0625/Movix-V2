@@ -5,6 +5,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 from movix.core import (
+    AudioFadeEnvelope,
     ClipColorAdjustments,
     CoreError,
     ErrorCode,
@@ -29,6 +30,7 @@ from movix.ui import (
 )
 
 from .monitor_draft import (
+    MonitorAudioFadeDraft,
     MonitorAudioLevelDraft,
     MonitorGraphicsDraft,
     MonitorVideoParameterDraft,
@@ -548,6 +550,7 @@ class _ProgramPreviewProjection:
                 + self._audio_level_adjustment(contribution)
             ),
             channels=contribution.channels,
+            fade=self._audio_fade(contribution, remaining),
             timeline_id=self.timeline_id,
             timeline_range=remaining,
             track_id=contribution.track_id,
@@ -564,6 +567,34 @@ class _ProgramPreviewProjection:
             binding=contribution.binding,
             physical_first_presentation_time=contribution.presentation_offset,
         )
+
+    def _audio_fade(
+        self,
+        contribution: ProgramExecutionWindowAudio,
+        remaining: TimeRange,
+    ) -> AudioFadeEnvelope | None:
+        """Return the audio fade of one contribution with the monitor draft.
+
+        Only the exact Clip named by a fade draft is affected, and the draft's
+        own Clip range is the envelope anchor. A draft for another Clip, or one
+        whose Clip range does not cover the window being resolved, contributes
+        nothing, so a late or mismatched result can never re-anchor another
+        Clip's envelope.
+        """
+
+        draft = self._monitor_draft
+        if not isinstance(draft, MonitorAudioFadeDraft):
+            return contribution.fade
+        if draft.clip_id != contribution.clip_id:
+            return contribution.fade
+        if (
+            draft.clip_range.start > remaining.start
+            or draft.clip_range.end < remaining.end
+        ):
+            return contribution.fade
+        if draft.fade is None:
+            return None
+        return AudioFadeEnvelope(fade=draft.fade, clip_range=draft.clip_range)
 
     def _audio_level_adjustment(
         self,

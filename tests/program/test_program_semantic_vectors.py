@@ -285,6 +285,7 @@ def _apply_post_correlation_variant(
                         "compositing",
                         "effects",
                         "color",
+                        "audio_fade",
                         "_metadata",
                     ):
                         object.__setattr__(
