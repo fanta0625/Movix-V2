@@ -563,8 +563,13 @@ class _WorkspacePreviewRuntime(QObject):
             self._controller.display_state(state)
         return state
 
-    def set_monitor_graphics_draft(self, draft: object | None) -> AVPreviewState | None:
-        """Echo one uncommitted graphics draft without writing Project state."""
+    def set_monitor_draft(self, draft: object | None) -> AVPreviewState | None:
+        """Apply one session-only monitor draft without writing Project state.
+
+        The runtime forwards the one draft value to the coordinator, which owns
+        the only live monitor draft of this tab session. A closed runtime or a
+        closing coordinator returns None and publishes nothing.
+        """
 
         if self._closed:
             return None
@@ -572,7 +577,7 @@ class _WorkspacePreviewRuntime(QObject):
         if coordinator is None:
             return None
         try:
-            state = coordinator.set_monitor_graphics_draft(draft)
+            state = coordinator.set_monitor_draft(draft)
         except RuntimeError:
             return None
         if self._controller is not None:

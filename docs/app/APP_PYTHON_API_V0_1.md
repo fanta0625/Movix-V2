@@ -48,13 +48,14 @@ Owner module：`movix.app.workspace`。
 | --- | --- | --- |
 | `movix.app.timeline_editing` | `TimelineEditCoordinator` | [Project Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/app/test_workspace_native_cutover.py` |
 
-### 2.5 Preview / audio / playback / media planning（44）
+### 2.5 Preview / audio / playback / media planning（49）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | `movix.app.av_preview` | `AVPreviewCoordinator` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md) |
 | `movix.app.playback` | `AVPlaybackTuning`, `AVPreviewFrame`, `AVPreviewState`, `AudioDecodeContribution`, `AudioDecodeRequest`, `AudioDecoderPort`, `AudioDeviceObservation`, `AudioDevicePort`, `AudioDeviceRunState`, `MonotonicPlaybackClock`, `PCMBlock`, `PCMBuffered`, `PlaybackClockKind`, `PlaybackClockPort`, `PlaybackError`, `PlaybackErrorKind`, `PlaybackPortFailure`, `PlaybackStatus`, `PlaybackWorkerFinished`, `PlaybackWorkerKind`, `VideoDecoderPort`, `VisualStatus` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_audio_playback_vectors.py` |
 | `movix.app.preview_audio` | `PreviewAudioResolution`, `PreviewAudioSilenceReason`, `ResolvedPreviewAudioContent`, `ResolvedPreviewAudioMix`, `ResolvedPreviewAudioSilence`, `ResolvedPreviewOutsideTimeline`, `has_future_preview_audio`, `resolve_preview_audio_at` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_audio.py` |
+| `movix.app.monitor_draft` | `MonitorAudioLevelDraft`, `MonitorDraft`, `MonitorEffectDraft`, `MonitorGraphicsDraft`, `MonitorVideoParameterDraft` | [Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#74-会话级-monitor-parameter-draft2026-10-28-交付)、[A/V Preview §27.6](AV_PREVIEW_COORDINATION_V0_1.md#276-会话级-monitor-parameter-draft2026-10-28-交付)、[Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)，`tests/app/test_monitor_draft.py` |
 | `movix.app.preview` | `PreviewCoordinator` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_coordinator.py` |
 | `movix.app.media_observation_planning` | `MediaObservationBatchPlan`, `build_media_observation_batch_plan` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 | `movix.app.media_relink` | `MediaRelinkCheck`, `MediaRelinkReasonCode`, `evaluate_media_relink_candidate` | [Media Baseline](../media/EXPECTED_MEDIA_BASELINE_V0_1.md) §18，`tests/app/test_media_relink_product.py` |

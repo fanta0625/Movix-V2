@@ -43,6 +43,7 @@ from .playback import (
     VisualStatus,
 )
 from ._program_preview import _ProgramPreviewProjection
+from .monitor_draft import MonitorDraft, _require_monitor_draft
 from .preview import _align_to_edit_rate
 from .preview_audio import (
     PreviewAudioResolution,
@@ -166,7 +167,7 @@ class AVPreviewCoordinator:
         )
         self._monitor_bypass: frozenset[tuple[str, str]] = frozenset()
         self._monitor_color_bypass: frozenset[str] = frozenset()
-        self._monitor_graphics_draft: object | None = None
+        self._monitor_draft: MonitorDraft | None = None
         self._duration = program.semantics.header.eos
         self._edit_rate = program.semantics.header.edit_rate
         self._window_position = initial_position
@@ -316,7 +317,7 @@ class AVPreviewCoordinator:
             source_pixel_aspect_ratios=self._source_pixel_aspect_ratios,
             monitor_bypass=self._monitor_bypass,
             monitor_color_bypass=self._monitor_color_bypass,
-            monitor_graphics_draft=self._monitor_graphics_draft,
+            monitor_draft=self._monitor_draft,
         )
 
     @staticmethod
@@ -486,22 +487,28 @@ class AVPreviewCoordinator:
         self._ensure_window()
         return self.refresh()
 
-    def set_monitor_graphics_draft(
+    def set_monitor_draft(
         self,
         draft: object | None,
     ) -> AVPreviewState:
-        """Echo one uncommitted graphics-object draft into Program Preview.
+        """Apply one session-only monitor parameter draft to Program Preview.
 
-        The draft only replaces the value of the exact graphics object it
-        belongs to; Project, history, dirty, revision, selection and the Export
-        plan are untouched, and clearing it restores the persisted object on the
-        next refresh.
+        The one draft replaces the accepted value of the exact identity it
+        names (one graphics object, one video Clip's Transform/Opacity/effect
+        parameters, or one Track/Element level) inside the Program demand. It
+        never enters the Project, history, dirty state, revision, recovery
+        candidates, the Export plan or its frozen inputs, and clearing it
+        restores the persisted values on the next refresh. A different draft
+        object replaces the previous one, so no consumer can stack two drafts.
         """
 
         self._ensure_open()
-        if draft is self._monitor_graphics_draft:
+        resolved = _require_monitor_draft(draft)
+        if resolved is self._monitor_draft:
             return self._state
-        self._monitor_graphics_draft = draft
+        if resolved == self._monitor_draft:
+            return self._state
+        self._monitor_draft = resolved
         self._program_projection = None
         self._ensure_window()
         return self.refresh()

@@ -33,6 +33,13 @@ from .document_child_lifecycle import (
     DocumentPreviewLifecyclePort,
 )
 from .magnetic import plan_magnetic_insert
+from .monitor_draft import (
+    MonitorAudioLevelDraft,
+    MonitorDraft,
+    MonitorEffectDraft,
+    MonitorGraphicsDraft,
+    MonitorVideoParameterDraft,
+)
 from .playback import (
     AVPlaybackTuning,
     AVPreviewFrame,
@@ -399,6 +406,11 @@ __all__ = [
     "plan_magnetic_insert",
     "AVPlaybackTuning",
     "AVPreviewCoordinator",
+    "MonitorAudioLevelDraft",
+    "MonitorDraft",
+    "MonitorEffectDraft",
+    "MonitorGraphicsDraft",
+    "MonitorVideoParameterDraft",
     "ClipCopyCapture",
     "ClipCopyEntry",
     "ClipPasteAdmission",

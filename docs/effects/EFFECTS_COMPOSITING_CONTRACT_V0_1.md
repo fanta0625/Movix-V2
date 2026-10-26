@@ -3,7 +3,8 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.10 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.10（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化、输入颜色解释与 Clip 基础校色由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有；本契约保留共享 compositor 的归一化后 RGB24 阶段边界（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
+- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.10 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.10（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；§7.4 的 session-only monitor parameter draft
+（Transform/Opacity/effect 参数/静态 mask/图形对象/音频电平的未提交值实时呈现）已接线；颜色归一化、输入颜色解释与 Clip 基础校色由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有；本契约保留共享 compositor 的归一化后 RGB24 阶段边界（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
@@ -576,6 +577,44 @@ PreviewLayerRequest {
 - **不改变音频选择或时钟**：视频层的失败/取消/默认变化不得修改 audio contribution 选择、mute/solo、program mix 或 audio clock；视频 hard cut 不重启独立音频 clock（`FXK-REQ-061`、`FXK-REQ-138`）。
 - Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing；帧最终画布尺寸由执行器拥有。
 
+### 7.4 会话级 monitor parameter draft（2026-10-28 交付）
+
+Program Preview 允许显示尚未提交的参数草稿。唯一 owner 是 `movix.app.monitor_draft` 的
+closed 值类型集，唯一 live 实例由每标签 `AVPreviewCoordinator` 持有；Preview 只经
+`_ProgramPreviewProjection` 把该草稿应用到当前 demand，不存在第二 writer、第二条渲染路线
+或第二个草稿状态。
+
+- **允许参数（首批 closed）**：一个视频 Clip 的 Clip Transform、Clip Opacity，以及已存在于
+  已接受 stack 中的 effect entry 参数与静态 mask（Crop/Blur/Sharpen + Rectangle/Ellipse）；
+  一个 Title/Lower Third/Graphic 对象值；一个 Media Track 电平与/或一个 Audio Element 电平
+  （后者由 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 拥有）。Blend mode、
+  颜色校色、转场、结构编辑（增删/排序 effect、clip move/trim/split）不进入草稿。
+  effect 草稿只能是 `MonitorEffectDraft`，其字段闭合为 `(effect_id, kind, params, mask)`：
+  `params` 必须是 `kind` 唯一对应的参数类型（Crop→`CropEffectParams`、Blur→
+  `BlurEffectParams`、Sharpen→`SharpenEffectParams`），Crop 不得携带 mask；不合法组合在**构造
+  草稿时**被拒绝，不得等到 Preview demand 构造时才抛异常。
+- **身份绑定（只按 identity 替换值）**：视频草稿只作用于其 `clip_id`；effect 草稿只按
+  `effect_id` 在已接受 stack 中**原地**替换参数/静态 mask，identity、kind、`enabled`、
+  `active_range` 与顺序一律取自已接受 entry（草稿结构上无法表达它们）：未知 `effect_id`、
+  与已接受 entry 不同 `kind` 的草稿项、以及本帧不在 demand 中的 entry 都按已接受值处理，
+  不新增、不删除、不启用/禁用、不换 kind、不排序；图形草稿只作用于其 `object_id`。
+  不匹配的草稿对任何层不生效，不会被“重定向”到另一个对象。
+- **应用位置**：草稿替换 Program contribution 值（`ProgramExecutionWindowVideoSample.video`）
+  及其派生的 `PreviewLayerRequest`，因此层序、覆盖、混合、effect 阶段顺序与关键帧求值全部
+  沿用既有路径；Preview 仍只消费一个权威 demand，`_frame_layers_failure` 的层/sample 一致性
+  校验继续成立。Export 从不读取草稿。
+- **生命周期**：一次手势（拖动或离散步进）发布一个草稿；结束仍由字段自身（Mask 为
+  `Set Mask`）提交一次事务，同值零事务。Escape/取消、对象或选择集合变化、revision 变化
+  （本次提交、Undo/Redo、Reset、其他表面）、locked/stale/非法拒绝与切/关标签都撤销草稿；
+  迟到结果不得复活。每次草稿变化走既有 Preview refresh（同 generation/stale 路径），
+  不新建 Preview 路线。
+- **有界合并**：Workspace 对草稿变化做有界窗口合并——首次变化开启窗口，后续变化只替换待处理
+  候选，最新候选最迟在窗口开启后一个窗口（120 ms）内消费。因此持续拖动时监视器按窗口节奏刷新，
+  不会因输入不断到来而无限延后；也不做无界逐事件渲染。
+- **不变量**：草稿不进入 Project、history、dirty、revision、Save/Reopen、recovery 候选、
+  Export plan 或冻结输入；不产生第二份同义参数；不影响后续 Undo/Redo 语义；同值草稿不改变画面。
+  构图框（presentation-only）预演与像素草稿是两个不同通道，不得用构图框变化冒充像素结果。
+
 ## 8. Export 消费
 
 - Export 从同一 `ProgramEvaluationSuccess` 构建离线 plan；`RenderSegment.video` 扩展为 `video_layers: tuple[VideoRenderSource, ...]`，每项携带与 Preview 相同的层序、identity、source_range、`display_transform`、`transform`、`opacity`、`blend_mode`。
@@ -755,6 +794,9 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 | Delete Mask | 只移除 mask，effect/参数/enabled/顺序保留 | 一个事务 / 可能 dirty | fresh 无 mask 的 effect | 同一结果 |
 | Delete Effect | entry 与 mask 同事务删除 | 一个事务 / 可能 dirty | fresh 重算 | 同一结果 |
 | Bypass（monitor only） | 不变 | 不变 | 持续标识的临时比较；失效后回收 | 完全不受影响 |
+| monitor parameter draft（拖动手势中） | 不变 | 不变 | 本次 refresh 按草稿值合成（§7.4） | 完全不受影响（只读已接受值） |
+| 结束手势且提交被接受 | 成功后改变 | 一个事务 / dirty 按 baseline | fresh 已接受结果 | 使用新结果 |
+| 取消/目标或 revision 变化/拒绝/stale | 不变 | 不变；拒绝不产生 entry | 恢复已接受结果 | 不变 |
 | 非法 effect 参数 / 错 kind / 无视频 Clip / locked | 不变（拒绝） | 不变 | 当前合法 Project 继续 | 当前合法 Project 继续 |
 | document 含未知 effect kind/shape/越界参数 | document 被 typed 拒绝 | 不建立 session/history | 不进入求值 | 不进入 plan |
 | locked 目标提交 | 不变 | 不变 | 不变 | 不变 |
@@ -782,7 +824,8 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 
 - Program/Preview/Export 都不再从 link 或“唯一 audio stream”推导层或贡献。
 - 不存在 top-visible-only 与多层合成两条并行路线；多层切换是原子替换。
-- 不存在 session-only / UI-only 的 Transform、opacity 或 blend；不存在第二份同义参数；不存在 monitor zoom / 编辑框像素进入 Project。
+- 不存在第二份同义参数；不存在 monitor zoom / 编辑框像素进入 Project。
+- monitor parameter draft 只有一份：closed 值类型集归 `movix.app.monitor_draft`，唯一 live 实例归每标签 `AVPreviewCoordinator`（§7.4）；不存在第二草稿状态、UI-only 持久结果，也不存在草稿进入 Project/history/dirty/revision/Save/Reopen/Recovery/Export 的路径；effect 草稿不会新增、删除、启用或重排 stack entry。
 - `movix.media`/本地执行器不 import `movix.program`；执行器不遍历 Track/Clip。
 - 不存在第二 compositor：Preview 与 Export 同批调用 `movix.media` 的同一共享 compositor；Export 只保留 decode/encode/mux。
 - 不存在第二 effect 实现或第二套 mask 语义：Preview native executor 与 Export PyAV backend 都通过同一 CompositorLayer effect tuple 执行 crop/blur/sharpen；不得一端静态 skip 另一端执行。

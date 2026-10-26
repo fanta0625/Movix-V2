@@ -60,6 +60,25 @@ Workspace 音频面板的提交边界（2026-10-24 起）：
 - Source channel mapping 是组合字段，仍由显式 `Apply audio mix` 提交（可与当前电平同一次事务），
   面板在存在未提交声道草稿时显示“源声道映射尚未应用”。
 
+## 会话级监听电平草稿（2026-10-28 交付）
+
+未提交的 Track/Element 电平允许经共享 mix 路径实时预听。唯一 owner 是
+`movix.app.monitor_draft` 的 `MonitorAudioLevelDraft` 值类型与每标签
+`AVPreviewCoordinator` 持有的唯一 live draft；Program 仍拥有
+`element + track` 的合成增益，草稿只表达“候选 − 已接受”的精确差值。
+
+- 一次电平滑块操作（拖动或离散步进）发布一个草稿：Track 草稿只影响该 `track_id`；
+  Element 草稿必须同时携带 `clip_id`/`element_id`，且仍要求 `track_id` 匹配；
+  identity 不匹配的草稿对任何贡献都不生效。
+- 草稿作用于 `ResolvedPreviewAudioContent.level_db`（因此进入共享 decode/mix 路径，
+  真实 PCM 与 meter 都随之变化），不改变 gain 的合成归属、mute/solo、声道映射、
+  监听设备音量或 transport。
+- 结束操作仍由字段自身的 `editingFinished` 或组合 `Apply audio mix` 提交一次，同值零事务；
+  Escape/取消、目标或选择变化、revision 变化（本次提交/Undo/其他表面）、提交被拒绝与
+  切/关标签都撤销草稿，迟到结果不得复活。
+- 草稿不进入 Project、codec、history、dirty、revision、Save/Reopen、recovery、meter 缓存或
+  Export plan 与冻结输入；Export 只读已接受电平。不存在第二份电平草稿或第二 mix owner。
+
 ## Meter observation
 
 shared mixer 从最终饱和前的真实 PCM 产生每个 Track 和 master 的 sample peak（按设备/导出协商的 mono/stereo 输出声道）；

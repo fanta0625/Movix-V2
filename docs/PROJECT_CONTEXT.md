@@ -71,13 +71,21 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 分割/删除与新增复制/粘贴/副本入口复用同一 `QAction`、enabled/reason 与事务，显式点击即建立 Timeline 命令语境而不移动播放头。Unicut 对齐已接入分割仅选右段、Clip 空白框选、缩放滑块与常用快捷键补齐，以及图文按当前 accepted 播放头创建；范围与回归入口见[交互调查 §8](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#8-unicut-操作对齐2026-10-25)，
 第二轮对齐（属性分类导航、快捷键速查、工具栏统一焦点、属性滑块手势提交含效果栈与 Mask、图文草稿监看回显与真实 Program 像素证据、画布方向键微调、素材卡片显式快速添加）见
 [交互调查 §8.2](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#82-第二轮-unicut-对齐2026-10-26)；
-该轮尚有两项未完成能力（画面参数实时预演、音量实时预听），它们需要先决定是否允许 Preview 显示未提交参数草稿，
-见[§8.3 待产品决定的最小未决项](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#83-待产品决定的最小未决项)；
-该方向现已由用户选定为 session-only monitor parameter draft，但契约替换与实现仍未落地。
 第三轮对齐已交付参数旁关键帧入口、单对象六向画布对齐、入场/出场动画预设（展开为真实关键帧）
 与画布右键快捷操作，范围与未交付项见
-[交互调查 §8.4](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#84-第三轮-unicut-对齐参数旁关键帧六向对齐动画预设与画布右键2026-10-27)；
-可视化 Crop 裁剪框、水平镜像、恒定正向变速、定格帧与实时参数预演仍待按各自 owner/schema 边界实施。
+[交互调查 §8.4](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#84-第三轮-unicut-对齐参数旁关键帧六向对齐动画预设与画布右键2026-10-27)。
+第四轮已交付 `PM-UC-001` 的 session-only monitor parameter draft：唯一值类型集归 `movix.app.monitor_draft`
+（视频 Clip Transform/Opacity 与 `MonitorEffectDraft` 参数/静态 mask、图形对象、音频 Track/Element 电平），
+每标签 `AVPreviewCoordinator.set_monitor_draft` 持有唯一 live draft，Preview 经同一 Program demand 呈现未提交值；
+图形草稿回显并入同一入口，effect 草稿只能改 `(params, mask)` 且非法组合在构造时拒绝。草稿变化按 120 ms
+有界窗口合并（持续拖动时最新候选最迟一个窗口内被消费），不进入 Project/history/dirty/revision/Save/
+Recovery/Export，取消/目标或 revision 变化/拒绝/切标签都回收。语义见
+[Effects Contract §7.4](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 与
+[A/V Preview §27.6](app/AV_PREVIEW_COORDINATION_V0_1.md)；真实像素、连续输入、共享 mix PCM 与 effect
+边界证据见 `tests/ui/test_qt_monitor_draft_pixels.py`、`tests/ui/test_qt_monitor_draft_semantic.py`、
+`tests/ui/test_qt_monitor_draft_continuous.py`、`tests/ui/test_qt_monitor_audio_draft_pcm.py`、
+`tests/app/test_monitor_draft.py`。
+可视化 Crop 裁剪框、水平镜像、恒定正向变速与定格帧仍待按各自 owner/schema 边界实施。
 属性编辑器按“单值结束时提交 / 组合与多行保留显式 Apply 并显示未提交状态”统一。布局规则见
 [Desktop UI Foundation §4.1](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#41-主窗口线框)，提交规则表与实施状态见
 [基础剪辑交互调查 §7](product/DESKTOP_EDITING_INTERACTION_AUDIT.md#7-实施状态与属性提交规则已实施)。用户已确认此前功能库布局人工测试通过；
@@ -92,7 +100,7 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 | Media / Source | 名称搜索、稳定排序与类型/可用性/引用组合筛选已接线，按用户授权采用真实控件自动验收，证据见[累计验收记录](../tests/manual_smoke/2026-10-18-product-followthrough.md)。后续为持久 bins、批量清理、metadata override、hover 播放、proxy 与外部资源管理器/跨工程拖放。 | [Media Requirements](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | Preview / Program | 视频执行、有序 0..N 音频执行与共享多层 compositor 已接入正式 Workspace；当前为 CPU 呈现路径。未完成项为首个里程碑最终集成复审、最新优化的正式 GUI 复验，以及后续硬解/零拷贝、设备/transport owner 迁移等独立范围。严格物理 present 仍按 ADR-0011 延期，不作为所有普通功能开发的前置。当前执行与证据由 [AV Preview §27](app/AV_PREVIEW_COORDINATION_V0_1.md#27-accepted独立贡献驱动的-program-preview-执行边界) 和[响应性计划](app/PREVIEW_RESPONSIVENESS_PLAN.md)拥有。 | [Preview Requirements](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
 | Export | 常规覆盖已按用户接受的“确认冻结观察、Start/Retry及发布前复查、同目录 temp 原子替换”接线；复查与替换之间的外部竞争窗口已明确接受，不承诺 CAS，新目标继续 no-clobber。已实现范围采用用户授权的自动验收，保留 typed observation 失败与 cleanup report；证据见[累计验收记录](../tests/manual_smoke/2026-10-18-product-followthrough.md)。专业 preset/队列/报告、真实 native dialog 矩阵与正式分发仍未完成。 | [Export Requirements](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)、[Backend §8](export/EXPORT_BACKEND_V0_1.md) |
-| Effects / Compositing | 静态 Clip Transform、Opacity 与 Normal/Multiply/Screen/Overlay 多层合成、构图框/数值编辑与独立静态重置已接线；Cross Dissolve、Fade From Color、Fade To Color 已具备 Timeline-owned 持久模型与统一 history；v0.9 Clip-owned 有序 Crop/Blur/Sharpen + 静态 Rectangle/Ellipse mask 已覆盖 Core/codec/editing/Program/共享 compositor/预览与 Export 及真实 Workspace 控件（含 monitor-only bypass）。Transform.position/scale/rotation 与 Clip Opacity 的 **Clip-local keyframe** 闭环已完成：Core 值/求值、v0.11 codec（`compositing.animation`）、editing 六类事务、app command/Router（含 no-auto-key 与帧对齐）、Program per-frame segment 求值、split/trim/residue/detach 传播、Inspector 关键帧控件、Timeline 参数 lane、中英文 i18n，以及真实 Preview/Export 逐帧像素。四模式 Blend Mode 已以 Clip-owned closed token、统一 history/Undo/Redo/Save/Reopen、Program 有序层、共享 Rust compositor（含背景 alpha 与转场加权组）、真实 Inspector 下拉与锁定/多选状态、Preview/Export 中间帧像素和中文 TS/QM 闭环；自动验收见本条证据入口与[累计验收记录](../tests/manual_smoke/2026-10-18-product-followthrough.md)；正式 Windows GUI 与严格 present 仍 `DEFERRED`。自定义 blend、颜色归一化统一与高级模式未完成，基础范围通过不代表完整 Effects 产品完成。 | [Effects Requirements](product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)、[Effects Contract](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md) |
+| Effects / Compositing | 未提交参数草稿已可经 session-only monitor parameter draft 实时呈现（见上），Export 始终只读已接受值。静态 Clip Transform、Opacity 与 Normal/Multiply/Screen/Overlay 多层合成、构图框/数值编辑与独立静态重置已接线；Cross Dissolve、Fade From Color、Fade To Color 已具备 Timeline-owned 持久模型与统一 history；v0.9 Clip-owned 有序 Crop/Blur/Sharpen + 静态 Rectangle/Ellipse mask 已覆盖 Core/codec/editing/Program/共享 compositor/预览与 Export 及真实 Workspace 控件（含 monitor-only bypass）。Transform.position/scale/rotation 与 Clip Opacity 的 **Clip-local keyframe** 闭环已完成：Core 值/求值、v0.11 codec（`compositing.animation`）、editing 六类事务、app command/Router（含 no-auto-key 与帧对齐）、Program per-frame segment 求值、split/trim/residue/detach 传播、Inspector 关键帧控件、Timeline 参数 lane、中英文 i18n，以及真实 Preview/Export 逐帧像素。四模式 Blend Mode 已以 Clip-owned closed token、统一 history/Undo/Redo/Save/Reopen、Program 有序层、共享 Rust compositor（含背景 alpha 与转场加权组）、真实 Inspector 下拉与锁定/多选状态、Preview/Export 中间帧像素和中文 TS/QM 闭环；自动验收见本条证据入口与[累计验收记录](../tests/manual_smoke/2026-10-18-product-followthrough.md)；正式 Windows GUI 与严格 present 仍 `DEFERRED`。自定义 blend、颜色归一化统一与高级模式未完成，基础范围通过不代表完整 Effects 产品完成。 | [Effects Requirements](product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)、[Effects Contract](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md) |
 | Color | 第一代 SDR/BT.709 基础色彩管理、单 Clip 静态校色、Reset/Bypass 与三种 Program scopes 已接线（见 [Color Contract](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)）。后续为 HDR、广色域、受控 LUT、曲线/色轮、节点/图层、二级校色、校色 Mask/关键帧、自动白平衡与跨 Clip 匹配；Preview/Export 已共用 fresh color facts admission，missing 未确认、conflict、unsupported、unknown、stale 与 binding mismatch 均阻塞，Confirm 只解决 missing 字段；Source Monitor 保留受限查看并持续警告。 | [Color PRD](product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) |
 | Audio | 每 Audio Element 独立电平/声道与 Media Track 总电平已接入 v0.9、统一 history、Program、共享 Rust DSP、Preview/Export 与正式 Audio mix UI/消费进度 meters；短 PCM 块 meter 缓存问题已修复。用户已确认正式入口、播放、电平/声道编辑、撤销、保存重开、导出试听，以及 mute/solo、过载保持/清除、暂停/seek/切标签清除旧电平和锁轨保护通过；基础音频已通过全量回归、正式入口验收与最终集成复审，可合入开发主线。证据见[本轮验收记录](../tests/manual_smoke/2026-10-18-product-followthrough.md)，公开边界见[音频契约](media/AUDIO_MIX_CONTROLS_V0_1.md)。后续为 pan/fade/bus 等高级混音；尚未执行的设备/DPI及扩展试听矩阵仍为 DEFERRED，不代表完整 Audio 产品或发布验收完成。 | [Audio Requirements](product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) |
 | AI / Desktop | 真实AI workflow仍为FRONTIER；AI relay只生成不可信候选、本地校验/应用的产品边界已锁定但尚无runtime。Light主题、语言偏好/运行时切换不由reserved shell或当前i18n自动完成。 | [AI Requirements](product/AI_EDITING_REQUIREMENTS_V0_1.md) |

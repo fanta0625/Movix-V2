@@ -951,6 +951,37 @@ QtAudioDeviceAdapter                         Qt：唯一 QAudioSink 设备 owner
 
 累计人工验收清单与当前状态见 [hard-cut smoke](../../test/人工smoke/2026-09-24-preview-hard-cut.md#累计人工验收清单)。
 
+### 27.6 会话级 monitor parameter draft（2026-10-28 交付）
+
+Program Preview 允许显示尚未提交的参数草稿，用于拖动/离散步进时的实时反馈。owner 与规则由
+[Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#74-会话级-monitor-parameter-draft2026-10-28-交付)
+与 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 拥有，本节的 Preview 侧边界是：
+
+- **唯一持有者**：`movix.app.monitor_draft` 提供 closed 值类型集（视频 Clip 参数、图形对象、音频电平，
+  三者互斥），每个标签的 `AVPreviewCoordinator` 通过唯一入口 `set_monitor_draft(draft | None)`
+  持有至多一个 live draft；`movix.ui.qt._WorkspacePreviewRuntime.set_monitor_draft` 是 Qt 侧唯一转发入口。
+  不存在第二草稿状态、按 surface 缓存或 UI 直接改写 demand 的路径。
+- **应用点**：draft 在 `_ProgramPreviewProjection` 内替换 Program 贡献值后再派生
+  `PreviewLayerRequest` / `ResolvedPreviewAudioContent`，所以层/sample 一致性校验、generation/stale
+  接受权、lookahead/cut-prewarm 判定、音频 decode/mix 与 meter 全部沿用同一条路径；草稿变化是一次
+  正常 refresh，不新增 transport、decoder、mixer 或合成入口。
+- **有界合并调度**：Workspace 只保留一个合并槽与一个窗口（120 ms）。首次变化开启窗口，后续变化只
+  替换待处理候选，最新候选最迟在窗口开启后一个窗口内被消费；因此持续拖动时监视器/共享 mix 按窗口
+  节奏收到草稿，不会因输入不断到来而无限延后，也不做无界逐事件渲染。取消（`None`）立即消费。
+- **清除只作用于自己的草稿**：各面板只在确实发布过草稿后才发布清除，普通重投影或别的面板的生命
+  周期通知不会冲刷当前待处理候选（否则一个外来清除会把别人的最新候选提前消费掉）。
+- **接受权**：取消、目标或选择变化、project revision 变化、拒绝与切/关标签都清除草稿，迟到结果不得
+  复活；关闭标签后 coordinator 关闭即丢弃。Export 从不读取草稿，仍只消费已接受值与其冻结输入。
+- **不变量**：草稿不进入 Project/history/dirty/revision、Save/Reopen、recovery 候选或 Export，
+  也不改变 audio clock、mute/solo、声道映射或设备音量；同值草稿不改变画面，且不产生第二份同义参数。
+  scopes 仍只测量实际交付的 Program frame（因此与监视器像素一致），不额外读取草稿状态。
+- **证据边界**：真实 Workspace 语义 Driver + 真实媒体像素（
+  `tests/ui/test_qt_monitor_draft_pixels.py`、`tests/ui/test_qt_monitor_draft_semantic.py`）、连续输入
+  回归（`tests/ui/test_qt_monitor_draft_continuous.py`：无静置窗口时视频像素已变化、音频草稿已进入
+  正式共享 mix 请求）与真实 PyAV decode + 共享 mixer 的 PCM 峰值比
+  （`tests/ui/test_qt_monitor_audio_draft_pcm.py`）覆盖自动回归；offscreen 结果不代表物理 DPI、
+  设备声音或严格 present。
+
 **后续范围（不属于首个里程碑）**：§27.1/§27.2 的完整全链路执行器尚未建立，包含：
 
 - Qt `QAudioSink` 设备边界与（如适用）transport owner 迁移；设备 owner 迁移时仍须同批切换全部 consumer、删除旧实现并更新契约，不得另建第二 mix 算法、双 decoder 或 fallback。

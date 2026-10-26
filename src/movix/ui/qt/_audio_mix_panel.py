@@ -18,7 +18,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from movix.app import AVPreviewState, PlaybackStatus, SetAudioMixCommandPayload
+from movix.app import (
+    AVPreviewState, MonitorAudioLevelDraft, PlaybackStatus,
+    SetAudioMixCommandPayload,
+)
 from movix.core import (
     AUDIO_LEVEL_MAX_DB, AUDIO_LEVEL_MIN_DB, AudioElement, AudioElementMix,
     Project, TrackKind,
@@ -29,6 +32,12 @@ from ._inspector_slider import _InspectorSliderField
 
 class _AudioMixPanel(QGroupBox):
     apply_requested = Signal(object)
+    # One level slider gesture reports its candidate as the session-only monitor
+    # parameter draft of this Track/Element, so Program Preview already plays the
+    # drafted gain. ``None`` reclaims it.
+    level_draft_previewed = Signal(object)
+    # True while one of this panel's level slider operations owns Escape.
+    gesture_active = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -52,6 +61,10 @@ class _AudioMixPanel(QGroupBox):
         ) = None
         self._channels_pending = False
         self._loading_element = False
+        # True while this panel owns the one live monitor level draft. A clear
+        # is only published when a draft really exists, so an ordinary
+        # projection never flushes another surface's pending candidate.
+        self._draft_published = False
         self._meter_labels: dict[str, QLabel] = {}
         self._meter_bars: dict[str, tuple[QProgressBar, ...]] = {}
         layout = QVBoxLayout(self)
@@ -145,6 +158,28 @@ class _AudioMixPanel(QGroupBox):
         # draft that only the explicit Apply entry writes.
         self.track_level.editingFinished.connect(self._commit_track_level)
         self.element_level.editingFinished.connect(self._commit_element_level)
+        # A slider step only writes its own level editor; the editor's finish is
+        # still the single commit boundary. The same step publishes the
+        # candidate level as the session-only monitor draft so the shared mix
+        # already plays it.
+        self.track_level_slider.slider.valueChanged.connect(
+            lambda _position: self._preview_track_level()
+        )
+        self.element_level_slider.slider.valueChanged.connect(
+            lambda _position: self._preview_element_level()
+        )
+        self.track_level_slider.gesture_cancelled.connect(
+            self._clear_level_draft
+        )
+        self.element_level_slider.gesture_cancelled.connect(
+            self._clear_level_draft
+        )
+        self.track_level_slider.gesture_changed.connect(
+            self.gesture_active.emit
+        )
+        self.element_level_slider.gesture_changed.connect(
+            self.gesture_active.emit
+        )
         self.channels.currentIndexChanged.connect(
             self._channel_draft_changed
         )
@@ -225,6 +260,7 @@ class _AudioMixPanel(QGroupBox):
         # A republished accepted projection ends any pending gesture: a later
         # identical edit is a new intent (for example after Undo).
         self._committed_track_level = None
+        self._clear_level_draft()
         if self._project is None or self.track.currentData() is None:
             self.apply.setEnabled(False)
             return
@@ -266,8 +302,9 @@ class _AudioMixPanel(QGroupBox):
         self.channels.setEnabled(target is not None)
         self._channels_pending = False
         # Same rule as the Track level: a republished Element projection ends
-        # the pending gesture record.
+        # the pending gesture record and the monitor draft that came with it.
         self._committed_element_level = None
+        self._clear_level_draft()
         if target is None:
             self.feedback.clear()
             return
@@ -299,6 +336,73 @@ class _AudioMixPanel(QGroupBox):
         self.left_channel.setEnabled(custom)
         self.right_channel.setEnabled(custom)
 
+    def _level_candidate(self, editor: QDoubleSpinBox) -> Fraction:
+        """Return one level editor's exact candidate value."""
+
+        return Fraction(str(editor.value()))
+
+    def _preview_track_level(self) -> None:
+        """Publish the Track level candidate as the monitor level draft.
+
+        The accepted level is read from the bound Project projection; the draft
+        carries only the exact difference, so Program keeps owning the composed
+        ``element + track`` gain and nothing is written to Project, history,
+        dirty state or the Export plan.
+        """
+
+        track_id = self.track.currentData()
+        if self._project is None or track_id is None:
+            return
+        track = self._project.timeline.get_track(track_id)
+        if track.locked:
+            return
+        candidate = self._level_candidate(self.track_level)
+        adjustment = candidate - track.audio_level_db
+        if adjustment == 0:
+            self._clear_level_draft()
+            return
+        self._draft_published = True
+        self.level_draft_previewed.emit(
+            MonitorAudioLevelDraft(
+                track_id, level_adjustment_db=adjustment,
+            )
+        )
+
+    def _preview_element_level(self) -> None:
+        """Publish the Element level candidate as the monitor level draft."""
+
+        target = self.element.currentData()
+        track_id = self.track.currentData()
+        if self._project is None or target is None or track_id is None:
+            return
+        track = self._project.timeline.get_track(track_id)
+        if track.locked:
+            return
+        clip_id, element_id = target
+        mix = self._project.timeline.get_clip(clip_id).element(element_id).mix
+        candidate = self._level_candidate(self.element_level)
+        adjustment = candidate - mix.level_db
+        if adjustment == 0:
+            self._clear_level_draft()
+            return
+        self._draft_published = True
+        self.level_draft_previewed.emit(
+            MonitorAudioLevelDraft(
+                track_id,
+                clip_id=clip_id,
+                element_id=element_id,
+                element_level_adjustment_db=adjustment,
+            )
+        )
+
+    def _clear_level_draft(self) -> None:
+        """Reclaim the monitor level draft this panel published, if any."""
+
+        if not self._draft_published:
+            return
+        self._draft_published = False
+        self.level_draft_previewed.emit(None)
+
     def discard_drafts(self) -> None:
         """Restore every field from the last accepted projection.
 
@@ -310,6 +414,7 @@ class _AudioMixPanel(QGroupBox):
 
         self._committed_track_level = None
         self._committed_element_level = None
+        self._clear_level_draft()
         if self._project is None:
             return
         self._load_track()
@@ -345,8 +450,10 @@ class _AudioMixPanel(QGroupBox):
         value = Fraction(str(self.track_level.value()))
         if track.locked:
             self.track_level.setValue(float(projected))
+            self._clear_level_draft()
             return
         if value == projected:
+            self._clear_level_draft()
             return
         if self._committed_track_level == (track_id, value):
             # Enter already committed this exact value; the focus-out
@@ -378,8 +485,10 @@ class _AudioMixPanel(QGroupBox):
         value = Fraction(str(self.element_level.value()))
         if track.locked:
             self.element_level.setValue(float(mix.level_db))
+            self._clear_level_draft()
             return
         if value == mix.level_db:
+            self._clear_level_draft()
             return
         if self._committed_element_level == (clip_id, element_id, value):
             return

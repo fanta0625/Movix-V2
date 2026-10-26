@@ -126,10 +126,13 @@ alpha = min(两项) 且截断到 [0, 1]
   `Unapplied edits`，`Apply`/`Cancel` 的 tooltip 说明作用范围，多行标题中的 Enter 只是换行。同一 revision 与同一对象值的
   普通重投影保留草稿（不抢焦点），对象值或 revision 真实变化才重载并丢弃旧草稿。功能库 `Add title / Add lower third /
   Add graphic` 复用本面板既有添加控件，创建成功后新对象成为 Inspector 当前选中对象。
-  监看回显（2026-10-26）：未提交草稿另以只读 `draft_previewed` 发出，Workspace 合并后经
-  `AVPreviewCoordinator.set_monitor_graphics_draft` 交给 `_ProgramPreviewProjection`，仅在
-  `.id` 与该层 `object_id` 完全一致时替换 Preview demand 中的对象值。它**不是**第二个草稿
-  owner：草稿仍只存在于控件，回显不进入 Project、history、dirty、revision 或 Export plan，
+  监看回显（2026-10-26 交付，2026-10-28 并入唯一 monitor draft owner）：未提交草稿另以只读
+  `draft_previewed` 发出，Workspace 把它包成 `movix.app.monitor_draft.MonitorGraphicsDraft`
+  并经唯一入口 `AVPreviewCoordinator.set_monitor_draft` 交给 `_ProgramPreviewProjection`，仅在
+  `object_id` 与该层 `object_id` 完全一致时替换 Preview demand 中的对象值（见
+  [Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）。它**不是**第二个草稿
+  owner：图形对象草稿仍只存在于控件，回显与 Clip 参数、音频电平草稿共用同一个 live draft 值，
+  不进入 Project、history、dirty、revision 或 Export plan，
   Apply/Cancel/对象或 revision 变化/切标签/关闭标签都清除；没有可用 Preview 栈时回显直接丢弃，
   画面保持 accepted 值。真实像素证据：`tests/ui/test_qt_graphics_draft_preview_pixels.py`
   用真实媒体打开正式 Workspace，未 Apply 的填充色改动让 accepted Program 帧由黑变绿、Cancel 回落、

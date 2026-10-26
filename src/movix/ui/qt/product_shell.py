@@ -13,6 +13,7 @@ from shiboken6 import isValid
 try:
     from PySide6.QtCore import (
         QCoreApplication,
+        QElapsedTimer,
         QEvent,
         QEventLoop,
         QPointF,
@@ -94,6 +95,7 @@ from movix.app import (
     MediaReplaceConfirmation,
     MediaStreamReselectConfirmation,
     MergeCaptionCuesCommandPayload,
+    MonitorGraphicsDraft,
     MoveMarkerCommandPayload,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
@@ -226,6 +228,11 @@ from movix.ui._compositing_editor import (
 from movix.ui._keyframe_editor import ANIMATABLE_PARAMETERS
 
 _RETRY_OVERWRITE_DECLINED = object()
+
+#: Bounded coalescing window for the session-only monitor draft echo. A change
+#: opens the window; later changes only replace the pending value, and the newest
+#: value is consumed no later than one window after it opened.
+_MONITOR_DRAFT_WINDOW_MS = 120
 
 _MARKER_COLOR_ACTIONS: dict[str, MarkerColor] = {
     "color_default": MarkerColor.DEFAULT,
@@ -1240,16 +1247,21 @@ class WorkspaceWindow(QMainWindow):
             shortcut_reference=self._shortcut_reference_action,
         )
         self.setMenuWidget(self._window_chrome)
-        # One coalescing timer for the uncommitted graphics draft echo. Only the
-        # current tab can produce a draft, so a single pending slot is enough.
-        self._pending_graphics_draft: tuple[_TabRuntime, object] | None = None
-        self._graphics_draft_flushing = False
-        self._graphics_draft_timer = QTimer(self)
-        self._graphics_draft_timer.setObjectName("movix-graphics-draft-timer")
-        self._graphics_draft_timer.setSingleShot(True)
-        self._graphics_draft_timer.setInterval(120)
-        self._graphics_draft_timer.timeout.connect(
-            self._flush_graphics_draft_preview
+        # One coalescing timer for the session-only monitor draft echo. Only the
+        # current tab can produce a draft and the coordinator holds exactly one
+        # draft, so a single pending slot is enough. The window is bounded: while
+        # the user keeps moving the control the newest candidate is consumed at
+        # least once per window instead of postponing every refresh, so a
+        # continuous drag can never starve the Program monitor.
+        self._pending_monitor_draft: tuple[_TabRuntime, object] | None = None
+        self._monitor_draft_flushing = False
+        self._monitor_draft_window = QElapsedTimer()
+        self._monitor_draft_timer = QTimer(self)
+        self._monitor_draft_timer.setObjectName("movix-monitor-draft-timer")
+        self._monitor_draft_timer.setSingleShot(True)
+        self._monitor_draft_timer.setInterval(_MONITOR_DRAFT_WINDOW_MS)
+        self._monitor_draft_timer.timeout.connect(
+            self._flush_monitor_draft_preview
         )
         window_ref = ref(self)
 
@@ -1519,19 +1531,25 @@ class WorkspaceWindow(QMainWindow):
         if message:
             panel.show_feedback(message)
 
-    def _preview_graphics_draft(
+    def _preview_monitor_draft(
         self,
         runtime: _TabRuntime,
-        draft: object,
+        draft: object | None,
     ) -> None:
-        """Echo one uncommitted graphics draft into the Program monitor.
+        """Forward one session-only monitor parameter draft to this tab.
 
-        The draft stays owned by the Inspector panel; this only forwards it to
-        the session-only monitor projection so the typed text is visible before
-        Apply. It never writes Project, history, dirty, revision or Export, and
-        a cleared draft restores the persisted object. Rapid keystrokes are
-        coalesced so one refresh follows a short idle moment instead of one per
-        character.
+        The draft is owned by the Inspector panel that produced it; this only
+        forwards the one value to the tab's preview runtime so Program Preview
+        can show the uncommitted value before the field's own single commit. It
+        never writes Project, history, dirty, revision, recovery or Export, and
+        ``None`` reclaims it so the accepted value comes back.
+
+        Changes are coalesced inside a bounded window: the first change opens the
+        window, later changes only replace the pending candidate, and the newest
+        candidate is consumed no later than one window after the window opened.
+        A continuous drag therefore still refreshes at the window cadence instead
+        of postponing the refresh for as long as the pointer keeps moving, while
+        the per-event work stays bounded.
         """
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
@@ -1539,41 +1557,56 @@ class WorkspaceWindow(QMainWindow):
         preview_runtime = runtime.preview_runtime
         if preview_runtime is None or preview_runtime.is_closed:
             return
-        self._pending_graphics_draft = (runtime, draft)
+        self._pending_monitor_draft = (runtime, draft)
         if draft is None:
-            self._flush_graphics_draft_preview()
+            self._flush_monitor_draft_preview()
             return
-        self._graphics_draft_timer.start()
-
-    def _flush_graphics_draft_preview(self) -> None:
-        """Apply the newest pending graphics draft echo, if any."""
-
-        pending = self._pending_graphics_draft
-        self._pending_graphics_draft = None
-        self._graphics_draft_timer.stop()
-        if pending is None or self._graphics_draft_flushing:
+        if not self._monitor_draft_window.isValid():
+            self._monitor_draft_window.start()
+        elapsed = self._monitor_draft_window.elapsed()
+        if elapsed >= _MONITOR_DRAFT_WINDOW_MS:
+            # The window already expired: consume the newest candidate now
+            # instead of restarting the wait for as long as input continues.
+            self._flush_monitor_draft_preview()
             return
+        self._monitor_draft_timer.start(_MONITOR_DRAFT_WINDOW_MS - elapsed)
+
+    def _flush_monitor_draft_preview(self) -> None:
+        """Apply the newest pending monitor draft echo, if any."""
+
+        self._monitor_draft_timer.stop()
+        self._monitor_draft_window.invalidate()
+        pending = self._pending_monitor_draft
+        if pending is None:
+            return
+        if self._monitor_draft_flushing:
+            # A flush is already running on this call stack; consume the newest
+            # candidate as soon as it returns instead of dropping it.
+            self._monitor_draft_timer.start(0)
+            return
+        self._pending_monitor_draft = None
         runtime, draft = pending
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         preview_runtime = runtime.preview_runtime
         if preview_runtime is None or preview_runtime.is_closed:
             return
-        self._graphics_draft_flushing = True
+        self._monitor_draft_flushing = True
         try:
-            preview_runtime.set_monitor_graphics_draft(draft)
+            preview_runtime.set_monitor_draft(draft)
         finally:
-            self._graphics_draft_flushing = False
+            self._monitor_draft_flushing = False
 
-    def _clear_graphics_draft_preview(self, runtime: _TabRuntime) -> None:
-        """Drop any graphics draft echo for one tab (switch, close, commit)."""
+    def _clear_monitor_draft(self, runtime: _TabRuntime) -> None:
+        """Drop any monitor draft for one tab (switch, close, commit, reject)."""
 
-        self._pending_graphics_draft = None
-        self._graphics_draft_timer.stop()
+        self._pending_monitor_draft = None
+        self._monitor_draft_timer.stop()
+        self._monitor_draft_window.invalidate()
         preview_runtime = runtime.preview_runtime
         if preview_runtime is None or preview_runtime.is_closed:
             return
-        preview_runtime.set_monitor_graphics_draft(None)
+        preview_runtime.set_monitor_draft(None)
 
     def _import_media(self) -> WorkspaceCommandResult | None:
         """Run the modal media review and submit one exact Project mutation."""
@@ -2980,8 +3013,8 @@ class WorkspaceWindow(QMainWindow):
                 ):
                     previous_preview.set_monitor_effect_bypass(frozenset())
                     previous_preview.set_monitor_color_bypass(frozenset())
-                    # A graphics draft echo belongs to the tab that produced it.
-                    previous_preview.set_monitor_graphics_draft(None)
+                    # A monitor draft echo belongs to the tab that produced it.
+                    previous_preview.set_monitor_draft(None)
                 self._cancel_runtime_drag(previous_runtime)
                 if previous_runtime.source_runtime is not None:
                     previous_runtime.source_runtime.handle_tab_switch_away()
@@ -3234,6 +3267,16 @@ class WorkspaceWindow(QMainWindow):
                 runtime, CommandId.EDIT_SET_AUDIO_MIX, payload,
             )
         )
+        audio_panel.level_draft_previewed.connect(
+            lambda draft, owned=runtime: self._preview_monitor_draft(
+                owned, draft
+            )
+        )
+        audio_panel.gesture_active.connect(
+            lambda active: self._set_timeline_escape_shortcut_enabled(
+                not active
+            )
+        )
         caption_panel.track_requested.connect(
             lambda payload, owned=runtime: self._dispatch_caption_track(
                 owned, payload
@@ -3297,7 +3340,15 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         graphics_panel.draft_previewed.connect(
-            lambda draft, owned=runtime: self._preview_graphics_draft(
+            lambda draft, owned=runtime: self._preview_monitor_draft(
+                owned,
+                None
+                if draft is None
+                else MonitorGraphicsDraft(draft.id, draft),
+            )
+        )
+        preview_panel.parameter_draft_previewed.connect(
+            lambda draft, owned=runtime: self._preview_monitor_draft(
                 owned, draft
             )
         )
@@ -3789,7 +3840,7 @@ class WorkspaceWindow(QMainWindow):
         preview_panel.color_remove_interpretation_requested.connect(
             lambda owned=runtime: self._remove_clip_input_color(owned)
         )
-        preview_panel.composition_drag_state_changed.connect(
+        preview_panel.parameter_gesture_changed.connect(
             lambda active: self._set_timeline_escape_shortcut_enabled(not active)
         )
         self._command_router._bind_preview_runtime(preview_runtime)
@@ -6039,6 +6090,11 @@ class WorkspaceWindow(QMainWindow):
             # the accepted projection instead of staying visible as if applied.
             # Preview owns the editor, so the call goes through its own API.
             runtime.preview_panel.discard_clip_numeric_drafts()
+        if result.status is not CommandResultStatus.EXECUTED:
+            # No accepted value arrived, so the rejected candidate must not stay
+            # on the monitor. The owning panel has already reverted its field;
+            # this reclaims the session-only draft the gesture had published.
+            self._clear_monitor_draft(runtime)
         return result
 
     def _dispatch_transition_request(

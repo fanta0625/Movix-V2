@@ -22,7 +22,7 @@
 | `movix.preflight` | 48 | §6 |
 | `movix.media` | 135 | §7 |
 | `movix.export` | 102 | §8 |
-| `movix.app` | 306 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 311 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 21 | §10.1 |
 | `movix.ui.viewmodel` | 8 | §10.2 |
 | `movix.ui.qt` | 16 | §10.3 |

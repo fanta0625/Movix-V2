@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from fractions import Fraction
 
 from movix.core import (
@@ -27,6 +28,12 @@ from movix.ui import (
     PreviewRequest,
 )
 
+from .monitor_draft import (
+    MonitorAudioLevelDraft,
+    MonitorGraphicsDraft,
+    MonitorVideoParameterDraft,
+    _require_monitor_draft,
+)
 from .preview_audio import (
     PreviewAudioResolution,
     PreviewAudioSilenceReason,
@@ -67,7 +74,7 @@ class _ProgramPreviewProjection:
         | None = None,
         monitor_bypass: frozenset[tuple[str, str]] = frozenset(),
         monitor_color_bypass: frozenset[str] = frozenset(),
-        monitor_graphics_draft: object | None = None,
+        monitor_draft: object | None = None,
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -80,7 +87,7 @@ class _ProgramPreviewProjection:
         )
         self._monitor_bypass = frozenset(monitor_bypass)
         self._monitor_color_bypass = frozenset(monitor_color_bypass)
-        self._monitor_graphics_draft = monitor_graphics_draft
+        self._monitor_draft = _require_monitor_draft(monitor_draft)
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -236,18 +243,99 @@ class _ProgramPreviewProjection:
         persisted object on the next refresh.
         """
 
-        draft = self._monitor_graphics_draft
-        if draft is None:
+        draft = self._monitor_draft
+        if not isinstance(draft, MonitorGraphicsDraft):
             return layer.graphics
-        draft_id = getattr(draft, "id", None)
-        if draft_id is None or draft_id != layer.object_id:
+        if draft.object_id != layer.object_id:
             return layer.graphics
+        return draft.graphics
+
+    def _video_draft(
+        self,
+        clip_id: str,
+    ) -> MonitorVideoParameterDraft | None:
+        """Return the video parameter draft bound to exactly this Clip."""
+
+        draft = self._monitor_draft
+        if not isinstance(draft, MonitorVideoParameterDraft):
+            return None
+        if draft.clip_id != clip_id:
+            return None
         return draft
+
+    def _drafted_effects(
+        self,
+        clip_id: str,
+        effects: tuple[object, ...],
+    ) -> tuple[object, ...]:
+        """Replace only the parameters/mask of the accepted entries a draft names.
+
+        The accepted stack keeps owning identity, kind, order, enablement and
+        ``active_range``: a drafted entry is substituted in place only when its
+        ``effect_id`` exists in the accepted stack *and* the drafted kind equals
+        that accepted entry's kind. Everything else (unknown identity, another
+        kind, an entry the demand does not contain) resolves to the accepted
+        entry, so a draft can never add, drop, re-order, re-kind, enable or
+        disable anything. ``MonitorEffectDraft`` already rejects illegal
+        parameters/mask combinations at construction, so this never raises while
+        a Preview demand is being built.
+        """
+
+        draft = self._video_draft(clip_id)
+        if draft is None or not draft.effects:
+            return effects
+        updated: list[object] = []
+        for effect in effects:
+            candidate = draft.effect(effect.id)
+            if candidate is None or candidate.kind is not effect.kind:
+                updated.append(effect)
+                continue
+            updated.append(
+                replace(effect, params=candidate.params, mask=candidate.mask)
+            )
+        return tuple(updated)
+
+    def _drafted_sample(
+        self,
+        sample: ProgramExecutionWindowVideoSample,
+    ) -> ProgramExecutionWindowVideoSample:
+        """Return one sample with the monitor draft applied to its video value.
+
+        The draft replaces the accepted static Transform, Opacity and/or the
+        parameters of the effect entries it names inside the *Program
+        contribution* carried by the sample. Everything else (identity, source
+        mapping, range, blend, transition, color) is unchanged, so the demand
+        stays one authoritative Program contribution and Preview keeps showing
+        only values the Project could accept. Applying it here, rather than only
+        on the layer, keeps the layer and its window sample consistent.
+        """
+
+        video = sample.video
+        draft = self._video_draft(video.clip_id)
+        if draft is None:
+            return sample
+        effects = self._drafted_effects(video.clip_id, video.effects)
+        transform = video.transform if draft.transform is None else draft.transform
+        opacity = video.opacity if draft.opacity is None else draft.opacity
+        if (
+            transform == video.transform
+            and opacity == video.opacity
+            and effects == video.effects
+        ):
+            return sample
+        updated = replace(
+            video,
+            transform=transform,
+            opacity=opacity,
+            effects=effects,
+        )
+        return replace(sample, video=updated)
 
     def _layer_request(
         self,
         sample: ProgramExecutionWindowVideoSample,
     ) -> PreviewLayerRequest:
+        sample = self._drafted_sample(sample)
         video = sample.video
         return PreviewLayerRequest(
             track_id=video.track_id,
@@ -455,7 +543,10 @@ class _ProgramPreviewProjection:
                 entity_id=contribution.source.asset_id,
             )
         return ResolvedPreviewAudioContent(
-            level_db=contribution.level_db,
+            level_db=(
+                contribution.level_db
+                + self._audio_level_adjustment(contribution)
+            ),
             channels=contribution.channels,
             timeline_id=self.timeline_id,
             timeline_range=remaining,
@@ -473,6 +564,33 @@ class _ProgramPreviewProjection:
             binding=contribution.binding,
             physical_first_presentation_time=contribution.presentation_offset,
         )
+
+    def _audio_level_adjustment(
+        self,
+        contribution: ProgramExecutionWindowAudio,
+    ) -> Fraction:
+        """Return the drafted level difference for one Program contribution.
+
+        Only the exact Track (and, when the draft names one, the exact
+        Clip/Element) is affected. Program keeps owning the composed
+        ``element + track`` gain, so the draft cannot become a second level
+        owner; a draft for another target contributes nothing.
+        """
+
+        draft = self._monitor_draft
+        if not isinstance(draft, MonitorAudioLevelDraft):
+            return Fraction(0)
+        if draft.track_id != contribution.track_id:
+            return Fraction(0)
+        adjustment = draft.level_adjustment_db
+        if (
+            draft.clip_id is not None
+            and draft.element_id is not None
+            and draft.clip_id == contribution.clip_id
+            and draft.element_id == contribution.element_id
+        ):
+            adjustment += draft.element_level_adjustment_db
+        return adjustment
 
     def _video_revision(self, revision: int | None, clip_id: str) -> int:
         if revision is None:

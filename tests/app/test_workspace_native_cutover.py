@@ -128,8 +128,8 @@ EXIT_PUBLIC_API_FAMILY = (
 def test_exit_public_api_family_is_exact_at_package_root() -> None:
     import movix.app as app_module
 
-    assert len(app_module.__all__) == 306
-    assert len(set(app_module.__all__)) == 306
+    assert len(app_module.__all__) == 311
+    assert len(set(app_module.__all__)) == 311
     for name in EXIT_PUBLIC_API_FAMILY:
         assert name in app_module.__all__
         assert getattr(app_module, name) is getattr(workspace_module, name)

@@ -209,7 +209,7 @@ Workspace 控件与语义 Driver；不作为物理 DPI、设备、声音或 nati
 | 快捷键速查 | `_ShortcutReferenceDialog`（新私有模块）分组列出真实键位，行内容来自既有 `QAction.shortcuts()`（含别名）与 `TIMELINE_FOCUS_SHORTCUTS`（由 Timeline leaf 自己消费的 Delete/Backspace、Esc、Alt），不维护第二份绑定表。入口为 Product 菜单 `键盘快捷键…` 与 `F1`；Esc 或关闭按钮收起并恢复此前焦点；分组来自 `CommandId` 前缀，无第二套命令分类。不含用户自定义键位。 |
 | 时间线工具栏统一焦点 | 每个工具栏入口（撤销/重做/缩放/适配/分割/删除/复制/粘贴/副本/吸附/切刀）在按下时统一经 `_prepare_timeline_tool` 完成 IME 与字段提交边界、把键盘焦点移入 Timeline 并重投命令状态，之后才由原 `QAction`（或会话开关）执行。`FOCUS_OUTSIDE_SCOPE`/`TEXT_INPUT_ACTIVE` 只影响按钮可用性投影，不改变 QAction 自身的严格门控；锁轨、模态、拖动、保存与结构拒绝继续由领域/路由器决定。 |
 | 属性滑块与手势提交 | 复用私有 `_InspectorSliderField`：滑块只把候选值写进既有数值编辑器，只有该编辑器自己的 `editingFinished` 才提交，因此一个操作至多一次事务、同值不产生历史。操作类型与边界：**拖动**（press 捕获起点 → 移动只写字段 → release 提交一次）、**离散操作**（方向键/Home/End/PageUp/PageDown/滚轮：首次步进捕获起点，静置 350 ms 的连发合并为一次并在结束时提交一次）、**轨道点击**（走同一次 press/release 手势）、**Escape**（恢复操作起点值且不发命令）、**失焦**（未结束的离散操作立即提交，不留悬挂草稿）、**目标/revision 变化**（`sync_from_editor` 直接丢弃待提交状态，绝不提交给新对象）。已覆盖：Transform X/Y/Scale/Rotation、Clip Opacity（滑块以 0..1 为单位、显示为百分比）、音频 Track/Element 电平、**效果栈参数**（Crop 四边、Blur radius 0..200、Sharpen amount）与静态 Mask 的五个数值。Mask 保持既有组合草稿边界：滑块只写字段，仍由 `Set Mask` 一次提交。Transform 拖动经既有构图框 presentation-only 草稿实时预演；其余参数没有 Program 像素级实时预演（见下）。窄面板通过布局方案解决：每个参数独占 `标签 / 数值框 / 滑块` 一列行，标签不参与拉伸、数值框固定宽、滑块吸收剩余宽度，`test_qt_context_inspector.py` 的窄布局与重叠检查要求全部页面仍为零违规。 |
-| 图文文字即时预览 | `_GraphicsPanel` 在既有 Apply/Cancel 草稿之上增发不落库的 `draft_previewed`；Workspace 以 120 ms 合并后经 `AVPreviewCoordinator.set_monitor_graphics_draft` 交给 `_ProgramPreviewProjection`，只在 `.id` 完全一致时替换该对象。Apply/Cancel/切换目标/切标签/关闭标签都清除回显，未提交草稿不进入 Project、history、dirty、revision 或 Export。多行输入、中文 IME 与 Enter 换行规则未改，字幕 cue 提交规则未改。**已用真实 Program 像素验收**：`test_qt_graphics_draft_preview_pixels.py` 用真实媒体与共享 native graphics stage 打开正式 Workspace，未 Apply 的填充色改动使 accepted 帧由黑变绿，Cancel 回落，Apply 后一次事务且保持绿色；保存时磁盘文档仍是 accepted 颜色；切对象与切标签都清除回显且零事务。 |
+| 图文文字即时预览 | `_GraphicsPanel` 在既有 Apply/Cancel 草稿之上增发不落库的 `draft_previewed`；Workspace 以 120 ms 合并后包成 `MonitorGraphicsDraft` 并经 `AVPreviewCoordinator.set_monitor_draft`（2026-10-28 起为唯一入口，见 §8.5）交给 `_ProgramPreviewProjection`，只在 `.id` 完全一致时替换该对象。Apply/Cancel/切换目标/切标签/关闭标签都清除回显，未提交草稿不进入 Project、history、dirty、revision 或 Export。多行输入、中文 IME 与 Enter 换行规则未改，字幕 cue 提交规则未改。**已用真实 Program 像素验收**：`test_qt_graphics_draft_preview_pixels.py` 用真实媒体与共享 native graphics stage 打开正式 Workspace，未 Apply 的填充色改动使 accepted 帧由黑变绿，Cancel 回落，Apply 后一次事务且保持绿色；保存时磁盘文档仍是 accepted 颜色；切对象与切标签都清除回显且零事务。 |
 | 画布方向键微调 | 画布 (`_PreviewCanvasLabel`) 持有焦点时方向键微调 `position_x/position_y`：1 个显示像素/次，Shift 为 10；按住连发在一次手势内只提交一次（静置 400 ms 或按键结束），Escape 恢复，对象/标签/revision 变化取消草稿，锁轨不产生手势。文本编辑与 Timeline 焦点保留各自语义；不新增自动关键帧政策，不做多对象拾取。 |
 | 素材卡片快速添加 | Media 面板新增唯一显式入口 `movix-media-panel-add`（“添加到时间线”）：先走卡片已有的 Source 装载路径，再复用既有 Source→Timeline Append 命令与补丁目标轨/有序流选择/源范围规则；不自动猜轨、不建轨。目标不合法时用既有结构化 blocker 文案回填 Media 面板 `movix-media-panel-feedback`；单击浏览仍零写入；一次激活一次事务（含转场 admission 语义不变）。顺带修复 Append admission 在“无本地文件可观测”时同步 resolve 导致后续整条关联被丢弃的问题（改为下一事件轮 resolve，使拒绝可报告）。 |
 
@@ -218,16 +218,12 @@ Workspace 控件与语义 Driver；不作为物理 DPI、设备、声音或 nati
 滚轮、轨道点击、连发合并、Escape、失焦、目标切换、效果参数、Mask 组合草稿）、
 `tests/ui/test_qt_canvas_nudge_semantic.py`、`tests/ui/test_qt_graphics_draft_preview_semantic.py`、
 `tests/ui/test_qt_graphics_draft_preview_pixels.py`（真实 Program 像素）、
-`tests/ui/test_qt_media_card_add_semantic.py`、`tests/app/test_program_preview_graphics_draft.py`，
+`tests/ui/test_qt_media_card_add_semantic.py`、`tests/app/test_monitor_draft.py`，
 以及既有工具栏、剪贴板、功能库、组合面板、效果栈、音频与 Source Append 回归。
 
 仍未覆盖，且属于本轮的**部分完成**范围而非环境缺口：
 
-- **画面参数实时预演**（不透明度/效果强度的逐帧像素预演）与**音量实时预听**：两者都需要
-  修改已被接受的契约边界——[Effects Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)
-  §12 的反向检查明确要求"不存在 session-only / UI-only 的 Transform、opacity 或 blend"，
-  音频预听也需要把未提交增益送入共享 mix 路径。这属于长期 owner/Contract 变化，需先取得
-  产品决定（见 §8.3）再实施；当前只交付构图框预演与数值即时联动，未提供像素级预演。
+- ~~画面参数实时预演与音量实时预听~~：已由 2026-10-28 的第四轮交付，见 §8.5。
 - UniCut 的属性面板二级动画/变速分类（Movix 无对应能力）、多对象画布拾取、自定义键位。
 
 自动验收不足以证明物理 DPI、hover、真实设备声音与 native dialog。
@@ -258,9 +254,7 @@ Workspace 控件与语义 Driver；不作为物理 DPI、设备、声音或 nati
   （`source_range.duration == clip_range.duration` 是当前 Core 不变量），属于
   owner/schema cutover，必须先按 `OPEN-045`/`OPEN-069` 与 ADR-0006 完成契约与
   原子切换，不能以 UI 近似代替。
-- 画面参数实时预演与音量预听：§8.3 的产品方向已由用户选定为 monitor parameter draft
-  （Preview 允许显示未提交参数草稿），但契约措辞替换、owner 与逐项生命周期尚未在本轮
-  落地，因此当前仍只有构图框与数值联动预演。
+- ~~画面参数实时预演与音量预听~~：已在后续第四轮按 §8.3 选定方向交付，见 §8.5。
 
 ### 8.3 待产品决定的最小未决项
 
@@ -279,12 +273,37 @@ Workspace 控件与语义 Driver；不作为物理 DPI、设备、声音或 nati
 
 **已选择"采用"（2026-10-27，用户决定）**：允许 Preview 显示尚未提交的参数草稿，路线为
 **session-only monitor parameter draft**，即把现在只用于图文对象的 monitor draft echo
-扩展到 Clip 参数与音频 mix。该决定只确定产品方向；落地仍须先在同一 owner 位置写明唯一
-draft owner、允许参数集、tab/session/对象/revision/generation 绑定与合并调度，并替换
-[Effects Contract §12](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 中"不存在
-session-only / UI-only Transform、opacity 或 blend"的现有反向检查措辞，同时明确草稿不进入
-Project/history/dirty/revision、Save/Reopen、Export plan 与冻结输入。在该契约与实现完成
-之前，交付与状态都不得宣称"实时像素预演"或"音量预听"已完成（§8.4 已登记为本轮未交付项）。
+扩展到 Clip 参数与音频 mix。该方向已由 2026-10-28 的第四轮落地（见 §8.5）：唯一 owner、
+允许参数集、身份绑定、合并调度与生命周期，以及
+[Effects Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) §12 中"不存在
+session-only / UI-only Transform、opacity 或 blend"的反向检查措辞均已同批收口。
+
+### 8.5 第四轮：会话级参数草稿与音量预听（2026-10-28）
+
+按 §8.3 选定的方向落地 **session-only monitor parameter draft**，把此前只用于图文对象的
+monitor draft echo 扩展到 Clip 参数与音频 mix。本节只记录实际交付范围；owner、参数集与
+生命周期由 [Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#74-会话级-monitor-parameter-draft2026-10-28-交付)、
+[Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 与
+[A/V Preview §27.6](../app/AV_PREVIEW_COORDINATION_V0_1.md#276-会话级-monitor-parameter-draft2026-10-28-交付) 拥有。
+
+| 交互 | 本轮规则与 owner |
+| --- | --- |
+| 唯一草稿 owner | `movix.app.monitor_draft` 提供 closed 值类型集：`MonitorVideoParameterDraft`（一个视频 Clip 的 Transform/Opacity/`MonitorEffectDraft` 参数与静态 mask）、`MonitorGraphicsDraft`（一个图形对象）、`MonitorAudioLevelDraft`（一个 Track 电平与/或一个 Audio Element 电平差值）。`MonitorEffectDraft` 只表达 `(effect_id, kind, params, mask)`，identity/kind/enabled/active_range/顺序一律取自已接受 entry，非法 params/mask 组合在构造时拒绝。每标签 `AVPreviewCoordinator.set_monitor_draft` 持有唯一 live draft，Qt 侧唯一转发入口是 `_WorkspacePreviewRuntime.set_monitor_draft`；原 `set_monitor_graphics_draft` 原子替换，无别名。 |
+| 实时像素预演 | Position/Scale/Rotation/Opacity/Crop/Blur/Sharpen/Mask 的滑块与离散步进在操作期间发布候选草稿，`_ProgramPreviewProjection` 把它替换进 Program 贡献值后走同一共享 compositor，因此预览是真实像素而不是构图框近似。草稿变化按 120 ms 有界窗口合并：持续拖动时最新候选最迟在一个窗口内被消费，不会无限延后。目标/选择/切标签/revision 变化、Escape、拒绝与 Apply 一律回收；Mask 仍由 `Set Mask` 一次提交。 |
+| 音量实时预听 | 音频 Track/Element 电平滑块在操作期间发布电平差值草稿，`ResolvedPreviewAudioContent.level_db` 随之变化并进入共享 decode/mix，真实 PCM 与 meter 一起变化；监听设备音量、mute/solo、声道映射与 transport 均不变。 |
+| 提交与不可见状态 | 草稿不进入 Project/history/dirty/revision/Save/Reopen/Recovery/Export plan 与冻结输入；结束手势仍由字段自身（Mask 为 `Set Mask`）提交一次事务，同值零事务。 |
+
+验证入口：`tests/app/test_monitor_draft.py`（demand 映射、closed 值集与 effect 草稿的
+kind/enabled/active_range/顺序边界）、
+`tests/ui/test_qt_monitor_draft_pixels.py`（真实媒体像素：拖动变帧、Escape 恢复、一次提交、
+草稿期间 Save 仍是 accepted）、`tests/ui/test_qt_monitor_draft_semantic.py`（切对象/切标签/锁轨
+回收与音频电平滑块生命周期）、`tests/ui/test_qt_monitor_draft_continuous.py`（连续输入下无静置
+窗口时视频像素已变化、音频草稿已进入正式共享 mix 请求）、`tests/ui/test_qt_monitor_audio_draft_pcm.py`
+（真实 PyAV decode + 共享 mixer 的 PCM 峰值随 -6 dB 草稿减半）。
+
+仍属本轮外：可视化 Crop 裁剪框、水平镜像、恒定正向变速/定格帧、LUT、绿幕、封面、录音、
+素材收藏/卡片预览、画布多对象变换、文字样式预设/逐字动画与 Lottie。自动验收不证明物理 DPI、
+设备声音与严格 present。
 
 ### 8.1 UniCut 视觉参考
 

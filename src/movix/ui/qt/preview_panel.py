@@ -79,6 +79,8 @@ from movix.app import (
     AudioDeviceRunState,
     CLIP_ANIMATION_PRESET_DEFAULT_FRAMES,
     ClipAnimationPreset,
+    MonitorEffectDraft,
+    MonitorVideoParameterDraft,
     PlaybackStatus,
     VisualStatus,
 )
@@ -120,6 +122,9 @@ from .semantic_theme import (
 
 
 _PREVIEW_CONTEXT = "ReferencePreviewPanel"
+# Sentinel for an unparseable Inspector candidate. One shared marker keeps the
+# monitor draft and the commit boundary from disagreeing about validity.
+_INVALID = object()
 _PREVIEW_FAILURE_TEXT = QT_TRANSLATE_NOOP(
     "ReferencePreviewPanel",
     "PLAYBACK FAILURE\nThe preview playback failure is unavailable.",
@@ -1077,6 +1082,10 @@ class _ClipCompositingPanel(QWidget):
     # can preview it through the existing presentation-only draft channel. It
     # never writes a Project value.
     transform_previewed = Signal(object)
+    # One slider gesture reports its candidate value as the session-only
+    # monitor parameter draft of this Clip, so the Program monitor shows the
+    # real pixels before the field's single commit.
+    parameter_draft_previewed = Signal(object)
     # True while a Program-monitor gesture (frame drag or numeric slider) owns
     # Escape, so the window-level Escape shortcut yields to it.
     gesture_active = Signal(bool)
@@ -1126,6 +1135,10 @@ class _ClipCompositingPanel(QWidget):
         # value and drops the stale draft.
         self._published_fields: dict[str, tuple[int, str]] = {}
         self._published_target: tuple[str, str] | None = None
+        # The exact (Clip, revision) the currently published monitor draft
+        # belongs to. A republished accepted value clears the draft instead of
+        # leaving a stale monitor value behind.
+        self._draft_binding: tuple[str, int] | None = None
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         # A tight rhythm keeps the four columns (keyframe entry, caption,
@@ -1212,6 +1225,9 @@ class _ClipCompositingPanel(QWidget):
                 )
             )
             slider.gesture_changed.connect(self.gesture_active.emit)
+            # A cancelled operation (Escape or a pointer abort) also reclaims
+            # the monitor draft, so the accepted value comes back with it.
+            slider.gesture_cancelled.connect(self._clear_parameter_draft)
             layout.addWidget(slider, row, 3)
             self._sliders[field_name] = slider
         opacity_row = first_row + 4
@@ -1260,6 +1276,12 @@ class _ClipCompositingPanel(QWidget):
         self._opacity_slider.gesture_changed.connect(self.gesture_active.emit)
         self._opacity_slider.gesture_changed.connect(
             lambda active: None if active else self._sync_opacity_slider()
+        )
+        self._opacity_slider.gesture_cancelled.connect(
+            self._clear_parameter_draft
+        )
+        self._opacity_slider.slider.valueChanged.connect(
+            lambda _position: self._preview_opacity_field()
         )
         layout.addWidget(self._opacity_slider, opacity_row, 3)
         zoom_row = opacity_row + 1
@@ -1525,6 +1547,8 @@ class _ClipCompositingPanel(QWidget):
             self._set_fields_enabled(False)
             self._published_fields.clear()
             self._published_target = None
+            if self._draft_binding is not None:
+                self._clear_parameter_draft()
             for field in self._fields.values():
                 field.clear()
             self._opacity_field.clear()
@@ -1566,6 +1590,13 @@ class _ClipCompositingPanel(QWidget):
         if target != self._published_target:
             self._published_fields.clear()
             self._published_target = target
+        # A published monitor draft belongs to one (Clip, revision): another
+        # target or an accepted value (this commit, Undo, Reset, another
+        # surface) ends it, so the monitor can never keep showing a value the
+        # Project no longer backs.
+        binding = (projection.clip_id, projection.project_revision)
+        if self._draft_binding is not None and self._draft_binding != binding:
+            self._clear_parameter_draft()
         transform = projection.transform
         revision = projection.project_revision
         self._publish_field_text(
@@ -1731,15 +1762,19 @@ class _ClipCompositingPanel(QWidget):
         if projection is None:
             return
         self._drop_numeric_drafts()
+        if self._draft_binding is not None:
+            self._clear_parameter_draft()
         self.set_projection(projection)
 
     def _preview_transform_field(self, field_name: str) -> None:
-        """Publish one slider candidate for the Program canvas overlay only.
+        """Publish one slider candidate for the canvas and the monitor.
 
-        Nothing here is committed: the numeric field keeps the value, and the
-        canvas previews it through the same presentation-only draft the frame
-        drag uses. A rejected value never reaches this point because the field
-        is validated by the commit that follows the release.
+        Nothing here is committed: the numeric field keeps the value, the canvas
+        previews it through the same presentation-only draft the frame drag
+        uses, and the Program monitor receives the same candidate as the
+        session-only monitor parameter draft. A rejected value never reaches
+        this point because the field is validated by the commit that follows the
+        release.
         """
 
         projection = self._projection
@@ -1761,6 +1796,58 @@ class _ClipCompositingPanel(QWidget):
         except (TypeError, ValueError, CoreError):
             return
         self.transform_previewed.emit(transform)
+        self._publish_parameter_draft(
+            MonitorVideoParameterDraft(
+                projection.clip_id, transform=transform,
+            ),
+            projection,
+        )
+
+    def _preview_opacity_field(self) -> None:
+        """Publish one opacity slider candidate as the monitor draft.
+
+        The value stays a draft: the field's own ``editingFinished`` is the only
+        commit boundary (Contract §5), so a drag shows real Program pixels but
+        never writes Project, history or dirty state.
+        """
+
+        projection = self._projection
+        if projection is None or projection.track_locked:
+            return
+        parsed = _parse_fraction(self._opacity_field.text())
+        if parsed is None or parsed < 0 or parsed > 1:
+            return
+        self._publish_parameter_draft(
+            MonitorVideoParameterDraft(
+                projection.clip_id, opacity=parsed,
+            ),
+            projection,
+        )
+
+    def _publish_parameter_draft(
+        self,
+        draft: MonitorVideoParameterDraft,
+        projection: ClipCompositingEditorProjection,
+    ) -> None:
+        """Remember the draft binding and publish it to the monitor echo."""
+
+        self._draft_binding = (
+            projection.clip_id, projection.project_revision,
+        )
+        self.parameter_draft_previewed.emit(draft)
+
+    def _clear_parameter_draft(self) -> None:
+        """Reclaim the monitor draft this panel published, if any.
+
+        Publishing a clear when this panel holds no draft would flush whatever
+        candidate another surface currently has pending, so a projection or a
+        lifecycle notification that never started a gesture stays silent.
+        """
+
+        if self._draft_binding is None:
+            return
+        self._draft_binding = None
+        self.parameter_draft_previewed.emit(None)
 
     def _clear_transform_preview(self) -> None:
         self.transform_previewed.emit(None)
@@ -1785,6 +1872,7 @@ class _ClipCompositingPanel(QWidget):
             parsed = _parse_fraction(field.text())
             if parsed is None:
                 field.setText(_fraction_text(getattr(projection.transform, name)))
+                self._clear_parameter_draft()
                 return
             values[name] = parsed
         try:
@@ -1800,8 +1888,12 @@ class _ClipCompositingPanel(QWidget):
             # and bypass the ordinary draft rule: a rejected value must never
             # keep looking typed.
             self._restore_invalid_transform_fields(projection, values)
+            self._clear_parameter_draft()
             return
         if transform == projection.transform:
+            # A no-op submission ends the gesture and publishes no history; the
+            # monitor draft that showed the same value is reclaimed too.
+            self._clear_parameter_draft()
             return
         self.transform_committed.emit(projection.clip_id, transform)
 
@@ -1839,8 +1931,10 @@ class _ClipCompositingPanel(QWidget):
         parsed = _parse_fraction(self._opacity_field.text())
         if parsed is None or parsed < 0 or parsed > 1:
             self._opacity_field.setText(_fraction_text(projection.opacity))
+            self._clear_parameter_draft()
             return
         if parsed == projection.opacity:
+            self._clear_parameter_draft()
             return
         self.opacity_committed.emit(projection.clip_id, parsed)
 
@@ -1867,6 +1961,13 @@ class _ClipEffectsPanel(QWidget):
     effect_mask_remove_requested = Signal(object, object)
     effect_bypass_toggled = Signal(object, object, bool)
     mask_overlay_changed = Signal(object)
+    # True while one of this panel's slider operations owns Escape.
+    gesture_active = Signal(bool)
+    # One slider gesture reports the candidate entry (parameters and/or static
+    # mask) as the session-only monitor parameter draft of this Clip. It never
+    # writes a Project value and it never changes the composite Apply boundary
+    # of the mask.
+    parameter_draft_previewed = Signal(object)
 
     _CROP_FIELDS = (
         ("left", "movix-effect-crop-left"),
@@ -1935,6 +2036,13 @@ class _ClipEffectsPanel(QWidget):
                 "Drag or step to set this value; one operation applies it once."
             )
         )
+        slider.slider.valueChanged.connect(
+            lambda _position, masked=store is not None: (
+                self._preview_parameter_draft(mask_gesture=masked)
+            )
+        )
+        slider.gesture_cancelled.connect(self._clear_parameter_draft)
+        slider.gesture_changed.connect(self.gesture_active.emit)
         target = self._param_sliders if store is None else store
         target[key] = slider
         return slider
@@ -1956,6 +2064,8 @@ class _ClipEffectsPanel(QWidget):
         self._selected_id: str | None = None
         self._updating = False
         self._last_effect_count = 0
+        # The exact (Clip, revision) the published monitor draft belongs to.
+        self._draft_binding: tuple[str, int] | None = None
         self._effect_widgets: list[QWidget] = []
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -2174,6 +2284,12 @@ class _ClipEffectsPanel(QWidget):
         mask.addWidget(
             self._mask_invert, 6, 0, 1, 3, Qt.AlignmentFlag.AlignLeft
         )
+        self._mask_invert.toggled.connect(
+            lambda _checked: self._preview_parameter_draft(mask_gesture=True)
+        )
+        self._mask_shape.currentIndexChanged.connect(
+            lambda _index: self._preview_parameter_draft(mask_gesture=True)
+        )
         self._mask_set = QPushButton(self.tr("Set Mask"), self)
         self._mask_set.setObjectName("movix-effect-mask-set")
         self._mask_reset = QPushButton(self.tr("Reset Mask"), self)
@@ -2236,6 +2352,16 @@ class _ClipEffectsPanel(QWidget):
         previous_selection = self._selected_id
         self._projection = projection
         if projection is None:
+            if self._draft_binding is not None:
+                self._clear_parameter_draft()
+        else:
+            binding = (projection.clip_id, projection.project_revision)
+            if (
+                self._draft_binding is not None
+                and self._draft_binding != binding
+            ):
+                self._clear_parameter_draft()
+        if projection is None:
             self._selected_id = None
             self._last_effect_count = 0
             self._list.clear()
@@ -2292,6 +2418,9 @@ class _ClipEffectsPanel(QWidget):
         self._selected_id = (
             None if item is None else item.data(Qt.ItemDataRole.UserRole)
         )
+        # The edited entry changed: a draft published for the previous entry
+        # belongs to that entry only.
+        self._clear_parameter_draft()
         self._sync_fields()
         if self._projection is not None and self._selected_id is not None:
             self.effect_selection_changed.emit(
@@ -2459,13 +2588,14 @@ class _ClipEffectsPanel(QWidget):
             projection.clip_id, effect.id, bool(bypassed)
         )
 
-    def _commit_params(self) -> None:
-        if self._updating:
-            return
-        projection = self._projection
-        effect = self.selected_effect()
-        if projection is None or effect is None:
-            return
+    def _parsed_params(self, effect: ClipEffect) -> object:
+        """Return the candidate parameters of one entry, or ``_INVALID``.
+
+        One parser serves both the monitor draft and the single commit
+        boundary, so the value the monitor previews is exactly the value the
+        following commit submits.
+        """
+
         try:
             if isinstance(effect.params, CropEffectParams):
                 values = {}
@@ -2474,28 +2604,136 @@ class _ClipEffectsPanel(QWidget):
                         self._crop_editors[field_name].text()
                     )
                     if parsed is None:
-                        self._sync_fields()
-                        return
+                        return _INVALID
                     values[field_name] = parsed
-                params = CropEffectParams(**values)
-            elif isinstance(effect.params, BlurEffectParams):
+                return CropEffectParams(**values)
+            if isinstance(effect.params, BlurEffectParams):
                 parsed = _parse_fraction(self._blur_editor.text())
                 if parsed is None:
-                    self._sync_fields()
-                    return
-                params = BlurEffectParams(parsed)
-            elif isinstance(effect.params, SharpenEffectParams):
+                    return _INVALID
+                return BlurEffectParams(parsed)
+            if isinstance(effect.params, SharpenEffectParams):
                 parsed = _parse_fraction(self._sharpen_editor.text())
                 if parsed is None:
-                    self._sync_fields()
-                    return
-                params = SharpenEffectParams(parsed)
-            else:
-                return
+                    return _INVALID
+                return SharpenEffectParams(parsed)
         except (TypeError, ValueError, CoreError):
+            return _INVALID
+        return _INVALID
+
+    def _parsed_mask(self, effect: ClipEffect) -> object:
+        """Return the candidate static mask of one entry, or ``_INVALID``.
+
+        An entry that does not support a mask keeps its persisted value, so a
+        draft can never introduce a mask the Clip does not hold.
+        """
+
+        if not effect.supports_mask:
+            return effect.mask
+        values = {}
+        for field_name, _object_name in self._MASK_FIELDS:
+            parsed = _parse_fraction(self._mask_editors[field_name].text())
+            if parsed is None:
+                return _INVALID
+            values[field_name] = parsed
+        raw_shape = self._mask_shape.currentData()
+        try:
+            shape = (
+                raw_shape
+                if isinstance(raw_shape, EffectMaskShape)
+                else EffectMaskShape(raw_shape)
+            )
+            return EffectMask(
+                shape=shape,
+                center_x=values["center_x"],
+                center_y=values["center_y"],
+                width=values["width"],
+                height=values["height"],
+                feather=values["feather"],
+                invert=self._mask_invert.isChecked(),
+            )
+        except (TypeError, ValueError, CoreError):
+            return _INVALID
+
+    def _preview_parameter_draft(self, *, mask_gesture: bool) -> None:
+        """Publish the current candidate entry as the monitor parameter draft.
+
+        The draft is the exact value the following commit would submit: a
+        parameter gesture only drafts parameters (and keeps the accepted mask),
+        while a mask gesture only drafts the static mask (and keeps the accepted
+        parameters). It therefore never introduces a mask the Project does not
+        hold, never moves the mask's composite Apply boundary, and never adds,
+        enables, re-orders or removes an entry.
+        """
+
+        if self._updating:
+            return
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is None or effect is None or not effect.enabled:
+            return
+        params: object = effect.params
+        mask: object = effect.mask
+        if mask_gesture:
+            mask = self._parsed_mask(effect)
+            if mask is _INVALID:
+                return
+        else:
+            params = self._parsed_params(effect)
+            if params is _INVALID:
+                return
+        if params == effect.params and mask == effect.mask:
+            self._clear_parameter_draft()
+            return
+        try:
+            candidate = MonitorEffectDraft(
+                effect_id=effect.id,
+                kind=effect.kind,
+                params=params,
+                mask=mask,
+            )
+        except (TypeError, ValueError):
+            # The candidate is not a legal parameter draft of this entry kind;
+            # the commit boundary reports the same rejection, so no preview is
+            # published for a value the Project could not accept.
+            self._clear_parameter_draft()
+            return
+        self._draft_binding = (projection.clip_id, projection.project_revision)
+        self.parameter_draft_previewed.emit(
+            MonitorVideoParameterDraft(
+                projection.clip_id, effects=(candidate,),
+            )
+        )
+
+    def _clear_parameter_draft(self) -> None:
+        """Reclaim the monitor draft this panel published, if any.
+
+        A clear is only published while this panel really owns the live draft;
+        an ordinary projection or entry switch must not flush another surface's
+        pending candidate.
+        """
+
+        if self._draft_binding is None:
+            return
+        self._draft_binding = None
+        self.parameter_draft_previewed.emit(None)
+
+    def _commit_params(self) -> None:
+        if self._updating:
+            return
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is None or effect is None:
+            return
+        params = self._parsed_params(effect)
+        if params is _INVALID:
             self._sync_fields()
+            self._clear_parameter_draft()
             return
         if params == effect.params:
+            # A no-op submission branches no history; the monitor draft that
+            # showed the same value is reclaimed with it.
+            self._clear_parameter_draft()
             return
         self.effect_params_committed.emit(
             projection.clip_id, effect.id, params
@@ -2508,33 +2746,13 @@ class _ClipEffectsPanel(QWidget):
         effect = self.selected_effect()
         if projection is None or effect is None or not effect.supports_mask:
             return
-        values = {}
-        for field_name, _object_name in self._MASK_FIELDS:
-            parsed = _parse_fraction(self._mask_editors[field_name].text())
-            if parsed is None:
-                self._sync_fields()
-                return
-            values[field_name] = parsed
-        raw_shape = self._mask_shape.currentData()
-        try:
-            shape = (
-                raw_shape
-                if isinstance(raw_shape, EffectMaskShape)
-                else EffectMaskShape(raw_shape)
-            )
-            mask = EffectMask(
-                shape=shape,
-                center_x=values["center_x"],
-                center_y=values["center_y"],
-                width=values["width"],
-                height=values["height"],
-                feather=values["feather"],
-                invert=self._mask_invert.isChecked(),
-            )
-        except (TypeError, ValueError, CoreError):
+        mask = self._parsed_mask(effect)
+        if mask is _INVALID:
             self._sync_fields()
+            self._clear_parameter_draft()
             return
         if mask == effect.mask:
+            self._clear_parameter_draft()
             return
         self.effect_mask_committed.emit(projection.clip_id, effect.id, mask)
 
@@ -3173,8 +3391,15 @@ class ReferencePreviewPanel(QWidget):
     effect_mask_reset_requested = Signal(object, object)
     effect_mask_remove_requested = Signal(object, object)
     effect_bypass_toggled = Signal(object, object, bool)
+    # One uncommitted parameter candidate of the selected Clip (Transform,
+    # Opacity, effect parameter or static mask) as the session-only monitor
+    # parameter draft; ``None`` reclaims it.
+    parameter_draft_previewed = Signal(object)
     monitor_zoom_changed = Signal(float)
-    composition_drag_state_changed = Signal(bool)
+    # True while a monitor parameter gesture (composition drag or an Inspector
+    # slider operation of this monitor) owns Escape, so the window-level Escape
+    # shortcut yields to it.
+    parameter_gesture_changed = Signal(bool)
     keyframe_parameter_selected = Signal(object)
     keyframe_add_requested = Signal(object, object, object)
     keyframe_delete_requested = Signal(object, object, object)
@@ -3512,6 +3737,9 @@ class ReferencePreviewPanel(QWidget):
         self._compositing_panel.alignment_requested.connect(
             self.alignment_requested.emit
         )
+        self._compositing_panel.parameter_draft_previewed.connect(
+            self.parameter_draft_previewed.emit
+        )
         self._animation_preset_panel = _AnimationPresetPanel(self)
         layout.addWidget(self._animation_preset_panel, 0)
         self._animation_preset_panel.apply_requested.connect(
@@ -3552,6 +3780,12 @@ class ReferencePreviewPanel(QWidget):
         self._effects_panel.effect_bypass_toggled.connect(
             self.effect_bypass_toggled.emit
         )
+        self._effects_panel.parameter_draft_previewed.connect(
+            self.parameter_draft_previewed.emit
+        )
+        self._effects_panel.gesture_active.connect(
+            self.parameter_gesture_changed.emit
+        )
         self._effects_panel.mask_overlay_changed.connect(
             self._preview_label.set_mask_overlay
         )
@@ -3590,7 +3824,7 @@ class ReferencePreviewPanel(QWidget):
             self.clip_transform_committed.emit
         )
         self._preview_label.composition_drag_changed.connect(
-            self.composition_drag_state_changed.emit
+            self.parameter_gesture_changed.emit
         )
         self._preview_label.context_menu_requested.connect(
             self.canvas_context_menu_requested.emit
@@ -3613,7 +3847,7 @@ class ReferencePreviewPanel(QWidget):
             self._preview_label.set_preview_transform
         )
         self._compositing_panel.gesture_active.connect(
-            self.composition_drag_state_changed.emit
+            self.parameter_gesture_changed.emit
         )
 
         self._prev_frame_button.clicked.connect(

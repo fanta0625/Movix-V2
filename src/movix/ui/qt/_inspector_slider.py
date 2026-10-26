@@ -48,6 +48,12 @@ class _InspectorSliderField(QWidget):
     # True while an operation owns Escape (drag or a pending discrete step).
     gesture_changed = Signal(bool)
 
+    # The operation was cancelled (Escape/pointer abort) and the field went
+    # back to the value the operation started from. Owners use this to reclaim
+    # any preview they published for the cancelled operation; an ordinary end
+    # (release or a committed discrete burst) never emits it.
+    gesture_cancelled = Signal()
+
     #: A held key or wheel burst pauses this long before it commits once.
     _DISCRETE_IDLE_MILLISECONDS = 350
 
@@ -273,6 +279,7 @@ class _InspectorSliderField(QWidget):
                 self._editor.setText(str(origin))
         self.sync_from_editor()
         if was_active:
+            self.gesture_cancelled.emit()
             self.gesture_changed.emit(False)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
