@@ -47,7 +47,7 @@ def test_library_tabs_cards_and_inspector_are_presentation_only(
         before = session.observe()
         assert layout.active_monitor_segment() == 'program'
         inspector = runtime.program_settings_panel.inspector
-        assert inspector.stack.count() == 10
+        assert inspector.stack.count() == 11
         assert not runtime.preview_panel.effects_panel().isVisible()
         tabs = list(library.buttons.values())
         assert len({button.y() for button in tabs}) == 1
@@ -55,7 +55,7 @@ def test_library_tabs_cards_and_inspector_are_presentation_only(
             button.x() for button in tabs
         )
         for section, count in (
-            ('transitions', 3), ('effects', 3), ('audio', 2),
+            ('transitions', 3), ('effects', 3), ('audio', 3),
             ('text', 3), ('captions', 2), ('color', 2),
         ):
             driver.open_library_section(section)

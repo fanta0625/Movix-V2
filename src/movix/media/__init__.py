@@ -18,7 +18,7 @@ from .audio_mix import (
 )
 from .binding import select_bound_stream
 from .errors import MediaError, MediaErrorDetails
-from .importing import import_probed_asset
+from .importing import import_probed_asset, local_media_target
 from .playback_audio import (
     AudioDecodeCancelled,
     DecodedAudioSegment,
@@ -194,6 +194,7 @@ __all__ = [
     "audio_sample_index_at_or_after",
     "decode_audio_with_pyav",
     "import_probed_asset",
+    "local_media_target",
     "map_audio_physical_time_to_timeline",
     "probe_local_media",
     "resolve_audio_sample_window",

@@ -1848,6 +1848,13 @@ class PlaceCommandPayload:
     request: PlacementRequest
     new_tracks: tuple[MediaDropNewTrack, ...] = ()
     magnetic: bool = False
+    #: Assets admitted by this same transaction before the Clip is placed.
+    #: ``AUD-UC-002`` recorded media uses this so one content transaction owns
+    #: the Asset, the Track it needs and the Clip, and a rejection leaves none
+    #: of them behind. Direct-manipulation drops never carry Assets here.
+    assets: tuple[Asset, ...] = ()
+    #: Optional history entry name; recorded media reports its own intent.
+    name: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.magnetic, bool):
@@ -1869,6 +1876,15 @@ class PlaceCommandPayload:
                 raise ValueError(
                     "a created Track must be the placement target Track"
                 )
+        if not isinstance(self.assets, tuple):
+            raise TypeError("assets must be a tuple")
+        if any(type(asset) is not Asset for asset in self.assets):
+            raise TypeError("assets must contain exact Asset values")
+        asset_ids = tuple(asset.id for asset in self.assets)
+        if len(asset_ids) != len(set(asset_ids)):
+            raise ValueError("assets must contain unique Asset IDs")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
 
 
 def place_payload_from_drop_plan(
@@ -6397,6 +6413,8 @@ class WorkspaceCommandRouter:
                 new_tracks=payload.new_tracks,
                 expected=expected,
                 magnetic=payload.magnetic,
+                import_assets=payload.assets,
+                name=payload.name or "Add clip at position",
             )
             return self._project_edit_result(origin, result)
         if invocation.command_id in {

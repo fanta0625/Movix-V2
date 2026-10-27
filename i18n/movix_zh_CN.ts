@@ -3953,6 +3953,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Select a video clip on the Timeline first.</source>
         <translation>请先在时间线上选择一个视频片段。</translation>
     </message>
+    <message><source>Record narration from a microphone.</source><translation>使用麦克风录制旁白。</translation></message>
+    <message><source>Record voiceover</source><translation>录制旁白</translation></message>
 </context>
   <context>
     <name>_WorkspaceInspector</name>
@@ -4048,6 +4050,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Audio Clip selected: video, keyframe, effect and color properties need a video Clip.</source>
         <translation>已选择音频片段：视频、关键帧、特效与调色属性需要视频片段。</translation>
     </message>
+    <message><source>Voice</source><translation>旁白</translation></message>
+    <message><source>Voiceover</source><translation>旁白</translation></message>
 </context>
     <context>
         <name>_RecoveryDialog</name>
@@ -4722,5 +4726,57 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>变换被拒绝。</translation>
     </message>
     <message><source>The speed or freeze could not be applied. Check the track lock, the source handles and the project revision.</source><translation>速度或定格未能应用。请检查轨道锁定、源素材余量和工程修订版本。</translation></message>
-  </context>
+      <message><source>The recording was added to the timeline.</source><translation>录音已添加到时间线。</translation></message>
+</context>
+<context>
+    <name>_VoiceoverPanel</name>
+    <message><source>Add the recording to the timeline</source><translation>将录音添加到时间线</translation></message>
+    <message><source>Add to</source><translation>添加到</translation></message>
+    <message><source>Add to timeline</source><translation>添加到时间线</translation></message>
+    <message><source>Adding the recording…</source><translation>正在添加录音…</translation></message>
+    <message><source>Adding…</source><translation>正在添加…</translation></message>
+    <message><source>Another tab is already recording.</source><translation>其他标签正在录音。</translation></message>
+    <message><source>Audition</source><translation>试听</translation></message>
+    <message><source>Device</source><translation>设备</translation></message>
+    <message><source>Discard</source><translation>丢弃</translation></message>
+    <message><source>New audio track</source><translation>新建音频轨</translation></message>
+    <message><source>No recording device</source><translation>无可用录音设备</translation></message>
+    <message><source>No recording is running.</source><translation>当前没有进行中的录音。</translation></message>
+    <message><source>No recording yet</source><translation>尚未录制</translation></message>
+    <message><source>Nothing was recorded; try again.</source><translation>未录到声音，请重试。</translation></message>
+    <message><source>Open a project before adding audio.</source><translation>请先打开工程再添加音频。</translation></message>
+    <message><source>Ready to add: {duration} of audio</source><translation>可添加：{duration} 的音频</translation></message>
+    <message><source>Record again</source><translation>重新录制</translation></message>
+    <message><source>Recorded {duration}</source><translation>已录制 {duration}</translation></message>
+    <message><source>Recording device</source><translation>录音设备</translation></message>
+    <message><source>Recording duration</source><translation>录音时长</translation></message>
+    <message><source>Recording failed: {reason}</source><translation>录音失败：{reason}</translation></message>
+    <message><source>Recording from {device}</source><translation>正在从{device}录音</translation></message>
+    <message><source>Refresh</source><translation>刷新</translation></message>
+    <message><source>Refresh recording devices</source><translation>刷新录音设备</translation></message>
+    <message><source>Start recording</source><translation>开始录音</translation></message>
+    <message><source>Stop</source><translation>停止</translation></message>
+    <message><source>Stop audition</source><translation>停止试听</translation></message>
+    <message><source>The Project changed; review the recording and add it again.</source><translation>工程已改变，请重新检查并添加录音。</translation></message>
+    <message><source>The audio output device is not available.</source><translation>音频输出设备不可用。</translation></message>
+    <message><source>The recording action failed.</source><translation>录音操作失败。</translation></message>
+    <message><source>The recording cannot be added as media.</source><translation>无法将录音作为媒体添加。</translation></message>
+    <message><source>The recording could not be read as media.</source><translation>无法将录音作为媒体读取。</translation></message>
+    <message><source>The recording device could not be opened.</source><translation>无法打开录音设备。</translation></message>
+    <message><source>The recording device does not accept 16-bit PCM.</source><translation>录音设备不支持 16 位 PCM。</translation></message>
+    <message><source>The recording device stopped; the captured part was kept.</source><translation>录音设备已断开，已保留录制部分。</translation></message>
+    <message><source>The recording file could not be written.</source><translation>无法写入录音文件。</translation></message>
+    <message><source>The recording file is missing.</source><translation>录音文件已丢失。</translation></message>
+    <message><source>The recording has no usable audio stream.</source><translation>录音没有可用的音频流。</translation></message>
+    <message><source>The recording has no usable duration.</source><translation>录音没有可用的时长。</translation></message>
+    <message><source>The recording is shorter than one frame.</source><translation>录音不足一帧。</translation></message>
+    <message><source>The recording must contain audio only.</source><translation>录音只能包含音频。</translation></message>
+    <message><source>The recording was added to the timeline.</source><translation>录音已添加到时间线。</translation></message>
+    <message><source>The selected Track is locked</source><translation>所选轨道已锁定</translation></message>
+    <message><source>The selected recording device is not available.</source><translation>所选录音设备不可用。</translation></message>
+    <message><source>The timeline rejected this placement. Choose another Track or playhead position.</source><translation>时间线拒绝了该放置，请更换目标轨道或播放头位置。</translation></message>
+    <message><source>Timeline audio target</source><translation>时间线音频目标</translation></message>
+    <message><source>Voiceover</source><translation>旁白录制</translation></message>
+    <message><source>{name} (locked)</source><translation>{name}（已锁定）</translation></message>
+</context>
 </TS>

@@ -2,6 +2,7 @@
 
 from .semantic import (
     SemanticUiTimeout,
+    VoiceoverDriver,
     WorkspaceDriver,
     close_workspace_preview_runtimes,
     wait_for,
@@ -9,6 +10,7 @@ from .semantic import (
 
 __all__ = [
     "SemanticUiTimeout",
+    "VoiceoverDriver",
     "WorkspaceDriver",
     "close_workspace_preview_runtimes",
     "wait_for",

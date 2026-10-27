@@ -9096,3 +9096,149 @@ class ExportDriver(QtSemanticDriver):
             observe=self.status_text,
             timeout_ms=180_000,
         )
+
+
+class VoiceoverDriver(QtSemanticDriver):
+    """Drive the real voiceover recording panel (``AUD-UC-002``).
+
+    Every action goes through the visible control: the library Audio section
+    card reveals the panel, the device/target choosers are driven with keyboard
+    input, and recording starts/stops/adds through the real buttons. The panel's
+    state queries read the projected labels, so a test asserts what the user can
+    see instead of reaching into the recorder.
+    """
+
+    def _panel(self) -> Any:
+        from PySide6.QtWidgets import QGroupBox
+
+        return self.find_child(
+            QGroupBox,
+            "movix-voiceover-panel",
+            semantic="voiceover recording panel",
+        )
+
+    def open_panel(self) -> None:
+        """Reveal the panel through the library Audio card."""
+
+        workspace = WorkspaceDriver(self.root, application=self.application)
+        workspace.open_library_tool("audio", "record")
+        panel = self._panel()
+        self.wait_for(
+            panel.isVisible,
+            description="voiceover panel to become visible",
+        )
+
+    def _combo(self, object_name: str, semantic: str) -> Any:
+        from PySide6.QtWidgets import QComboBox
+
+        return self.find_child(QComboBox, object_name, semantic=semantic)
+
+    def _choose(self, combo: Any, index: int, *, description: str) -> None:
+        """Change a non-editable combo through arrow-key navigation."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        if index == combo.currentIndex():
+            return
+        self._click_widget(combo, description=description)
+        step = 1 if index > combo.currentIndex() else -1
+        key = Qt.Key.Key_Down if step > 0 else Qt.Key.Key_Up
+        for _ in range(abs(index - combo.currentIndex())):
+            QTest.keyClick(combo, key)
+        self.process_events()
+
+    def device_names(self) -> tuple[str, ...]:
+        combo = self._combo("movix-voiceover-device", "recording device")
+        return tuple(combo.itemText(index) for index in range(combo.count()))
+
+    def select_device(self, index: int) -> None:
+        self._choose(
+            self._combo("movix-voiceover-device", "recording device"),
+            index,
+            description="recording device chooser",
+        )
+
+    def target_labels(self) -> tuple[str, ...]:
+        combo = self._combo("movix-voiceover-target", "audio target")
+        return tuple(combo.itemText(index) for index in range(combo.count()))
+
+    def select_target(self, index: int) -> None:
+        self._choose(
+            self._combo("movix-voiceover-target", "audio target"),
+            index,
+            description="audio target chooser",
+        )
+
+    def target_index(self, label: str) -> int:
+        labels = self.target_labels()
+        if label not in labels:
+            raise AssertionError(f"voiceover target {label!r} is not offered")
+        return labels.index(label)
+
+    def _button(self, object_name: str, semantic: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self.find_child(QPushButton, object_name, semantic=semantic)
+
+    def button_states(self) -> dict[str, bool]:
+        return {
+            "start": self._button(
+                "movix-voiceover-start", "start recording"
+            ).isEnabled(),
+            "stop": self._button("movix-voiceover-stop", "stop").isEnabled(),
+            "audition": self._button(
+                "movix-voiceover-audition", "audition"
+            ).isEnabled(),
+            "discard": self._button(
+                "movix-voiceover-discard", "discard"
+            ).isEnabled(),
+            "add": self._button(
+                "movix-voiceover-add", "add to timeline"
+            ).isEnabled(),
+        }
+
+    def click_start(self) -> None:
+        self._click_widget(
+            self._button("movix-voiceover-start", "start recording"),
+            description="start recording",
+        )
+
+    def click_stop(self) -> None:
+        self._click_widget(
+            self._button("movix-voiceover-stop", "stop recording"),
+            description="stop recording",
+        )
+
+    def click_audition(self) -> None:
+        self._click_widget(
+            self._button("movix-voiceover-audition", "audition"),
+            description="audition recording",
+        )
+
+    def click_discard(self) -> None:
+        self._click_widget(
+            self._button("movix-voiceover-discard", "discard recording"),
+            description="discard recording",
+        )
+
+    def click_add(self) -> None:
+        self._click_widget(
+            self._button("movix-voiceover-add", "add to timeline"),
+            description="add recording to timeline",
+        )
+
+    def status_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self.find_child(QLabel, "movix-voiceover-status").text()
+
+    def elapsed_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self.find_child(QLabel, "movix-voiceover-elapsed").text()
+
+    def feedback_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self.find_child(QLabel, "movix-voiceover-feedback").text()

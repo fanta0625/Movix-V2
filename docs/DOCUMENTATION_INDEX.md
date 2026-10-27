@@ -95,6 +95,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | probe/import、cadence、display、binding与Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | sample grid、PTS、resampler phase与§13 source-independent decoder |
 | [AUDIO_MIX_CONTROLS_V0_1.md](media/AUDIO_MIX_CONTROLS_V0_1.md) | Audio Element 电平/声道、Track 总电平、Clip 头尾淡入淡出、共享 DSP、消费进度 meter 与正式编辑入口 |
+| [VOICEOVER_RECORDING_V0_1.md](media/VOICEOVER_RECORDING_V0_1.md) | 麦克风旁白录音：设备适配、候选 WAV 的 owner/位置/发布与清理、Media admission、显式时间线放置与失败语义 |
 | [MEDIA_FAVORITES_V0_1.md](media/MEDIA_FAVORITES_V0_1.md) | 用户级收藏身份/持久格式/失败边界、Media Panel 星标与过滤；§6 记录未交付的卡片试听边界 |
 | [PROGRAM_CANVAS_COMPOSITOR_V0_1.md](media/PROGRAM_CANVAS_COMPOSITOR_V0_1.md) | `movix.media` 唯一共享 Program Canvas compositor 公共纯值边界；像素语义由 Effects Contract §6 拥有 |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | ExportPlan、preset、segment、CFR/audio grid与source revision |

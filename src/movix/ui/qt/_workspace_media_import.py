@@ -27,7 +27,6 @@ from movix.core import (
     Asset,
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
-    MediaPathFlavor,
     Project,
 )
 from movix.core._project import Project
@@ -40,6 +39,7 @@ from movix.media import (
     ProbedVideoStream,
     adapt_probe_to_expected_media_baseline,
     import_probed_asset,
+    local_media_target,
     probe_local_media,
 )
 
@@ -1313,8 +1313,9 @@ def _stream_id(stream: object) -> str:
 
 
 def _local_target(path: Path) -> LocalSemanticMediaTarget:
-    flavor = MediaPathFlavor.WINDOWS if path.drive else MediaPathFlavor.POSIX
-    return LocalSemanticMediaTarget(flavor, str(path).replace("\\", "/"))
+    # The media layer owns "local path -> Core target"; this dialog only holds
+    # the already resolved path it probed.
+    return local_media_target(path)
 
 
 def _file_identity(stat_result) -> str | None:

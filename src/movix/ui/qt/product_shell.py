@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -98,6 +99,8 @@ from movix.app import (
     MediaStreamReselectConfirmation,
     MergeCaptionCuesCommandPayload,
     MonitorGraphicsDraft,
+    MediaDropNewTrack,
+    PlaceCommandPayload,
     MoveMarkerCommandPayload,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
@@ -184,6 +187,14 @@ from movix.app import (
     WorkspaceOperationErrorCode,
     WorkspaceOperationPhase,
 )
+from movix.app.voiceover import (
+    VoiceoverCommitRequest,
+    VoiceoverOwner,
+    VoiceoverRecorder,
+    VoiceoverRecordingError,
+    admit_voiceover_audio,
+    plan_voiceover_placement,
+)
 from movix.app.workspace_commands import CommandState
 from movix.app.playback_exclusion import (
     PlaybackExclusionArbiter,
@@ -252,6 +263,8 @@ _RETRY_OVERWRITE_DECLINED = object()
 #: opens the window; later changes only replace the pending value, and the newest
 #: value is consumed no later than one window after it opened.
 _MONITOR_DRAFT_WINDOW_MS = 120
+# Bounded poll for the voiceover admission worker (probe + Asset build).
+_VOICEOVER_ADMISSION_POLL_MS = 40
 
 _MARKER_COLOR_ACTIONS: dict[str, MarkerColor] = {
     "color_default": MarkerColor.DEFAULT,
@@ -299,6 +312,8 @@ from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
+from ._voiceover_panel import _VoiceoverPanel
+from .recording_capture import QtVoiceoverAudition, QtVoiceoverCapturePort
 from ._caption_import_dialog import _CaptionImportDialog
 from ._graphics_panel import _GraphicsPanel
 from ._caption_panel import _CaptionPanel
@@ -1028,6 +1043,7 @@ class _TabRuntime:
     transition_inspection_panel: _TransitionInspectionPanel | None = None
     caption_panel: _CaptionPanel | None = None
     graphics_panel: _GraphicsPanel | None = None
+    voiceover_panel: _VoiceoverPanel | None = None
     # Session-only "which graphics object is selected": the Inspector list owns
     # it and the Timeline highlight reads it. It never enters Project/history/
     # dirty/revision.
@@ -1063,6 +1079,21 @@ class _MediaDropGestureState:
 
 
 @dataclass(slots=True)
+class _VoiceoverAdmissionToken:
+    """One in-flight voiceover admission; session-only, never Project state."""
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    project_revision: int
+    editing_version: object
+    candidate_path: Path
+    request: VoiceoverCommitRequest
+    future: Future
+
+
+@dataclass(slots=True)
 class _LifecycleFlow:
     flow_id: str
     invocation: WorkspaceCommandInvocation
@@ -1084,6 +1115,8 @@ class WorkspaceWindow(QMainWindow):
         *,
         _diagnostics_runtime: object | None = None,
         _media_favorites: MediaFavoritesOwner | None = None,
+        _voiceover_recorder: VoiceoverRecorder | None = None,
+        _voiceover_audition_factory: Callable[[QWidget], object] | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1097,6 +1130,41 @@ class WorkspaceWindow(QMainWindow):
             self._create_media_favorites_owner()
             if _media_favorites is None
             else _media_favorites
+        )
+        # Voiceover recording (AUD-UC-002): the app owner holds the capture
+        # lifecycle and its candidate files; the Qt port is the only device
+        # adapter, and admission runs off the GUI thread with one bounded poll.
+        self._voiceover_capture_port: QtVoiceoverCapturePort | None = None
+        if _voiceover_recorder is None:
+            self._voiceover_capture_port = QtVoiceoverCapturePort(self)
+            self._voiceover_capture_port.pcm_available.connect(
+                self._voiceover_capture_port_pcm
+            )
+            self._voiceover_capture_port.capture_failed.connect(
+                self._voiceover_capture_port_failure
+            )
+            self._voiceover_recorder = self._create_voiceover_recorder(
+                self._voiceover_capture_port
+            )
+        else:
+            self._voiceover_recorder = _voiceover_recorder
+        self._voiceover_audition_factory = _voiceover_audition_factory or (
+            lambda parent: QtVoiceoverAudition(parent)
+        )
+        self._voiceover_admissions: dict[str, _VoiceoverAdmissionToken] = {}
+        self._voiceover_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="movix-voiceover",
+        )
+        self._voiceover_admission_timer = QTimer(self)
+        self._voiceover_admission_timer.setObjectName(
+            "movix-voiceover-admission-timer"
+        )
+        self._voiceover_admission_timer.setInterval(
+            _VOICEOVER_ADMISSION_POLL_MS
+        )
+        self._voiceover_admission_timer.timeout.connect(
+            self._poll_voiceover_admissions
         )
         self._command_router = WorkspaceCommandRouter(self._workspace)
         self._diagnostics_observer = None
@@ -1945,6 +2013,225 @@ class WorkspaceWindow(QMainWindow):
         )
         return MediaFavoritesOwner(path)
 
+    def _create_voiceover_recorder(
+        self, port: QtVoiceoverCapturePort,
+    ) -> VoiceoverRecorder:
+        """Create the app recording owner in the per-user application data area.
+
+        The Qt composition root owns the platform path; the app owner only
+        receives it. An unavailable location disables recording instead of
+        writing candidate files somewhere unexpected.
+        """
+
+        location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )
+        directory = Path(location) / "recordings" if location else None
+        return VoiceoverRecorder(directory, port)
+
+    def _voiceover_capture_port_pcm(
+        self, capture_id: int, chunk: bytes,
+    ) -> None:
+        """Adapter delivery: only the chunk's own take accepts it."""
+
+        self._voiceover_recorder.append_pcm(capture_id, chunk)
+
+    def _voiceover_capture_port_failure(
+        self, capture_id: int, code: str, message: str,
+    ) -> None:
+        """Adapter failure: only the running capture can be terminated by it."""
+
+        self._voiceover_recorder.report_failure(capture_id, code, message)
+
+    def _voiceover_tab(self, token_or_runtime: object):
+        """Return the exact live tab for a runtime/token, or ``None``."""
+
+        tab_id = getattr(token_or_runtime, "tab_id", None)
+        runtime = self._tabs_by_id.get(tab_id)
+        if runtime is None:
+            return None
+        tabs = self._workspace.observe().tabs
+        return next(
+            (
+                tab
+                for tab in tabs
+                if tab.tab_id == runtime.tab_id
+                and tab.session_id == runtime.session_id
+                and tab.runtime_id == runtime.runtime_id
+                and tab.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+
+    def _dispatch_voiceover_commit(
+        self, runtime: _TabRuntime, request: object,
+    ) -> None:
+        """Start one admission; the Project is written only on success."""
+
+        panel = runtime.voiceover_panel
+        if panel is None:
+            return
+        if not isinstance(request, VoiceoverCommitRequest):
+            raise TypeError("request must be a VoiceoverCommitRequest")
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        state = self._workspace.observe()
+        tab = self._voiceover_tab(runtime)
+        if (
+            tab is None
+            or state.current_tab_id != runtime.tab_id
+            or tab.status is not ProjectTabStatus.READY
+        ):
+            panel.show_commit_failure("voiceover_project_changed")
+            return
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        ).observe()
+        project = session.project
+        if project is None or tab.project_revision != request.project_revision:
+            panel.show_commit_failure("voiceover_project_changed")
+            return
+        self._cancel_voiceover_admission(runtime.tab_id)
+        panel.show_commit_pending()
+        future = self._voiceover_executor.submit(
+            admit_voiceover_audio,
+            candidate=request.candidate,
+            project=project,
+            name=request.asset_name,
+        )
+        self._voiceover_admissions[runtime.tab_id] = _VoiceoverAdmissionToken(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            project_revision=tab.project_revision,
+            editing_version=session.editing.version,
+            candidate_path=request.candidate.path,
+            request=request,
+            future=future,
+        )
+        if not self._voiceover_admission_timer.isActive():
+            self._voiceover_admission_timer.start()
+
+    def _cancel_voiceover_admission(self, tab_id: str) -> None:
+        token = self._voiceover_admissions.pop(tab_id, None)
+        if token is not None:
+            token.future.cancel()
+            runtime = self._tabs_by_id.get(tab_id)
+            if runtime is not None and runtime.voiceover_panel is not None:
+                runtime.voiceover_panel.refresh()
+        if not self._voiceover_admissions:
+            self._voiceover_admission_timer.stop()
+
+    def _poll_voiceover_admissions(self) -> None:
+        for tab_id in tuple(self._voiceover_admissions):
+            token = self._voiceover_admissions.get(tab_id)
+            if token is None or not token.future.done():
+                continue
+            self._voiceover_admissions.pop(tab_id, None)
+            self._complete_voiceover_admission(token)
+        if not self._voiceover_admissions:
+            self._voiceover_admission_timer.stop()
+
+    def _complete_voiceover_admission(
+        self, token: _VoiceoverAdmissionToken,
+    ) -> None:
+        """Consume one admission; a stale result has zero side effects."""
+
+        runtime = self._tabs_by_id.get(token.tab_id)
+        panel = None if runtime is None else runtime.voiceover_panel
+        if (
+            runtime is None
+            or panel is None
+            or runtime.session_id != token.session_id
+            or runtime.runtime_id != token.runtime_id
+            or runtime.runtime_generation != token.runtime_generation
+        ):
+            return
+        error = token.future.exception()
+        if error is not None:
+            code = (
+                error.code
+                if isinstance(error, VoiceoverRecordingError)
+                else "voiceover_probe_failed"
+            )
+            panel.show_commit_failure(code)
+            return
+        admission = token.future.result()
+        state = self._workspace.observe()
+        tab = self._voiceover_tab(runtime)
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        ).observe()
+        if (
+            tab is None
+            or state.current_tab_id != runtime.tab_id
+            or session.project is None
+            or tab.project_revision != token.project_revision
+            or session.editing.version != token.editing_version
+            or admission.candidate.path != token.candidate_path
+        ):
+            panel.show_commit_failure("voiceover_project_changed")
+            return
+        new_track_id = (
+            f"track-{uuid4().hex}" if token.request.creates_track else None
+        )
+        try:
+            placement = plan_voiceover_placement(
+                project=session.project,
+                asset=admission.asset,
+                at=token.request.at,
+                track_id=(
+                    token.request.track_id
+                    if new_track_id is None
+                    else new_track_id
+                ),
+                name=token.request.clip_name,
+            )
+        except VoiceoverRecordingError as placement_error:
+            panel.show_commit_failure(placement_error.code)
+            return
+        except (CoreError, ValueError):
+            panel.show_commit_failure("voiceover_placement_rejected")
+            return
+        new_tracks: tuple[MediaDropNewTrack, ...] = ()
+        if new_track_id is not None:
+            new_tracks = (
+                MediaDropNewTrack(
+                    track_id=new_track_id,
+                    kind=TrackKind.MEDIA,
+                    name="",
+                ),
+            )
+        payload = PlaceCommandPayload(
+            at=placement.at,
+            request=placement.request,
+            new_tracks=new_tracks,
+            magnetic=False,
+            assets=(admission.asset,),
+            name="Add voiceover",
+        )
+        self._publish_qt_interaction()
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"voiceover-command-{uuid4().hex}",
+                CommandId.EDIT_PLACE,
+                snapshot.workspace_revision,
+                target=self._target_for_tab(tab),
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        if result.status is CommandResultStatus.EXECUTED:
+            panel.discard_candidate_after_commit()
+            panel.show_commit_success()
+            self.statusBar().showMessage(
+                self.tr("The recording was added to the timeline."), 5_000,
+            )
+            return
+        panel.show_commit_failure("voiceover_placement_rejected")
+
     def _refresh_media_favorites(self) -> None:
         """Project one favorite snapshot onto every open Media Panel."""
 
@@ -2544,6 +2831,26 @@ class WorkspaceWindow(QMainWindow):
         event.ignore()
         self.request_exit()
 
+    def _close_voiceover_recorder(self) -> None:
+        """Exit path: stop capture and delete still-unconfirmed candidates."""
+
+        timer = getattr(self, "_voiceover_admission_timer", None)
+        if timer is not None:
+            timer.stop()
+        for token in tuple(
+            getattr(self, "_voiceover_admissions", {}).values()
+        ):
+            token.future.cancel()
+        admissions = getattr(self, "_voiceover_admissions", None)
+        if admissions is not None:
+            admissions.clear()
+        executor = getattr(self, "_voiceover_executor", None)
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+        recorder = getattr(self, "_voiceover_recorder", None)
+        if recorder is not None:
+            recorder.close()
+
     def _close_project_recovery(self, *, timeout: float = 2.0) -> None:
         """Flush the bounded recovery writer and release its owner."""
         timer = getattr(self, "_recovery_timer", None)
@@ -2552,6 +2859,7 @@ class WorkspaceWindow(QMainWindow):
         owner = getattr(self, "_project_recovery", None)
         if owner is not None:
             owner.close(timeout)
+        self._close_voiceover_recorder()
 
     def request_exit(self) -> WorkspaceCommandResult | None:
         self._stop_workspace_layout_motion()
@@ -2939,6 +3247,13 @@ class WorkspaceWindow(QMainWindow):
                         self._command_router._unbind_preview_runtime(
                             runtime.preview_runtime
                         )
+                    voiceover_panel = runtime.voiceover_panel
+                    if voiceover_panel is not None:
+                        voiceover_panel.stop_audition()
+                    self._cancel_voiceover_admission(tab_id)
+                    self._voiceover_recorder.discard(
+                        VoiceoverOwner(runtime.tab_id, runtime.session_id)
+                    )
                     if runtime.caption_import_owner is not None:
                         # A closed tab can never accept a late SRT candidate.
                         runtime.caption_import_owner.close()
@@ -3150,11 +3465,17 @@ class WorkspaceWindow(QMainWindow):
                     previous_runtime.source_runtime.handle_tab_switch_away()
                 if previous_runtime.preview_runtime is not None:
                     previous_runtime.preview_runtime.pause_for_foreground_loss()
+                if previous_runtime.voiceover_panel is not None:
+                    # Leaving a tab stops a running capture but keeps that
+                    # tab's candidate so the user can return and confirm it.
+                    previous_runtime.voiceover_panel.stop_for_tab_switch()
                 previous_runtime.timeline.disarm_playhead_follow()
                 previous_runtime.timeline._suspend_renderer()
             if current_runtime is not None:
                 if current_runtime.source_runtime is not None:
                     current_runtime.source_runtime.handle_tab_switch_back()
+                if current_runtime.voiceover_panel is not None:
+                    current_runtime.voiceover_panel.refresh()
                 if current_runtime.preview_runtime is not None:
                     current_runtime.preview_runtime.resume_for_foreground_gain()
                 self._tabs.setCurrentWidget(current_runtime.page)
@@ -3296,6 +3617,21 @@ class WorkspaceWindow(QMainWindow):
             if render_owner.projection is not None else Time.zero(),
         )
         graphics_panel.project(project, tab.project_revision)
+        voiceover_audition = self._voiceover_audition_factory(page)
+        voiceover_panel = _VoiceoverPanel(
+            self._voiceover_recorder,
+            VoiceoverOwner(tab.tab_id, tab.session_id),
+            playhead=lambda owner=render_owner: (
+                Time.zero()
+                if owner.projection is None
+                else owner.projection._playhead
+            ),
+            audition=voiceover_audition,
+            parent=panel._scroll_content,
+        )
+        voiceover_audition.finished.connect(voiceover_panel.on_audition_finished)
+        voiceover_audition.failed.connect(voiceover_panel.on_audition_failed)
+        voiceover_panel.project(project, tab.project_revision, Time.zero())
         panel.install_inspector({
             "video": (preview_panel.compositing_panel(),),
             "keyframes": (preview_panel.keyframe_panel(),),
@@ -3308,6 +3644,7 @@ class WorkspaceWindow(QMainWindow):
             "scopes": (
                 preview_panel.scopes_toggle(), preview_panel.scopes_panel(),
             ),
+            "record": (voiceover_panel,),
         })
         export_panel = ExportPanel(page)
         export_panel.hide()
@@ -3395,6 +3732,12 @@ class WorkspaceWindow(QMainWindow):
             transition_inspection_panel=transition_panel,
             caption_panel=caption_panel,
             graphics_panel=graphics_panel,
+            voiceover_panel=voiceover_panel,
+        )
+        voiceover_panel.commit_requested.connect(
+            lambda request, owned=runtime: self._dispatch_voiceover_commit(
+                owned, request
+            )
         )
         audio_panel.apply_requested.connect(
             lambda payload: self._dispatch_clip_compositing(
@@ -4252,6 +4595,8 @@ class WorkspaceWindow(QMainWindow):
         if section == "audio":
             if tool == "import":
                 self._actions["import_media"].trigger()
+            elif tool == "record":
+                self._show_voiceover(runtime)
             else:
                 self._show_audio_mix(runtime)
             return
@@ -4416,6 +4761,29 @@ class WorkspaceWindow(QMainWindow):
             panel.track.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, focus_audio_controls)
+
+    def _show_voiceover(self, runtime: _TabRuntime) -> None:
+        """Reveal the recording panel without changing Project state."""
+
+        panel = runtime.voiceover_panel
+        if runtime is not self._current_runtime() or panel is None:
+            return
+        layout = runtime.workspace_layout
+        if layout.panel_stack.currentWidget() is runtime.export_panel:
+            self._actions["export"].trigger()
+            if layout.panel_stack.currentWidget() is runtime.export_panel:
+                return
+        layout.expand_dock()
+        layout._set_active_rail_section("audio")
+        panel.refresh()
+
+        def focus_recording() -> None:
+            if runtime is not self._current_runtime():
+                return
+            runtime.program_settings_panel.inspector.reveal(panel.device)
+            panel.device.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        QTimer.singleShot(0, focus_recording)
 
     def _show_captions(self, runtime: _TabRuntime) -> None:
         """Reveal the caption editor without changing project state."""
@@ -4689,6 +5057,14 @@ class WorkspaceWindow(QMainWindow):
                 runtime.audio_mix_panel.project(
                     session.project, session.editing.version, selected,
                 )
+        if runtime.voiceover_panel is not None:
+            runtime.voiceover_panel.project(
+                project,
+                tab.project_revision,
+                Time.zero()
+                if runtime.render_owner.projection is None
+                else runtime.render_owner.projection._playhead,
+            )
         self._refresh_caption_panel(runtime, tab)
         self._refresh_graphics_panel(runtime, tab)
         if len(selected) != 1:

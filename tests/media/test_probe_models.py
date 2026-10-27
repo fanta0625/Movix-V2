@@ -49,6 +49,7 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "PreviewVideoSource",
         "open_preview_video_session",
         "import_probed_asset",
+        "local_media_target",
         "mix_pcm_payloads",
         "adapt_probe_to_expected_media_baseline",
         "map_audio_physical_time_to_timeline",
@@ -155,8 +156,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 135
-    assert len(set(media.__all__)) == 135
+    assert len(media.__all__) == 136
+    assert len(set(media.__all__)) == 136
     for name in expected:
         assert getattr(media, name) is not None
 

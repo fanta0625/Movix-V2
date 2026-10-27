@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from movix.core import (
+    Asset,
     ConformPolicy,
     CoreError,
     EntityId,
@@ -27,6 +28,7 @@ from movix.editing.project_edits import (
     DeleteClipEdit,
     DeleteSequenceMarkerEdit,
     DetachClipEdit,
+    ImportMediaAssetsEdit,
     InsertClipsEdit,
     MoveClipEdit,
     MoveClipsEdit,
@@ -1057,9 +1059,16 @@ class TimelineEditCoordinator:
         new_tracks: tuple[MediaDropNewTrack, ...],
         expected: ProjectEditVersion | None,
         magnetic: bool = False,
+        import_assets: tuple[Asset, ...] = (),
+        name: str = "Add clip at position",
     ) -> ProjectEditResult:
-        operations = self._composite_add_track_operations(
-            project=project, new_tracks=new_tracks
+        operations: list[ProjectEditOperation] = []
+        if import_assets:
+            operations.append(ImportMediaAssetsEdit(import_assets))
+        operations.extend(
+            self._composite_add_track_operations(
+                project=project, new_tracks=new_tracks
+            )
         )
         if not project.timeline.tracks and _main_track_id(project) is None:
             operations.append(
@@ -1089,8 +1098,11 @@ class TimelineEditCoordinator:
         )
         return self.execute(
             *operations,
-            name="Add clip at position",
-            impact_summary=(request.clip_id,),
+            name=name,
+            impact_summary=(
+                *(asset.id for asset in import_assets),
+                request.clip_id,
+            ),
             expected=expected,
         )
 
@@ -1447,6 +1459,8 @@ class TimelineEditCoordinator:
         new_tracks: tuple[MediaDropNewTrack, ...] = (),
         expected: ProjectEditVersion | None = None,
         magnetic: bool = False,
+        import_assets: tuple[Asset, ...] = (),
+        name: str = "Add clip at position",
     ) -> ProjectEditResult:
         """Add confirmed media, optionally packing a magnetic target tail.
 
@@ -1454,6 +1468,11 @@ class TimelineEditCoordinator:
         empty-Timeline first drop and ``TE-REQ-115`` new-Track canvas): the same
         transaction creates those Tracks before placing the Clip, so Undo once
         removes both the new content and the Track it required.
+
+        ``import_assets`` admits freshly recorded media in that *same*
+        transaction (``AUD-UC-002``): the Assets are imported first, then the
+        new Tracks and the Clip are placed, so a rejected placement leaves no
+        Asset, Track or history entry behind.
         """
         project = self._project_or_none()
         if project is None:
@@ -1465,6 +1484,8 @@ class TimelineEditCoordinator:
             new_tracks=new_tracks,
             expected=expected,
             magnetic=magnetic,
+            import_assets=import_assets,
+            name=name,
         )
 
 def _main_track_id(project: Project) -> EntityId | None:

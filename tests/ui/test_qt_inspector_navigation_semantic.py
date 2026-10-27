@@ -156,7 +156,7 @@ def test_inspector_categories_follow_the_selected_object(
         # One selected video Clip owns every property family.
         assert driver.inspector_visible_categories() == (
             "program", "video", "keyframes", "effects", "color", "audio",
-            "transitions", "captions", "text", "scopes",
+            "transitions", "captions", "text", "scopes", "record",
         )
         assert inspector.current_page() == "video"
         assert driver.inspector_context_text() == ""
@@ -171,7 +171,7 @@ def test_inspector_categories_follow_the_selected_object(
         assert timeline.selected_clip_ids() == ()
         assert inspector.current_page() == "program"
         assert driver.inspector_visible_categories() == (
-            "program", "transitions", "captions", "text", "scopes",
+            "program", "transitions", "captions", "text", "scopes", "record",
         )
         assert "No object selected" in driver.inspector_context_text()
 

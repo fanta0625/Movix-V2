@@ -20,12 +20,12 @@
 | `movix.editing` | 102 | §4 |
 | `movix.program` | 47 | §5 |
 | `movix.preflight` | 48 | §6 |
-| `movix.media` | 135 | §7 |
+| `movix.media` | 136 | §7 |
 | `movix.export` | 102 | §8 |
-| `movix.app` | 334 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 353 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 21 | §10.1 |
 | `movix.ui.viewmodel` | 8 | §10.2 |
-| `movix.ui.qt` | 16 | §10.3 |
+| `movix.ui.qt` | 19 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
@@ -125,14 +125,14 @@
 
 上述48项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（135）
+## 7. `movix.media`（136）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | audio time / `movix.media.audio_time` | `AudioOutputSpec`, `AudioSampleFormat`, `AudioSampleWindow`, `audio_sample_index_at_or_after`, `map_audio_physical_time_to_timeline`, `resolve_audio_sample_window` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_audio_time.py` |
 | binding / `movix.media.binding` | `select_bound_stream` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_binding.py` |
 | error / `movix.media.errors` | `MediaError`, `MediaErrorDetails` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md) |
-| import / `movix.media.importing` | `import_probed_asset` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_importing.py` |
+| import / `movix.media.importing` | `import_probed_asset`, `local_media_target` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_importing.py` |
 | playback audio / `movix.media.playback_audio` | `AudioDecodeCancelled`, `DecodedAudioSegment`, `DecodedPCMBlock`, `PyAVAudioDecodeRequest`, `SUPPORTED_AUDIO_CHANNEL_COUNTS`, `decode_audio_with_pyav`, `select_bound_pyav_stream` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_playback_audio.py` |
 | preview video session / `movix.media.preview_video` | `DecodedVideoFrame`, `PreviewVideoCancelToken`, `PreviewVideoDecodeCancelled`, `PreviewVideoSession`, `PreviewVideoSource`, `open_preview_video_session` | [A/V Preview §25](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/media/test_preview_video_session.py`, `tests/ui/test_qt_real_media.py` |
 | program audio mix / `movix.media.audio_mix` | `AudioMixContribution`, `AudioMixRequest`, `MixedAudioChunk`, `bytes_per_output_frame`, `decode_and_mix_audio`, `mix_pcm_payloads` | [Audio Playback Resolution §14](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_audio_mix.py` |
@@ -192,7 +192,7 @@
 | `movix.ui.viewmodel.timeline` | `ClipElementView`, `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Timeline Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
-### 10.3 `movix.ui.qt`（16）
+### 10.3 `movix.ui.qt`（19）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -203,6 +203,7 @@
 | real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_real_media.py`, `tests/ui/test_qt_workspace_commands.py`, `tests/ui/test_qt_workspace_window.py` |
 | fake media / `movix.ui.qt.fake_media` | `FakeMediaAdapter` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
 | export panel / `movix.ui.qt.export_panel` | `ExportPanel` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_export_runtime.py`, `tests/ui/test_qt_workspace_window.py` |
+| 旁白录音设备适配 / `movix.ui.qt.recording_capture` | `QtVoiceoverAudition`, `QtVoiceoverCapturePort`, `select_qt_audio_input_format` | [Voiceover Recording](media/VOICEOVER_RECORDING_V0_1.md)，`tests/ui/test_qt_voiceover_capture.py`、`tests/ui/test_qt_voiceover_semantic.py` |
 | Workspace product shell / `movix.ui.qt.product_shell` | `WorkspaceWindow` | [Workspace Lifecycle / Command Delegation](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Desktop UI Foundation §5.4.1：消息弹窗开发接入](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#541-通用消息弹窗开发接入规则)，`tests/ui/test_qt_workspace_window.py` |
 
 private aggregate Exit dialog、command adapters、Canvas session和NPE test harness即使可从owner module定向导入，也不属于上述公共入口。

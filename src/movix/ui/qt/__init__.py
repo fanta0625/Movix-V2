@@ -14,6 +14,11 @@ try:
     from .export_panel import ExportPanel
     from .fake_media import FakeMediaAdapter
     from .preview_panel import ReferencePreviewPanel
+    from .recording_capture import (
+        QtVoiceoverAudition,
+        QtVoiceoverCapturePort,
+        select_qt_audio_input_format,
+    )
     from .real_media import (
         PyAVVideoDecoderAdapter,
         QtAVPreviewFrame,
@@ -38,10 +43,13 @@ __all__ = [
     "QtAudioDeviceAdapter",
     "QtAudioFormatAttempt",
     "QtAudioFormatSelection",
+    "QtVoiceoverAudition",
+    "QtVoiceoverCapturePort",
     "ReferencePreviewPanel",
     "QtPreviewFrame",
     "TrimClipEndIntent",
     "TrimClipStartIntent",
     "WorkspaceWindow",
+    "select_qt_audio_input_format",
     "select_qt_audio_output_format",
 ]

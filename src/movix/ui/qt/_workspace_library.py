@@ -360,6 +360,9 @@ class _WorkspaceLibrary(QWidget):
                 _LibraryCard("mix", self.tr("Audio mix"), basic,
                              self.tr(
                                  "Edit element and track levels and channels.")),
+                _LibraryCard("record", self.tr("Record voiceover"),
+                             self.tr("Local"), self.tr(
+                                 "Record narration from a microphone.")),
             ),
             "text": (
                 _LibraryCard("title", self.tr("Title"), basic,

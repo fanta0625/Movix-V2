@@ -6729,7 +6729,7 @@ def test_exit_qaction_uses_standard_quit_and_file_menu_reuses_instance() -> None
 
     assert action.shortcut() == QKeySequence(QKeySequence.StandardKey.Quit)
     assert sum(item is action for item in file_menu.actions()) == 1
-    assert len(qt_module.__all__) == len(set(qt_module.__all__)) == 16
+    assert len(qt_module.__all__) == len(set(qt_module.__all__)) == 19
     assert "_WorkspaceExitDialog" not in qt_module.__all__
     assert not hasattr(qt_module, "_WorkspaceExitDialog")
     _dispose_window(window, app)

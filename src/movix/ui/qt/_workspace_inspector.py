@@ -29,7 +29,14 @@ _AUDIO = "audio"
 # Property families that exist without a single selected object. Program
 # settings belong to the Sequence, and transitions, captions, titles and
 # scopes are reachable before any Clip is selected.
-_ALWAYS_AVAILABLE = ("program", "transitions", "captions", "text", "scopes")
+_ALWAYS_AVAILABLE = (
+    "program",
+    "transitions",
+    "captions",
+    "text",
+    "scopes",
+    "record",
+)
 # Families that only describe one selected video Clip.
 _VIDEO_ONLY = ("video", "keyframes", "effects", "color")
 # Families that only describe one selected Clip's own mix.
@@ -68,6 +75,7 @@ class _WorkspaceInspector(QWidget):
             "captions": self.tr("Captions"),
             "text": self.tr("Titles and graphics"),
             "scopes": self.tr("Scopes"),
+            "record": self.tr("Voiceover"),
         }
         self._short_titles = {
             "program": self.tr("Program"),
@@ -80,6 +88,7 @@ class _WorkspaceInspector(QWidget):
             "captions": self.tr("Captions"),
             "text": self.tr("Titles"),
             "scopes": self.tr("Scopes"),
+            "record": self.tr("Voice"),
         }
         self.buttons: dict[str, QToolButton] = {}
         self.navigation = QScrollArea(self)

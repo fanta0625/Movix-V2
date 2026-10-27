@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的显式导出名称（当前 334 项，以代码 `__all__` 为 oracle）；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的显式导出名称（当前 353 项，以代码 `__all__` 为 oracle）；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -55,6 +55,7 @@ Owner module：`movix.app.workspace`。
 | `movix.app.av_preview` | `AVPreviewCoordinator` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md) |
 | `movix.app.playback` | `AVPlaybackTuning`, `AVPreviewFrame`, `AVPreviewState`, `AudioDecodeContribution`, `AudioDecodeRequest`, `AudioDecoderPort`, `AudioDeviceObservation`, `AudioDevicePort`, `AudioDeviceRunState`, `MonotonicPlaybackClock`, `PCMBlock`, `PCMBuffered`, `PlaybackClockKind`, `PlaybackClockPort`, `PlaybackError`, `PlaybackErrorKind`, `PlaybackPortFailure`, `PlaybackStatus`, `PlaybackWorkerFinished`, `PlaybackWorkerKind`, `VideoDecoderPort`, `VisualStatus` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_audio_playback_vectors.py` |
 | `movix.app.preview_audio` | `PreviewAudioResolution`, `PreviewAudioSilenceReason`, `ResolvedPreviewAudioContent`, `ResolvedPreviewAudioMix`, `ResolvedPreviewAudioSilence`, `ResolvedPreviewOutsideTimeline`, `has_future_preview_audio`, `resolve_preview_audio_at` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_audio.py` |
+| `movix.app.voiceover` | `VOICEOVER_WAV_SAMPLE_WIDTH`, `VoiceoverAdmission`, `VoiceoverAudioReader`, `VoiceoverCandidate`, `VoiceoverCapturePort`, `VoiceoverCommitRequest`, `VoiceoverDevice`, `VoiceoverFormat`, `VoiceoverObservation`, `VoiceoverOwner`, `VoiceoverPhase`, `VoiceoverPlacement`, `VoiceoverRecorder`, `VoiceoverRecordingError`, `admit_voiceover_audio`, `plan_voiceover_placement` | [Voiceover Recording](../media/VOICEOVER_RECORDING_V0_1.md)，`tests/app/test_voiceover_recording.py`、`tests/ui/test_qt_voiceover_semantic.py` |
 | `movix.app.media_favorites` | `MediaFavoritesOwner`, `MediaFavoritesStatus` | [Media Favorites](../media/MEDIA_FAVORITES_V0_1.md)，`tests/app/test_media_favorites.py`、`tests/ui/test_media_favorites_semantic.py` |
 | `movix.app.monitor_draft` | `MonitorAudioFadeDraft`, `MonitorAudioLevelDraft`, `MonitorClipTransformDraft`, `MonitorDraft`, `MonitorEffectDraft`, `MonitorGraphicsDraft`, `MonitorVideoParameterDraft`, `MonitorVideoTransformSetDraft` | [Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#74-会话级-monitor-parameter-draft2026-10-28-交付)、[A/V Preview §27.6](AV_PREVIEW_COORDINATION_V0_1.md#276-会话级-monitor-parameter-draft2026-10-28-交付)、[Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)，`tests/app/test_monitor_draft.py` |
 | `movix.app.preview` | `PreviewCoordinator` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_coordinator.py` |

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from movix.core import (
     Asset,
@@ -8,6 +10,8 @@ from movix.core import (
     ContainerStreamBinding,
     EntityId,
     ExpectedMediaBaseline,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     Metadata,
     Project,
     SemanticMediaTarget,
@@ -17,6 +21,30 @@ from movix.core._project import Project
 
 from .errors import _media_error
 from .probe import MediaProbe, ProbedAudioStream, ProbedVideoStream
+
+
+def local_media_target(path: str | os.PathLike[str]) -> LocalSemanticMediaTarget:
+    """The Core semantic target for one admitted local media file.
+
+    The single owner of "local path -> Core target" conversion. The path is
+    stored as the normalized absolute location with forward slashes and the path
+    flavor of the host that recorded it, so an admitted media file keeps a
+    portable identity instead of a platform-specific string.
+    """
+
+    resolved = Path(path)
+    if not resolved.is_absolute():
+        raise _media_error(
+            "media_not_file",
+            "Admitted local media must be an absolute path",
+        )
+    normalized = str(resolved).replace("\\", "/")
+    flavor = (
+        MediaPathFlavor.WINDOWS
+        if resolved.drive or os.name == "nt"
+        else MediaPathFlavor.POSIX
+    )
+    return LocalSemanticMediaTarget(flavor, normalized)
 
 
 def import_probed_asset(
@@ -115,4 +143,4 @@ def _validate_stream_ids(
     return resolved
 
 
-__all__ = ["import_probed_asset"]
+__all__ = ["import_probed_asset", "local_media_target"]
