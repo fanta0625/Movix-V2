@@ -45,6 +45,7 @@ from ._clip import (
     ClipTransform,
     VideoElement,
 )
+from ._time_map import ClipConstantSpeed, ClipFreeze, ClipTimeMap
 from ._effects import (
     CLIP_EFFECT_BLUR_RADIUS_MAX,
     BlurEffectParams,
@@ -107,7 +108,11 @@ _CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {
     "effects",
     "color",
     "audio_fade",
+    "time_map",
 }
+_TIME_MAP_FIELDS = {"kind", "speed"}
+_TIME_MAP_CONSTANT_KIND = "constant_speed"
+_TIME_MAP_FREEZE_KIND = "freeze"
 _COLOR_FIELDS = {
     "exposure_stops",
     "contrast",
@@ -189,7 +194,46 @@ def clip_document(clip: Clip) -> dict[str, JSONValue]:
         )
     if clip.audio_fade is not None:
         document["audio_fade"] = _audio_fade_document(clip.audio_fade)
+    if clip.time_map is not None:
+        document["time_map"] = _time_map_document(clip.time_map)
     return document
+
+
+def _time_map_document(time_map: ClipTimeMap) -> dict[str, JSONValue]:
+    """Encode the Clip-owned time mapping (v0.13 ``time_map``)."""
+
+    if isinstance(time_map, ClipFreeze):
+        return {"kind": _TIME_MAP_FREEZE_KIND}
+    if isinstance(time_map, ClipConstantSpeed):
+        return {
+            "kind": _TIME_MAP_CONSTANT_KIND,
+            "speed": _signed_rational_document(time_map.speed),
+        }
+    raise TypeError("Unsupported Clip time map value")
+
+
+def _parse_time_map(value: object, path: str) -> ClipTimeMap | None:
+    """Decode the optional v0.13 ``time_map`` mapping."""
+
+    data = _closed_mapping(value, path, None)
+    kind = _string(_required(data, "kind", f"{path}.kind"), f"{path}.kind")
+    if kind == _TIME_MAP_FREEZE_KIND:
+        _require_closed_fields(data, path, {"kind"})
+        return ClipFreeze()
+    if kind == _TIME_MAP_CONSTANT_KIND:
+        _require_closed_fields(data, path, _TIME_MAP_FIELDS)
+        return ClipConstantSpeed(
+            _parse_signed_rational(
+                _required(data, "speed", f"{path}.speed"),
+                f"{path}.speed",
+            )
+        )
+    raise ProjectFormatError(
+        ProjectFormatErrorCode.INVALID_FIELD,
+        "Clip time_map kind is not supported",
+        path=f"{path}.kind",
+        details={"value": kind},
+    )
 
 
 def _audio_fade_document(fade: ClipAudioFade | None) -> JSONValue:
@@ -339,6 +383,12 @@ def parse_clip(
     audio_fade = _resolve_clip_audio_fade(
         data, path, elements=elements
     )
+    time_map_value = data.get("time_map", _MISSING)
+    time_map = (
+        None
+        if time_map_value is _MISSING
+        else _parse_time_map(time_map_value, f"{path}.time_map")
+    )
 
     try:
         return Clip(
@@ -368,6 +418,7 @@ def parse_clip(
             effects=effects,
             color=color,
             audio_fade=audio_fade,
+            time_map=time_map,
         )
     except CoreError as error:
         raise _format_from_core(error) from error

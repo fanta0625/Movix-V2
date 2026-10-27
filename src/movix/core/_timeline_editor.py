@@ -45,7 +45,18 @@ from typing import TYPE_CHECKING
 
 from ._audio_mix import AudioElementMix
 from ._caption import CaptionCue, CaptionTrack
-from ._clip import AudioElement, Clip
+from ._clip import (
+    AudioElement,
+    Clip,
+    VideoElement,
+    absolute_element_range,
+)
+from ._time_map import (
+    ClipConstantSpeed,
+    ClipFreeze,
+    ClipTimeMap,
+    floor_to_edit_frames,
+)
 from .enums import TrackKind
 from ._clip_edit import (
     ripple_head_trim,
@@ -61,7 +72,7 @@ from ._timeline import Timeline, Track
 from ._types import EntityId, Metadata
 from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
-from .time import Time, TimeRange
+from .time import FrameRate, Time, TimeRange
 
 if TYPE_CHECKING:
     from ._project import Project
@@ -590,6 +601,7 @@ class TimelineEditor:
             metadata=clip.metadata, compositing=clip.compositing,
             effects=clip.effects, color=clip.color,
             audio_fade=clip.audio_fade,
+            time_map=clip.time_map,
         )
         self._replace_item(track, updated)
         return updated
@@ -657,6 +669,7 @@ class TimelineEditor:
             effects=clip.effects,
             color=clip.color,
             audio_fade=clip.audio_fade,
+            time_map=clip.time_map,
         )
         self._replace_item(track, updated)
         return updated
@@ -784,6 +797,7 @@ class TimelineEditor:
             effects=clip.effects,
             color=clip.color,
             audio_fade=clip.audio_fade,
+            time_map=clip.time_map,
         )
         if source_track.id == target_track.id:
             remaining = tuple(
@@ -872,6 +886,9 @@ class TimelineEditor:
                 metadata=clip.metadata,
                 compositing=clip.compositing,
                 effects=clip.effects,
+                color=clip.color,
+                audio_fade=clip.audio_fade,
+                time_map=clip.time_map,
             )
             relocated[clip_id] = moved
             moved_by_target.setdefault(target_track_id, []).append(moved)
@@ -913,6 +930,295 @@ class TimelineEditor:
         slipped = slip_clip_elements(clip, delta)
         self._replace_item(track, slipped)
         return slipped
+
+    def set_clip_speed(self, clip_id: EntityId, speed: Fraction) -> Clip:
+        """Set one Clip's positive constant speed (``TE-UC-001``).
+
+        The persisted source window is the *retained* material and is never
+        rewritten by a speed change: each Element keeps its whole
+        ``source_range`` and its program window only plays
+        ``program_duration * speed`` of it. Entering and leaving a speed is
+        therefore derived from the source window, never from the previous
+        program duration, so any speed (including a non-divisible one) round
+        trips exactly: at 1x the whole retained window plays again.
+
+        A video Clip's program duration is floored to whole edit frames and the
+        unplayed remainder stays in the retained window (bounded by less than one
+        mapped edit frame). ``speed == 1`` stores the identity mapping (``None``).
+        Locked Tracks, freeze Clips, an unsupported speed and an unknown source
+        frame rate are refused before any candidate is published; a resulting
+        overlap is rejected by the Track invariant, so the edit stays atomic.
+        """
+
+        track, clip = self._locked_owner(clip_id)
+        if clip.is_freeze:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "A freeze Clip has no playback speed",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.time_map",
+                details={"reason": "clip_is_freeze"},
+            )
+        resolved = ClipConstantSpeed(speed)
+        time_map: ClipTimeMap | None = (
+            None if resolved.is_identity else resolved
+        )
+        if time_map == clip.time_map:
+            return clip
+        for element in clip.video_elements:
+            stream = self._project.get_asset(
+                element.asset_id
+            ).get_stream(element.stream_id)
+            if getattr(stream, "frame_rate", None) is None:
+                raise CoreError(
+                    ErrorCode.UNSUPPORTED_OPERATION,
+                    "A speed change requires a known source frame rate",
+                    entity_id=element.id,
+                    path=f"clips.{clip.id}.elements.{element.id}.stream_id",
+                    details={"reason": "clip_speed_requires_known_source_rate"},
+                )
+        rate = self._project.sequence.program_settings.edit_rate
+        old_speed = clip.speed
+        new_speed = Fraction(1) if time_map is None else resolved.speed
+        scale = old_speed / new_speed
+        # The program duration comes from the retained source window, not from
+        # the previous program duration: that is what makes a non-divisible
+        # speed reversible.
+        source_extent = max(
+            element.source_range.duration for element in clip.elements
+        )
+        duration = Time.seconds(source_extent.to_fraction() / new_speed)
+        if clip.has_visual_elements:
+            duration = floor_to_edit_frames(duration, rate)
+        elif duration <= Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "The requested speed would empty the Clip",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.time_map",
+                details={
+                    "reason": "clip_speed_result_too_short",
+                    "speed": str(new_speed),
+                },
+            )
+        elements: list[object] = []
+        primary_survives = False
+        for element in clip.elements:
+            start = Time.seconds(
+                element.clip_range.start.to_fraction() * scale
+            )
+            if start >= duration:
+                continue
+            played = Time.seconds(
+                element.source_range.duration.to_fraction() / new_speed
+            )
+            end = start + played
+            if isinstance(element, VideoElement):
+                # A video element's program boundaries stay on the edit grid;
+                # the difference stays in its retained source window.
+                end = min(floor_to_edit_frames(end, rate), duration)
+            else:
+                end = min(end, duration)
+            if end <= start:
+                continue
+            elements.append(
+                replace(
+                    element,
+                    clip_range=TimeRange(start, end - start),
+                )
+            )
+            if element.id == clip.primary_element_id:
+                primary_survives = True
+        if not elements or not primary_survives:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "The requested speed would empty the Clip",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.time_map",
+                details={
+                    "reason": "clip_speed_result_too_short",
+                    "speed": str(new_speed),
+                },
+            )
+        updated = _copy_clip_with(
+            clip,
+            timeline_range=TimeRange(clip.timeline_range.start, duration),
+            elements=tuple(elements),
+            time_map=time_map,
+        )
+        self._replace_item(track, updated)
+        return updated
+
+    def create_freeze_frame(
+        self,
+        clip_id: EntityId,
+        at: Time,
+        duration: Time,
+        *,
+        new_clip_id: EntityId,
+        new_element_id: EntityId,
+        right_clip_id: EntityId,
+        new_right_element_ids: Sequence[EntityId] = (),
+    ) -> Clip:
+        """Insert a freeze-frame Clip of ``duration`` at ``at`` (``TE-UC-002``).
+
+        The held frame is the exact source frame the current Clip shows at
+        ``at``: the Clip-local program offset is mapped through the Clip's time
+        map and conformed to the source frame grid, so the persistent
+        ``source_range`` of the result names that frame. The source Clip is
+        split at ``at`` when the playhead is strictly inside it (the tail keeps
+        its own identity), later Clips on the same Track are pushed right by
+        ``duration`` and the freeze result occupies ``[at, at+duration)``.
+
+        The result is a video-only Clip: a freeze interval carries no audio, so
+        the linked sound of the source Clip cannot be looped or reused
+        (``AUD-REQ-113``). Only the target Track ripples; every other Track keeps
+        its timing. Locked Tracks, a playhead outside the Clip's visible video
+        window, a non-frame-aligned duration, an unknown source frame rate and a
+        source frame outside the Stream are refused before publication.
+        """
+
+        track, clip = self._locked_owner(clip_id)
+        rate = self._project.sequence.program_settings.edit_rate
+        if clip.is_freeze:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "Clip is already a freeze frame",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.time_map",
+                details={"reason": "clip_is_freeze"},
+            )
+        video = clip.video_elements[0] if clip.video_elements else None
+        if video is None:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "A freeze frame requires a Clip with a video element",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.elements",
+                details={"reason": "clip_has_no_video_element"},
+            )
+        if not isinstance(at, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Freeze position must be a Time",
+                entity_id=clip.id,
+                details={"at": repr(at)},
+            )
+        if not isinstance(duration, Time) or duration <= Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Freeze duration must be a positive Time",
+                entity_id=clip.id,
+                details={"reason": "freeze_duration_invalid"},
+            )
+        if not rate.is_aligned(duration):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Freeze duration must be a whole number of edit frames",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.time_map",
+                details={
+                    "reason": "freeze_duration_not_frame_aligned",
+                    "duration": repr(duration),
+                },
+            )
+        resolved_element_id = validate_entity_id(new_element_id)
+        resolved_clip_id = validate_entity_id(new_clip_id)
+        resolved_right_id = validate_entity_id(right_clip_id)
+        if len({resolved_clip_id, resolved_right_id, clip.id}) != 3:
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Freeze and residue results need their own Clip identity",
+                entity_id=clip.id,
+            )
+        video_range = absolute_element_range(clip, video)
+        if not video_range.contains(at):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Freeze position must be inside the Clip's visible video",
+                entity_id=clip.id,
+                path=f"clips.{clip.id}.time_map",
+                details={
+                    "reason": "freeze_frame_outside_source",
+                    "at": repr(at),
+                    "video_range_start": repr(video_range.start),
+                    "video_range_end": repr(video_range.end),
+                },
+            )
+        asset = self._project.get_asset(video.asset_id)
+        stream = asset.get_stream(video.stream_id)
+        source_rate = getattr(stream, "frame_rate", None)
+        if not isinstance(source_rate, FrameRate):
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "A freeze frame requires a known source frame rate",
+                entity_id=video.id,
+                path=f"clips.{clip.id}.elements.{video.id}.stream_id",
+                details={"reason": "freeze_requires_known_source_rate"},
+            )
+        source_time = video.source_range.start + clip.source_offset_at(
+            at - video_range.start
+        )
+        held = _conform_held_frame(source_time, frame_rate=source_rate)
+        frame_duration = source_rate.frame_duration
+        if held < video.source_range.start or held >= video.source_range.end:
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "The held source frame is outside the Clip's source window",
+                entity_id=video.id,
+                path=f"clips.{clip.id}.elements.{video.id}.source_range",
+                details={
+                    "reason": "freeze_frame_outside_source",
+                    "held": repr(held),
+                },
+            )
+        if (
+            stream.duration is not None
+            and held + frame_duration > stream.duration
+        ):
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "The held source frame exceeds the source Stream duration",
+                entity_id=video.id,
+                path=f"clips.{clip.id}.elements.{video.id}.source_range",
+                details={"reason": "freeze_frame_outside_source"},
+            )
+        freeze_element = VideoElement(
+            resolved_element_id,
+            video.asset_id,
+            video.stream_id,
+            TimeRange(start=held, duration=frame_duration),
+            TimeRange(start=Time.zero(), duration=duration),
+            video.conform,
+        )
+        freeze_clip = Clip(
+            resolved_clip_id,
+            clip.name,
+            TimeRange(start=at, duration=duration),
+            (freeze_element,),
+            primary_element_id=resolved_element_id,
+            compositing=clip.compositing,
+            effects=clip.effects,
+            color=clip.color,
+            time_map=ClipFreeze(),
+        )
+        if at > clip.timeline_range.start:
+            self.split_clip(
+                clip.id,
+                at,
+                new_clip_id=resolved_right_id,
+                new_element_ids=new_right_element_ids,
+            )
+        current_track = self.timeline.get_track(track.id)
+        shifted = tuple(
+            _shift_clip(item, duration)
+            if item.timeline_range.start >= at
+            else item
+            for item in current_track.items
+        )
+        self._replace_track(current_track, shifted)
+        self.insert_clip(track.id, freeze_clip)
+        return freeze_clip
 
     def split_clip(
         self,
@@ -1503,6 +1809,49 @@ class TimelineEditor:
         self._project._replace_timeline(candidate)
 
 
+def _copy_clip_with(
+    clip: Clip,
+    *,
+    timeline_range: TimeRange,
+    elements: tuple[object, ...],
+    time_map: ClipTimeMap | None,
+) -> Clip:
+    """Rebuild one Clip with a new range/elements and the same owned content."""
+
+    return Clip(
+        id=clip.id,
+        name=clip.name,
+        timeline_range=timeline_range,
+        elements=elements,  # type: ignore[arg-type]
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=clip.compositing,
+        effects=clip.effects,
+        color=clip.color,
+        audio_fade=clip.audio_fade,
+        time_map=time_map,
+    )
+
+
+def _conform_held_frame(source_time: Time, *, frame_rate: FrameRate) -> Time:
+    """Resolve the exact source frame a freeze holds.
+
+    The mapped instant is rounded half-up to the nearest source frame, so a
+    freeze always names one real frame even when the Clip's speed makes the
+    mapping land between two source frames. The caller re-checks the window.
+    """
+
+    position = source_time.to_fraction() * Fraction(
+        frame_rate.numerator, frame_rate.denominator
+    )
+    earlier = position.numerator // position.denominator
+    remainder = position.numerator % position.denominator
+    frame_index = (
+        earlier if remainder * 2 <= position.denominator else earlier + 1
+    )
+    return Time.frames(frame_index, frame_rate)
+
+
 def _shift_clip(clip: Clip, delta: Time) -> Clip:
     return Clip(
         id=clip.id,
@@ -1516,6 +1865,9 @@ def _shift_clip(clip: Clip, delta: Time) -> Clip:
         metadata=clip.metadata,
         compositing=clip.compositing,
         effects=clip.effects,
+        color=clip.color,
+        audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
 
 

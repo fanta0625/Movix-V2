@@ -922,6 +922,10 @@ def _encode_native_audio_demand(
                 binding_kind=binding.kind.value,
                 container_stream_index=binding.container_stream_index,
                 format_stream_id=binding.format_stream_id,
+                speed=(
+                    contribution.speed.numerator,
+                    contribution.speed.denominator,
+                ),
             )
         )
     timeline_start = request.timeline_range.start.to_fraction()
@@ -986,6 +990,7 @@ def _mix_request_from_demand(demand: object) -> AudioMixRequest:
                     )
                 ),
                 media_path=Path(contribution.media_path),
+                speed=Fraction(contribution.speed[0], contribution.speed[1]),
                 source_range=TimeRange(
                     _time_from_rational(
                         contribution.source_start_num,

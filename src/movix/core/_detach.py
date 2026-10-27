@@ -248,6 +248,7 @@ def detach_clip_elements(
             )
             else None
         ),
+        time_map=clip.time_map,
     )
     results = [
         _single_element_clip(clip, element, new_id)
@@ -301,6 +302,7 @@ def _single_element_clip(
         audio_fade=(
             clip.audio_fade if isinstance(element, AudioElement) else None
         ),
+        time_map=clip.time_map,
     )
 
 

@@ -553,7 +553,10 @@ class _ProgramPreviewProjection:
             raise TypeError(
                 "Preview execution window has an unsupported audio value"
             )
-        source_start = contribution.source_range.start + (at - segment_start)
+        speed = contribution.speed
+        source_start = contribution.source_range.start + Time.seconds(
+            (at - segment_start).to_fraction() * speed
+        )
         if contribution.sample_rate is None:
             raise CoreError(
                 ErrorCode.UNSUPPORTED_OPERATION,
@@ -574,11 +577,15 @@ class _ProgramPreviewProjection:
             asset_id=contribution.source.asset_id,
             stream_id=contribution.source.stream_id,
             media_target=contribution.media_target,
-            source_range=TimeRange(source_start, remaining.duration),
+            source_range=TimeRange(
+                source_start,
+                Time.seconds(remaining.duration.to_fraction() * speed),
+            ),
             asset_presentation_range=TimeRange(
                 contribution.presentation_offset + source_start,
-                remaining.duration,
+                Time.seconds(remaining.duration.to_fraction() * speed),
             ),
+            speed=speed,
             source_sample_rate=contribution.sample_rate,
             binding=contribution.binding,
             physical_first_presentation_time=contribution.presentation_offset,

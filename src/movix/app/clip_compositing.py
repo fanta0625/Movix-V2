@@ -127,6 +127,10 @@ def _build_clip_projection(
             canvas=project.sequence.program_settings.canvas,
             effects=clip.effects,
             track_locked=track.locked,
+            speed=clip.speed,
+            is_freeze=clip.is_freeze,
+            retained_source_span=video_element.source_range,
+            edit_rate=project.sequence.program_settings.edit_rate,
         )
     except _BUILD_FAILURES:
         return None

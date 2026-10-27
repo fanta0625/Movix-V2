@@ -78,6 +78,8 @@ from movix.editing import (
     SetClipBlendModeEdit,
     SetClipMirrorEdit,
     SetClipColorEdit,
+    SetClipSpeedEdit,
+    CreateFreezeFrameEdit,
     SetTrackAudioLevelEdit,
     SetClipOpacityEdit,
     SetClipTransformEdit,
@@ -410,6 +412,9 @@ class CommandId(str, Enum):
     EDIT_DUPLICATE = "edit.duplicate"
     EDIT_APPLY_CLIP_ANIMATION_PRESET = "edit.apply_clip_animation_preset"
     EDIT_SET_CLIP_AUDIO_FADE = "edit.set_clip_audio_fade"
+    EDIT_SET_CLIP_SPEED = "edit.set_clip_speed"
+    EDIT_CREATE_FREEZE_FRAME = "edit.create_freeze_frame"
+
 
 
 class CommandReasonCode(str, Enum):
@@ -1182,6 +1187,52 @@ class SetClipMirrorCommandPayload:
         _identity(self.clip_id, "clip_id")
         if not isinstance(self.mirror_horizontal, bool):
             raise TypeError("mirror_horizontal must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipSpeedCommandPayload:
+    """Set one Clip's positive constant speed (Timeline ``TE-UC-001``).
+
+    The target Clip is explicit; a UI selection is never used in its place.
+    ``speed`` is an exact ``Fraction`` and the Core value object owns the
+    supported range, so an illegal draft is refused before dispatch instead of
+    being clamped.
+    """
+
+    clip_id: EntityId
+    speed: Fraction
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.speed, Fraction) or isinstance(self.speed, bool):
+            raise TypeError("speed must be an exact Fraction")
+        if self.speed <= 0:
+            raise ValueError("speed must be greater than zero")
+
+
+@dataclass(frozen=True, slots=True)
+class CreateFreezeFrameCommandPayload:
+    """Insert one freeze-frame Clip at an exact program instant (``TE-UC-002``).
+
+    The target Clip is explicit and ``at`` is the caller's exact Program
+    instant; ``duration`` is the user-specified freeze length and must be a
+    whole number of Sequence edit frames. The app owner mints every new
+    identity in :func:`_clip_freeze_edit_request`, so the UI never invents
+    Project identity and a retry or history replay uses the same values.
+    """
+
+    clip_id: EntityId
+    at: Time
+    duration: Time
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+        if not isinstance(self.duration, Time):
+            raise TypeError("duration must be a Time")
+        if self.duration <= Time.zero():
+            raise ValueError("duration must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -3434,6 +3485,34 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_SPEED,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipSpeedCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_speed",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_CREATE_FREEZE_FRAME,
+        _C,
+        None,
+        _LOCAL,
+        (CreateFreezeFrameCommandPayload,),
+        _NO_RESUME,
+        "editing.create_freeze_frame",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    )
 )
 
 _COMMAND_REGISTRY = MappingProxyType(
@@ -5674,6 +5753,54 @@ class WorkspaceCommandRouter:
                     payload.expected, tuple(operations), "Set audio mix",
                 ),
             ))
+        if invocation.command_id in {
+            CommandId.EDIT_SET_CLIP_SPEED,
+            CommandId.EDIT_CREATE_FREEZE_FRAME,
+        }:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip time-map command requires a target projection"
+                )
+            payload = invocation.payload
+            if isinstance(payload, CreateFreezeFrameCommandPayload):
+                request_or_reason = _clip_freeze_edit_request(
+                    b_projection, payload
+                )
+                if isinstance(request_or_reason, str):
+                    return self._command_rejected(
+                        origin,
+                        WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                        workspace_snapshot=a,
+                        target_snapshot=b,
+                        details=(("reason", request_or_reason),),
+                    )
+                return self._project_edit_result(
+                    origin,
+                    self._workspace.get_project_session(
+                        tab_id=origin.target.tab_id,
+                        session_id=origin.target.session_id,
+                    ).editing.execute(request_or_reason),
+                )
+            if isinstance(payload, SetClipSpeedCommandPayload):
+                operation = SetClipSpeedEdit(payload.clip_id, payload.speed)
+                name = "Set clip speed"
+            else:
+                raise AssertionError(
+                    "Clip time-map command requires a time-map payload"
+                )
+            return self._project_edit_result(
+                origin,
+                self._workspace.get_project_session(
+                    tab_id=origin.target.tab_id,
+                    session_id=origin.target.session_id,
+                ).editing.execute(
+                    ProjectEditRequest(
+                        b_projection.session.editing.version,
+                        (operation,),
+                        name,
+                    )
+                ),
+            )
         if invocation.command_id in {
             CommandId.EDIT_SET_CLIP_TRANSFORM,
             CommandId.EDIT_SET_CLIP_OPACITY,
@@ -8368,6 +8495,55 @@ def _clip_mute_edit_request(
     )
 
 
+def _clip_freeze_edit_request(
+    projection: _TabProjection,
+    payload: CreateFreezeFrameCommandPayload,
+) -> ProjectEditRequest | str:
+    """Resolve one freeze-frame insertion with app-minted identity.
+
+    The target is the payload's explicit Clip. A missing Clip, a freeze Clip, a
+    Clip without video or an unreadable source frame is rejected with a stable
+    reason and zero side effects. Every Element that crosses the insertion
+    point gets a fresh ID on the right residue, exactly like Split; Elements
+    that stay on one side keep their identity.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    try:
+        clip = project.timeline.get_clip(payload.clip_id)
+    except CoreError:
+        return "clip_not_found"
+    if clip.is_freeze:
+        return "clip_is_freeze"
+    if not clip.video_elements:
+        return "clip_has_no_video_element"
+    right_element_ids: tuple[EntityId, ...] = ()
+    if payload.at > clip.timeline_range.start:
+        local = payload.at - clip.timeline_range.start
+        right_element_ids = tuple(
+            str(uuid4())
+            for element in clip.elements
+            if element.clip_range.start < local < element.clip_range.end
+        )
+    operation = CreateFreezeFrameEdit(
+        clip_id=clip.id,
+        at=payload.at,
+        duration=payload.duration,
+        new_clip_id=str(uuid4()),
+        new_element_id=str(uuid4()),
+        right_clip_id=str(uuid4()),
+        new_right_element_ids=right_element_ids,
+    )
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (operation,),
+        "Insert freeze frame",
+        impact_summary=(clip.id,),
+    )
+
+
 def _clip_compositing_edit_request(
     projection: _TabProjection,
     payload: (
@@ -9312,6 +9488,8 @@ __all__ = [
     "SetClipAudioFadeCommandPayload",
     "SetClipBlendModeCommandPayload",
     "SetClipMirrorCommandPayload",
+    "SetClipSpeedCommandPayload",
+    "CreateFreezeFrameCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetClipsTransformCommandPayload",
     "SetAudioMixCommandPayload",

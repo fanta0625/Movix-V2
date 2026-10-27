@@ -56,9 +56,12 @@ class AudioSampleWindow:
     source_end_sample: int
     output_start_frame: int
     output_end_frame: int
+    speed: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
-        _validate_mapping_ranges(self.timeline_range, self.source_range)
+        _validate_mapping_ranges(
+            self.timeline_range, self.source_range, self.speed
+        )
         _validate_positive_rate(
             self.source_sample_rate,
             field="source_sample_rate",
@@ -126,7 +129,10 @@ class AudioSampleWindow:
 
     def source_time_for_output_frame(self, output_frame: int) -> Time:
         timeline_time = self.timeline_time_for_output_frame(output_frame)
-        return self.source_range.start + (timeline_time - self.timeline_range.start)
+        return self.source_range.start + Time.seconds(
+            (timeline_time - self.timeline_range.start).to_fraction()
+            * self.speed
+        )
 
     def physical_phase_time_for_output_frame(
         self,
@@ -153,6 +159,7 @@ class AudioSampleWindow:
             physical_first_presentation_time=physical_first_presentation_time,
             timeline_range=self.timeline_range,
             source_range=self.source_range,
+            speed=self.speed,
         )
 
     def _validate_output_frame(self, output_frame: int) -> None:
@@ -190,9 +197,15 @@ def resolve_audio_sample_window(
     source_range: TimeRange,
     source_sample_rate: int,
     output_spec: AudioOutputSpec,
+    speed: Fraction = Fraction(1),
 ) -> AudioSampleWindow:
-    """Resolve exact logical ranges to canonical source/output ownership indexes."""
-    _validate_mapping_ranges(timeline_range, source_range)
+    """Resolve exact logical ranges to canonical source/output ownership indexes.
+
+    ``speed`` is the exact constant speed of the owning Clip (``1`` for the
+    identity mapping): the source window is then ``timeline.duration * speed``
+    long and every output frame maps ``speed`` source seconds.
+    """
+    _validate_mapping_ranges(timeline_range, source_range, speed)
     _validate_positive_rate(
         source_sample_rate,
         field="source_sample_rate",
@@ -208,6 +221,7 @@ def resolve_audio_sample_window(
         source_range=source_range,
         source_sample_rate=source_sample_rate,
         output_spec=output_spec,
+        speed=speed,
         source_start_sample=audio_sample_index_at_or_after(
             source_range.start,
             source_sample_rate,
@@ -233,6 +247,7 @@ def map_audio_physical_time_to_timeline(
     physical_first_presentation_time: Time,
     timeline_range: TimeRange,
     source_range: TimeRange,
+    speed: Fraction = Fraction(1),
 ) -> Time:
     """Rebase a physical audio presentation time onto the Timeline phase."""
     _validate_time(physical_time, field="physical_time")
@@ -240,15 +255,20 @@ def map_audio_physical_time_to_timeline(
         physical_first_presentation_time,
         field="physical_first_presentation_time",
     )
-    _validate_mapping_ranges(timeline_range, source_range)
-    return timeline_range.start + (
-        (physical_time - physical_first_presentation_time) - source_range.start
+    _validate_mapping_ranges(timeline_range, source_range, speed)
+    return timeline_range.start + Time.seconds(
+        (
+            (physical_time - physical_first_presentation_time)
+            - source_range.start
+        ).to_fraction()
+        / speed
     )
 
 
 def _validate_mapping_ranges(
     timeline_range: object,
     source_range: object,
+    speed: object = Fraction(1),
 ) -> None:
     if not isinstance(timeline_range, TimeRange):
         raise _mapping_error(
@@ -266,11 +286,23 @@ def _validate_mapping_ranges(
             timeline_start=timeline_range.start,
             source_start=source_range.start,
         )
-    if timeline_range.duration != source_range.duration:
+    if not isinstance(speed, Fraction) or isinstance(speed, bool):
         raise _mapping_error(
-            "Timeline and source ranges must have equal durations",
+            "Audio mapping speed must be an exact Fraction",
+            speed=speed,
+        )
+    if speed <= 0:
+        raise _mapping_error(
+            "Audio mapping speed must be greater than zero",
+            speed=speed,
+        )
+    expected = Time.seconds(timeline_range.duration.to_fraction() * speed)
+    if expected != source_range.duration:
+        raise _mapping_error(
+            "Timeline and source ranges must match the mapping speed",
             timeline_duration=timeline_range.duration,
             source_duration=source_range.duration,
+            speed=str(speed),
         )
 
 

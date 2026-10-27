@@ -1,6 +1,6 @@
 # Project JSON v0.12
 
-状态：**current 唯一持久格式**。writer 只写 `movix.project.v0.12`，reader 只接受该 schema；v0.11 及更早文档被结构化拒绝（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`）。历史形状见 [v0.11](PROJECT_JSON_V0_11.md)，不再被读取（[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+状态：**Historical / Superseded**。v0.12 由 [v0.13](PROJECT_JSON_V0_13.md)（Clip `time_map` 增量）取代，当前 reader 拒绝 `movix.project.v0.12`（[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。本文只保留当时的形状理由，不指导当前实现。
 
 v0.12 = v0.11 + Title/Graphics Track payload。其余字段与 v0.11 完全一致，语义由各自 Contract 拥有。
 

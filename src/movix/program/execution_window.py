@@ -158,6 +158,27 @@ class ProgramExecutionWindowVideo:
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
+    speed: Fraction = Fraction(1)
+    hold: bool = False
+
+    @staticmethod
+    def _validated_speed(*, speed_value: object) -> Fraction:
+        if not isinstance(speed_value, Fraction) or isinstance(
+            speed_value, bool
+        ):
+            raise TypeError("speed must be an exact Fraction")
+        if speed_value <= 0:
+            raise ValueError("speed must be greater than zero")
+        return speed_value
+
+    def source_time_at(self, at: Time) -> Time:
+        """Map a Program instant inside this layer onto its source instant."""
+
+        if self.hold:
+            return self.source_range.start
+        return self.source_range.start + Time.seconds(
+            (at - self.timeline_range.start).to_fraction() * self.speed
+        )
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -172,9 +193,15 @@ class ProgramExecutionWindowVideo:
             self.source_range,
             field_name="source_range",
         )
-        if timeline_range.duration != source_range.duration:
+        speed = self._validated_speed(speed_value=self.speed)
+        if not isinstance(self.hold, bool):
+            raise TypeError("hold must be a bool")
+        if not self.hold and (
+            Time.seconds(timeline_range.duration.to_fraction() * speed)
+            != source_range.duration
+        ):
             raise ValueError(
-                "video timeline_range and source_range durations must match"
+                "video source_range must equal timeline_range scaled by speed"
             )
         if not isinstance(self.effects, tuple) or any(
             not isinstance(effect, ClipEffect) or not effect.enabled
@@ -279,6 +306,8 @@ class ProgramExecutionWindowVideoSample:
             )
         if (
             self.video.conform is ConformPolicy.NONE
+            and not self.video.hold
+            and self.video.speed == 1
             and self.sample_time != source_time
         ):
             raise ValueError("conform NONE requires sample_time == source_time")
@@ -301,12 +330,17 @@ class ProgramExecutionWindowAudio:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
         _require_entity_id(self.element_id, field_name="element_id")
         _require_source_key(self.source, field_name="source", kind="audio")
+        if not isinstance(self.speed, Fraction) or isinstance(self.speed, bool):
+            raise TypeError("speed must be an exact Fraction")
+        if self.speed <= 0:
+            raise ValueError("speed must be greater than zero")
         _require_time_range(self.source_range, field_name="source_range")
         if not isinstance(self.media_target, LocalSemanticMediaTarget):
             raise TypeError(
@@ -358,9 +392,13 @@ class ProgramExecutionWindowAudioSegment:
                 "contributions must contain ProgramExecutionWindowAudio values"
             )
         for contribution in self.contributions:
-            if contribution.source_range.duration != timeline_range.duration:
+            expected = Time.seconds(
+                timeline_range.duration.to_fraction() * contribution.speed
+            )
+            if contribution.source_range.duration != expected:
                 raise ValueError(
-                    "audio source_range duration must equal the segment duration"
+                    "audio source_range must equal the segment duration "
+                    "scaled by speed"
                 )
 
 
@@ -375,7 +413,8 @@ def _resolve_video_sample(
     """Map one exact source time to the canonical conformed sample."""
 
     frame_rate = video.frame_rate
-    if video.conform is ConformPolicy.NONE:
+    conforms_by_time_map = video.hold or video.speed != 1
+    if video.conform is ConformPolicy.NONE and not conforms_by_time_map:
         if frame_rate is None:
             return source_time, None
         position = source_time.to_fraction() * _rate_fraction(frame_rate)
@@ -386,7 +425,10 @@ def _resolve_video_sample(
                 entity_id=video.clip_id,
             )
         return source_time, position.numerator
-    if video.conform is not ConformPolicy.NEAREST_FRAME or frame_rate is None:
+    if (
+        video.conform is not ConformPolicy.NEAREST_FRAME
+        and not conforms_by_time_map
+    ) or frame_rate is None:
         raise CoreError(
             ErrorCode.UNSUPPORTED_CONFORM,
             "Preview Program nearest_frame requires a known frame_rate",
@@ -614,8 +656,7 @@ class ProgramExecutionWindow:
         for video in self.video:
             if not video.timeline_range.contains(at):
                 continue
-            offset = at - video.timeline_range.start
-            source_time = video.source_range.start + offset
+            source_time = video.source_time_at(at)
             sample_time, source_frame = _resolve_video_sample(source_time, video)
             samples.append(
                 ProgramExecutionWindowVideoSample(
@@ -681,6 +722,8 @@ def _video_contribution(
     transition_group: int | None,
     mix_weight: Fraction,
     fade_color: TransitionColor | None,
+    speed: Fraction,
+    hold: bool,
     dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
     revisions: Mapping[str, int],
 ) -> ProgramExecutionWindowVideo:
@@ -714,6 +757,8 @@ def _video_contribution(
         transition_group=transition_group,
         mix_weight=mix_weight,
         fade_color=fade_color,
+        speed=speed,
+        hold=hold,
     )
 
 
@@ -727,6 +772,7 @@ def _audio_contribution(
     clip_id: EntityId,
     element_id: EntityId,
     source_range: TimeRange,
+    speed: Fraction,
     dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
     revisions: Mapping[str, int],
 ) -> ProgramExecutionWindowAudio:
@@ -740,6 +786,7 @@ def _audio_contribution(
         element_id=element_id,
         source=source,
         source_range=source_range,
+        speed=speed,
         media_target=dependency.semantic_media_target,
         binding=dependency.binding,
         media_revision=revisions.get(source.asset_id),
@@ -819,11 +866,22 @@ def compile_program_execution_window(
                     clip_id=span.clip_id,
                     element_id=span.element_id,
                     timeline_range=clipped,
-                    source_range=TimeRange(
-                        span.source_range.start + offset,
-                        clipped.duration,
+                    source_range=(
+                        span.source_range
+                        if span.hold
+                        else TimeRange(
+                            span.source_range.start
+                            + Time.seconds(
+                                offset.to_fraction() * span.speed
+                            ),
+                            Time.seconds(
+                                clipped.duration.to_fraction() * span.speed
+                            ),
+                        )
                     ),
                     conform=span.conform,
+                    speed=span.speed,
+                    hold=span.hold,
                     transform=span.transform,
                     opacity=span.opacity,
                     blend_mode=span.blend_mode,
@@ -846,9 +904,13 @@ def compile_program_execution_window(
                 clip_id=contribution.clip_id,
                 element_id=contribution.element_id,
                 source_range=TimeRange(
-                    contribution.source_range.start + offset,
-                    clipped.duration,
+                    contribution.source_range.start
+                    + Time.seconds(offset.to_fraction() * contribution.speed),
+                    Time.seconds(
+                        clipped.duration.to_fraction() * contribution.speed
+                    ),
                 ),
+                speed=contribution.speed,
                 dependencies=dependencies,
                 revisions=revisions,
             )

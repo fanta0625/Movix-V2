@@ -1098,6 +1098,7 @@ impl NativeAudioContribution {
         level_db_den=1,
         channels=None,
         fade=None,
+        speed=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1120,6 +1121,7 @@ impl NativeAudioContribution {
         level_db_den: i64,
         channels: Option<(i64, i64)>,
         fade: Option<(i64, i64, i64, i64, i64, i64, i64, i64)>,
+        speed: Option<(i64, i64)>,
     ) -> PyResult<Self> {
         if level_db_den == 0 || source_start_den == 0
             || source_duration_den == 0
@@ -1178,6 +1180,17 @@ impl NativeAudioContribution {
                 container_stream_index,
                 format_stream_id,
                 fade,
+                speed: match speed {
+                    None => Rational::new(1, 1),
+                    Some((num, den)) => {
+                        if den == 0 || num <= 0 {
+                            return Err(pyo3::exceptions::PyValueError::new_err(
+                                "audio contribution speed must be positive",
+                            ));
+                        }
+                        Rational::new(num, den)
+                    }
+                },
             },
         })
     }
@@ -1204,6 +1217,11 @@ impl NativeAudioContribution {
     fn level_db_den(&self) -> i64 { self.inner.level_db.den }
     #[getter]
     fn channels(&self) -> Option<(i64, i64)> { self.inner.channels }
+
+    #[getter]
+    fn speed(&self) -> (i64, i64) {
+        (self.inner.speed.num, self.inner.speed.den)
+    }
 
     #[getter]
     fn clip_id(&self) -> &str {
@@ -1718,6 +1736,7 @@ fn decode_request(
         format_stream_id: contribution.format_stream_id,
         output,
         block_target: demand.block_target,
+        speed: contribution.speed,
     }
 }
 

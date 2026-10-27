@@ -67,6 +67,7 @@ from movix.core import (
     TransitionKind,
     VideoElement,
     absolute_element_range,
+    element_played_source_range,
     transition_program_range,
     transition_required_handles,
 )
@@ -117,6 +118,8 @@ class ElementVideoContribution:
     opacity: Fraction
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
+    speed: Fraction = Fraction(1)
+    hold: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +130,7 @@ class ElementAudioContribution:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +153,8 @@ class VisibleVideoLayer:
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments = ClipColorAdjustments()
+    speed: Fraction = Fraction(1)
+    hold_source_duration: Time | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,8 +263,13 @@ def transition_contexts(
         left_asset = resolved.get_asset(left_video.asset_id)
         left_stream = left_asset.get_stream(left_video.stream_id)
         if post > 0 and left_stream.duration is not None:
-            extension = Time.frames(post, rate)
-            if left_video.source_range.end + extension > left_stream.duration:
+            extension = Time.seconds(
+                Time.frames(post, rate).to_fraction() * left.speed
+            )
+            if (
+                element_played_source_range(left, left_video).end + extension
+                > left_stream.duration
+            ):
                 raise CoreError(
                     ErrorCode.SOURCE_OUT_OF_BOUNDS,
                     "Cross Dissolve outgoing handles exceed the source",
@@ -268,7 +279,9 @@ def transition_contexts(
         if right is not None and right_video is not None and pre > 0:
             right_asset = resolved.get_asset(right_video.asset_id)
             right_stream = right_asset.get_stream(right_video.stream_id)
-            pre_duration = Time.frames(pre, rate)
+            pre_duration = Time.seconds(
+                Time.frames(pre, rate).to_fraction() * right.speed
+            )
             if right_video.source_range.start < pre_duration:
                 raise CoreError(
                     ErrorCode.SOURCE_OUT_OF_BOUNDS,
@@ -498,9 +511,16 @@ def select_video_layers(
                         absolute_range=absolute,
                         anchor_time=at,
                         source_start=(
-                            element.source_range.start + (at - absolute.start)
+                            element.source_range.start
+                            + item.source_offset_at(at - absolute.start)
                         ),
                         conform=element.conform,
+                        speed=item.speed,
+                        hold_source_duration=(
+                            element.source_range.duration
+                            if item.is_freeze
+                            else None
+                        ),
                         transform=compositing.evaluate_transform(local_time),
                         opacity=compositing.evaluate_opacity(local_time),
                         blend_mode=compositing.blend_mode,
@@ -541,21 +561,37 @@ def video_contribution(
             ErrorCode.INVALID_TIME_RANGE,
             "timeline_range must be a TimeRange",
         )
+    is_hold = selection.hold_source_duration is not None
+    if is_hold:
+        assert selection.hold_source_duration is not None
+        source_range = TimeRange(
+            start=selection.source_start,
+            duration=selection.hold_source_duration,
+        )
+    else:
+        source_range = TimeRange(
+            start=(
+                selection.source_start
+                + Time.seconds(
+                    (timeline_range.start - selection.anchor_time).to_fraction()
+                    * selection.speed
+                )
+            ),
+            duration=Time.seconds(
+                timeline_range.duration.to_fraction() * selection.speed
+            ),
+        )
     return ElementVideoContribution(
         key=selection.key,
         timeline_range=timeline_range,
-        source_range=TimeRange(
-            start=(
-                selection.source_start
-                + (timeline_range.start - selection.anchor_time)
-            ),
-            duration=timeline_range.duration,
-        ),
+        source_range=source_range,
         conform=selection.conform,
         transform=selection.transform,
         opacity=selection.opacity,
         blend_mode=selection.blend_mode,
         effects=selection.effects,
+        speed=selection.speed,
+        hold=is_hold,
     )
 
 
@@ -611,10 +647,16 @@ def select_audio_contributions(
                         source_range=TimeRange(
                             start=(
                                 element.source_range.start
-                                + (timeline_range.start - absolute.start)
+                                + item.source_offset_at(
+                                    timeline_range.start - absolute.start
+                                )
                             ),
-                            duration=timeline_range.duration,
+                            duration=Time.seconds(
+                                timeline_range.duration.to_fraction()
+                                * item.speed
+                            ),
                         ),
+                        speed=item.speed,
                     )
                 )
     return tuple(contributions)
@@ -673,6 +715,8 @@ def _merge(
         return None
     if left.source_range.end != right.source_range.start:
         return None
+    if left.speed != right.speed:
+        return None
     merged_range = TimeRange.from_start_end(
         left.timeline_range.start,
         right.timeline_range.end,
@@ -699,6 +743,8 @@ def _merge(
             opacity=left.opacity,
             blend_mode=left.blend_mode,
             effects=left.effects,
+            speed=left.speed,
+            hold=left.hold,
         )
     assert isinstance(right, ElementAudioContribution)
     if left.level_db != right.level_db or left.channels != right.channels:
@@ -709,6 +755,7 @@ def _merge(
         source_range=merged_source,
         level_db=left.level_db,
         channels=left.channels,
+        speed=left.speed,
     )
 
 

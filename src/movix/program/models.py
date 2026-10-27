@@ -403,6 +403,16 @@ def _require_blend_mode(value: object, *, field_name: str) -> ClipBlendMode:
     return value
 
 
+def _require_speed(value: object, *, field_name: str) -> Fraction:
+    """Require the exact positive constant speed of one Program contribution."""
+
+    if not isinstance(value, Fraction) or isinstance(value, bool):
+        raise TypeError(f"{field_name} must be an exact Fraction")
+    if value <= 0:
+        raise ValueError(f"{field_name} must be greater than zero")
+    return value
+
+
 def _require_opacity(value: object, *, field_name: str) -> Fraction:
     if not isinstance(value, Fraction) or isinstance(value, bool):
         raise TypeError(f"{field_name} must be an exact Fraction")
@@ -435,6 +445,8 @@ class ProgramVideoLayer:
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
+    speed: Fraction = Fraction(1)
+    hold: bool = False
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -454,9 +466,18 @@ class ProgramVideoLayer:
             self.source_range,
             field_name="source_range",
         )
-        if timeline_range.duration != source_range.duration:
+        speed = _require_speed(self.speed, field_name="speed")
+        if not isinstance(self.hold, bool):
+            raise TypeError("hold must be a bool")
+        if self.hold:
+            # A freeze holds one source frame for the whole program window.
+            pass
+        elif (
+            Time.seconds(timeline_range.duration.to_fraction() * speed)
+            != source_range.duration
+        ):
             raise ValueError(
-                "video timeline_range and source_range durations must match"
+                "video source_range must equal timeline_range scaled by speed"
             )
         _require_conform(self.conform, field_name="conform")
         _require_effects(self.effects, field_name="effects")
@@ -593,6 +614,7 @@ class ProgramAudioSpan:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -611,9 +633,13 @@ class ProgramAudioSpan:
             self.source_range,
             field_name="source_range",
         )
-        if timeline_range.duration != source_range.duration:
+        speed = _require_speed(self.speed, field_name="speed")
+        if (
+            Time.seconds(timeline_range.duration.to_fraction() * speed)
+            != source_range.duration
+        ):
             raise ValueError(
-                "audio timeline_range and source_range durations must match"
+                "audio source_range must equal timeline_range scaled by speed"
             )
         if self.fade is not None and not isinstance(
             self.fade, AudioFadeEnvelope

@@ -310,7 +310,7 @@ Transition {
   - `opacity` 满足 `0 <= numerator <= denominator`。
   - `scale` 满足 `CLIP_TRANSFORM_SCALE_MIN <= n/d <= CLIP_TRANSFORM_SCALE_MAX`；`position` 满足 `|n/d| <= CLIP_TRANSFORM_POSITION_LIMIT`。
   - `blend_mode` 是 closed token，只接受 `normal`/`multiply`/`screen`/`overlay`；缺失、重复、非字符串或未知 token 拒绝。
-  - `mirror_horizontal` 是 `transform` 闭合 mapping 内的布尔字段：writer 始终输出，reader 接受省略并读为 `false`（canonical 省略默认值，见 [Project JSON v0.12](../formats/PROJECT_JSON_V0_12.md) §5.3）；出现时必须是 boolean，非布尔值以 `INVALID_FIELD` 拒绝，不做 truthiness 转换。
+  - `mirror_horizontal` 是 `transform` 闭合 mapping 内的布尔字段：writer 始终输出，reader 接受省略并读为 `false`（canonical 省略默认值，见 [Project JSON v0.12 §5.3](../formats/PROJECT_JSON_V0_12.md)（v0.13 只增量 `time_map`，字段形状不变））；出现时必须是 boolean，非布尔值以 `INVALID_FIELD` 拒绝，不做 truthiness 转换。
   - reader 对缺失、多余、类型不符、非最简分式、越界、未知 `blend_mode`、compositing 与视频 Element 不匹配一律以 `ProjectFormatError`（`INVALID_FIELD`/`MISSING_FIELD`/`UNKNOWN_FIELD`）拒绝整个 document；不猜、不降级、不 fallback、不隐式默认。
 - 反向：writer 只输出一份 compositing；不得输出归一化前的重复字段或 UI/session 派生值（如 monitor zoom、编辑框像素坐标）。
 - 语义快照（revision/freshness 比较用）必须包含每个视频 Clip 的 compositing 全部字段，否则“仅改 Transform/Opacity”不被识别为 Project 内容变化。
@@ -880,7 +880,7 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
 
 - **持久 owner**：`ClipTransform.mirror_horizontal`（§3.1）；无独立 identity，随 Clip 身份。
-  writer 始终输出、reader 接受省略为 `false`（[Project JSON v0.12](../formats/PROJECT_JSON_V0_12.md) §5.3）。
+  writer 始终输出、reader 接受省略为 `false`（[Project JSON v0.12 §5.3](../formats/PROJECT_JSON_V0_12.md)；v0.13 只增量 `time_map`）。
 - **唯一顺序**：源 metadata `VideoDisplayTransform`（镜像→旋转）→ 源显示矩形/PAR → effect stack
   （Crop/Blur/Sharpen + 静态 mask，坐标仍在 source display 栅格）→ **Clip 水平镜像** → 用户
   scale/rotation/position → 画布取样。因此 Crop/Mask 数值始终描述 source display 栅格，镜像翻转的是
@@ -1066,7 +1066,7 @@ H. 删除旧路线
 - 复用既有 timed-rectangle 手势与过期相关性校验，阈值后显示草稿，release
   一次事务；Escape、切标签、revision 变化取消。点击选中相应 Inspector。
 - 预览与导出均由 Program 的同一时域选择结果消费，不设第二特效路线。
-- 当前 Project JSON v0.12 的闭合 effect mapping 新增可选 active_range，
+- 当前 Project JSON v0.13 的闭合 effect mapping 新增可选 active_range，
   transition mapping 新增可选 offset_frames（省略=0）。这两个省略值分别是
   整 Clip 与标准对齐的领域语义，不引入旧 schema reader、migration 或双 writer。
 

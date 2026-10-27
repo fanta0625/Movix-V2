@@ -425,6 +425,8 @@ def _program_video_layer(
         source_range=contribution.source_range,
         conform=layer.conform,
         transform=layer.transform,
+        speed=contribution.speed,
+        hold=contribution.hold,
         opacity=layer.opacity,
         blend_mode=layer.blend_mode,
         effects=layer.effects,
@@ -667,6 +669,7 @@ def _select_audio_contributions_for_interval(
                 level_db=contribution.level_db,
                 channels=contribution.channels,
                 fade=contribution.fade,
+                speed=contribution.speed,
             )
         )
     return tuple(contributions)
@@ -798,6 +801,8 @@ def _program_video_layers_can_merge(
         and left_item.transition_id == right_item.transition_id
         and left_item.mix_weight == right_item.mix_weight
         and left_item.fade_color == right_item.fade_color
+        and left_item.speed == right_item.speed
+        and left_item.hold == right_item.hold
         and left_item.source_range.end == right_item.source_range.start
         for left_item, right_item in zip(left, right)
     )
@@ -814,6 +819,7 @@ def _program_audio_contributions_can_merge(
         and left_item.level_db == right_item.level_db
         and left_item.channels == right_item.channels
         and left_item.source == right_item.source
+        and left_item.speed == right_item.speed
         and left_item.source_range.end == right_item.source_range.start
         for left_item, right_item in zip(left, right)
     )
@@ -849,6 +855,8 @@ def _merge_program_segments(
             transition_id=left_item.transition_id,
             mix_weight=left_item.mix_weight,
             fade_color=left_item.fade_color,
+            speed=left_item.speed,
+            hold=left_item.hold,
         )
         for left_item, right_item in zip(
             left.video_layers,
@@ -869,6 +877,7 @@ def _merge_program_segments(
                 left_item.source_range.start,
                 right_item.source_range.end,
             ),
+            speed=left_item.speed,
         )
         for left_item, right_item in zip(
             left.audio_contributions,

@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "audio_only_program",
   "project": {
-    "schema": "movix.project.v0.12",
+    "schema": "movix.project.v0.13",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -297,7 +297,11 @@
                     "numerator": 0,
                     "denominator": 1
                   },
-                  "channels": null
+                  "channels": null,
+                  "speed": {
+                    "numerator": 1,
+                    "denominator": 1
+                  }
                 }
               ]
             },
@@ -363,7 +367,11 @@
                     "numerator": 0,
                     "denominator": 1
                   },
-                  "channels": null
+                  "channels": null,
+                  "speed": {
+                    "numerator": 1,
+                    "denominator": 1
+                  }
                 }
               ]
             }

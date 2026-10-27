@@ -148,7 +148,7 @@ def test_snapshot_changes_for_every_persistent_domain(
     baseline_snapshot = create_project_semantic_snapshot(make_project())
     changed_snapshot = create_project_semantic_snapshot(make_project(**kwargs))
 
-    assert changed_snapshot.schema == baseline_snapshot.schema == "movix.project.v0.12"
+    assert changed_snapshot.schema == baseline_snapshot.schema == "movix.project.v0.13"
     assert changed_snapshot.normalized_bytes != baseline_snapshot.normalized_bytes
     assert changed_snapshot != baseline_snapshot
 

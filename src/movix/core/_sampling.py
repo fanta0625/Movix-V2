@@ -114,7 +114,8 @@ def _resolve_element(
                     stream_id=element.stream_id,
                     absolute_range=absolute,
                     source_time=(
-                        element.source_range.start + (at - absolute.start)
+                        element.source_range.start
+                        + clip.source_offset_at(at - absolute.start)
                     ),
                     presentation_offset=stream.presentation_offset,
                 )

@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "independent_audio_clip",
   "project": {
-    "schema": "movix.project.v0.12",
+    "schema": "movix.project.v0.13",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -403,7 +403,12 @@
                     "numerator": 1,
                     "denominator": 1
                   },
-                  "fade_color": null
+                  "fade_color": null,
+                  "speed": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "hold": false
                 }
               ],
               "audio_contributions": [
@@ -440,7 +445,11 @@
                     "numerator": 0,
                     "denominator": 1
                   },
-                  "channels": null
+                  "channels": null,
+                  "speed": {
+                    "numerator": 1,
+                    "denominator": 1
+                  }
                 }
               ]
             }

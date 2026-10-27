@@ -43,6 +43,7 @@ class PyAVAudioDecodeRequest:
     output_spec: AudioOutputSpec
     block_target: Time = Time(1, 50)
     channels: tuple[int, int] | None = None
+    speed: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         try:
@@ -54,10 +55,20 @@ class PyAVAudioDecodeRequest:
             raise TypeError("timeline_range must be a TimeRange")
         if not isinstance(self.source_range, TimeRange):
             raise TypeError("source_range must be a TimeRange")
-        if self.timeline_range.duration != self.source_range.duration:
+        if not isinstance(self.speed, Fraction) or isinstance(self.speed, bool):
+            raise TypeError("speed must be an exact Fraction")
+        if self.speed <= 0:
             raise _media_error(
                 "media_audio_sample_mapping_invalid",
-                "Timeline/source decode ranges must have equal durations",
+                "Audio decode speed must be greater than zero",
+            )
+        if (
+            self.timeline_range.duration.to_fraction() * self.speed
+            != self.source_range.duration.to_fraction()
+        ):
+            raise _media_error(
+                "media_audio_sample_mapping_invalid",
+                "Timeline/source decode ranges must match the decode speed",
             )
         if not isinstance(self.binding, ContainerStreamBinding):
             raise TypeError("binding must be a ContainerStreamBinding")
@@ -183,6 +194,7 @@ def decode_audio_with_pyav(
         source_range=request.source_range,
         source_sample_rate=request.source_sample_rate,
         output_spec=request.output_spec,
+        speed=request.speed,
     )
     first_rebased = (
         None
@@ -235,6 +247,7 @@ def _native_decode_demand(module: object, request: PyAVAudioDecodeRequest) -> ob
         binding_kind=binding.kind.value,
         container_stream_index=binding.container_stream_index,
         format_stream_id=binding.format_stream_id,
+        speed=(request.speed.numerator, request.speed.denominator),
     )
     return module.NativeAudioDemand(
         generation=0,

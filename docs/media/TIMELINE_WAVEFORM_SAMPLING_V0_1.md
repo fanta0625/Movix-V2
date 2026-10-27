@@ -241,7 +241,7 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
 - **正式性能阈值与 DPR 矩阵**：需要 Product 锁定设备、负载与 cold/warm 口径后形成正式证据；
   当前只保证有界、dpr-aware 与不阻塞编辑。
 - **多声道展示**：当前只支持 mono/stereo；更多声道布局需要在真实 consumer 与 Audio channel mapping 需求落地后重开。
-- **变速 / speed mapping**：需要 Timeline `OPEN-045` 方案落地后按新映射重新取样。
+- **变速 / speed mapping**：已由 [Clip 时间映射 Contract](../core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) 落地。波形按 `ResolvedElementSample.source_time` 的映射源窗口取样，恒定变速下波形随节目时长拉伸/压缩；定格区间没有音频贡献，因此不产生冻结前声音的波形。
 - **AI / RAG 上下文**：需要 AI 任务授权与 scope 设计；本轮只提供 identity/时间/来源/失效语义。
 
 ## 12. 复合 Clip / Element 下的样本身份与呈现（`OPEN-087`，技术契约已收口）

@@ -2414,6 +2414,26 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Restore blend mode to Normal; keep opacity and transform.</source><translation>恢复为“正常”混合模式，保留不透明度与变换。</translation></message>
     <message><source>Blend mode status</source><translation>混合模式状态</translation></message>
     <message><source>Track is locked. Unlock it to change blend mode.</source><translation>轨道已锁定。请解锁后再更改混合模式。</translation></message>
+    <message><source>Speed / Freeze</source><translation>速度 / 定格</translation></message>
+    <message><source>Change the Clip's constant speed or insert a freeze frame at the playhead.</source><translation>修改片段的恒定速度，或在播放头处插入定格帧。</translation></message>
+    <message><source>Speed</source><translation>速度</translation></message>
+    <message><source>Clip speed</source><translation>片段速度</translation></message>
+    <message><source>Exact constant speed between 0.10x and 16.00x. The program duration follows the speed; the retained source window is kept, so returning to 1x restores every frame.</source><translation>0.10 倍到 16.00 倍之间的精确恒定速度。节目时长随速度变化；源窗口会被保留，因此回到 1 倍可恢复每一帧。</translation></message>
+    <message><source>Apply</source><translation>应用</translation></message>
+    <message><source>Restore 1x speed</source><translation>恢复 1 倍速</translation></message>
+    <message><source>Restore the identity mapping and play the whole retained source window again.</source><translation>恢复原始映射，重新播放完整的保留源窗口。</translation></message>
+    <message><source>Resulting Clip timing</source><translation>片段时长结果</translation></message>
+    <message><source>Freeze</source><translation>定格</translation></message>
+    <message><source>Freeze duration</source><translation>定格时长</translation></message>
+    <message><source>Freeze duration in seconds. The source Clip is split at the playhead and later Clips on the same track move right.</source><translation>以秒为单位的定格时长。源片段会在播放头处分割，同轨后续片段右移。</translation></message>
+    <message><source>Insert freeze frame at the playhead</source><translation>在播放头处插入定格帧</translation></message>
+    <message><source>Speed and freeze status</source><translation>速度和定格状态</translation></message>
+    <message><source>This speed would leave less than one edit frame.</source><translation>该速度会让片段不足一个编辑帧。</translation></message>
+    <message><source>Program duration {program} ({frames}f), source {source_start} - {source_end}</source><translation>节目时长 {program}（{frames} 帧），源范围 {source_start} - {source_end}</translation></message>
+    <message><source>Speed must be an exact number between 0.10 and 16.00.</source><translation>速度必须是 0.10 到 16.00 之间的精确数值。</translation></message>
+    <message><source>Freeze duration must be a positive number of seconds.</source><translation>定格时长必须是大于零的秒数。</translation></message>
+    <message><source>Track is locked. Unlock it to change speed or insert a freeze.</source><translation>轨道已锁定。请解锁后再修改速度或插入定格。</translation></message>
+    <message><source>This Clip is a freeze frame and has no playback speed.</source><translation>该片段是定格帧，没有播放速度。</translation></message>
       <message>
         <source>Drag to preview this value; release applies it once.</source>
         <translation>拖动可预演该数值；松开后一次提交。</translation>
@@ -4701,5 +4721,6 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The transform was refused.</source>
         <translation>变换被拒绝。</translation>
     </message>
+    <message><source>The speed or freeze could not be applied. Check the track lock, the source handles and the project revision.</source><translation>速度或定格未能应用。请检查轨道锁定、源素材余量和工程修订版本。</translation></message>
   </context>
 </TS>

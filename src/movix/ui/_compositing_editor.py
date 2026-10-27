@@ -30,8 +30,10 @@ from movix.core import (
     EffectMask,
     EffectMaskShape,
     EntityId,
+    FrameRate,
     ProgramCanvas,
     Time,
+    TimeRange,
     VideoDisplayTransform,
 )
 
@@ -142,6 +144,14 @@ class ClipCompositingEditorProjection:
     effects: tuple[ClipEffect, ...] = ()
     bypassed_effect_id: EntityId | None = None
     track_locked: bool = False
+    # Clip time map facts resolved by the app projection owner: the retained
+    # source span of the primary video Element, the accepted speed and the
+    # Sequence edit rate. The speed section only previews and submits intent; it
+    # never resolves Timeline truth or writes these values.
+    speed: Fraction = Fraction(1)
+    is_freeze: bool = False
+    retained_source_span: TimeRange | None = None
+    edit_rate: FrameRate | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.clip_id, str) or not self.clip_id:
@@ -187,6 +197,18 @@ class ClipCompositingEditorProjection:
             )
         if not isinstance(self.track_locked, bool):
             raise TypeError("track_locked must be a bool")
+        if not isinstance(self.speed, Fraction) or isinstance(self.speed, bool):
+            raise TypeError("speed must be an exact Fraction")
+        if self.speed <= 0:
+            raise ValueError("speed must be greater than zero")
+        if not isinstance(self.is_freeze, bool):
+            raise TypeError("is_freeze must be a bool")
+        if self.retained_source_span is not None and not isinstance(
+            self.retained_source_span, TimeRange
+        ):
+            raise TypeError("retained_source_span must be a TimeRange or None")
+        if self.edit_rate is not None and not isinstance(self.edit_rate, FrameRate):
+            raise TypeError("edit_rate must be a FrameRate or None")
 
     def effect(self, effect_id: EntityId) -> ClipEffect | None:
         """Return the selected stack entry by stable identity, or None."""

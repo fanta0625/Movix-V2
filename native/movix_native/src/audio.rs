@@ -166,6 +166,8 @@ pub struct DecodeRequest {
     pub format_stream_id: Option<i64>,
     pub output: AudioSpec,
     pub block_target: Rational,
+    /// Exact positive constant speed of the owning Clip (``1/1`` = identity).
+    pub speed: Rational,
 }
 
 /// One half-open contiguous PCM block on the absolute output grid.
@@ -900,6 +902,9 @@ pub fn decode_segment<IO: BlockingIo>(
     if cancelled() {
         return Err(AudioError::Cancelled);
     }
+    if request.speed.num != request.speed.den {
+        return decode_stretched(request, cache, io, cancelled);
+    }
     if request.binding_kind != "audio" {
         return Err(AudioError::indexed(
             "media_binding_kind_mismatch",
@@ -1113,6 +1118,253 @@ pub fn decode_segment<IO: BlockingIo>(
         first_rebased_input_time: state.first_rebased,
         blocks,
     })
+}
+
+/// Fixed-grain overlap-add hop in output frames.
+///
+/// A 1024-frame Hann grain at 48 kHz is a ~21 ms window with a 512-frame hop, so
+/// two neighbouring grains sum to exactly unity gain. The grain grid is anchored
+/// on absolute output frames and every analysis position is derived from the
+/// contribution's invariant phase, so adjacent demand windows of the same
+/// contribution produce identical samples at their shared boundary.
+const STRETCH_HOP_FRAMES: i64 = 512;
+
+/// Pitch-preserving constant-speed audio stretch (``TE-UC-001``, ``AUD-REQ-113``).
+///
+/// The source window is decoded through the ordinary exact path with an
+/// identity mapping, then re-synthesized with a fixed-grain overlap-add: every
+/// output grain reads its source at the mapped position and native rate, so the
+/// Program length changes while the pitch does not. Length is exact by
+/// construction. No alternative speed, no silence substitution and no second
+/// decoder is used: an unusable window is a typed media error.
+fn decode_stretched<IO: BlockingIo>(
+    request: &DecodeRequest,
+    cache: &mut SessionCache,
+    io: &IO,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Result<DecodedSegment, AudioError> {
+    let rate = request.output.sample_rate;
+    let channels = request.output.channel_count;
+    if rate <= 0 || channels <= 0 || channels > 8 {
+        return Err(AudioError::new(
+            "media_audio_timing_unavailable",
+            "Audio time-stretch requires a supported output spec",
+        ));
+    }
+    if !request.speed.is_positive() {
+        return Err(AudioError::new(
+            "media_audio_timing_unavailable",
+            "Audio time-stretch requires a positive speed",
+        ));
+    }
+    let channel_count = channels as usize;
+    let timeline_end = rat_add(&request.timeline_start, &request.timeline_duration);
+    let source_end = rat_add(&request.source_start, &request.source_duration);
+    let out_start = sample_index_at_or_after(&request.timeline_start, rate);
+    let out_end = sample_index_at_or_after(&timeline_end, rate);
+    let source_first = sample_index_at_or_after(&request.source_start, rate);
+    let source_last = sample_index_at_or_after(&source_end, rate);
+    if out_end <= out_start || source_last <= source_first {
+        return Err(AudioError::new(
+            "media_audio_sample_unavailable",
+            "Audio time-stretch window is empty",
+        ));
+    }
+
+    let hop = STRETCH_HOP_FRAMES;
+    let grain = hop * 2;
+    // Analysis frame of the grain whose synthesis starts at output frame `k` is
+    // `phase + k * speed`. `phase` is invariant for the whole contribution
+    // because `source_first` and `out_start` shift together, so a window that
+    // starts later in the same contribution keeps the same grain lattice.
+    let phase = rat_sub(
+        &Rational::from_i64(source_first),
+        &rat_mul(&Rational::from_i64(out_start), &request.speed),
+    );
+    let extension = rat_mul(&Rational::from_i64(grain), &request.speed)
+        .checked_round_to_i64()
+        .unwrap_or(grain)
+        .max(0);
+    let head = extension.min(source_first);
+    let tail = extension + grain;
+
+    let (buffer_first, pcm) = decode_extended_source(
+        request,
+        cache,
+        io,
+        cancelled,
+        source_first - head,
+        source_last + tail,
+        rate,
+        channels,
+        source_first,
+        source_last,
+    )?;
+    let buffer_last = buffer_first + (pcm.len() as i64) / channels;
+
+    let mut weights = Vec::with_capacity(grain as usize);
+    for index in 0..grain {
+        let angle = 2.0 * std::f64::consts::PI * (index as f64) / (grain as f64);
+        weights.push(0.5 - 0.5 * angle.cos());
+    }
+
+    let out_frames = (out_end - out_start) as usize;
+    let mut totals = vec![0.0f64; out_frames * channel_count];
+    let first_grain = (out_start - hop).div_euclid(hop);
+    let last_grain = out_end.div_euclid(hop);
+    for grain_index in first_grain..=last_grain {
+        if cancelled() {
+            return Err(AudioError::Cancelled);
+        }
+        let synthesis_start = grain_index * hop;
+        let analysis = rat_add(
+            &phase,
+            &rat_mul(&Rational::from_i64(synthesis_start), &request.speed),
+        );
+        let analysis_start = analysis.checked_round_to_i64().ok_or_else(|| {
+            AudioError::new(
+                "media_audio_timing_unavailable",
+                "Audio time-stretch analysis position is not representable",
+            )
+        })?;
+        let begin = synthesis_start.max(out_start);
+        let finish = (synthesis_start + grain).min(out_end);
+        if finish <= begin {
+            continue;
+        }
+        for frame in begin..finish {
+            let weight = weights[(frame - synthesis_start) as usize];
+            if weight == 0.0 {
+                continue;
+            }
+            let source_frame = analysis_start + (frame - synthesis_start);
+            if source_frame < buffer_first || source_frame >= buffer_last {
+                continue;
+            }
+            let source_offset =
+                (source_frame - buffer_first) as usize * channel_count;
+            let out_offset = ((frame - out_start) as usize) * channel_count;
+            for channel in 0..channel_count {
+                totals[out_offset + channel] +=
+                    weight * pcm[source_offset + channel] as f64;
+            }
+        }
+    }
+
+    let payload = quantize(&totals, &request.output);
+    let blocks = split_payload(
+        &payload,
+        out_start,
+        out_end,
+        &request.output,
+        &request.block_target,
+    )?;
+    Ok(DecodedSegment {
+        output_start_frame: out_start,
+        output_end_frame: out_end,
+        phase_time_base: Rational::new(1, rate),
+        first_rebased_input_time: None,
+        blocks,
+    })
+}
+
+/// Decode ``[first, last)`` source frames as interleaved float32.
+///
+/// The window is widened by the grain context the overlap-add needs. When the
+/// Stream has no material there, the extension is reduced step by step instead
+/// of changing the speed or inventing audio.
+fn decode_extended_source<IO: BlockingIo>(
+    request: &DecodeRequest,
+    cache: &mut SessionCache,
+    io: &IO,
+    cancelled: &mut dyn FnMut() -> bool,
+    first: i64,
+    last: i64,
+    rate: i64,
+    channels: i64,
+    source_first: i64,
+    source_last: i64,
+) -> Result<(i64, Vec<f32>), AudioError> {
+    let float_spec = AudioSpec {
+        sample_rate: rate,
+        channel_count: channels,
+        sample_format: SampleFormat::Float32,
+    };
+    let head = source_first - first;
+    let tail = last - source_last;
+    let windows = [
+        (source_first - head, source_last + tail),
+        (source_first, source_last + tail),
+        (source_first, source_last),
+    ];
+    let mut last_error = None;
+    for (begin, finish) in windows {
+        if finish <= begin {
+            continue;
+        }
+        let sub = DecodeRequest {
+            channels: request.channels,
+            media_path: request.media_path.clone(),
+            timeline_start: Rational::from_i128(begin as i128, rate as i128),
+            timeline_duration: Rational::from_i128(
+                (finish - begin) as i128,
+                rate as i128,
+            ),
+            source_start: Rational::from_i128(begin as i128, rate as i128),
+            source_duration: Rational::from_i128(
+                (finish - begin) as i128,
+                rate as i128,
+            ),
+            physical_first_presentation_time: request.physical_first_presentation_time,
+            source_sample_rate: request.source_sample_rate,
+            binding_kind: request.binding_kind.clone(),
+            container_stream_index: request.container_stream_index,
+            format_stream_id: request.format_stream_id,
+            output: float_spec,
+            block_target: request.block_target,
+            speed: Rational::new(1, 1),
+        };
+        match decode_segment(&sub, cache, io, cancelled) {
+            Ok(segment) => {
+                let mut pcm = Vec::new();
+                for block in &segment.blocks {
+                    decode_f32_payload(&block.payload, &mut pcm)?;
+                }
+                return Ok((begin, pcm));
+            }
+            Err(AudioError::Cancelled) => return Err(AudioError::Cancelled),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        AudioError::new(
+            "media_audio_sample_unavailable",
+            "No decoded audio samples cover the requested source range",
+        )
+    }))
+}
+
+fn rat_mul(left: &Rational, right: &Rational) -> Rational {
+    Rational::from_i128(
+        left.num as i128 * right.num as i128,
+        left.den as i128 * right.den as i128,
+    )
+}
+
+fn decode_f32_payload(
+    payload: &[u8],
+    output: &mut Vec<f32>,
+) -> Result<(), AudioError> {
+    if payload.len() % 4 != 0 {
+        return Err(AudioError::new(
+            "media_resample_output_short",
+            "Decoded float32 payload is not frame aligned",
+        ));
+    }
+    for chunk in payload.chunks_exact(4) {
+        output.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    Ok(())
 }
 
 fn decode_first_presentation_time<IO: BlockingIo>(

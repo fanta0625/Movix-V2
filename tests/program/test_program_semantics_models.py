@@ -116,6 +116,8 @@ def test_video_layer_carries_compositing_and_has_no_fit_fields() -> None:
         "transition_id",
         "mix_weight",
         "fade_color",
+        "speed",
+        "hold",
     )
     assert layer.transform == ClipTransform()
     assert layer.opacity == Fraction(1)
@@ -147,6 +149,7 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
         "level_db",
         "channels",
         "fade",
+        "speed",
     )
     assert tuple(field.name for field in fields(ProgramInstantAudio)) == (
         "track_id",

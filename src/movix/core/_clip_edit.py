@@ -17,8 +17,8 @@ program time ``container.start + clip_range.start``. Moving the container origin
 therefore changes ``clip_range`` but leaves ``source_range.start`` alone, while
 truncating a side changes both the ``clip_range`` and the ``source_range``
 duration by the same amount. Every branch below goes through
-:func:`_resized`, which sets ``source_range.duration = clip_range.duration``, so
-the two can never drift.
+:func:`_resized`, which applies the owning Clip's ``time_map`` so the source
+window duration always follows the program window, and the two can never drift.
 
 Element order is always preserved and Split keeps the original Element ID on the
 left while the right side of a crossing Element takes a caller-supplied ID.
@@ -41,6 +41,7 @@ from ._clip import (
     VideoElement,
 )
 from ._effects import _copy_effects_for_new_clip
+from ._time_map import ClipFreeze, ClipTimeMap
 from ._types import EntityId
 from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
@@ -70,28 +71,90 @@ def _require_time(value: object, *, field_name: str, clip_id: EntityId) -> Time:
     return value
 
 
+def _source_duration(
+    time_map: ClipTimeMap | None,
+    program_duration: Time,
+    *,
+    tail: Time = Time.zero(),
+) -> Time:
+    """Program duration -> retained source window duration.
+
+    ``tail`` is the unplayed material an Element keeps for the current speed; it
+    rides along with the window so a split, trim or extend never silently
+    throws away the remainder that makes a later 1x switch exact.
+    """
+
+    if time_map is None:
+        return program_duration + tail
+    if isinstance(time_map, ClipFreeze):
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "A freeze Clip does not derive its source window from program time",
+        )
+    return Time.seconds(
+        program_duration.to_fraction() * time_map.speed
+    ) + tail
+
+
+def _retained_tail(
+    element: ClipElement,
+    time_map: ClipTimeMap | None,
+) -> Time:
+    """Unplayed source material this Element keeps at the current speed."""
+
+    if time_map is None or isinstance(time_map, ClipFreeze):
+        return Time.zero()
+    played = Time.seconds(
+        element.clip_range.duration.to_fraction() * time_map.speed
+    )
+    tail = element.source_range.duration - played
+    return tail if tail > Time.zero() else Time.zero()
+
+
 def _resized(
     element: ClipElement,
     *,
+    time_map: ClipTimeMap | None = None,
     clip_range: TimeRange,
     source_start: Time | None = None,
+    source_shift: Time | None = None,
+    keep_tail: bool = True,
 ) -> ClipElement:
     """Return a copy with a new ``clip_range`` and a consistent source window.
 
-    The ``source_range`` keeps its start unless ``source_start`` says otherwise
-    and always takes the new ``clip_range`` duration.
+    The source window start is kept unless ``source_start`` or ``source_shift``
+    says otherwise (``source_shift`` is expressed in *source* time; the head and
+    split callers convert their program delta first). The source window duration
+    follows the owning Clip's time map plus the Element's retained tail, and a
+    freeze Clip keeps its single held frame whatever the program window becomes.
+
+    ``keep_tail=False`` is for a truncation that moves the Element's end away
+    from the container end (the left side of a split): the source window must
+    stop at the cut instead of carrying material that belongs to the other side.
     """
 
+    if source_start is not None and source_shift is not None:
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "Provide either source_start or source_shift, not both",
+            entity_id=element.id,
+        )
+    if isinstance(time_map, ClipFreeze):
+        return replace(element, clip_range=clip_range)
+    start = element.source_range.start
+    if source_start is not None:
+        start = source_start
+    elif source_shift is not None:
+        start = start + source_shift
+    tail = _retained_tail(element, time_map) if keep_tail else Time.zero()
     return replace(
         element,
         clip_range=clip_range,
         source_range=TimeRange(
-            start=(
-                element.source_range.start
-                if source_start is None
-                else source_start
+            start=start,
+            duration=_source_duration(
+                time_map, clip_range.duration, tail=tail
             ),
-            duration=clip_range.duration,
         ),
     )
 
@@ -248,6 +311,7 @@ def _rebuild(
         effects=effects,
         color=_retained_color(clip, element_values),
         audio_fade=_retained_audio_fade(clip, element_values),
+        time_map=clip.time_map,
     )
 
 
@@ -284,6 +348,18 @@ def trim_clip_start(clip: Clip, new_start: Time) -> Clip:
         )
     if new_start == old_range.start:
         return clip
+    if clip.is_freeze:
+        duration = old_range.end - new_start
+        return _rebuild(
+            clip,
+            timeline_range=TimeRange(new_start, duration),
+            elements=(
+                replace(
+                    clip.elements[0],
+                    clip_range=TimeRange(_ZERO, duration),
+                ),
+            ),
+        )
 
     kept, _ = _recompute_head(clip, head_shift=old_range.start - new_start)
     return _rebuild(
@@ -316,6 +392,19 @@ def ripple_head_trim(clip: Clip, delta: Time) -> Clip:
     if delta == _ZERO:
         return clip
     old_range = clip.timeline_range
+    if clip.is_freeze:
+        duration = old_range.duration - delta
+        return _rebuild(
+            clip,
+            timeline_range=TimeRange(old_range.start, duration),
+            elements=(
+                replace(
+                    clip.elements[0],
+                    clip_range=TimeRange(_ZERO, duration),
+                ),
+            ),
+            local_time_shift=delta,
+        )
     kept, duration = _recompute_head(clip, head_shift=_ZERO - delta)
     return _rebuild(
         clip,
@@ -340,19 +429,22 @@ def _recompute_head(
 
     delta = head_shift
     old_range = clip.timeline_range
+    time_map = clip.time_map
     kept: list[ClipElement] = []
     for element in clip.elements:
         start = element.clip_range.start
         if delta > _ZERO and start == _ZERO:
             # Flush with the moved origin: follow it and extend into handle.
+            # The handle is consumed in *source* time, i.e. scaled by the speed.
             kept.append(
                 _resized(
                     element,
+                    time_map=time_map,
                     clip_range=TimeRange(
                         _ZERO,
                         element.clip_range.duration + delta,
                     ),
-                    source_start=element.source_range.start - delta,
+                    source_shift=Time.zero() - clip.source_offset_at(delta),
                 )
             )
             continue
@@ -366,6 +458,7 @@ def _recompute_head(
             kept.append(
                 _resized(
                     element,
+                    time_map=time_map,
                     clip_range=TimeRange(offset, retained_end - offset),
                 )
             )
@@ -374,8 +467,9 @@ def _recompute_head(
         kept.append(
             _resized(
                 element,
+                time_map=time_map,
                 clip_range=TimeRange(_ZERO, retained_end),
-                source_start=element.source_range.start + left_cut,
+                source_shift=clip.source_offset_at(left_cut),
             )
         )
 
@@ -418,12 +512,25 @@ def trim_clip_end(clip: Clip, new_end: Time) -> Clip:
     epsilon = new_end - old_range.end
     old_duration = old_range.duration
     new_duration = new_end - old_range.start
+    time_map = clip.time_map
+    if clip.is_freeze:
+        return _rebuild(
+            clip,
+            timeline_range=TimeRange(old_range.start, new_duration),
+            elements=(
+                replace(
+                    clip.elements[0],
+                    clip_range=TimeRange(_ZERO, new_duration),
+                ),
+            ),
+        )
     kept: list[ClipElement] = []
     for element in clip.elements:
         if epsilon > _ZERO and element.clip_range.end == old_duration:
             kept.append(
                 _resized(
                     element,
+                    time_map=time_map,
                     clip_range=TimeRange(
                         element.clip_range.start,
                         element.clip_range.duration + epsilon,
@@ -437,6 +544,7 @@ def trim_clip_end(clip: Clip, new_end: Time) -> Clip:
             kept.append(
                 _resized(
                     element,
+                    time_map=time_map,
                     clip_range=TimeRange(
                         element.clip_range.start,
                         new_duration - element.clip_range.start,
@@ -499,6 +607,7 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         effects=clip.effects,
         color=clip.color,
         audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
 
 
@@ -576,6 +685,7 @@ def split_clip(
             right_elements.append(
                 _resized(
                     element,
+                    time_map=clip.time_map,
                     clip_range=TimeRange(start - left_offset, end - start),
                 )
             )
@@ -593,12 +703,18 @@ def split_clip(
         right_element_id = new_ids[new_id_cursor]
         new_id_cursor += 1
         left_elements.append(
-            _resized(element, clip_range=TimeRange(start, left_duration))
+            _resized(
+                element,
+                time_map=clip.time_map,
+                clip_range=TimeRange(start, left_duration),
+                keep_tail=False,
+            )
         )
         right_element = _resized(
             element,
+            time_map=clip.time_map,
             clip_range=TimeRange(_ZERO, end - left_offset),
-            source_start=element.source_range.start + left_duration,
+            source_shift=clip.source_offset_at(left_duration),
         )
         right_elements.append(replace(right_element, id=right_element_id))
 
@@ -737,7 +853,9 @@ def split_clip_residues(
                 left_elements.append(
                     _resized(
                         element,
+                        time_map=clip.time_map,
                         clip_range=TimeRange(start, left_local - start),
+                        keep_tail=False,
                     )
                 )
         if not in_right:
@@ -747,6 +865,7 @@ def split_clip_residues(
             right_elements.append(
                 _resized(
                     element,
+                    time_map=clip.time_map,
                     clip_range=TimeRange(start - right_local, end - start),
                 )
             )
@@ -754,8 +873,9 @@ def split_clip_residues(
         # Truncated on the left; the source window advances with the cut.
         right_element = _resized(
             element,
+            time_map=clip.time_map,
             clip_range=TimeRange(_ZERO, end - right_local),
-            source_start=element.source_range.start + (right_local - start),
+            source_shift=clip.source_offset_at(right_local - start),
         )
         if in_left:
             # The Element also survives on the left, which keeps the ID.
@@ -919,4 +1039,5 @@ def copy_clip(
         effects=effects,
         color=_retained_color(clip, elements),
         audio_fade=_retained_audio_fade(clip, elements),
+        time_map=clip.time_map,
     )

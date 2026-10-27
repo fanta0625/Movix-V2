@@ -260,7 +260,7 @@ offscreen 通过不升级为正式产品证据。
 - **磁盘缓存 / 跨重启复用**：需要真实的容量政策、失效与并发契约，以及 Performance `OPEN-076` 预算接线；
   当前只在内存 LRU 内重建。
 - **AI / RAG 上下文**：需要 AI 任务授权与 scope 设计；本轮只提供 identity/时间/来源/失效语义。
-- **变速 / speed mapping**：需要 Timeline `OPEN-045` 方案落地后，按新映射重新生成 identity。
+- **变速 / speed mapping**：已由 [Clip 时间映射 Contract](../core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) 落地。样本身份经 `ResolvedElementSample.source_time` 取得映射后的真实源时刻，恒定变速与定格不需要第二套 identity：速度改变即改变源时刻，旧样本自然失效；定格 Clip 的全部取样点解析到同一持帧。
 - **正式性能阈值与 DPR 矩阵**：需要 Product 锁定设备、负载与 cold/warm 口径后形成正式证据；
   当前实现只保证有界与 dpr-aware。
 - **waveform**：属 Audio 范围，使用独立 owner 边界，不复用本文件的 sample identity。

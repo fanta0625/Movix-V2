@@ -72,6 +72,7 @@ class AudioMixContribution:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         try:
@@ -127,12 +128,16 @@ class AudioMixRequest:
                 "contributions must contain AudioMixContribution values"
             )
         if any(
-            value.source_range.duration != self.timeline_range.duration
+            Time.seconds(
+                self.timeline_range.duration.to_fraction() * value.speed
+            )
+            != value.source_range.duration
             for value in contributions
         ):
             raise _media_error(
                 "media_audio_mix_invalid",
-                "Mix contribution durations must equal the Timeline range",
+                "Mix contribution durations must match the Timeline range at "
+                "the contribution speed",
             )
         object.__setattr__(self, "contributions", contributions)
         if not isinstance(self.block_target, Time) or self.block_target <= Time.zero():
@@ -385,6 +390,7 @@ def _contribution_request(
         output_spec=output_spec,
         block_target=request.block_target,
         channels=contribution.channels,
+        speed=contribution.speed,
     )
 
 

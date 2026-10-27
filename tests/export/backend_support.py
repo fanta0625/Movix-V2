@@ -56,6 +56,7 @@ def make_backend_project(
     bound: bool = True,
     compositing: ClipCompositing | None = None,
     effects: tuple[ClipEffect, ...] = (),
+    speed: Fraction = Fraction(1),
  ) -> tuple[Project, str]:
     project = Project.create(
         name="Backend",
@@ -154,6 +155,10 @@ def make_backend_project(
             effects=effects,
         ),
     )
+    if speed != 1:
+        # The Clip's program duration follows the retained source window; the
+        # source window itself is never rewritten.
+        project.edit_timeline(timeline.id).set_clip_speed("video-left", speed)
     return project, timeline.id
 
 

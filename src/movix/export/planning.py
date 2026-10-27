@@ -257,6 +257,8 @@ def _program_render_segment(
                 ),
                 mix_weight=video_span.mix_weight,
                 fade_color=video_span.fade_color,
+                speed=video_span.speed,
+                hold=video_span.hold,
             )
         )
 
@@ -278,6 +280,7 @@ def _program_render_segment(
                 source_range=audio_span.source_range,
                 source_sample_rate=audio_dependency.declared_sample_rate,
                 output_spec=_AUDIO_OUTPUT_SPEC,
+                speed=audio_span.speed,
             )
             if audio_dependency.declared_sample_rate is not None
             else None
@@ -297,6 +300,7 @@ def _program_render_segment(
                 source_range=audio_span.source_range,
                 declared_sample_rate=audio_dependency.declared_sample_rate,
                 source_sample_window=sample_window,
+                speed=audio_span.speed,
             )
         )
     return RenderSegment(
@@ -414,13 +418,20 @@ def _layer_frame_target(
     segment: RenderSegment,
     timeline_time: Time,
 ) -> ExportLayerFrameTarget:
-    source_time = source.source_range.start + (
-        timeline_time - segment.timeline_range.start
-    )
-    if source.conform is ConformPolicy.NONE:
+    if source.hold:
+        source_time = source.source_range.start
+    else:
+        source_time = source.source_range.start + Time.seconds(
+            (timeline_time - segment.timeline_range.start).to_fraction()
+            * source.speed
+        )
+    mapped = source.hold or source.speed != 1
+    if source.conform is ConformPolicy.NONE and not mapped:
         sample_time = source_time
         source_frame = _aligned_source_frame(source, source_time)
-    elif source.conform is ConformPolicy.NEAREST_FRAME:
+    elif (
+        source.conform is ConformPolicy.NEAREST_FRAME or mapped
+    ) and source.frame_rate is not None:
         if source.frame_rate is None:
             raise _export_plan_error(
                 ExportPlanErrorCode.INVALID_PROJECT,

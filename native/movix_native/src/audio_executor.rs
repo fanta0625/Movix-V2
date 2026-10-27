@@ -51,6 +51,8 @@ pub struct WindowAudioContribution {
     pub container_stream_index: i64,
     pub format_stream_id: Option<i64>,
     pub fade: Option<WindowAudioFade>,
+    /// Exact positive constant speed of the owning Clip (``1/1`` = identity).
+    pub speed: Rational,
 }
 
 /// One exact audio execution demand derived from the Program execution window.

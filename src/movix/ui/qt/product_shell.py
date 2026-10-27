@@ -130,6 +130,8 @@ from movix.app import (
     BatchClipTransformCommand,
     SetClipBlendModeCommandPayload,
     SetClipMirrorCommandPayload,
+    SetClipSpeedCommandPayload,
+    CreateFreezeFrameCommandPayload,
     SetClipColorCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipsTransformCommandPayload,
@@ -3778,6 +3780,16 @@ class WorkspaceWindow(QMainWindow):
                 self._dispatch_clip_mirror(owned, clip_id, mirror)
             )
         )
+        preview_panel.clip_speed_committed.connect(
+            lambda clip_id, speed, owned=runtime: (
+                self._dispatch_clip_speed(owned, clip_id, speed)
+            )
+        )
+        preview_panel.clip_freeze_requested.connect(
+            lambda clip_id, duration, owned=runtime: (
+                self._dispatch_freeze_frame(owned, clip_id, duration)
+            )
+        )
         preview_panel.clip_blend_mode_committed.connect(
             lambda clip_id, mode, owned=runtime: (
                 self._dispatch_clip_blend_mode(owned, clip_id, mode)
@@ -5491,6 +5503,42 @@ class WorkspaceWindow(QMainWindow):
             SetClipMirrorCommandPayload(str(clip_id), mirror_horizontal),
         )
 
+    def _dispatch_clip_speed(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        speed: object,
+    ) -> WorkspaceCommandResult | None:
+        """Submit one exact Clip speed as exactly one transaction."""
+
+        if not isinstance(speed, Fraction):
+            return None
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_SPEED,
+            SetClipSpeedCommandPayload(str(clip_id), speed),
+        )
+
+    def _dispatch_freeze_frame(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        duration: object,
+    ) -> WorkspaceCommandResult | None:
+        """Insert one freeze frame at the tab's accepted Program position."""
+
+        if not isinstance(duration, Time):
+            return None
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_CREATE_FREEZE_FRAME,
+            CreateFreezeFrameCommandPayload(
+                str(clip_id),
+                self._keyframe_program_time(runtime),
+                duration,
+            ),
+        )
+
     def _dispatch_clip_blend_mode(
         self,
         runtime: _TabRuntime,
@@ -6494,6 +6542,21 @@ class WorkspaceWindow(QMainWindow):
                     self.tr(
                         "Blend mode could not be applied. Check the track "
                         "lock and project revision."
+                    )
+                )
+        if command_id in {
+            CommandId.EDIT_SET_CLIP_SPEED,
+            CommandId.EDIT_CREATE_FREEZE_FRAME,
+        }:
+            if result.status is CommandResultStatus.EXECUTED:
+                runtime.preview_panel.show_time_map_feedback("")
+            else:
+                self._refresh_clip_compositing_editor(runtime, tab)
+                runtime.preview_panel.show_time_map_feedback(
+                    self.tr(
+                        "The speed or freeze could not be applied. Check the "
+                        "track lock, the source handles and the project "
+                        "revision."
                     )
                 )
         if command_id is CommandId.EDIT_SET_CLIP_MIRROR:

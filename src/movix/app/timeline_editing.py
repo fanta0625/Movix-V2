@@ -1570,6 +1570,9 @@ def _relocate_clip(clip: Clip, new_start: Time) -> Clip:
         compositing=clip.compositing,
         effects=clip.effects,
         metadata=clip.metadata,
+        color=clip.color,
+        audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
 
 

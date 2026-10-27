@@ -215,6 +215,8 @@ __all__ = (
     "ReplaceProgramSettingsEdit",
     "SetClipBlendModeEdit",
     "SetClipAudioFadeEdit",
+    "SetClipSpeedEdit",
+    "CreateFreezeFrameEdit",
     "SetClipMirrorEdit",
     "SetClipColorEdit",
     "SetClipOpacityEdit",
@@ -737,6 +739,71 @@ class SplitClipEdit:
         if len(set(ids)) != len(ids):
             raise ValueError("new_element_ids must not repeat an Element ID")
         object.__setattr__(self, "new_element_ids", ids)
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipSpeedEdit:
+    """Set one Clip's positive constant speed (Timeline ``TE-UC-001``).
+
+    ``speed`` is an exact ``Fraction``: the Core value object owns the supported
+    range, so an out-of-range or inexact value is refused instead of clamped.
+    ``1`` restores the identity mapping, and because a speed change never
+    rewrites the source window, the 1x round trip is exact.
+    """
+
+    clip_id: EntityId
+    speed: Fraction
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if not isinstance(self.speed, Fraction) or isinstance(self.speed, bool):
+            raise ValueError("speed must be an exact Fraction")
+
+
+@dataclass(frozen=True, slots=True)
+class CreateFreezeFrameEdit:
+    """Insert one freeze-frame Clip at a program instant (``TE-UC-002``).
+
+    The read-only ``duration`` is the requested freeze length; the editor
+    refuses a duration that is not a whole number of edit frames. Identity is
+    supplied by the app identity owner exactly like Split/Detach: ``new_clip_id``
+    and ``new_element_id`` name the freeze result, ``right_clip_id`` and
+    ``new_right_element_ids`` name the residue of the split source Clip.
+    """
+
+    clip_id: EntityId
+    at: Time
+    duration: Time
+    new_clip_id: EntityId
+    new_element_id: EntityId
+    right_clip_id: EntityId
+    new_right_element_ids: tuple[EntityId, ...] = ()
+
+    def __post_init__(self) -> None:
+        for value, field_name in (
+            (self.clip_id, "clip_id"),
+            (self.new_clip_id, "new_clip_id"),
+            (self.new_element_id, "new_element_id"),
+            (self.right_clip_id, "right_clip_id"),
+        ):
+            object.__setattr__(
+                self, field_name, _require_entity_id(value, field_name=field_name)
+            )
+        object.__setattr__(self, "at", _require_time(self.at, field_name="at"))
+        object.__setattr__(
+            self,
+            "duration",
+            _require_time(self.duration, field_name="duration"),
+        )
+        ids = tuple(
+            _require_entity_id(value, field_name="new_right_element_ids[]")
+            for value in self.new_right_element_ids
+        )
+        if len(set(ids)) != len(ids):
+            raise ValueError("new_right_element_ids must not repeat an Element ID")
+        object.__setattr__(self, "new_right_element_ids", ids)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2030,6 +2097,8 @@ GraphEditOperation = (
     | RippleTrimClipEndEdit
     | RollTrimEdit
     | SplitClipEdit
+    | SetClipSpeedEdit
+    | CreateFreezeFrameEdit
     | DeleteClipEdit
     | RenameTrackEdit
     | ReorderTrackEdit
@@ -2116,6 +2185,8 @@ _DEFAULT_NAMES = {
     RippleTrimClipEndEdit: "Ripple Trim Clip End",
     RollTrimEdit: "Roll Trim Clip",
     SplitClipEdit: "Split Clip",
+    SetClipSpeedEdit: "Set Clip Speed",
+    CreateFreezeFrameEdit: "Insert Freeze Frame",
     DeleteClipEdit: "Delete Clip",
     RenameTrackEdit: "Rename Track",
     ReorderTrackEdit: "Reorder Track",
@@ -2342,6 +2413,7 @@ def _apply_clip_compositing(
         effects=clip.effects,
         color=clip.color,
         audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2378,6 +2450,7 @@ def _apply_clip_color(
         effects=clip.effects,
         color=operation.color,
         audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2434,8 +2507,35 @@ def _apply_clip_audio_fade(
         effects=clip.effects,
         color=clip.color,
         audio_fade=fade,
+        time_map=clip.time_map,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
+
+
+def _apply_clip_speed(
+    editor: object,
+    operation: SetClipSpeedEdit,
+) -> None:
+    """Re-time one Clip through the single Core speed primitive."""
+
+    editor.set_clip_speed(operation.clip_id, operation.speed)  # type: ignore[attr-defined]
+
+
+def _apply_create_freeze_frame(
+    editor: object,
+    operation: CreateFreezeFrameEdit,
+) -> None:
+    """Insert one freeze-frame Clip through the single Core primitive."""
+
+    editor.create_freeze_frame(  # type: ignore[attr-defined]
+        operation.clip_id,
+        operation.at,
+        operation.duration,
+        new_clip_id=operation.new_clip_id,
+        new_element_id=operation.new_element_id,
+        right_clip_id=operation.right_clip_id,
+        new_right_element_ids=operation.new_right_element_ids,
+    )
 
 
 def _apply_clip_effects(
@@ -2550,6 +2650,7 @@ def _apply_clip_effects(
         effects=tuple(effects),
         color=clip.color,
         audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2758,6 +2859,7 @@ def _replace_clip_with_compositing(
         effects=clip.effects,
         color=clip.color,
         audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -3282,6 +3384,18 @@ def _apply_operation(
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)
         _apply_clip_audio_fade(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetClipSpeedEdit):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_speed(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, CreateFreezeFrameEdit):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_create_freeze_frame(editor, operation)
         candidate.validate()
         return candidate
     if isinstance(operation, SetClipColorEdit):

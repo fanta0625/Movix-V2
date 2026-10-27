@@ -1519,13 +1519,24 @@ class AVPreviewCoordinator:
                         level_db=content.level_db,
                         channels=content.channels,
                         fade=content.fade,
+                        speed=content.speed,
                         clip_id=content.clip_id,
                         asset_id=content.asset_id,
                         stream_id=content.stream_id,
                         media_target=content.media_target,
                         source_range=TimeRange(
-                            content.source_range.start,
-                            segment_range.duration,
+                            content.source_range.start
+                            + Time.seconds(
+                                (
+                                    segment_range.start
+                                    - content.timeline_range.start
+                                ).to_fraction()
+                                * content.speed
+                            ),
+                            Time.seconds(
+                                segment_range.duration.to_fraction()
+                                * content.speed
+                            ),
                         ),
                         physical_first_presentation_time=(
                             content.physical_first_presentation_time

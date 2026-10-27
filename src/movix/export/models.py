@@ -186,6 +186,8 @@ class VideoRenderSource:
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
     color_interpretation: VideoColorInterpretation | None = None
+    speed: Fraction = Fraction(1)
+    hold: bool = False
 
     def __post_init__(self) -> None:
         if self.color_interpretation is not None:
@@ -267,6 +269,7 @@ class AudioRenderSource:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -387,8 +390,9 @@ class RenderSegment:
         )
         timeline_time = Time(output_frame, self.audio_output_window.sample_rate)
         source = self.audio_contributions[contribution_index]
-        return source.source_range.start + (
-            timeline_time - self.timeline_range.start
+        return source.source_range.start + Time.seconds(
+            (timeline_time - self.timeline_range.start).to_fraction()
+            * source.speed
         )
 
 

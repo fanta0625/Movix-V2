@@ -45,6 +45,12 @@ from ._animation import (
 from ._audio_mix import AudioElementMix, ClipAudioFade
 from ._color import ClipColorAdjustments
 from ._effects import ClipEffect
+from ._time_map import (
+    ClipConstantSpeed,
+    ClipFreeze,
+    ClipTimeMap,
+    clip_program_duration,
+)
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import (
     metadata_snapshot,
@@ -70,12 +76,16 @@ __all__ = (
     "ClipAnimation",
     "ClipAudioFade",
     "ClipCompositing",
+    "ClipConstantSpeed",
     "ClipEffect",
     "ClipElement",
+    "ClipFreeze",
+    "ClipTimeMap",
     "ClipTransform",
     "MediaElement",
     "VideoElement",
     "absolute_element_range",
+    "element_played_source_range",
     "validate_clip_media_bindings",
 )
 
@@ -373,9 +383,10 @@ class VideoElement:
     """A video element inside a composite ``Clip``.
 
     ``clip_range`` is the element's local valid range relative to the Clip
-    start. ``source_range`` is the media window it maps onto and must have the
-    same duration. Video elements never carry ``muted``: clip level audio
-    muting lives on :class:`AudioElement` only.
+    start. ``source_range`` is the media window it maps onto: its duration is
+    the program duration scaled by the owning Clip's ``time_map`` speed (equal
+    durations for the identity mapping). Video elements never carry ``muted``:
+    clip level audio muting lives on :class:`AudioElement` only.
     """
 
     id: EntityId
@@ -407,16 +418,6 @@ class VideoElement:
             field="clip_range",
             entity_id=element_id,
         )
-        if source.duration != local.duration:
-            raise CoreError(
-                ErrorCode.INVALID_TIME_RANGE,
-                "Element source_range and clip_range durations must be equal",
-                entity_id=element_id,
-                details={
-                    "source_duration": repr(source.duration),
-                    "clip_duration": repr(local.duration),
-                },
-            )
         object.__setattr__(self, "id", element_id)
         object.__setattr__(self, "asset_id", resolved_asset_id)
         object.__setattr__(self, "stream_id", resolved_stream_id)
@@ -477,16 +478,6 @@ class AudioElement:
             field="clip_range",
             entity_id=element_id,
         )
-        if source.duration != local.duration:
-            raise CoreError(
-                ErrorCode.INVALID_TIME_RANGE,
-                "Element source_range and clip_range durations must be equal",
-                entity_id=element_id,
-                details={
-                    "source_duration": repr(source.duration),
-                    "clip_duration": repr(local.duration),
-                },
-            )
         object.__setattr__(self, "id", element_id)
         object.__setattr__(self, "asset_id", resolved_asset_id)
         object.__setattr__(self, "stream_id", resolved_stream_id)
@@ -536,6 +527,38 @@ def absolute_element_range(clip: Clip, element: ClipElement) -> TimeRange:
     )
 
 
+def element_played_source_range(clip: Clip, element: ClipElement) -> TimeRange:
+    """Return the source window an Element actually plays inside ``clip``.
+
+    ``Element.source_range`` is the *retained* material: a speed Clip keeps the
+    whole window while the program range only consumes
+    ``clip_range.duration * speed`` of it, so consumers that need the played end
+    (transition handles, sampling windows) must use this function instead of
+    reading ``source_range.end``.
+    """
+
+    if not isinstance(clip, Clip):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "clip must be a Clip",
+            details={"clip_type": type(clip).__name__},
+        )
+    if not isinstance(element, _ELEMENT_TYPES):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "element must be a Clip element",
+            details={"element_type": type(element).__name__},
+        )
+    if isinstance(clip.time_map, ClipFreeze):
+        return element.source_range
+    played = element.source_range.duration
+    if isinstance(clip.time_map, ClipConstantSpeed):
+        played = Time.seconds(
+            element.clip_range.duration.to_fraction() * clip.time_map.speed
+        )
+    return TimeRange(start=element.source_range.start, duration=played)
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class Clip:
     """The single Timeline editing entity: a container of ordered elements.
@@ -555,6 +578,7 @@ class Clip:
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments | None = None
     audio_fade: ClipAudioFade | None = None
+    time_map: ClipTimeMap | None = None
 
     def __init__(
         self,
@@ -569,6 +593,7 @@ class Clip:
         effects: Sequence[ClipEffect] = (),
         color: ClipColorAdjustments | None = None,
         audio_fade: ClipAudioFade | None = None,
+        time_map: ClipTimeMap | None = None,
     ) -> None:
         clip_id = validate_entity_id(id)
         resolved_name = _require_text(
@@ -724,6 +749,14 @@ class Clip:
                     path=f"clips.{clip_id}.effects.{effect.id}",
                 )
             effect_ids.add(effect.id)
+        resolved_time_map = _resolve_time_map(time_map, clip_id=clip_id)
+        _validate_time_map(
+            resolved_time_map,
+            clip_id=clip_id,
+            timeline=timeline,
+            elements=element_values,
+        )
+
         if first_video_element_id is None and effect_values:
             raise CoreError(
                 ErrorCode.INVALID_CLIP,
@@ -798,6 +831,7 @@ class Clip:
         object.__setattr__(self, "effects", effect_values)
         object.__setattr__(self, "color", resolved_color)
         object.__setattr__(self, "audio_fade", audio_fade)
+        object.__setattr__(self, "time_map", resolved_time_map)
 
     @property
     def metadata(self) -> Metadata:
@@ -826,6 +860,36 @@ class Clip:
     @property
     def has_visual_elements(self) -> bool:
         return any(isinstance(element, VideoElement) for element in self.elements)
+
+    @property
+    def is_freeze(self) -> bool:
+        """True when this Clip holds one source frame for its whole duration."""
+
+        return isinstance(self.time_map, ClipFreeze)
+
+    @property
+    def speed(self) -> Fraction:
+        """Effective source-to-program rate; ``1`` for identity and freeze."""
+
+        if isinstance(self.time_map, ClipConstantSpeed):
+            return self.time_map.speed
+        return Fraction(1)
+
+    def source_offset_at(self, program_offset: Time) -> Time:
+        """Map a Clip-local program offset onto the stream-local source offset."""
+
+        from ._time_map import clip_source_offset
+
+        return clip_source_offset(self.time_map, program_offset)
+
+    def program_duration_of_source(self, source_duration: Time) -> Time:
+        """Map one source window duration onto this Clip's program duration."""
+
+        return clip_program_duration(
+            self.time_map,
+            source_duration,
+            entity_id=self.id,
+        )
 
     def element(self, element_id: EntityId) -> ClipElement:
         requested_id = validate_entity_id(element_id)
@@ -870,6 +934,106 @@ class Clip:
                 path=f"clips.{self.id}.elements.{element.id}",
             )
         return absolute_element_range(self, element)
+
+
+def _resolve_time_map(
+    value: object,
+    *,
+    clip_id: EntityId,
+) -> ClipTimeMap | None:
+    """Normalize the Clip time map: 1x identity is ``None``, never a value."""
+
+    if value is None:
+        return None
+    if isinstance(value, ClipConstantSpeed):
+        return None if value.speed == 1 else value
+    if isinstance(value, ClipFreeze):
+        return value
+    raise CoreError(
+        ErrorCode.INVALID_CLIP,
+        "Clip time_map must be a ClipConstantSpeed, a ClipFreeze or None",
+        entity_id=clip_id,
+        path="clips.time_map",
+        details={"reason": "invalid_clip_time_map", "value_type": type(value).__name__},
+    )
+
+
+def _validate_time_map(
+    time_map: ClipTimeMap | None,
+    *,
+    clip_id: EntityId,
+    timeline: TimeRange,
+    elements: tuple[ClipElement, ...],
+) -> None:
+    """Enforce the single program/source duration rule owned by ``time_map``.
+
+    Identity: every Element plays its whole source window at 1x, so program and
+    source durations are equal. Constant speed: the Element keeps its whole
+    source window (the *retained* material) and plays
+    ``clip_range.duration * speed`` of it, so the retained window may be longer.
+    Freeze: exactly one video Element holds a single source frame for the whole
+    Clip duration, so its local range is the whole container.
+    """
+
+    if time_map is None:
+        for element in elements:
+            if element.source_range.duration != element.clip_range.duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "Element source_range and clip_range durations must be equal",
+                    entity_id=element.id,
+                    path=f"clips.{clip_id}.elements.{element.id}",
+                    details={
+                        "source_duration": repr(element.source_range.duration),
+                        "clip_duration": repr(element.clip_range.duration),
+                    },
+                )
+        return
+    if isinstance(time_map, ClipConstantSpeed):
+        for element in elements:
+            played = Time.seconds(
+                element.clip_range.duration.to_fraction() * time_map.speed
+            )
+            if element.source_range.duration < played:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "Element source_range must cover the played program window",
+                    entity_id=element.id,
+                    path=f"clips.{clip_id}.elements.{element.id}",
+                    details={
+                        "reason": "clip_source_window_too_short",
+                        "speed": str(time_map.speed),
+                        "source_duration": repr(element.source_range.duration),
+                        "played_duration": repr(played),
+                    },
+                )
+        return
+    if len(elements) != 1 or not isinstance(elements[0], VideoElement):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "A freeze Clip must contain exactly one video element",
+            entity_id=clip_id,
+            path=f"clips.{clip_id}.time_map",
+            details={
+                "reason": "invalid_clip_freeze",
+                "element_count": len(elements),
+            },
+        )
+    element = elements[0]
+    if element.clip_range.start != Time.zero() or element.clip_range.duration != (
+        timeline.duration
+    ):
+        raise CoreError(
+            ErrorCode.INVALID_TIME_RANGE,
+            "A freeze Clip holds its frame for the whole Clip duration",
+            entity_id=clip_id,
+            path=f"clips.{clip_id}.elements.{element.id}.clip_range",
+            details={
+                "reason": "invalid_clip_freeze",
+                "clip_duration": repr(timeline.duration),
+                "element_clip_range": repr(element.clip_range),
+            },
+        )
 
 
 def validate_clip_media_bindings(
@@ -972,6 +1136,7 @@ def validate_clip_media_bindings(
                 path_prefix=path_prefix,
             )
 
+    _validate_retained_tail(clip, edit_rate=edit_rate, path_prefix=path_prefix)
     for effect in clip.effects:
         span = effect.active_range
         if span is not None and not all(
@@ -984,6 +1149,47 @@ def validate_clip_media_bindings(
                 path=f"{path_prefix}.effects.{effect.id}.active_range",
             )
     _validate_animation_alignment(clip, edit_rate=edit_rate, path_prefix=path_prefix)
+
+
+def _validate_retained_tail(
+    clip: Clip,
+    *,
+    edit_rate: FrameRate,
+    path_prefix: str,
+) -> None:
+    """Bound the unplayed tail of a speed Clip to less than one edit frame.
+
+    A speed change never rewrites the source window, so the last unplayed
+    remainder is at most what one more program edit frame would have consumed.
+    A larger residual would mean a document retained arbitrary extra material
+    under a speed the user never asked for, so it is rejected instead of being
+    silently played later by a 1x switch.
+    """
+
+    time_map = clip.time_map
+    if not isinstance(time_map, ClipConstantSpeed):
+        return
+    budget = Time.seconds(
+        time_map.speed * edit_rate.frame_duration.to_fraction()
+    )
+    for element in clip.elements:
+        played = Time.seconds(
+            element.clip_range.duration.to_fraction() * time_map.speed
+        )
+        tail = element.source_range.duration - played
+        if tail < Time.zero() or tail >= budget:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Retained source tail must stay below one mapped edit frame",
+                entity_id=element.id,
+                path=f"{path_prefix}.elements.{element.id}.source_range",
+                details={
+                    "reason": "clip_source_tail_out_of_range",
+                    "speed": str(time_map.speed),
+                    "tail": repr(tail),
+                    "budget": repr(budget),
+                },
+            )
 
 
 def _validate_animation_alignment(
@@ -1036,6 +1242,27 @@ def _validate_video_element(
             path=f"{element_path}.stream_id",
             details={"stream_id": element.stream_id},
         )
+    if isinstance(clip.time_map, ClipFreeze):
+        if stream.frame_rate is None:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_OPERATION,
+                "A freeze Clip requires a known source frame rate",
+                entity_id=element.id,
+                path=f"{element_path}.stream_id",
+                details={"reason": "freeze_requires_known_source_rate"},
+            )
+        if element.source_range.duration != stream.frame_rate.frame_duration:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "A freeze Clip holds exactly one source frame",
+                entity_id=element.id,
+                path=f"{element_path}.source_range",
+                details={
+                    "reason": "invalid_clip_freeze",
+                    "frame_duration": repr(stream.frame_rate.frame_duration),
+                    "source_duration": repr(element.source_range.duration),
+                },
+            )
     absolute = absolute_element_range(clip, element)
     if not edit_rate.is_aligned(
         absolute.start

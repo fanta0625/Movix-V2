@@ -721,9 +721,12 @@ def _iter_video_frames(
                     # the same side.
                     segment = request.plan.segments[target.segment_index]
                     offset = (
-                        source.source_range.start
-                        - segment.timeline_range.start
-                    ).to_fraction()
+                        source.source_range.start.to_fraction()
+                        - segment.timeline_range.start.to_fraction()
+                        * source.speed
+                        if not source.hold
+                        else source.source_range.start.to_fraction()
+                    )
                     key = (
                         source.media_target,
                         source.asset_id,
@@ -1174,8 +1177,9 @@ def _mix_audio_chunk(
             phase=ExportPhase.RENDER,
         )
         observation = _approved_audio_observation(source, baselines)
-        source_start = source.source_range.start + (
-            start - segment.timeline_range.start
+        source_start = source.source_range.start + Time.seconds(
+            (start - segment.timeline_range.start).to_fraction()
+            * source.speed
         )
         contributions.append(
             AudioMixContribution(
@@ -1183,8 +1187,14 @@ def _mix_audio_chunk(
                 level_db=source.level_db,
                 channels=source.channels,
                 fade=source.fade,
+                speed=source.speed,
                 media_path=_local_media_path(source.media_target),
-                source_range=TimeRange(source_start, timeline_range.duration),
+                source_range=TimeRange(
+                    source_start,
+                    Time.seconds(
+                        timeline_range.duration.to_fraction() * source.speed
+                    ),
+                ),
                 binding=source.binding,
                 physical_first_presentation_time=(
                     observation.first_presentation_time

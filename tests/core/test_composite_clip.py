@@ -251,14 +251,18 @@ def test_clip_range_end_equal_to_container_duration_is_legal() -> None:
 
 
 def test_source_and_clip_durations_must_match() -> None:
+    """The duration rule is Clip-owned: identity mapping keeps 1:1 windows."""
+
+    mismatched = VideoElement(
+        "element-v",
+        "asset-1",
+        "stream-v",
+        TimeRange(_seconds(20), _seconds(9)),
+        TimeRange(_seconds(0), _seconds(10)),
+    )
+
     with pytest.raises(CoreError) as error:
-        VideoElement(
-            "element-v",
-            "asset-1",
-            "stream-v",
-            TimeRange(_seconds(20), _seconds(9)),
-            TimeRange(_seconds(0), _seconds(10)),
-        )
+        _clip(mismatched)
 
     assert error.value.code is ErrorCode.INVALID_TIME_RANGE
 

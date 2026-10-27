@@ -83,7 +83,7 @@ payload 使用 **来源工程路径的 document context** 编码（而不是候�
   "candidate_id": "<uuid hex>",
   "project_id": "...", "sequence_id": "...", "timeline_id": "...",
   "display_name": "...",
-  "source": {"path": "<posix absolute>", "kind": "canonical", "schema": "movix.project.v0.12"},
+  "source": {"path": "<posix absolute>", "kind": "canonical", "schema": "movix.project.v0.13"},
   "origin": {
     "path": "<posix absolute>",
     "kind": "canonical|recovered",

@@ -21,12 +21,14 @@ try:
     from PySide6.QtGui import (
         QColor,
         QFont,
+        QKeySequence,
         QHideEvent,
         QPainter,
         QPalette,
         QPixmap,
         QPolygonF,
         QResizeEvent,
+        QShortcut,
     )
     from PySide6.QtWidgets import (
         QCheckBox,
@@ -58,6 +60,9 @@ except ModuleNotFoundError as error:
 from shiboken6 import isValid
 
 from movix.core import (
+    MAX_CLIP_SPEED,
+    MIN_CLIP_SPEED,
+    floor_to_edit_frames,
     AnimatableParameter,
     BlurEffectParams,
     CLIP_EFFECT_BLUR_RADIUS_MAX,
@@ -2116,6 +2121,10 @@ class _ClipCompositingPanel(QWidget):
     transform_committed = Signal(object, object)
     opacity_committed = Signal(object, object)
     mirror_committed = Signal(object, object)
+    # Clip time map intent (Timeline TE-UC-001/TE-UC-002): one exact positive
+    # speed, or one freeze insertion with the user's duration at the playhead.
+    speed_committed = Signal(object, object)
+    freeze_requested = Signal(object, object)
     blend_mode_committed = Signal(object, object)
     monitor_zoom_changed = Signal(float)
     # One slider gesture reports its candidate transform so the Program canvas
@@ -2167,6 +2176,7 @@ class _ClipCompositingPanel(QWidget):
         self._keyframe_projection: ClipKeyframeProjection | None = None
         self._blend_feedback_text = ""
         self._mirror_feedback_text = ""
+        self._time_feedback_text = ""
         self._fields: dict[str, QLineEdit] = {}
         # Last (project_revision, projected text) published per numeric field,
         # plus the exact target identity those publishes belong to. A repeated
@@ -2540,15 +2550,113 @@ class _ClipCompositingPanel(QWidget):
         self._reset_blend_button.clicked.connect(self._reset_blend_mode)
         reset_layout.addWidget(self._reset_blend_button, 1)
         layout.addLayout(reset_layout, align_row + 1, 0, 1, 4)
+        # The Clip time map stays collapsed until the user asks for it: the
+        # narrow Inspector keeps its current minimum width, and the expanded
+        # section is a normal row inside the page's existing scroll area.
+        self._time_toggle = QPushButton(self.tr("Speed / Freeze"), self)
+        self._time_toggle.setObjectName("movix-preview-time-toggle")
+        self._time_toggle.setCheckable(True)
+        self._time_toggle.setToolTip(self.tr(
+            "Change the Clip's constant speed or insert a freeze frame at the "
+            "playhead."
+        ))
+        self._time_toggle.toggled.connect(self._on_time_toggle)
+        reset_layout.addWidget(self._time_toggle, 1)
         for button in (
             self._reset_transform_button,
             self._reset_opacity_button,
             self._reset_blend_button,
+            self._time_toggle,
         ):
             button.setMinimumWidth(0)
             button.setSizePolicy(
                 QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
             )
+        self._time_section = QWidget(self)
+        self._time_section.setObjectName("movix-preview-time-map")
+        # A stacked layout keeps the expanded section inside the narrow
+        # Inspector: no row needs the caption + field + buttons side by side.
+        time_layout = QVBoxLayout(self._time_section)
+        time_layout.setContentsMargins(0, 0, 0, 0)
+        time_layout.setSpacing(2)
+        speed_row = QHBoxLayout()
+        speed_row.setContentsMargins(0, 0, 0, 0)
+        speed_row.setSpacing(2)
+        speed_caption = QLabel(self.tr("Speed"), self._time_section)
+        speed_caption.setMinimumWidth(0)
+        speed_row.addWidget(speed_caption)
+        self._speed_field = QLineEdit(self._time_section)
+        self._speed_field.setObjectName("movix-preview-clip-speed")
+        self._speed_field.setAccessibleName(self.tr("Clip speed"))
+        self._speed_field.setToolTip(self.tr(
+            "Exact constant speed between 0.10x and 16.00x, as a number or a "
+            "fraction. The program duration follows the speed; the retained "
+            "source window is kept, so returning to 1x restores every frame."
+        ))
+        self._speed_field.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._speed_field.setMinimumWidth(64)
+        self._speed_field.setMaximumWidth(120)
+        self._speed_field.editingFinished.connect(self._commit_speed_field)
+        self._speed_field.textEdited.connect(self._on_speed_text_edited)
+        # Escape discards the uncommitted candidate. The window owns Escape for
+        # fullscreen, so the field claims the shortcut override for itself and
+        # then handles the key press: one owner, no ambiguous shortcut.
+        self._speed_field.installEventFilter(self)
+        speed_row.addWidget(self._speed_field, 1)
+        self._speed_apply_button = QPushButton(self.tr("Apply"), self._time_section)
+        self._speed_apply_button.setObjectName("movix-preview-clip-speed-apply")
+        self._speed_apply_button.clicked.connect(self._commit_speed_field)
+        speed_row.addWidget(self._speed_apply_button)
+        self._speed_reset_button = QPushButton("1\u00d7", self._time_section)
+        self._speed_reset_button.setObjectName("movix-preview-clip-speed-reset")
+        self._speed_reset_button.setAccessibleName(self.tr("Restore 1x speed"))
+        self._speed_reset_button.setToolTip(self.tr(
+            "Restore the identity mapping and play the whole retained source "
+            "window again."
+        ))
+        self._speed_reset_button.clicked.connect(self._reset_speed)
+        speed_row.addWidget(self._speed_reset_button)
+        time_layout.addLayout(speed_row)
+        self._time_preview = QLabel("", self._time_section)
+        self._time_preview.setObjectName("movix-preview-time-preview")
+        self._time_preview.setAccessibleName(self.tr("Resulting Clip timing"))
+        self._time_preview.setWordWrap(True)
+        self._time_preview.setMinimumWidth(0)
+        time_layout.addWidget(self._time_preview)
+        freeze_row = QHBoxLayout()
+        freeze_row.setContentsMargins(0, 0, 0, 0)
+        freeze_row.setSpacing(2)
+        freeze_caption = QLabel(self.tr("Freeze"), self._time_section)
+        freeze_caption.setMinimumWidth(0)
+        freeze_row.addWidget(freeze_caption)
+        self._freeze_field = QLineEdit("2.00", self._time_section)
+        self._freeze_field.setObjectName("movix-preview-freeze-duration")
+        self._freeze_field.setAccessibleName(self.tr("Freeze duration"))
+        self._freeze_field.setToolTip(self.tr(
+            "Freeze duration in seconds. The source Clip is split at the "
+            "playhead and later Clips on the same track move right."
+        ))
+        self._freeze_field.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._freeze_field.setMinimumWidth(64)
+        self._freeze_field.setMaximumWidth(120)
+        freeze_row.addWidget(self._freeze_field, 1)
+        self._freeze_button = QPushButton(self.tr("Freeze"), self._time_section)
+        self._freeze_button.setObjectName("movix-preview-freeze-insert")
+        self._freeze_button.setAccessibleName(
+            self.tr("Insert freeze frame at the playhead")
+        )
+        self._freeze_button.clicked.connect(self._commit_freeze_frame)
+        freeze_row.addWidget(self._freeze_button)
+        time_layout.addLayout(freeze_row)
+        self._time_feedback = QLabel("", self._time_section)
+        self._time_feedback.setObjectName("movix-preview-time-feedback")
+        self._time_feedback.setAccessibleName(self.tr("Speed and freeze status"))
+        self._time_feedback.setWordWrap(True)
+        self._time_feedback.setMinimumWidth(0)
+        self._time_feedback.setVisible(False)
+        time_layout.addWidget(self._time_feedback)
+        self._time_section.setVisible(False)
+        layout.addWidget(self._time_section, align_row + 2, 0, 1, 4)
         self._set_fields_enabled(False)
         self.setVisible(False)
 
@@ -2636,6 +2744,10 @@ class _ClipCompositingPanel(QWidget):
             self._mirror_check.blockSignals(False)
             self._mirror_feedback_text = ""
             self._show_mirror_feedback("")
+            self._speed_field.clear()
+            self._time_preview.clear()
+            self._time_feedback_text = ""
+            self._show_time_feedback("")
             self._blend_feedback_text = ""
             self._show_blend_feedback("")
             self.setVisible(False)
@@ -2654,6 +2766,7 @@ class _ClipCompositingPanel(QWidget):
         else:
             self._mirror_feedback_text = ""
         self._show_mirror_feedback(self._mirror_feedback_text)
+        self._publish_time_state(projection)
         self._blend_combo.blockSignals(True)
         self._blend_combo.setCurrentIndex(
             next(
@@ -2751,6 +2864,12 @@ class _ClipCompositingPanel(QWidget):
             slider.set_enabled(enabled)
         self._opacity_slider.set_enabled(enabled)
         self._mirror_check.setEnabled(enabled)
+        self._time_toggle.setEnabled(enabled)
+        self._speed_field.setEnabled(enabled)
+        self._speed_apply_button.setEnabled(enabled)
+        self._speed_reset_button.setEnabled(enabled)
+        self._freeze_field.setEnabled(enabled)
+        self._freeze_button.setEnabled(enabled)
         self._blend_combo.setEnabled(enabled)
         self._reset_transform_button.setEnabled(enabled)
         self._reset_opacity_button.setEnabled(enabled)
@@ -2824,6 +2943,243 @@ class _ClipCompositingPanel(QWidget):
         if bool(checked) == projection.transform.mirror_horizontal:
             return
         self.mirror_committed.emit(projection.clip_id, bool(checked))
+
+    def _on_time_toggle(self, expanded: bool) -> None:
+        """Show or hide the Clip time-map section (session-only UI state)."""
+
+        self._time_section.setVisible(bool(expanded))
+
+    def _publish_time_state(
+        self, projection: ClipCompositingEditorProjection
+    ) -> None:
+        """Publish the accepted speed and the exact predicted result."""
+
+        # The shared exact-numeric owner renders the accepted Fraction; a
+        # rounded float would be re-parsed into a different Project value the
+        # moment the field lost focus (1/3 -> "0.33" -> 33/100).
+        self._publish_field_text(
+            "clip_speed",
+            self._speed_field,
+            projection.project_revision,
+            _fraction_text(projection.speed),
+        )
+        self._freeze_button.setEnabled(
+            not projection.track_locked and not projection.is_freeze
+        )
+        self._speed_field.setEnabled(
+            not projection.track_locked and not projection.is_freeze
+        )
+        self._speed_apply_button.setEnabled(
+            not projection.track_locked and not projection.is_freeze
+        )
+        self._speed_reset_button.setEnabled(
+            not projection.track_locked and not projection.is_freeze
+        )
+        if projection.track_locked:
+            self._time_feedback_text = self.tr(
+                "Track is locked. Unlock it to change speed or insert a freeze."
+            )
+        elif projection.is_freeze:
+            self._time_feedback_text = self.tr(
+                "This Clip is a freeze frame and has no playback speed."
+            )
+        else:
+            self._time_feedback_text = ""
+        self._show_time_feedback(self._time_feedback_text)
+        self._publish_time_preview(projection, projection.speed)
+
+    def _publish_time_preview(
+        self, projection: ClipCompositingEditorProjection, speed: Fraction
+    ) -> None:
+        """Show the program duration and retained source range of one speed."""
+
+        source = projection.retained_source_span
+        rate = projection.edit_rate
+        if source is None or rate is None or projection.is_freeze:
+            self._time_preview.clear()
+            return
+        try:
+            program = floor_to_edit_frames(
+                Time.seconds(source.duration.to_fraction() / speed), rate
+            )
+        except CoreError:
+            self._time_preview.setText(
+                self.tr("This speed would leave less than one edit frame.")
+            )
+            return
+        frames = _duration_frame_count(program, rate)
+        self._time_preview.setText(self.tr(
+            "Program duration {program} ({frames}f), source {source_start} - "
+            "{source_end}"
+        ).format(
+            program=_format_time(program),
+            frames=frames,
+            source_start=_format_time(source.start),
+            source_end=_format_time(source.end),
+        ))
+
+    def _speed_candidate_problem(
+        self,
+        projection: ClipCompositingEditorProjection,
+        text: str,
+    ) -> tuple[Fraction | None, str]:
+        """Return the parsed candidate and one accurate problem description.
+
+        The candidate is only ever previewed: it is never written to the
+        Project, history, dirty flag or revision. The problem text is the same
+        reason the commit would be refused, so the field cannot promise a value
+        the domain would reject.
+        """
+
+        speed = _parse_fraction(text)
+        if speed is None:
+            return None, self.tr("Enter a speed as a number or a fraction.")
+        if speed < MIN_CLIP_SPEED or speed > MAX_CLIP_SPEED:
+            return None, self.tr("Speed must be between 0.10 and 16.00.")
+        source = projection.retained_source_span
+        rate = projection.edit_rate
+        if source is not None and rate is not None:
+            try:
+                floor_to_edit_frames(
+                    Time.seconds(source.duration.to_fraction() / speed), rate
+                )
+            except CoreError:
+                return None, self.tr(
+                    "This speed would leave less than one edit frame."
+                )
+        return speed, ""
+
+    def _on_speed_text_edited(self, text: str) -> None:
+        """Preview the typed candidate without touching any Project state."""
+
+        projection = self._projection
+        if projection is None or projection.track_locked or projection.is_freeze:
+            return
+        speed, problem = self._speed_candidate_problem(projection, text)
+        if problem:
+            self.set_time_map_feedback(problem)
+            # Keep showing the accepted result: the candidate is not committable.
+            self._publish_time_preview(projection, projection.speed)
+            return
+        self.set_time_map_feedback("")
+        assert speed is not None
+        self._publish_time_preview(projection, speed)
+
+    def eventFilter(self, watched: object, event: object) -> bool:  # noqa: N802
+        """Escape on the speed field discards the uncommitted candidate.
+
+        The window owns an Escape shortcut for fullscreen, so the field claims
+        the shortcut override first and then consumes the key press itself.
+        """
+
+        if watched is self._speed_field and event.type() in (
+            QEvent.Type.ShortcutOverride,
+            QEvent.Type.KeyPress,
+        ):
+            if event.key() == Qt.Key.Key_Escape:
+                if event.type() == QEvent.Type.ShortcutOverride:
+                    event.accept()
+                else:
+                    self._cancel_speed_candidate()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _cancel_speed_candidate(self) -> None:
+        projection = self._projection
+        if projection is None:
+            return
+        self._speed_field.setText(_fraction_text(projection.speed))
+        self._published_fields["clip_speed"] = (
+            projection.project_revision,
+            _fraction_text(projection.speed),
+        )
+        self.set_time_map_feedback("")
+        self._publish_time_preview(projection, projection.speed)
+
+    def _commit_speed_field(self) -> None:
+        """Submit the exact typed value, or restore the accepted one."""
+
+        projection = self._projection
+        if projection is None or projection.track_locked or projection.is_freeze:
+            return
+        speed, problem = self._speed_candidate_problem(
+            projection, self._speed_field.text()
+        )
+        if speed is None:
+            self._restore_speed_text(projection, problem)
+            return
+        if speed == projection.speed:
+            # Repeated confirmation of the accepted value: republish the exact
+            # text and never emit a transaction.
+            self._speed_field.setText(_fraction_text(projection.speed))
+            self._published_fields["clip_speed"] = (
+                projection.project_revision,
+                _fraction_text(projection.speed),
+            )
+            self._publish_time_preview(projection, speed)
+            return
+        self._publish_time_preview(projection, speed)
+        self.speed_committed.emit(projection.clip_id, speed)
+
+    def _restore_speed_text(
+        self,
+        projection: ClipCompositingEditorProjection,
+        reason: str,
+    ) -> None:
+        self._speed_field.setText(_fraction_text(projection.speed))
+        self._published_fields["clip_speed"] = (
+            projection.project_revision,
+            _fraction_text(projection.speed),
+        )
+        self._publish_time_preview(projection, projection.speed)
+        self.set_time_map_feedback(
+            reason
+            or self.tr("Speed must be between 0.10 and 16.00.")
+        )
+
+    def _reset_speed(self) -> None:
+        projection = self._projection
+        if projection is None or projection.track_locked or projection.is_freeze:
+            return
+        if projection.speed == 1:
+            return
+        self._publish_time_preview(projection, Fraction(1))
+        self.speed_committed.emit(projection.clip_id, Fraction(1))
+
+    def _commit_freeze_frame(self) -> None:
+        """Insert one freeze frame with the user's exact duration."""
+
+        projection = self._projection
+        if projection is None or projection.track_locked or projection.is_freeze:
+            return
+        try:
+            seconds = Fraction(self._freeze_field.text().strip())
+        except (ValueError, ZeroDivisionError):
+            self.set_time_map_feedback(
+                self.tr("Freeze duration must be a positive number of seconds.")
+            )
+            return
+        if seconds <= 0:
+            self.set_time_map_feedback(
+                self.tr("Freeze duration must be a positive number of seconds.")
+            )
+            return
+        self.freeze_requested.emit(projection.clip_id, Time.seconds(seconds))
+
+    def set_speed(self, speed: Fraction) -> None:
+        """Republish one accepted speed without emitting intent."""
+
+        self._speed_field.setText(_fraction_text(speed))
+
+    def set_time_map_feedback(self, text: str) -> None:
+        """Show one bounded, static reason for the last time-map submission."""
+
+        self._time_feedback_text = text
+        self._show_time_feedback(text)
+
+    def _show_time_feedback(self, text: str) -> None:
+        self._time_feedback.setText(text)
+        self._time_feedback.setVisible(bool(text))
 
     def mirror_horizontal(self) -> bool | None:
         projection = self._projection
@@ -4610,6 +4966,8 @@ class ReferencePreviewPanel(QWidget):
     clip_transform_committed = Signal(object, object)
     clip_opacity_committed = Signal(object, object)
     clip_mirror_committed = Signal(object, object)
+    clip_speed_committed = Signal(object, object)
+    clip_freeze_requested = Signal(object, object)
     clip_blend_mode_committed = Signal(object, object)
     effect_add_requested = Signal(object)
     effect_selection_changed = Signal(object, object)
@@ -5110,6 +5468,12 @@ class ReferencePreviewPanel(QWidget):
         self._compositing_panel.mirror_committed.connect(
             self.clip_mirror_committed.emit
         )
+        self._compositing_panel.speed_committed.connect(
+            self.clip_speed_committed.emit
+        )
+        self._compositing_panel.freeze_requested.connect(
+            self.clip_freeze_requested.emit
+        )
         self._compositing_panel.blend_mode_committed.connect(
             self.clip_blend_mode_committed.emit
         )
@@ -5312,6 +5676,11 @@ class ReferencePreviewPanel(QWidget):
         """Show one bounded static reason on the mirror control."""
 
         self._compositing_panel.set_mirror_feedback(text)
+
+    def show_time_map_feedback(self, text: str) -> None:
+        """Show one bounded static reason on the speed/freeze controls."""
+
+        self._compositing_panel.set_time_map_feedback(text)
 
     def discard_clip_numeric_drafts(self) -> None:
         """Restore the Transform/Opacity fields to the accepted projection.

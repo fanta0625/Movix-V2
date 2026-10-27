@@ -108,6 +108,18 @@ from ._color import (
     ProgramColorIntent,
     VideoColorInterpretation,
 )
+from ._time_map import (
+    MAX_CLIP_SPEED,
+    MIN_CLIP_SPEED,
+    ClipConstantSpeed,
+    ClipFreeze,
+    ClipTimeMap,
+    clip_played_source_duration,
+    clip_program_duration,
+    clip_retained_tail,
+    clip_source_offset,
+    floor_to_edit_frames,
+)
 from ._clip import (
     CLIP_TRANSFORM_POSITION_LIMIT,
     CLIP_TRANSFORM_SCALE_MAX,
@@ -121,6 +133,7 @@ from ._clip import (
     MediaElement,
     VideoElement,
     absolute_element_range,
+    element_played_source_range,
     validate_clip_media_bindings,
 )
 from ._detach import (
@@ -157,8 +170,10 @@ from ._clip_edit import copy_clip
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
 from ._project_codec import (
+    PROJECT_JSON_SCHEMA,
     PROJECT_JSON_V11_SCHEMA,
-    PROJECT_JSON_V12_SCHEMA as PROJECT_JSON_SCHEMA,
+    PROJECT_JSON_V12_SCHEMA,
+    PROJECT_JSON_V13_SCHEMA,
 )
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
@@ -297,6 +312,16 @@ __all__ = [
     "Clip",
     "ClipAnimation",
     "ClipBlendMode",
+    "ClipConstantSpeed",
+    "ClipFreeze",
+    "ClipTimeMap",
+    "MAX_CLIP_SPEED",
+    "MIN_CLIP_SPEED",
+    "clip_played_source_duration",
+    "clip_program_duration",
+    "clip_retained_tail",
+    "clip_source_offset",
+    "floor_to_edit_frames",
     "ClipColorAdjustments",
     "ClipCompositing",
     "ColorInterpretationOrigin",
@@ -343,6 +368,8 @@ __all__ = [
     "Metadata",
     "OriginalIdOwner",
     "PROJECT_JSON_SCHEMA",
+    "PROJECT_JSON_V12_SCHEMA",
+    "PROJECT_JSON_V13_SCHEMA",
     "PhysicalStreamSignature",
     "PlacementComponent",
     "ProgramCanvas",
@@ -377,6 +404,7 @@ __all__ = [
     "VideoFrameRateMode",
     "VideoStream",
     "absolute_element_range",
+    "element_played_source_range",
     "assemble_clip",
     "caption_frame_for_milliseconds",
     "copy_clip",

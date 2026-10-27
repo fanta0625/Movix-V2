@@ -10,7 +10,7 @@
 | 事实 | owner |
 | --- | --- |
 | 图文对象、样式、背景、Fade 与轨道不重叠不变量 | `movix.core._graphics`（对外 `movix.core`） |
-| 持久文档形状 | `movix.core._graphics_codec` + `_timeline_codec`（Project JSON v0.12） |
+| 持久文档形状 | `movix.core._graphics_codec` + `_timeline_codec`（Project JSON v0.13） |
 | 编辑事务与历史 | `movix.editing._edits` 的 Graphics 操作，经统一 `ProjectEditRequest`/transaction |
 | 节目可见性与叠放 | `movix.program`（`ProgramGraphicsLayer`） |
 | 逐字动画持久参数与校验 | `movix.core._graphics`（`GraphicsTextAnimation`） |
@@ -193,7 +193,7 @@ Inspector 与功能库的显式 Title/Lower Third/Graphic 添加读取当前标�
 - `GraphicObject` 不持有该字段；`SetGraphicsTextAnimationEdit` 对 Graphic 返回
   `invalid_operation` / `graphics_text_animation_requires_text`，不提供空操作伪支持。
 
-持久文档见 [Project JSON v0.12 §5.2](../formats/PROJECT_JSON_V0_12.md)。编辑器入口 `SetGraphicsTextAnimationEdit`
+持久文档见 [Project JSON v0.12 §5.2](../formats/PROJECT_JSON_V0_12.md)（v0.13 只增量 `time_map`）。编辑器入口 `SetGraphicsTextAnimationEdit`
 经唯一 `ProjectEditRequest`/transaction：一次设置或清除 = 一个 history entry、一次 revision 推进。
 
 ### 10.2 分段与时间政策（唯一实现）

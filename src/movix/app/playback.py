@@ -168,10 +168,15 @@ class AudioDecodeContribution:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_range, TimeRange):
             raise TypeError("source_range must be a TimeRange")
+        if not isinstance(self.speed, Fraction) or isinstance(self.speed, bool):
+            raise TypeError("speed must be an exact Fraction")
+        if self.speed <= 0:
+            raise ValueError("speed must be greater than zero")
         if not isinstance(self.physical_first_presentation_time, Time):
             raise TypeError("physical_first_presentation_time must be a Time")
         if (
@@ -217,11 +222,15 @@ class AudioDecodeRequest:
                 "contributions must contain AudioDecodeContribution values"
             )
         if any(
-            value.source_range.duration != self.timeline_range.duration
+            Time.seconds(
+                self.timeline_range.duration.to_fraction() * value.speed
+            )
+            != value.source_range.duration
             for value in contributions
         ):
             raise ValueError(
-                "Audio decode contribution durations must match the request range"
+                "Audio decode contribution durations must match the request "
+                "range at the contribution speed"
             )
         object.__setattr__(self, "contributions", contributions)
 

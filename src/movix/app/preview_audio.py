@@ -37,6 +37,7 @@ class ResolvedPreviewAudioContent:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    speed: Fraction = Fraction(1)
 
 
 @dataclass(frozen=True, slots=True)

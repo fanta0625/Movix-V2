@@ -9,8 +9,16 @@ from dataclasses import dataclass
 from enum import Enum
 
 from movix.core import (
-    Clip, CoreError, FrameRate, Project, Time, TimeRange,
-    TransitionAlignment, TransitionKind, absolute_element_range,
+    Clip,
+    CoreError,
+    FrameRate,
+    Project,
+    Time,
+    TimeRange,
+    TransitionAlignment,
+    TransitionKind,
+    absolute_element_range,
+    element_played_source_range,
 )
 
 
@@ -279,11 +287,19 @@ def _inspect_cross_dissolve(
             return _TransitionInspection("source_duration_unknown", **identity)
         if video.source_range.end > duration:
             return _TransitionInspection("source_bounds_invalid", **identity)
+        # A speed Clip keeps its whole retained source window but plays only a
+        # prefix of it, so the outgoing handle starts at the *played* end.
+        played_end = element_played_source_range(
+            left if outgoing else right, video
+        ).end
+        speed = (left if outgoing else right).speed
         available = (
-            duration - video.source_range.end
-            if outgoing else video.source_range.start
+            duration - played_end if outgoing else video.source_range.start
         )
-        handles.append(_whole_frames(available, rate))
+        handle_frames = _whole_frames(
+            Time.seconds(available.to_fraction() / speed), rate
+        )
+        handles.append(handle_frames)
     left_handle, right_handle = handles
     pre_cap = min(_whole_frames(left_range.duration, rate), right_handle)
     post_cap = min(_whole_frames(right_range.duration, rate), left_handle)

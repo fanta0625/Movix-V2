@@ -370,7 +370,7 @@ def timeline_transition_issues(
     media/frame proof remains an app admission responsibility.
     """
 
-    from ._clip import absolute_element_range
+    from ._clip import absolute_element_range, element_played_source_range
     from ._timeline import Timeline
 
     if not isinstance(timeline, Timeline):
@@ -476,8 +476,15 @@ def timeline_transition_issues(
                     )
                     continue
                 if stream.duration is not None and post > 0:
+                    played_left_end = element_played_source_range(
+                        left, left_video
+                    ).end
                     available = _whole_frames(
-                        stream.duration - left_video.source_range.end, edit_rate
+                        Time.seconds(
+                            (stream.duration - played_left_end).to_fraction()
+                            / left.speed
+                        ),
+                        edit_rate,
                     )
                     if available < post:
                         issues.append(
@@ -505,7 +512,11 @@ def timeline_transition_issues(
                     continue
                 if stream.duration is not None and pre > 0:
                     available = _whole_frames(
-                        right_video.source_range.start, edit_rate
+                        Time.seconds(
+                            right_video.source_range.start.to_fraction()
+                            / right.speed
+                        ),
+                        edit_rate,
                     )
                     if available < pre:
                         issues.append(

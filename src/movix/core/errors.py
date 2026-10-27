@@ -36,6 +36,8 @@ class ErrorCode(str, Enum):
     INVALID_AV_LINK = "invalid_av_link"
     LINKED_EDIT_REQUIRED = "linked_edit_required"
     TRACK_LOCKED = "track_locked"
+    INVALID_CLIP_SPEED = "invalid_clip_speed"
+    AUDIO_TIME_STRETCH_UNAVAILABLE = "audio_time_stretch_unavailable"
 
 
 class CoreError(Exception):
