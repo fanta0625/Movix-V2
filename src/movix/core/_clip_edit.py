@@ -41,6 +41,7 @@ from ._clip import (
     VideoElement,
 )
 from ._effects import _copy_effects_for_new_clip
+from ._lut import ClipCreativeLut
 from ._time_map import ClipFreeze, ClipTimeMap
 from ._types import EntityId
 from ._validation import validate_entity_id
@@ -217,6 +218,22 @@ def _retained_color(
     return None
 
 
+def _retained_lut(
+    clip: Clip, elements: Sequence[ClipElement]
+) -> ClipCreativeLut | None:
+    """Return the creative LUT reference a rebuilt result must carry.
+
+    A creative LUT is a Program colour operation on decoded video, so move,
+    trim, slip, ripple, roll and split keep the exact reference on every result
+    that still has a video element. A result with no video element carries None
+    so no orphan LUT reference survives a detach/overwrite-derived removal.
+    """
+
+    if any(isinstance(element, VideoElement) for element in elements):
+        return clip.lut
+    return None
+
+
 def _copy_compositing_for_result(
     compositing: ClipCompositing | None,
     *,
@@ -310,6 +327,7 @@ def _rebuild(
         compositing=compositing,
         effects=effects,
         color=_retained_color(clip, element_values),
+        lut=_retained_lut(clip, element_values),
         audio_fade=_retained_audio_fade(clip, element_values),
         time_map=clip.time_map,
     )
@@ -606,6 +624,7 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         compositing=clip.compositing,
         effects=clip.effects,
         color=clip.color,
+        lut=clip.lut,
         audio_fade=clip.audio_fade,
         time_map=clip.time_map,
     )
@@ -1038,6 +1057,7 @@ def copy_clip(
         compositing=compositing,
         effects=effects,
         color=_retained_color(clip, elements),
+        lut=_retained_lut(clip, elements),
         audio_fade=_retained_audio_fade(clip, elements),
         time_map=clip.time_map,
     )

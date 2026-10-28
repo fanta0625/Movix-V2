@@ -1319,6 +1319,11 @@ class WorkspaceDriver(QtSemanticDriver):
             description="no modal dialog left open",
         )
 
+    def open_lut_panel(self) -> None:
+        """Reveal the creative LUT inspector through its feature-library card."""
+
+        self.open_library_tool("color", "lut")
+
     def open_library_tool(self, section: str, tool: str) -> None:
         """Select a discovery card using its stable tool identity."""
         from PySide6.QtCore import Qt
@@ -7030,6 +7035,7 @@ class PreviewDriver(QtSemanticDriver):
             self.root.compositing_panel(), self.root.keyframe_panel(),
             self.root.animation_preset_panel(),
             self.root.effects_panel(), self.root.color_panel(),
+            self.root.lut_panel(),
         ):
             widget = panel.findChild(object_type, object_name)
             if widget is not None:
@@ -7346,6 +7352,47 @@ class PreviewDriver(QtSemanticDriver):
         if widget is None:
             raise AssertionError("color panel has no bypass checkbox")
         return widget.isChecked()
+
+    def lut_projection(self) -> Any | None:
+        return self.root.clip_lut_projection()
+
+    def lut_library_names(self) -> tuple[str, ...]:
+        return self.root.lut_panel().library_names()
+
+    def select_lut_library_entry(self, name: str) -> None:
+        """Select one browsable LUT entry through the real list control."""
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._inspector_child(QListWidget, "movix-lut-library")
+        if widget is None:
+            raise AssertionError("LUT panel has no library list")
+        panel = self.root.lut_panel()
+        if not panel.select_library_entry(name):
+            raise AssertionError(f"LUT library has no entry {name!r}")
+        self.process_events()
+
+    def click_lut_control(self, object_name: str) -> None:
+        from PySide6.QtWidgets import QWidget
+
+        widget = self._inspector_child(QWidget, object_name)
+        if widget is None:
+            raise AssertionError(f"LUT panel has no control {object_name!r}")
+        self._click_widget(widget, description=f"LUT control {object_name}")
+
+    def set_lut_intensity(self, text: str, *, commit: bool = True) -> None:
+        self.set_compositing_field("movix-lut-intensity", text, commit=commit)
+
+    def lut_intensity_text(self) -> str:
+        return self.root.lut_panel().intensity_text()
+
+    def lut_feedback_text(self) -> str:
+        return self.root.lut_panel().feedback_text()
+
+    def lut_apply_enabled(self) -> bool:
+        return self.root.lut_panel().is_apply_enabled()
+
+    def lut_intensity_enabled(self) -> bool:
+        return self.root.lut_panel().is_intensity_enabled()
 
     def show_scopes(self, visible: bool = True) -> None:
         toggle = self.root.scopes_toggle()

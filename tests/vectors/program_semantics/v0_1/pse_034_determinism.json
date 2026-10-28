@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "unicode_and_discovery_order_determinism",
   "project": {
-    "schema": "movix.project.v0.13",
+    "schema": "movix.project.v0.14",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {

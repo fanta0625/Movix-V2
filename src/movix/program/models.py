@@ -14,6 +14,7 @@ from movix.core import (
     CaptionStyle,
     ClipBlendMode,
     ClipColorAdjustments,
+    ClipCreativeLut,
     ClipEffect,
     ClipTransform,
     ConformPolicy,
@@ -101,6 +102,7 @@ class ProgramCapabilityKind(str, Enum):
     VIDEO_TRANSITION = "video_transition"
     VIDEO_EFFECT_STACK = "video_effect_stack"
     VIDEO_CLIP_COLOR_GRADE = "video_clip_color_grade"
+    VIDEO_CLIP_CREATIVE_LUT = "video_clip_creative_lut"
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
@@ -442,6 +444,7 @@ class ProgramVideoLayer:
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments = ClipColorAdjustments()
+    lut: ClipCreativeLut | None = None
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -483,6 +486,8 @@ class ProgramVideoLayer:
         _require_effects(self.effects, field_name="effects")
         if not isinstance(self.color, ClipColorAdjustments):
             raise TypeError("color must be a ClipColorAdjustments")
+        if self.lut is not None and not isinstance(self.lut, ClipCreativeLut):
+            raise TypeError("lut must be a ClipCreativeLut or None")
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("transform must be a ClipTransform")
         _require_opacity(self.opacity, field_name="opacity")
@@ -724,6 +729,7 @@ class ProgramInstantVideo:
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments = ClipColorAdjustments()
+    lut: ClipCreativeLut | None = None
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -739,6 +745,8 @@ class ProgramInstantVideo:
         )
         if not isinstance(self.color, ClipColorAdjustments):
             raise TypeError("color must be a ClipColorAdjustments")
+        if self.lut is not None and not isinstance(self.lut, ClipCreativeLut):
+            raise TypeError("lut must be a ClipCreativeLut or None")
         _require_transition_fields(
             self.transition_id,
             self.mix_weight,
@@ -1411,6 +1419,7 @@ class ProgramCapabilityRequirement:
             ProgramCapabilityKind.VIDEO_TRANSITION,
             ProgramCapabilityKind.VIDEO_EFFECT_STACK,
             ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
+            ProgramCapabilityKind.VIDEO_CLIP_CREATIVE_LUT,
         ):
             self._require_absent(
                 "source",
@@ -1546,11 +1555,12 @@ _CAPABILITY_SORT_RANK = {
     ProgramCapabilityKind.VIDEO_TRANSITION: 6,
     ProgramCapabilityKind.VIDEO_EFFECT_STACK: 7,
     ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE: 8,
-    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 9,
-    ProgramCapabilityKind.VIDEO_HARD_CUT: 10,
-    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 11,
-    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 12,
-    ProgramCapabilityKind.CANONICAL_SILENCE: 13,
+    ProgramCapabilityKind.VIDEO_CLIP_CREATIVE_LUT: 9,
+    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 10,
+    ProgramCapabilityKind.VIDEO_HARD_CUT: 11,
+    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 12,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 13,
+    ProgramCapabilityKind.CANONICAL_SILENCE: 14,
 }
 
 

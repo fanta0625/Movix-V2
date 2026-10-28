@@ -75,6 +75,7 @@ __all__ = (
     "PROJECT_JSON_V11_SCHEMA",
     "PROJECT_JSON_V12_SCHEMA",
     "PROJECT_JSON_V13_SCHEMA",
+    "PROJECT_JSON_V14_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
@@ -90,9 +91,14 @@ PROJECT_JSON_V11_SCHEMA = "movix.project.v0.11"
 # time-map cutover.
 PROJECT_JSON_V12_SCHEMA = "movix.project.v0.12"
 
-# Current single writer/reader schema (Contract §4).
+# Historical schema token: v0.13 documents (Clip time map) are rejected by the
+# current reader and are kept only as the documented history of the Clip
+# creative LUT cutover.
 PROJECT_JSON_V13_SCHEMA = "movix.project.v0.13"
-PROJECT_JSON_SCHEMA = PROJECT_JSON_V13_SCHEMA
+
+# Current single writer/reader schema (Contract §4).
+PROJECT_JSON_V14_SCHEMA = "movix.project.v0.14"
+PROJECT_JSON_SCHEMA = PROJECT_JSON_V14_SCHEMA
 
 _ROOT_FIELDS = {
     "schema",
@@ -126,7 +132,7 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V13_SCHEMA,
+        "schema": PROJECT_JSON_V14_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -166,14 +172,14 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V13_SCHEMA:
+    if schema != PROJECT_JSON_V14_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V13_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V14_SCHEMA],
             },
         )
 

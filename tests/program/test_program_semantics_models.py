@@ -113,6 +113,7 @@ def test_video_layer_carries_compositing_and_has_no_fit_fields() -> None:
         "blend_mode",
         "effects",
         "color",
+        "lut",
         "transition_id",
         "mix_weight",
         "fade_color",

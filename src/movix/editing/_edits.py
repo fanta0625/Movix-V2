@@ -49,6 +49,7 @@ from movix.core import (
     ClipAudioFade,
     ClipBlendMode,
     ClipColorAdjustments,
+    ClipCreativeLut,
     ClipCompositing,
     ClipEffect,
     ClipTransform,
@@ -219,6 +220,7 @@ __all__ = (
     "CreateFreezeFrameEdit",
     "SetClipMirrorEdit",
     "SetClipColorEdit",
+    "SetClipLutEdit",
     "SetClipOpacityEdit",
     "SetVideoColorInterpretationEdit",
     "RemoveVideoColorInterpretationEdit",
@@ -1086,6 +1088,29 @@ class SetClipColorEdit:
         )
         if not isinstance(self.color, ClipColorAdjustments):
             raise TypeError("color must be a ClipColorAdjustments")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipLutEdit:
+    """Replace or remove one video Clip's creative LUT reference.
+
+    The creative LUT is Clip-owned static content (Color Contract section 12):
+    one explicit user submission - apply, replace, change intensity, reset the
+    intensity or remove - is one history transaction. ``lut=None`` removes the
+    reference. A value equal to the current value is a no-op in the shared
+    history engine, and only a Clip that carries a video element is a legal
+    target.
+    """
+
+    clip_id: EntityId
+    lut: ClipCreativeLut | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if self.lut is not None and not isinstance(self.lut, ClipCreativeLut):
+            raise TypeError("lut must be a ClipCreativeLut or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2112,6 +2137,7 @@ GraphEditOperation = (
     | SetClipOpacityEdit
     | SetClipBlendModeEdit
     | SetClipColorEdit
+    | SetClipLutEdit
     | SetClipAudioFadeEdit
     | SetVideoColorInterpretationEdit
     | RemoveVideoColorInterpretationEdit
@@ -2200,6 +2226,7 @@ _DEFAULT_NAMES = {
     SetClipOpacityEdit: "Set Clip Opacity",
     SetClipBlendModeEdit: "Set Clip Blend Mode",
     SetClipColorEdit: "Set Clip Color",
+    SetClipLutEdit: "Set Clip LUT",
     SetClipAudioFadeEdit: "Set Clip Audio Fade",
     SetVideoColorInterpretationEdit: "Set Video Color Interpretation",
     RemoveVideoColorInterpretationEdit: "Remove Video Color Interpretation",
@@ -2412,6 +2439,7 @@ def _apply_clip_compositing(
         compositing=updated_compositing,
         effects=clip.effects,
         color=clip.color,
+        lut=clip.lut,
         audio_fade=clip.audio_fade,
         time_map=clip.time_map,
     )
@@ -2449,6 +2477,47 @@ def _apply_clip_color(
         compositing=clip.compositing,
         effects=clip.effects,
         color=operation.color,
+        audio_fade=clip.audio_fade,
+        time_map=clip.time_map,
+    )
+    editor._replace_item(track, updated)  # type: ignore[attr-defined]
+
+
+def _apply_clip_lut(
+    editor: object,
+    operation: SetClipLutEdit,
+) -> None:
+    """Rewrite one video Clip's creative LUT reference in place.
+
+    The target Clip must own a video element; a locked Track is rejected by the
+    shared _locked_owner guard before any candidate is published. Resolving the
+    referenced LUT content is not this layer's job: the persistent reference is
+    the exact content identity the user applied, and Preview/Export re-verify
+    it before consuming pixels.
+    """
+
+    track, clip = editor._locked_owner(  # type: ignore[attr-defined]
+        operation.clip_id
+    )
+    if clip.compositing is None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip creative LUT requires a Clip with a video Element",
+            entity_id=clip.id,
+            path=f"clips.{clip.id}.lut",
+            details={"reason": "clip_has_no_video_element"},
+        )
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=clip.compositing,
+        effects=clip.effects,
+        color=clip.color,
+        lut=operation.lut,
         audio_fade=clip.audio_fade,
         time_map=clip.time_map,
     )
@@ -2506,6 +2575,7 @@ def _apply_clip_audio_fade(
         compositing=clip.compositing,
         effects=clip.effects,
         color=clip.color,
+        lut=clip.lut,
         audio_fade=fade,
         time_map=clip.time_map,
     )
@@ -2649,6 +2719,7 @@ def _apply_clip_effects(
         compositing=clip.compositing,
         effects=tuple(effects),
         color=clip.color,
+        lut=clip.lut,
         audio_fade=clip.audio_fade,
         time_map=clip.time_map,
     )
@@ -2858,6 +2929,7 @@ def _replace_clip_with_compositing(
         compositing=compositing,
         effects=clip.effects,
         color=clip.color,
+        lut=clip.lut,
         audio_fade=clip.audio_fade,
         time_map=clip.time_map,
     )
@@ -3402,6 +3474,12 @@ def _apply_operation(
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)
         _apply_clip_color(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetClipLutEdit):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_lut(editor, operation)
         candidate.validate()
         return candidate
     if isinstance(

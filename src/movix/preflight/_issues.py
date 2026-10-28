@@ -11,7 +11,11 @@ from movix.core import (
     PhysicalStreamSignature,
     StreamKind,
 )
-from movix.media import ColorReadinessState, MediaBaselineChanged
+from movix.media import (
+    ColorReadinessState,
+    LutResolutionState,
+    MediaBaselineChanged,
+)
 from movix.program import (
     ProgramCapabilityRequirement,
     ProgramSourceDependency,
@@ -105,6 +109,8 @@ class ProgramPreflightBlockedCode(str, Enum):
     COLOR_UNSUPPORTED = "color_unsupported"
     COLOR_UNKNOWN = "color_unknown"
     COLOR_STALE = "color_stale"
+    LUT_MISSING = "lut_missing"
+    LUT_SIZE_MISMATCH = "lut_size_mismatch"
     COLOR_BINDING_MISMATCH = "color_binding_mismatch"
 
 
@@ -363,6 +369,40 @@ class ProgramPreflightColorIssue:
     @property
     def recovery_actions(self) -> tuple[ProgramMediaRecoveryAction, ...]:
         return _recovery_actions_for_code(self.code)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramPreflightLutIssue:
+    """One Program video Clip whose creative LUT content is not usable.
+
+    A creative LUT is content-addressed, so a deleted, replaced or edited file
+    all mean the applied content is unavailable; a recorded grid size that the
+    resolved content does not match is the only other blocking shape. Both stop
+    Program Preview and Export instead of rendering without the LUT.
+    """
+
+    code: ProgramPreflightBlockedCode
+    clip_id: str
+    lut_id: str
+    state: LutResolutionState
+
+    def __post_init__(self) -> None:
+        expected_state = {
+            ProgramPreflightBlockedCode.LUT_MISSING: (
+                LutResolutionState.MISSING
+            ),
+            ProgramPreflightBlockedCode.LUT_SIZE_MISMATCH: (
+                LutResolutionState.SIZE_MISMATCH
+            ),
+        }.get(self.code)
+        if expected_state is None:
+            raise ValueError("invalid code for ProgramPreflightLutIssue")
+        if not isinstance(self.clip_id, str) or not self.clip_id:
+            raise ValueError("clip_id must be a non-empty identity")
+        if not isinstance(self.lut_id, str) or not self.lut_id:
+            raise ValueError("lut_id must be a non-empty identity")
+        if self.state is not expected_state:
+            raise ValueError("creative LUT issue state must match its code")
 
 
 @dataclass(frozen=True, slots=True)

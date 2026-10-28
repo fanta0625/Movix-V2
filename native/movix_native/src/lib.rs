@@ -35,7 +35,7 @@ use caption::{
 };
 use compositor::{
     compose_canvas_layers as compose_layers_impl, ColorGradeSpec,
-    CompositorLayer, EffectSpec, MaskSpec, EFFECT_BLUR, EFFECT_CROP,
+    CompositorLayer, EffectSpec, LutSpec, MaskSpec, EFFECT_BLUR, EFFECT_CROP,
     EFFECT_SHARPEN, MASK_ELLIPSE, MASK_RECTANGLE, NO_GROUP,
 };
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
@@ -313,6 +313,7 @@ impl NativeExecutionWindowVideo {
         effects=None,
         color_grade=None,
         clip_mirrored_horizontally=false,
+        creative_lut=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -351,6 +352,7 @@ impl NativeExecutionWindowVideo {
         effects: Option<Vec<Py<NativeEffect>>>,
         color_grade: Option<&Bound<'_, NativeColorGrade>>,
         clip_mirrored_horizontally: bool,
+        creative_lut: Option<&Bound<'_, NativeLut>>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -447,6 +449,7 @@ impl NativeExecutionWindowVideo {
                         blue_gain: borrowed.blue_gain,
                     }
                 }),
+                lut: lut_spec(creative_lut),
             }),
         })
     }
@@ -2130,6 +2133,76 @@ impl NativeColorGrade {
     }
 }
 
+/// One Clip-owned creative 3D LUT resolved by the single movix.media encoder.
+///
+/// ``size`` is the grid edge, ``intensity_num``/``intensity_den`` the exact
+/// blend amount and ``grid`` the packed little-endian ``f32`` RGB grid in
+/// ``.cube`` order. The grid is validated once here so the per-frame pixel
+/// stage never has to re-check the whole table.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeLut {
+    size: u32,
+    intensity_num: i64,
+    intensity_den: i64,
+    grid: std::sync::Arc<Vec<f32>>,
+}
+
+#[pymethods]
+impl NativeLut {
+    #[new]
+    fn new(
+        size: u32,
+        intensity_num: i64,
+        intensity_den: i64,
+        grid: &Bound<'_, PyBytes>,
+    ) -> PyResult<Self> {
+        if !(2..=65).contains(&size) {
+            return Err(PyValueError::new_err(
+                "creative LUT grid size must be within 2..=65",
+            ));
+        }
+        if intensity_den <= 0 || intensity_num < 0 || intensity_num > intensity_den {
+            return Err(PyValueError::new_err(
+                "creative LUT intensity must be within [0, 1]",
+            ));
+        }
+        let raw = grid.as_bytes();
+        let expected = size as usize * size as usize * size as usize * 3;
+        if raw.len() != expected * 4 {
+            return Err(PyValueError::new_err(
+                "creative LUT grid payload does not match its size",
+            ));
+        }
+        let mut values = Vec::with_capacity(expected);
+        for chunk in raw.chunks_exact(4) {
+            let value = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                return Err(PyValueError::new_err(
+                    "creative LUT grid values must be finite and within [0, 1]",
+                ));
+            }
+            values.push(value);
+        }
+        Ok(NativeLut {
+            size,
+            intensity_num,
+            intensity_den,
+            grid: std::sync::Arc::new(values),
+        })
+    }
+}
+
+fn lut_spec(value: Option<&Bound<'_, NativeLut>>) -> Option<LutSpec> {
+    value.map(|lut| {
+        let borrowed = lut.borrow();
+        LutSpec {
+            size: borrowed.size,
+            intensity: borrowed.intensity_num as f64 / borrowed.intensity_den as f64,
+            grid: borrowed.grid.clone(),
+        }
+    })
+}
+
 fn caption_pyerr(error: caption::CaptionError) -> PyErr {
     NativeMediaError::new_err((error.code, error.message, None::<i64>))
 }
@@ -2615,11 +2688,16 @@ struct NativeCompositorLayer {
     fade_blue: Option<u8>,
     effects: Vec<EffectSpec>,
     grade: Option<ColorGradeSpec>,
+    lut: Option<LutSpec>,
 }
 
 impl NativeCompositorLayer {
     fn resolved_grade(&self) -> Option<ColorGradeSpec> {
         self.grade
+    }
+
+    fn resolved_lut(&self) -> Option<LutSpec> {
+        self.lut.clone()
     }
 }
 
@@ -2654,6 +2732,7 @@ impl NativeCompositorLayer {
         effects=None,
         color_grade=None,
         clip_mirrored_horizontally=false,
+        creative_lut=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2685,6 +2764,7 @@ impl NativeCompositorLayer {
         effects: Option<Vec<Py<NativeEffect>>>,
         color_grade: Option<&Bound<'_, NativeColorGrade>>,
         clip_mirrored_horizontally: bool,
+        creative_lut: Option<&Bound<'_, NativeLut>>,
     ) -> PyResult<Self> {
         Ok(NativeCompositorLayer {
             raster,
@@ -2724,6 +2804,7 @@ impl NativeCompositorLayer {
                     blue_gain: borrowed.blue_gain,
                 }
             }),
+            lut: lut_spec(creative_lut),
         })
     }
 }
@@ -2812,6 +2893,7 @@ fn compose_canvas_layers(
             },
             effects: layer.effects.clone(),
             grade: layer.resolved_grade(),
+            lut: layer.resolved_lut(),
         });
     }
     let caption_paint = match caption {
@@ -3033,6 +3115,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeCancelToken>()?;
     module.add_class::<NativeExecutionWindowVideo>()?;
     module.add_class::<NativeColorGrade>()?;
+    module.add_class::<NativeLut>()?;
     module.add_class::<NativeScopeMeasurement>()?;
     module.add_function(wrap_pyfunction!(measure_program_scopes, module)?)?;
     module.add_class::<NativeVideoLayerDemand>()?;

@@ -15,8 +15,11 @@ from movix.core import (
 from movix.media import (
     AudioOutputSpec,
     AudioSampleFormat,
+    LutLibrary,
+    LutResourceError,
     audio_sample_index_at_or_after,
     resolve_audio_sample_window,
+    resolve_creative_lut,
 )
 from movix.program import (
     ProgramAudioSpan,
@@ -146,8 +149,16 @@ def video_frame_index_at_or_after(at: Time, frame_rate: FrameRate) -> int:
 def build_export_plan(
     program: ProgramEvaluationSuccess,
     preset_id: ExportPresetId,
+    *,
+    lut_library: LutLibrary | None = None,
 ) -> ExportPlan:
-    """Build the backend plan from one exact admitted FULL Program result."""
+    """Build the backend plan from one exact admitted FULL Program result.
+
+    Creative LUT content is resolved here, once, from the exact content
+    identity each Clip records. The resolved grid becomes part of the frozen
+    plan, so a job started afterwards can never read different LUT bytes and a
+    missing LUT blocks the plan instead of rendering without it.
+    """
     if type(program) is not ProgramEvaluationSuccess:
         raise TypeError("program must be an exact ProgramEvaluationSuccess")
     semantics = program.semantics
@@ -169,7 +180,7 @@ def build_export_plan(
     )
     dependencies = {value.source: value for value in program.source_dependencies}
     segments = tuple(
-        _program_render_segment(value, dependencies)
+        _program_render_segment(value, dependencies, lut_library)
         for value in semantics.segments
     )
     duration = header.eos
@@ -212,6 +223,7 @@ def build_export_plan(
 def _program_render_segment(
     segment: ProgramSegment,
     dependencies: dict[object, ProgramSourceDependency],
+    lut_library: LutLibrary | None = None,
 ) -> RenderSegment:
     timeline_range = segment.timeline_range
     video_layers: list[VideoRenderSource] = []
@@ -245,6 +257,7 @@ def _program_render_segment(
                 blend_mode=video_span.blend_mode,
                 effects=video_span.effects,
                 color=video_span.color,
+                lut=_resolved_segment_lut(video_span.lut, lut_library),
                 color_interpretation=(
                     video_dependency.color_interpretation
                 ),
@@ -497,6 +510,26 @@ def _validate_partition(segments: tuple[RenderSegment, ...], duration: Time) -> 
             "RenderSegments must cover the complete Timeline duration",
             details={"cursor": cursor, "timeline_duration": duration},
         )
+
+
+def _resolved_segment_lut(
+    reference: object,
+    lut_library: LutLibrary | None,
+):
+    """Resolve one Program layer's creative LUT for the frozen plan."""
+
+    if reference is None or reference.intensity == 0:
+        # Zero intensity is the documented identity: the Clip renders the
+        # pre-LUT raster, so no LUT content has to be read for this job.
+        return None
+    try:
+        return resolve_creative_lut(reference, lut_library)
+    except LutResourceError as error:
+        raise _export_plan_error(
+            ExportPlanErrorCode.LUT_UNAVAILABLE,
+            "Creative LUT content is not available for this Clip",
+            entity_id=getattr(reference, "lut_id", None),
+        ) from None
 
 
 def _source_revision_requests(

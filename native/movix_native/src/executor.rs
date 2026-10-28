@@ -38,7 +38,7 @@ use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
 use crate::compositor::{
     canvas_raster_size, compose_canvas_layers_with_scratch, ColorGradeSpec,
-    CompositorLayer, EffectSpec, NO_GROUP,
+    CompositorLayer, EffectSpec, LutSpec, NO_GROUP,
 };
 
 /// Base LRU session budget, extended only for the protected active work set.
@@ -122,6 +122,9 @@ pub struct WindowVideoContribution {
     /// Optional Clip-owned basic grade, applied after color normalization and
     /// before the effect stack by the same shared compositor.
     pub grade: Option<ColorGradeSpec>,
+    /// Optional Clip-owned creative LUT, applied after the basic grade and
+    /// before the effect stack by the same shared compositor.
+    pub lut: Option<LutSpec>,
 }
 
 impl WindowVideoContribution {
@@ -1951,7 +1954,8 @@ fn decode_task(
             mix_weight: contribution.mix_weight,
             fade_color: contribution.fade_color,
             effects: contribution.effects.clone(),
-            grade: contribution.grade,
+            grade: contribution.grade.clone(),
+            lut: contribution.lut.clone(),
         });
     }
     let canvas = task.demand.top_contribution();
@@ -2009,6 +2013,7 @@ mod tests {
             fade_color: None,
             effects: Vec::new(),
             grade: None,
+            lut: None,
         })
     }
 

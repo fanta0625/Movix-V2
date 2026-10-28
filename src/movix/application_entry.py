@@ -1308,6 +1308,8 @@ _PREVIEW_PREFLIGHT_CODES = {
     b"color_unknown",
     b"color_stale",
     b"color_binding_mismatch",
+    b"lut_missing",
+    b"lut_size_mismatch",
 }
 _PREVIEW_PHASE_CODES = {
     b"plan": _PREVIEW_PLAN_CODES,

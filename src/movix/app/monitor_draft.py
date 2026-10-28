@@ -7,7 +7,7 @@ surface family:
 * :class:`MonitorGraphicsDraft` — one uncommitted Title / Lower Third / Graphic
   object,
 * :class:`MonitorVideoParameterDraft` — uncommitted Clip Transform, Clip
-  Opacity and/or effect-stack entries of exactly one video Clip,
+  Opacity, creative LUT and/or effect-stack entries of exactly one video Clip,
 * :class:`MonitorVideoTransformSetDraft` — uncommitted Clip Transform of
   several video Clips at once (one canvas batch gesture),
 * :class:`MonitorAudioLevelDraft` — an uncommitted Audio Element and/or Media
@@ -47,6 +47,7 @@ from movix.core import (
     AUDIO_LEVEL_MIN_DB,
     BlurEffectParams,
     ClipAudioFade,
+    ClipCreativeLut,
     ClipEffectKind,
     ClipTransform,
     CropEffectParams,
@@ -135,17 +136,23 @@ class MonitorEffectDraft:
 class MonitorVideoParameterDraft:
     """Uncommitted Clip-owned video parameters of exactly one video Clip.
 
-    ``transform``/``opacity`` replace the accepted static value of that Clip;
-    ``effects`` replaces the parameters (and/or static mask) of the accepted
-    entries it names. Order, enablement, active range and any accepted entry the
-    draft does not name keep their persisted value, so a draft can never
-    re-order, add, drop or re-kind an effect entry.
+    ``transform``/``opacity``/``lut`` replace the accepted static value of
+    that Clip; ``effects`` replaces the parameters (and/or static mask) of the
+    accepted entries it names. Order, enablement, active range and any accepted
+    entry the draft does not name keep their persisted value, so a draft can
+    never re-order, add, drop or re-kind an effect entry.
+
+    ``lut`` is the whole candidate creative LUT value - a library candidate the
+    user is browsing, or the accepted reference at a different intensity. The
+    draft therefore previews a LUT the Clip does not own yet without writing
+    anything, and it can never change a Clip that has no video element.
     """
 
     clip_id: EntityId
     transform: ClipTransform | None = None
     opacity: Fraction | None = None
     effects: tuple[MonitorEffectDraft, ...] = ()
+    lut: ClipCreativeLut | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.clip_id, field_name="clip_id")
@@ -153,6 +160,8 @@ class MonitorVideoParameterDraft:
             self.transform, ClipTransform
         ):
             raise TypeError("transform must be a ClipTransform or None")
+        if self.lut is not None and not isinstance(self.lut, ClipCreativeLut):
+            raise TypeError("lut must be a ClipCreativeLut or None")
         if self.opacity is not None:
             if not isinstance(self.opacity, Fraction) or isinstance(
                 self.opacity, bool

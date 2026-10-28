@@ -35,6 +35,108 @@ def _clip(session: object):
     return session.observe().project.timeline.get_clip("video-a")
 
 
+def _open_color_tab(qt_application: object, tmp_path: Path):
+    """Open the grading fixture with one video Clip selected and bound."""
+
+    from movix.ui.qt import WorkspaceWindow
+    from tests.ui.support import WorkspaceDriver
+
+    path = tmp_path / "color-tab.movix"
+    shutil.copyfile(_FIXTURE, path)
+    media = _FIXTURE.with_name("av_sync_preview.mp4")
+    shutil.copyfile(media, tmp_path / media.name)
+
+    window = WorkspaceWindow()
+    assert window.open_project(path) is not None
+    window.resize(1_920, 1_080)
+    window.show()
+    qt_application.processEvents()
+    workspace = WorkspaceDriver(window, application=qt_application)
+    timeline = workspace.timeline()
+    preview = workspace.preview()
+    workspace.wait_for(
+        lambda: timeline.visible_track_count() >= 1,
+        description="rendered tracks to appear",
+        observe=timeline.visible_track_count,
+    )
+    timeline.select_clip("video-a")
+    workspace.wait_for(
+        lambda: preview.color_projection() is not None,
+        description="Color inspector to bind the selected Clip",
+        observe=preview.color_projection,
+    )
+    tab = window.workspace.observe().tabs[0]
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id, session_id=tab.session_id
+    )
+    return window, workspace, timeline, preview, session
+
+
+def test_exact_grading_value_survives_a_refocus_without_an_edit(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """The grading field renders its exact value and never rewrites it on blur.
+
+    A rounded float rendering would turn the accepted ``1/3`` into ``333/1000``
+    as soon as the field is focused and left again.
+    """
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window, workspace, timeline, preview, session = _open_color_tab(
+        qt_application, tmp_path
+    )
+    try:
+        preview.click_color_control("movix-color-check-input")
+        workspace.wait_for(
+            lambda: preview.color_field_enabled("movix-color-exposure"),
+            description="input color to admit grading",
+            observe=lambda: preview.color_field_enabled(
+                "movix-color-exposure"
+            ),
+        )
+        preview.set_color_field("movix-color-exposure", "1/3")
+        workspace.wait_for(
+            lambda: _clip(session).color.exposure_stops == Fraction(1, 3),
+            description="Exposure to commit the exact value",
+            observe=lambda: _clip(session).color.exposure_stops,
+        )
+        assert preview.color_field_text("movix-color-exposure") == "1/3"
+        accepted = session.observe()
+        accepted_history = accepted.editing.history.entry_count
+        field = preview.compositing_field("movix-color-exposure")
+
+        # Focus the field and leave it through a real Tab: no edit, no write.
+        workspace._click_widget(field, description="Exposure field")
+        QTest.keyClick(field, Qt.Key.Key_Tab)
+        workspace.process_events()
+        assert _clip(session).color.exposure_stops == Fraction(1, 3)
+        assert preview.color_field_text("movix-color-exposure") == "1/3"
+        assert session.observe().editing == accepted.editing
+
+        # The projection re-renders the exact accepted value on Undo/Redo too.
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: _clip(session).color.exposure_stops == Fraction(0),
+            description="Undo to restore the neutral exposure",
+            observe=lambda: _clip(session).color.exposure_stops,
+        )
+        assert preview.color_field_text("movix-color-exposure") == "0"
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: _clip(session).color.exposure_stops == Fraction(1, 3),
+            description="Redo to restore the exact exposure",
+            observe=lambda: _clip(session).color.exposure_stops,
+        )
+        assert preview.color_field_text("movix-color-exposure") == "1/3"
+        # Undo/Redo walk the same two entries; no blur ever added a third.
+        assert session.observe().editing.history.entry_count == accepted_history
+    finally:
+        _dispose_window(window, qt_application)
+
+
 def test_color_grading_scopes_and_input_confirmation_in_workspace(
     qt_application: object,
     tmp_path: Path,

@@ -57,6 +57,7 @@ def make_backend_project(
     compositing: ClipCompositing | None = None,
     effects: tuple[ClipEffect, ...] = (),
     speed: Fraction = Fraction(1),
+    lut: object | None = None,
  ) -> tuple[Project, str]:
     project = Project.create(
         name="Backend",
@@ -153,6 +154,7 @@ def make_backend_project(
                 ClipCompositing() if compositing is None else compositing
             ),
             effects=effects,
+            lut=lut,
         ),
     )
     if speed != 1:
@@ -170,8 +172,11 @@ def make_backend_request(
     preset_id: ExportPresetId = ExportPresetId.LANDSCAPE_1080P_V0_1,
     job_id: str = "job-test",
     profile_family: EncoderProfileFamily = STANDARD_H264_SDR_V1,
+    lut_library: object | None = None,
 ) -> ExportBackendRequest:
-    plan = build_test_export_plan(project, timeline_id, preset_id)
+    plan = build_test_export_plan(
+        project, timeline_id, preset_id, lut_library=lut_library
+    )
     spec = resolve_encoding_spec(
         plan,
         profile_family,

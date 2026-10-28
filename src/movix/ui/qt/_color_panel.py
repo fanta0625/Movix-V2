@@ -10,7 +10,6 @@ here writes Project state directly or becomes a second measurement route.
 from __future__ import annotations
 
 import time
-from fractions import Fraction
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
@@ -28,7 +27,6 @@ from PySide6.QtWidgets import (
 )
 
 from movix.core import ClipColorAdjustments
-from movix.ui._color_editor import ClipColorProjection
 from movix.media import (
     PROGRAM_SCOPE_GRID_SIZE,
     PROGRAM_SCOPE_PARADE_WIDTH,
@@ -36,6 +34,8 @@ from movix.media import (
     ProgramScopeMeasurement,
     measure_program_scopes,
 )
+from movix.ui._color_editor import ClipColorProjection
+from movix.ui._numeric_text import _fraction_text, _parse_fraction
 
 __all__ = [
     "ClipColorProjection",
@@ -51,12 +51,6 @@ _COLOR_FIELDS = (
     ("tint", "Tint", "movix-color-tint", ""),
     ("saturation", "Saturation", "movix-color-saturation", ""),
 )
-
-
-def _format_fraction(value: Fraction) -> str:
-    if value.denominator == 1:
-        return str(value.numerator)
-    return f"{float(value):.3f}".rstrip("0").rstrip(".")
 
 
 class ClipColorPanel(QWidget):
@@ -206,7 +200,7 @@ class ClipColorPanel(QWidget):
             "saturation": projection.color.saturation,
         }
         for name, editor in self._fields.items():
-            editor.setText(_format_fraction(values[name]))
+            editor.setText(_fraction_text(values[name]))
         self._remove_button.setEnabled(projection.has_interpretation)
         if projection.track_locked:
             self._show_feedback(
@@ -304,9 +298,12 @@ class ClipColorPanel(QWidget):
             "tint": projection.color.tint,
             "saturation": projection.color.saturation,
         }[field_name]
-        raw = editor.text().strip()
+        value = _parse_fraction(editor.text())
+        if value is None:
+            editor.setText(_fraction_text(current))
+            self._show_feedback(self.tr("Enter an exact number."))
+            return
         try:
-            value = Fraction(raw)
             updated = ClipColorAdjustments(
                 exposure_stops=(
                     value
@@ -332,15 +329,15 @@ class ClipColorPanel(QWidget):
                     else projection.color.saturation
                 ),
             )
-        except (ValueError, ZeroDivisionError):
-            editor.setText(_format_fraction(current))
-            self._show_feedback(self.tr("Enter an exact number."))
-            return
         except Exception:
-            editor.setText(_format_fraction(current))
+            editor.setText(_fraction_text(current))
             self._show_feedback(
                 self.tr("Value is outside the supported range.")
             )
+            return
+        if updated == projection.color:
+            # Leaving a field without an edit must never rewrite the value.
+            self._show_feedback("")
             return
         self._show_feedback("")
         self.color_committed.emit(projection.clip_id, updated)

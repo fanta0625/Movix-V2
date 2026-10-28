@@ -136,6 +136,7 @@ from movix.app import (
     SetClipSpeedCommandPayload,
     CreateFreezeFrameCommandPayload,
     SetClipColorCommandPayload,
+    SetClipLutCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipsTransformCommandPayload,
     SetClipTransformCommandPayload,
@@ -214,6 +215,7 @@ from movix.core import (
     CoreError,
     FrameRate,
     ClipColorAdjustments,
+    ClipCreativeLut,
     ColorInterpretationOrigin,
     KeyframeInterpolation,
     MarkerColor,
@@ -248,6 +250,7 @@ from movix.app.batch_transform import (
 from movix.app.canvas_selection import build_canvas_selection_projection
 from movix.app.clip_compositing import build_clip_compositing_projection
 from movix.app.clip_color import ClipColorTarget, build_clip_color_target
+from movix.app.clip_lut import build_clip_lut_target
 from movix.app.clip_keyframes import build_clip_keyframe_projection_for_clip
 from movix.ui._compositing_editor import (
     CLIP_ALIGNMENT_NOT_VISIBLE,
@@ -3636,7 +3639,7 @@ class WorkspaceWindow(QMainWindow):
             "video": (preview_panel.compositing_panel(),),
             "keyframes": (preview_panel.keyframe_panel(),),
             "effects": (preview_panel.effects_panel(),),
-            "color": (preview_panel.color_panel(),),
+            "color": (preview_panel.color_panel(), preview_panel.lut_panel()),
             "audio": (audio_panel,),
             "transitions": (transition_panel,),
             "captions": (caption_panel,),
@@ -4353,6 +4356,19 @@ class WorkspaceWindow(QMainWindow):
                 owned, clip_id, color
             )
         )
+        preview_panel.lut_panel().lut_applied.connect(
+            lambda lut, owned=runtime: self._dispatch_clip_lut(owned, lut)
+        )
+        preview_panel.lut_panel().lut_removed.connect(
+            lambda _clip_id, owned=runtime: self._dispatch_clip_lut(
+                owned, None
+            )
+        )
+        preview_panel.lut_panel().candidate_previewed.connect(
+            lambda draft, owned=runtime: self._preview_monitor_draft(
+                owned, draft
+            )
+        )
         preview_panel.color_reset_requested.connect(
             lambda clip_id, owned=runtime: self._dispatch_clip_color(
                 owned, clip_id, ClipColorAdjustments()
@@ -4653,6 +4669,8 @@ class WorkspaceWindow(QMainWindow):
             if tool == "scopes":
                 preview.show_scopes()
                 target = preview.scopes_panel()
+            elif tool == "lut":
+                target = preview.lut_panel()
         if target is None:
             return
 
@@ -5020,6 +5038,7 @@ class WorkspaceWindow(QMainWindow):
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
             self._clear_clip_color_editor(runtime)
+            self._clear_clip_lut_editor(runtime)
             return
         selection = (
             None if tab_projection is None else tab_projection.interaction.selection
@@ -5031,6 +5050,7 @@ class WorkspaceWindow(QMainWindow):
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
             self._clear_clip_color_editor(runtime)
+            self._clear_clip_lut_editor(runtime)
             return
         if selected:
             # A selection id the accepted Project no longer contains is no
@@ -5071,6 +5091,7 @@ class WorkspaceWindow(QMainWindow):
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
             self._clear_clip_color_editor(runtime)
+            self._clear_clip_lut_editor(runtime)
             return
         projection = build_clip_compositing_projection(
             project,
@@ -5093,6 +5114,7 @@ class WorkspaceWindow(QMainWindow):
         runtime.preview_panel.set_clip_compositing_projection(projection)
         self._refresh_clip_keyframe_editor(runtime, tab, selected[0])
         self._project_clip_color_editor(runtime, tab, project, selected[0])
+        self._project_clip_lut_editor(runtime, tab, project, selected[0])
 
     def _refresh_canvas_selection_editor(
         self,
@@ -5326,6 +5348,28 @@ class WorkspaceWindow(QMainWindow):
         }
         return messages.get(reason, self.tr("The transform was refused."))
 
+    def _clear_clip_lut_editor(self, runtime: _TabRuntime) -> None:
+        runtime.preview_panel.set_clip_lut_projection(None)
+        runtime.preview_panel.lut_panel().set_feedback("")
+
+    def _project_clip_lut_editor(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        project: object,
+        clip_id: str,
+    ) -> None:
+        """Bind the selected Clip's creative LUT reference and availability."""
+
+        target = build_clip_lut_target(
+            project, clip_id, tab.project_revision
+        )
+        panel = runtime.preview_panel.lut_panel()
+        if target is None:
+            self._clear_clip_lut_editor(runtime)
+            return
+        panel.set_projection(target.projection)
+
     def _clear_clip_color_editor(self, runtime: _TabRuntime) -> None:
         runtime.preview_panel.set_clip_color_projection(None)
         runtime.preview_panel.set_color_input_status(
@@ -5355,6 +5399,7 @@ class WorkspaceWindow(QMainWindow):
         )
         if target is None:
             self._clear_clip_color_editor(runtime)
+            self._clear_clip_lut_editor(runtime)
             return
         bypass_clip = self._monitor_color_bypass_by_tab.get(runtime.tab_id)
         if bypass_clip is not None and bypass_clip != target.clip_id:
@@ -5690,6 +5735,44 @@ class WorkspaceWindow(QMainWindow):
             and result.status is CommandResultStatus.EXECUTED
         ):
             self._sync_color_check_revision(runtime)
+        return result
+
+    def _dispatch_clip_lut(
+        self,
+        runtime: _TabRuntime,
+        lut: object,
+    ) -> WorkspaceCommandResult | None:
+        """Apply, retune or remove one Clip's creative LUT as one transaction.
+
+        The target Clip comes from the accepted projection, never from a UI
+        selection, and the payload carries the exact persistent reference. A
+        rejection reverts the panel's fields and reclaims the session-only
+        monitor draft through the shared command-result path.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        projection = runtime.preview_panel.clip_lut_projection()
+        if projection is None:
+            return None
+        if lut is not None and not isinstance(lut, ClipCreativeLut):
+            return None
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_LUT,
+            SetClipLutCommandPayload(projection.clip_id, lut),
+        )
+        if (
+            result is not None
+            and result.status is not CommandResultStatus.EXECUTED
+        ):
+            runtime.preview_panel.lut_panel().discard_drafts()
+            runtime.preview_panel.lut_panel().set_feedback(
+                self.tr(
+                    "The creative LUT could not be applied. Check the Track "
+                    "lock, the Clip target and the project revision."
+                )
+            )
         return result
 
     def _toggle_color_bypass(
@@ -6151,10 +6234,15 @@ class WorkspaceWindow(QMainWindow):
                 canvas.setFocus(Qt.FocusReason.PopupFocusReason)
             except RuntimeError:  # pragma: no cover - control already deleted
                 return
-
         menu.triggered.connect(_on_triggered)
         menu.aboutToHide.connect(_on_closed)
         runtime.canvas_context_menu = menu
+        # The canvas owns this interaction, so it must be the widget the popup
+        # returns the keyboard to when it closes. Qt restores focus to whoever
+        # owned it when the popup was shown; without this the dismissal could
+        # hand the keyboard back to the Timeline after an earlier explicit
+        # command activation.
+        canvas.setFocus(Qt.FocusReason.PopupFocusReason)
         menu.popup(global_position)
 
     def _activate_canvas_context_action(

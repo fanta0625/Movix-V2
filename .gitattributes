@@ -1,0 +1,3 @@
+# Creative LUT presets are content-addressed (sha256 of the exact bytes),
+# so the checkout line ending must never rewrite them.
+*.cube -text

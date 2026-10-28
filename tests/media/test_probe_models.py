@@ -153,11 +153,26 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "ProgramScopeKind",
         "ProgramScopeMeasurement",
         "measure_program_scopes",
+        "CUBE_LUT_MAX_FILE_BYTES",
+        "CubeLutDocument",
+        "LutGrid",
+        "LutLibrary",
+        "LutLibraryEntry",
+        "LutResolution",
+        "LutResolutionState",
+        "LutResourceError",
+        "ResolvedCreativeLut",
+        "builtin_lut_root",
+        "default_lut_library",
+        "encode_native_lut",
+        "lut_content_id",
+        "parse_cube_lut",
+        "resolve_creative_lut",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 136
-    assert len(set(media.__all__)) == 136
+    assert len(media.__all__) == 151
+    assert len(set(media.__all__)) == 151
     for name in expected:
         assert getattr(media, name) is not None
 

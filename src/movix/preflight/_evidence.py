@@ -11,6 +11,7 @@ from movix.media import (
     AssetUnavailableMedia,
     AssetUnresolvedMedia,
     ExpectedAssetMediaBaselineView,
+    LutResolutionState,
     MediaBaselineChanged,
     MediaBaselineComparison,
     MediaObservationWorkKey,
@@ -124,6 +125,33 @@ class ProgramStreamEvidence:
             )
         if not isinstance(self.decode_status, MediaDecodeStatus):
             raise TypeError("decode_status must be a MediaDecodeStatus")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramLutEvidence:
+    """One fresh creative LUT resolution for one Program video Clip.
+
+    The persistent reference is Core truth; this value records what the
+    consumer's own library lookup observed for it at admission time. It carries
+    no grid, so preflight stays a metadata decision: the pixels are resolved
+    again by the consumer that renders, from the same content identity.
+    """
+
+    clip_id: str
+    lut_id: str
+    name: str
+    size: int
+    state: LutResolutionState
+
+    def __post_init__(self) -> None:
+        _require_id(self.clip_id, "clip_id")
+        _require_id(self.lut_id, "lut_id")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if isinstance(self.size, bool) or not isinstance(self.size, int):
+            raise ValueError("size must be an integer")
+        if not isinstance(self.state, LutResolutionState):
+            raise TypeError("state must be a LutResolutionState")
 
 
 @dataclass(frozen=True, slots=True)

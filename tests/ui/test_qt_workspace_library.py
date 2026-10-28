@@ -56,7 +56,7 @@ def test_library_tabs_cards_and_inspector_are_presentation_only(
         )
         for section, count in (
             ('transitions', 3), ('effects', 3), ('audio', 3),
-            ('text', 3), ('captions', 2), ('color', 2),
+            ('text', 3), ('captions', 2), ('color', 3),
         ):
             driver.open_library_section(section)
             assert inspector.current_page() == section

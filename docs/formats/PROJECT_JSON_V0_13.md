@@ -1,6 +1,6 @@
 # Project JSON v0.13
 
-状态：**current 唯一持久格式**。writer 只写 `movix.project.v0.13`，reader 只接受该 schema；v0.12 及更早文档被结构化拒绝（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`）。历史形状见 [v0.12](PROJECT_JSON_V0_12.md)，不再被读取（[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+状态：**Historical / Superseded**。v0.13 由 [v0.14](PROJECT_JSON_V0_14.md) 取代（+ Clip-owned `lut`）；当前 writer 只写 `movix.project.v0.14`，reader 拒绝 v0.13 及更早文档（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`，[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。本文只作历史回看。
 
 v0.13 = v0.12 + Clip-owned `time_map`。**除下述增量外，字段、顺序、闭合规则与语义与 [v0.12](PROJECT_JSON_V0_12.md) 完全一致**：本文只描述增量，其余字段的字段级表格仍以 v0.12 的章节为准（形状未变，只有 schema token 变化），语义由对应 Contract 拥有。语义 owner：[Clip 时间映射 Contract](../core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md)。
 

@@ -763,6 +763,7 @@ def _iter_video_frames(
                             transition_group=source.transition_group,
                             effects=source.effects,
                             color=source.color,
+                            lut=source.lut,
                             mix_weight=source.mix_weight,
                             fade_color=(
                                 None

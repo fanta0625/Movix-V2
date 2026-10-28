@@ -45,6 +45,7 @@ from ._clip import (
     ClipTransform,
     VideoElement,
 )
+from ._lut import ClipCreativeLut
 from ._time_map import ClipConstantSpeed, ClipFreeze, ClipTimeMap
 from ._effects import (
     CLIP_EFFECT_BLUR_RADIUS_MAX,
@@ -62,6 +63,7 @@ from ._project_document_fields import (
     _format_from_core,
     _invalid_field,
     _metadata_document,
+    _positive_int,
     _parse_enum,
     _parse_metadata,
     _parse_range,
@@ -107,6 +109,7 @@ _CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {
     "compositing",
     "effects",
     "color",
+    "lut",
     "audio_fade",
     "time_map",
 }
@@ -120,6 +123,7 @@ _COLOR_FIELDS = {
     "tint",
     "saturation",
 }
+_LUT_FIELDS = {"lut_id", "name", "size", "intensity"}
 _COMPOSITING_FIELDS = {"transform", "opacity", "blend_mode", "animation"}
 _ANIMATION_FIELDS = {"position", "scale", "rotation", "opacity"}
 _TRACK_FIELDS = {"keyframes"}
@@ -192,6 +196,8 @@ def clip_document(clip: Clip) -> dict[str, JSONValue]:
         document["color"] = _color_document(
             clip.color or ClipColorAdjustments()
         )
+        if clip.lut is not None:
+            document["lut"] = _lut_document(clip.lut)
     if clip.audio_fade is not None:
         document["audio_fade"] = _audio_fade_document(clip.audio_fade)
     if clip.time_map is not None:
@@ -257,6 +263,73 @@ def _color_document(color: ClipColorAdjustments) -> dict[str, JSONValue]:
         "tint": _signed_rational_document(color.tint),
         "saturation": _signed_rational_document(color.saturation),
     }
+
+
+def _lut_document(lut: ClipCreativeLut) -> dict[str, JSONValue]:
+    """Encode the optional Clip-owned creative LUT reference (v0.14)."""
+
+    return {
+        "lut_id": lut.lut_id,
+        "name": lut.name,
+        "size": lut.size,
+        "intensity": _signed_rational_document(lut.intensity),
+    }
+
+
+def _resolve_clip_lut(
+    data: Mapping[str, object],
+    path: str,
+    *,
+    elements: list[ClipElement],
+) -> ClipCreativeLut | None:
+    """Decode the optional Clip-owned creative LUT reference.
+
+    The field is absent for a Clip without a creative LUT. A Clip without a
+    video element must never carry one, and every value is validated by the
+    Core ``ClipCreativeLut`` constructor so a malformed identity, size or
+    intensity is a typed format error instead of a silent default.
+    """
+
+    value = data.get("lut", _MISSING)
+    if value is _MISSING:
+        return None
+    if not elements:
+        # The Clip will reject the empty element list; do not mask that
+        # invariant with a LUT-presence mismatch derived from it.
+        return None
+    if not any(isinstance(element, VideoElement) for element in elements):
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Clip without a video element must not carry a creative LUT",
+            path=f"{path}.lut",
+            details={"field": "lut"},
+        )
+    mapping_path = f"{path}.lut"
+    mapping = _closed_mapping(value, mapping_path, None)
+    _require_closed_fields(mapping, mapping_path, _LUT_FIELDS)
+    try:
+        return ClipCreativeLut(
+            lut_id=_string(
+                _required(mapping, "lut_id", f"{mapping_path}.lut_id"),
+                f"{mapping_path}.lut_id",
+            ),
+            name=_string(
+                _required(mapping, "name", f"{mapping_path}.name"),
+                f"{mapping_path}.name",
+            ),
+            size=_positive_int(
+                _required(mapping, "size", f"{mapping_path}.size"),
+                f"{mapping_path}.size",
+            ),
+            intensity=_parse_signed_rational(
+                _required(
+                    mapping, "intensity", f"{mapping_path}.intensity"
+                ),
+                f"{mapping_path}.intensity",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _resolve_clip_color(
@@ -380,6 +453,7 @@ def parse_clip(
     )
     effects = _resolve_clip_effects(data, path, elements=elements)
     color = _resolve_clip_color(data, path, elements=elements)
+    lut = _resolve_clip_lut(data, path, elements=elements)
     audio_fade = _resolve_clip_audio_fade(
         data, path, elements=elements
     )
@@ -417,6 +491,7 @@ def parse_clip(
             compositing=compositing,
             effects=effects,
             color=color,
+            lut=lut,
             audio_fade=audio_fade,
             time_map=time_map,
         )

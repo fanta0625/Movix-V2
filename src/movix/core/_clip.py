@@ -45,6 +45,7 @@ from ._animation import (
 from ._audio_mix import AudioElementMix, ClipAudioFade
 from ._color import ClipColorAdjustments
 from ._effects import ClipEffect
+from ._lut import ClipCreativeLut
 from ._time_map import (
     ClipConstantSpeed,
     ClipFreeze,
@@ -577,6 +578,7 @@ class Clip:
     compositing: ClipCompositing | None = None
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments | None = None
+    lut: ClipCreativeLut | None = None
     audio_fade: ClipAudioFade | None = None
     time_map: ClipTimeMap | None = None
 
@@ -592,6 +594,7 @@ class Clip:
         compositing: ClipCompositing | None = None,
         effects: Sequence[ClipEffect] = (),
         color: ClipColorAdjustments | None = None,
+        lut: ClipCreativeLut | None = None,
         audio_fade: ClipAudioFade | None = None,
         time_map: ClipTimeMap | None = None,
     ) -> None:
@@ -802,6 +805,27 @@ class Clip:
             )
         else:
             resolved_color = None
+        # Creative LUT existence rule: a creative LUT is a Program colour
+        # operation on decoded video, so only a Clip that still owns a video
+        # element may carry one. Structural rebuilds pass it through while a
+        # video element remains and drop it otherwise; there is no second LUT
+        # field and no LUT entry inside the effect stack.
+        if lut is not None and not isinstance(lut, ClipCreativeLut):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip lut must be a ClipCreativeLut or None",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.lut",
+                details={"reason": "invalid_clip_lut", "lut": repr(lut)},
+            )
+        if lut is not None and first_video_element_id is None:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip without a video element must not carry a creative LUT",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.lut",
+                details={"reason": "invalid_clip_lut"},
+            )
         # Audio fade existence rule: a Clip fade envelops the Clip's audio
         # members, so it may exist only while the Clip still owns at least one
         # Audio Element. Structural rebuilds must pass it through explicitly
@@ -830,6 +854,7 @@ class Clip:
         object.__setattr__(self, "compositing", compositing)
         object.__setattr__(self, "effects", effect_values)
         object.__setattr__(self, "color", resolved_color)
+        object.__setattr__(self, "lut", lut)
         object.__setattr__(self, "audio_fade", audio_fade)
         object.__setattr__(self, "time_map", resolved_time_map)
 

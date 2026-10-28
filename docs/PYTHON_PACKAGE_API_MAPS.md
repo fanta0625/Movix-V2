@@ -15,21 +15,21 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 177 | §2 |
+| `movix.core` | 202 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 102 | §4 |
+| `movix.editing` | 107 | §4 |
 | `movix.program` | 47 | §5 |
-| `movix.preflight` | 48 | §6 |
-| `movix.media` | 136 | §7 |
-| `movix.export` | 102 | §8 |
-| `movix.app` | 353 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
-| `movix.ui` | 21 | §10.1 |
+| `movix.preflight` | 51 | §6 |
+| `movix.media` | 151 | §7 |
+| `movix.export` | 113 | §8 |
+| `movix.app` | 354 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.ui` | 24 | §10.1 |
 | `movix.ui.viewmodel` | 8 | §10.2 |
 | `movix.ui.qt` | 19 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（182）
+## 2. `movix.core`（202）
 
 公共入口：`from movix.core import ...`。
 
@@ -48,9 +48,11 @@
 | Element / Track / Clip audio controls / `movix.core._audio_mix` | `AudioElementMix`, `ClipAudioFade`, `AudioFadeEnvelope`, `audio_fade_gain`, `AUDIO_LEVEL_MIN_DB`, `AUDIO_LEVEL_MAX_DB` | [Audio Mix Controls](media/AUDIO_MIX_CONTROLS_V0_1.md)，`tests/editing/test_audio_mix_controls.py`、`tests/core/test_clip_audio_fade.py` |
 | Clip 合成参数 / `movix.core._clip` | `ClipBlendMode`, `ClipCompositing`, `ClipTransform`, `CLIP_TRANSFORM_POSITION_LIMIT`, `CLIP_TRANSFORM_SCALE_MAX`, `CLIP_TRANSFORM_SCALE_MIN` | [Effects / Compositing Contract §3](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_composite_clip_compositing.py`、`tests/core/test_clip_blend_mode.py` |
 | 颜色值 / `movix.core._color` | `ClipColorAdjustments`, `VideoColorInterpretation`, `ProgramColorIntent`, `ColorPrimaries`, `ColorTransfer`, `ColorMatrix`, `ColorRange`, `ColorMetadataField`, `ColorInterpretationOrigin`, `CLIP_COLOR_*` | [Color Contract §3](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_clip_color.py` |
+| 创意 LUT 值 / `movix.core._lut` | `ClipCreativeLut`, `is_creative_lut_id`, `CLIP_LUT_ID_PREFIX`, `CLIP_LUT_MIN_SIZE`, `CLIP_LUT_MAX_SIZE`, `CLIP_LUT_NAME_MAX_LENGTH` | [Color Contract §12](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)、[Project JSON v0.14](formats/PROJECT_JSON_V0_14.md)，`tests/core/test_clip_lut.py` |
 | 颜色编辑事务 / `movix.editing` | `SetClipColorEdit`, `SetVideoColorInterpretationEdit`, `RemoveVideoColorInterpretationEdit` | [Color Contract §3/§10](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)、[Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/core/test_clip_color.py`、`tests/ui/test_clip_color_semantic.py` |
 | 输入颜色与 scopes / `movix.media.color`、`movix.media.scopes` | `VideoColorFacts`, `VideoColorState`, `ColorFieldState`, `ColorReadiness`, `ColorReadinessState`, `resolve_color_readiness`, `observe_video_color`, `derive_color_interpretation`, `encode_native_color_grade`, `ProgramScopeKind`, `ProgramScopeMeasurement`, `measure_program_scopes`, `PROGRAM_SCOPE_*` | [Color Contract §4/§7/§8](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/media/test_input_color.py`、`tests/media/test_native_color_scopes.py` |
-| Program 颜色消费 / `movix.program` | `ProgramVideoLayer.color`、`ProgramInstantVideo.color`、`ProgramExecutionWindowVideo.color`、`ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE` | [Color Contract §5](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/program/test_program_semantics_models.py`、`tests/ui/test_qt_preview_color.py` |
+| Program 颜色消费 / `movix.program` | `ProgramVideoLayer.color`、`ProgramInstantVideo.color`、`ProgramExecutionWindowVideo.color`、`ProgramVideoLayer.lut`、`ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE`、`ProgramCapabilityKind.VIDEO_CLIP_CREATIVE_LUT` | [Color Contract §5](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/program/test_program_semantics_models.py`、`tests/ui/test_qt_preview_color.py` |
+| 创意 LUT 资源 / `movix.media.lut` | `LutGrid`, `CubeLutDocument`, `LutLibrary`, `LutLibraryEntry`, `LutResolution`, `LutResolutionState`, `LutResourceError`, `ResolvedCreativeLut`, `parse_cube_lut`, `lut_content_id`, `resolve_creative_lut`, `encode_native_lut`, `builtin_lut_root`, `default_lut_library`, `CUBE_LUT_MAX_FILE_BYTES` | [Color Contract §12](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/media/test_lut_library.py`、`tests/media/test_lut_compositor.py` |
 | Clip effect stack / mask / `movix.core._effects` | `ClipEffect`, `ClipEffectKind`, `CropEffectParams`, `BlurEffectParams`, `SharpenEffectParams`, `EffectMask`, `EffectMaskShape`, `EffectParams`, `CLIP_EFFECT_BLUR_RADIUS_MAX`, `default_effect_params` | [Effects / Compositing Contract §3.6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_clip_effects.py` |
 | Title / Lower Third / Graphic 对象、样式、背景与 Fade / `movix.core._graphics` | `GRAPHICS_SIZE_FRACTION_MIN`, `GRAPHICS_SIZE_FRACTION_MAX`, `GRAPHICS_OUTLINE_WIDTH_FRACTION_MAX`, `GRAPHICS_SHADOW_OFFSET_FRACTION_MAX`, `GRAPHICS_MAX_WIDTH_FRACTION_MIN`, `GRAPHICS_MAX_WIDTH_FRACTION_MAX`, `GRAPHICS_LINE_SPACING_MIN`, `GRAPHICS_LINE_SPACING_MAX`, `GRAPHICS_LETTER_SPACING_MIN`, `GRAPHICS_LETTER_SPACING_MAX`, `GRAPHICS_SHAPE_SIZE_FRACTION_MIN`, `GRAPHICS_TEXT_MAX_CHARACTERS`, `GRAPHICS_WEIGHTS`, `GRAPHICS_FADE_PARTS`, `GRAPHICS_TEXT_ANIMATION_PRESETS`, `GRAPHICS_TEXT_ANIMATION_EASINGS`, `TitleObject`, `LowerThirdObject`, `GraphicObject`, `GraphicsItem`, `GraphicsKind`, `GraphicsTrack`, `GraphicsTextBlock`, `GraphicsTextStyle`, `GraphicsFont`, `GraphicsColor`, `GraphicsAlignment`, `GraphicsOutline`, `GraphicsShadow`, `GraphicsShape`, `GraphicsShapeStyle`, `GraphicsFade`, `GraphicsTextAnimation`, `GraphicsTextAnimationPreset`, `GraphicsTextAnimationEasing`, `graphics_fade_alpha`, `validate_graphics_objects_against_program`, `PROJECT_JSON_V11_SCHEMA` | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)、[Project JSON v0.13](formats/PROJECT_JSON_V0_13.md)，`tests/core/test_graphics_model.py` |
 | Caption Track / cue / 样式 / `movix.core._caption` | `CaptionTrack`, `CaptionCue`, `CaptionStyle`, `CaptionFont`, `CaptionLanguage`, `CaptionColor`, `CaptionAlignment`, `CaptionOutline`, `CaptionShadow`, `CaptionBackground`, `CaptionPosition`, `CAPTION_SIZE_FRACTION_MIN`, `CAPTION_SIZE_FRACTION_MAX`, `CAPTION_OUTLINE_WIDTH_FRACTION_MAX`, `CAPTION_SHADOW_OFFSET_FRACTION_MAX`, `CAPTION_BACKGROUND_PADDING_FRACTION_MAX`, `CAPTION_MAX_WIDTH_FRACTION_MIN`, `CAPTION_MAX_WIDTH_FRACTION_MAX`, `CAPTION_TEXT_MAX_CHARACTERS`, `CAPTION_WEIGHTS`, `caption_frame_for_milliseconds`, `caption_time_for_frame`, `caption_milliseconds_for_time`, `validate_caption_cues_against_program` | [Caption Contract](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)、[ADR-0012](adr/0012-caption-text-layout-and-shared-rasterizer.md)，`tests/core/test_caption_model.py` |
@@ -76,13 +78,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（103）
+## 4. `movix.editing`（107）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `AddClipKeyframeEdit`, `AddClipKeyframesEdit`, `AddSequenceMarkerEdit`, `AddTimelineTransitionEdit`, `AppendClipsEdit`, `AssetEditOperation`, `build_paste_candidate`, `DeleteClipEdit`, `DeleteSequenceMarkerEdit`, `DetachClipEdit`, `GraphEditOperation`, `ImportMediaAssetsEdit`, `InsertClipsEdit`, `MoveClipEdit`, `MoveClipKeyframeEdit`, `MoveClipsEdit`, `MoveSequenceMarkerEdit`, `OverwriteClipsEdit`, `PasteClipPlacement`, `PasteClipsEdit`, `PlaceClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RecolorSequenceMarkerEdit`, `RelinkMediaAssetEdit`, `RemoveClipKeyframeEdit`, `RemoveMediaAssetEdit`, `RemoveTimelineTransitionEdit`, `RemoveTrackEdit`, `RenameSequenceMarkerEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `ResetClipCompositingEdit`, `RippleTrimClipEndEdit`, `RippleTrimClipStartEdit`, `RollTrimEdit`, `SetClipKeyframeInterpolationEdit`, `SetElementMuteEdit`, `SetAudioElementMixEdit`, `SetClipAudioFadeEdit`, `SetClipSpeedEdit`, `CreateFreezeFrameEdit`, `SetTrackAudioLevelEdit`, `SetClipBlendModeEdit`, `SetClipMirrorEdit`, `SetClipOpacityEdit`, `SetClipTransformEdit`, `AddClipEffectEdit`, `MoveClipEffectEdit`, `RemoveClipEffectEdit`, `RemoveClipEffectMaskEdit`, `SetClipEffectEnabledEdit`, `SetClipEffectMaskEdit`, `SetClipEffectParamsEdit`, `SetClipEffectRangeEdit`, `SetMainMediaTrackEdit`, `SetTrackLockEdit`, `SetTrackMuteEdit`, `SetTrackSoloEdit`, `SetTrackSyncLockEdit`, `SlideClipEdit`, `SlipClipEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit`, `UpdateClipKeyframeEdit`, `UpdateTimelineTransitionEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_edit_operations.py`、`tests/editing/test_clip_keyframe_edit.py`、`tests/editing/test_clip_blend_mode_edit.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/editing/test_append_clips_edit.py`、`tests/editing/test_insert_clips_edit.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/editing/test_place_clips_edit.py`、`tests/editing/test_paste_clips_edit.py`、`tests/editing/test_remove_media_asset_edit.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_audio_mute_solo.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_remove_asset_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
+| Project edit operations / `movix.editing.project_edits` | `AddClipKeyframeEdit`, `AddClipKeyframesEdit`, `AddSequenceMarkerEdit`, `AddTimelineTransitionEdit`, `AppendClipsEdit`, `AssetEditOperation`, `build_paste_candidate`, `DeleteClipEdit`, `DeleteSequenceMarkerEdit`, `DetachClipEdit`, `GraphEditOperation`, `ImportMediaAssetsEdit`, `InsertClipsEdit`, `MoveClipEdit`, `MoveClipKeyframeEdit`, `MoveClipsEdit`, `MoveSequenceMarkerEdit`, `OverwriteClipsEdit`, `PasteClipPlacement`, `PasteClipsEdit`, `PlaceClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RecolorSequenceMarkerEdit`, `RelinkMediaAssetEdit`, `RemoveClipKeyframeEdit`, `RemoveMediaAssetEdit`, `RemoveTimelineTransitionEdit`, `RemoveTrackEdit`, `RenameSequenceMarkerEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `ResetClipCompositingEdit`, `RippleTrimClipEndEdit`, `RippleTrimClipStartEdit`, `RollTrimEdit`, `SetClipKeyframeInterpolationEdit`, `SetElementMuteEdit`, `SetAudioElementMixEdit`, `SetClipAudioFadeEdit`, `SetClipSpeedEdit`, `CreateFreezeFrameEdit`, `SetClipLutEdit`, `SetTrackAudioLevelEdit`, `SetClipBlendModeEdit`, `SetClipMirrorEdit`, `SetClipOpacityEdit`, `SetClipTransformEdit`, `AddClipEffectEdit`, `MoveClipEffectEdit`, `RemoveClipEffectEdit`, `RemoveClipEffectMaskEdit`, `SetClipEffectEnabledEdit`, `SetClipEffectMaskEdit`, `SetClipEffectParamsEdit`, `SetClipEffectRangeEdit`, `SetMainMediaTrackEdit`, `SetTrackLockEdit`, `SetTrackMuteEdit`, `SetTrackSoloEdit`, `SetTrackSyncLockEdit`, `SlideClipEdit`, `SlipClipEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit`, `UpdateClipKeyframeEdit`, `UpdateTimelineTransitionEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_edit_operations.py`、`tests/editing/test_clip_keyframe_edit.py`、`tests/editing/test_clip_blend_mode_edit.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/editing/test_append_clips_edit.py`、`tests/editing/test_insert_clips_edit.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/editing/test_place_clips_edit.py`、`tests/editing/test_paste_clips_edit.py`、`tests/editing/test_remove_media_asset_edit.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_audio_mute_solo.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_remove_asset_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_operations.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_history.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_history.py` |
@@ -109,7 +111,7 @@
 
 上述47项均已从`movix.program`根公开；构造、扫描、admission、选择、聚合及forward/corruption/consumer projection测试seam未进入`__all__`。旧`ProgramFitMode`/`ProgramVideoSpan`不在当前公共面；历史linked-only silence类型与link-derived audio字段也不在当前公共面。
 
-## 6. `movix.preflight`（48）
+## 6. `movix.preflight`（51）
 
 公共入口：`from movix.preflight import ...`。当前公共面是backend-independent的共享Program consumer preflight foundation；它只依赖`movix.core`、`movix.program`、`movix.media`公共纯值与标准库，不拥有Preview/Export最终policy、产品lifecycle或Qt/PyAV/backend接线。
 
@@ -118,14 +120,14 @@
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | correlation / `movix.preflight._correlation` | `ConsumerKind`, `ConsumerPreflightStatus`, `ConsumerPreflightCorrelation`, `ConsumerPreflightCorrelationField`, `CorrelationComponentOwnerKind`, `RevisionRelation` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py` |
-| evidence / `movix.preflight._evidence` | `CapabilityEvidenceScope`, `CapabilitySupport`, `CapabilityUnknownReason`, `ProgramCapabilityEvidence`, `ProgramCapabilityEvidenceSet`, `MediaDecodeStatus`, `ProgramStreamEvidence`, `ProgramAssetEvidence`, `ProgramAssetObservationProvenance`, `ProgramMediaEvidenceSet` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_evidence_matrix.py`、`tests/preflight/test_public_and_evaluation.py` |
-| issues / `movix.preflight._issues` | `ProgramSourceFactField`, `ProgramPreflightInvalidCode`, `ProgramPreflightStaleCode`, `ProgramPreflightBlockedCode`, `ProgramPreflightCombinationIssue`, `ProgramPreflightOriginIssue`, `ProgramPreflightRevisionIssue`, `ProgramPreflightAssetSetIssue`, `ProgramPreflightStreamSetIssue`, `ProgramPreflightCapabilitySetIssue`, `ProgramPreflightInvalidIssue`, `ProgramPreflightAssetStateIssue`, `ProgramPreflightAssetChangedIssue`, `ProgramPreflightDecodeIssue`, `ProgramPreflightBindingMissingIssue`, `ProgramPreflightBindingMismatchIssue`, `ProgramPreflightSourceFactIssue`, `ProgramPreflightCapabilityUnsupportedIssue`, `ProgramPreflightCapabilityUnknownIssue`, `ProgramPreflightColorIssue`, `ProgramPreflightBlockedIssue`, `ProgramPreflightStaleIssue`, `ProgramMediaRecoveryAction` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py`、`tests/preflight/test_evidence_matrix.py` |
+| evidence / `movix.preflight._evidence` | `CapabilityEvidenceScope`, `CapabilitySupport`, `CapabilityUnknownReason`, `ProgramCapabilityEvidence`, `ProgramCapabilityEvidenceSet`, `MediaDecodeStatus`, `ProgramStreamEvidence`, `ProgramAssetEvidence`, `ProgramAssetObservationProvenance`, `ProgramLutEvidence`, `ProgramMediaEvidenceSet` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_evidence_matrix.py`、`tests/preflight/test_public_and_evaluation.py` |
+| issues / `movix.preflight._issues` | `ProgramSourceFactField`, `ProgramPreflightInvalidCode`, `ProgramPreflightStaleCode`, `ProgramPreflightBlockedCode`, `ProgramPreflightCombinationIssue`, `ProgramPreflightOriginIssue`, `ProgramPreflightRevisionIssue`, `ProgramPreflightAssetSetIssue`, `ProgramPreflightStreamSetIssue`, `ProgramPreflightCapabilitySetIssue`, `ProgramPreflightInvalidIssue`, `ProgramPreflightAssetStateIssue`, `ProgramPreflightAssetChangedIssue`, `ProgramPreflightDecodeIssue`, `ProgramPreflightBindingMissingIssue`, `ProgramPreflightBindingMismatchIssue`, `ProgramPreflightSourceFactIssue`, `ProgramPreflightCapabilityUnsupportedIssue`, `ProgramPreflightCapabilityUnknownIssue`, `ProgramPreflightColorIssue`, `ProgramPreflightLutIssue`, `ProgramPreflightBlockedIssue`, `ProgramPreflightStaleIssue`, `ProgramMediaRecoveryAction` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py`、`tests/preflight/test_evidence_matrix.py` |
 | evaluation / `movix.preflight._evaluation` | `ProgramConsumerPreflightRequest`, `ProgramPreflightReady`, `ProgramPreflightBlocked`, `ProgramPreflightStale`, `ProgramPreflightInvalid`, `ProgramConsumerPreflightResult`, `evaluate_program_consumer_preflight`, `accept_program_preflight_result` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py` |
-| request assembly / `movix.preflight._assembly` | `build_program_consumer_preflight_request` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py`、`tests/export/test_program_preflight_adapter.py` |
+| request assembly / `movix.preflight._assembly` | `build_program_consumer_preflight_request`, `build_program_lut_evidence` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py`、`tests/export/test_program_preflight_adapter.py` |
 
-上述48项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
+上述51项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（136）
+## 7. `movix.media`（151）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -149,7 +151,7 @@
 
 上述114项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state、representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner与共享物理 compositor的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
-## 8. `movix.export`（102）
+## 8. `movix.export`（113）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -177,13 +179,14 @@
 
 ## 10. UI公共入口
 
-### 10.1 `movix.ui`（19）
+### 10.1 `movix.ui`（24）
 
 | Owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | `movix.ui.intents` | `DeleteClipIntent`, `MoveClipIntent`, `MoveMarkerIntent`, `RippleTrimClipEndIntent`, `RippleTrimClipStartIntent`, `RollTrimIntent`, `SlideClipIntent`, `SlipClipIntent`, `SplitClipIntent`, `TrimClipEndIntent`, `TrimClipStartIntent` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/` |
-| `movix.ui.preview` | `PreviewError`, `PreviewErrorKind`, `PreviewFrame`, `PreviewLayerRequest`, `PreviewRequest`, `PreviewState`, `PreviewStatus`, `PreviewCaptionRequest` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)、[Caption Contract §9](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/ui/test_qt_preview.py`、`tests/ui/test_qt_preview_caption_pixels.py` |
+| `movix.ui.preview` | `PreviewError`, `PreviewErrorKind`, `PreviewFrame`, `PreviewLayerRequest`, `PreviewCreativeLut`, `PreviewRequest`, `PreviewState`, `PreviewStatus`, `PreviewCaptionRequest` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)、[Caption Contract §9](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/ui/test_qt_preview.py`、`tests/ui/test_qt_preview_caption_pixels.py` |
 | `movix.ui._color_editor` | `ClipColorProjection` | [Color Contract](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/ui/test_clip_color_semantic.py` |
+| `movix.ui._lut_editor` | `ClipLutProjection`, `LutLibraryItem` | [Color Contract §12](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/ui/test_qt_clip_lut_semantic.py` |
 
 ### 10.2 `movix.ui.viewmodel`（7）
 

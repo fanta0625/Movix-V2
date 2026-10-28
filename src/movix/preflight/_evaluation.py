@@ -9,6 +9,7 @@ from movix.core import ContainerStreamBinding, PhysicalStreamSignature, StreamKi
 from movix.media import (
     AssetObservedMedia,
     ColorReadinessState,
+    LutResolutionState,
     resolve_color_readiness,
     AssetUnavailableMedia,
     AssetUnresolvedMedia,
@@ -24,6 +25,7 @@ from movix.program import (
     ProgramCapabilityKind,
     ProgramCapabilityRequirement,
     ProgramEvaluationSuccess,
+    ProgramInstantSemantics,
     ProgramSourceDependency,
     ProgramSourceKey,
 )
@@ -46,6 +48,7 @@ from ._evidence import (
     ProgramAssetEvidence,
     ProgramCapabilityEvidence,
     ProgramCapabilityEvidenceSet,
+    ProgramLutEvidence,
     ProgramMediaEvidenceSet,
     ProgramStreamEvidence,
 )
@@ -65,6 +68,7 @@ from ._issues import (
     ProgramPreflightDecodeIssue,
     ProgramPreflightInvalidCode,
     ProgramPreflightInvalidIssue,
+    ProgramPreflightLutIssue,
     ProgramPreflightOriginIssue,
     ProgramPreflightRevisionIssue,
     ProgramPreflightSourceFactIssue,
@@ -82,6 +86,7 @@ class ProgramConsumerPreflightRequest:
     program: ProgramEvaluationSuccess
     media_evidence: ProgramMediaEvidenceSet
     capability_evidence: ProgramCapabilityEvidenceSet
+    lut_evidence: tuple[ProgramLutEvidence, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.correlation, ConsumerPreflightCorrelation):
@@ -97,6 +102,23 @@ class ProgramConsumerPreflightRequest:
             raise TypeError(
                 "capability_evidence must be a ProgramCapabilityEvidenceSet"
             )
+        evidence = tuple(self.lut_evidence)
+        if any(not isinstance(value, ProgramLutEvidence) for value in evidence):
+            raise TypeError(
+                "lut_evidence must contain ProgramLutEvidence values"
+            )
+        if len({value.clip_id for value in evidence}) != len(evidence):
+            raise ValueError("lut_evidence must not repeat one Clip identity")
+        required = {
+            layer.clip_id
+            for layer in _program_video_layers(self.program)
+            if layer.lut is not None
+        }
+        if {value.clip_id for value in evidence} != required:
+            raise ValueError(
+                "lut_evidence must exactly cover the Program creative LUTs"
+            )
+        object.__setattr__(self, "lut_evidence", evidence)
 
 
 def _same_requirement_identity(
@@ -130,6 +152,7 @@ _CAPABILITY_REQUIREMENT_RANK = (
     ProgramCapabilityKind.VIDEO_TRANSITION,
     ProgramCapabilityKind.VIDEO_EFFECT_STACK,
     ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
+    ProgramCapabilityKind.VIDEO_CLIP_CREATIVE_LUT,
     ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
     ProgramCapabilityKind.VIDEO_HARD_CUT,
     ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
@@ -184,6 +207,8 @@ def _issue_key(issue: object) -> tuple[object, ...]:
         ),
     ):
         return (2, _source_key(issue.source), issue.code.value, repr(issue))
+    if isinstance(issue, ProgramPreflightLutIssue):
+        return (6, issue.clip_id, issue.lut_id, issue.code.value, repr(issue))
     if isinstance(issue, ProgramPreflightColorIssue):
         return (
             5,
@@ -587,6 +612,60 @@ def _color_issues(
                 )
             )
     return issues
+
+
+def _lut_issues(
+    program: ProgramEvaluationSuccess,
+    evidence: tuple[ProgramLutEvidence, ...],
+) -> list[ProgramPreflightBlockedIssue]:
+    """Require usable creative LUT content for every Program video layer.
+
+    A layer without a creative LUT needs no evidence. A layer with one needs
+    exactly one resolution for that Clip identity, and it must be RESOLVED:
+    missing content or a grid that contradicts the recorded size blocks the
+    consumer instead of rendering an unfiltered or substituted picture.
+    """
+
+    by_clip = {value.clip_id: value for value in evidence}
+    issues: list[ProgramPreflightBlockedIssue] = []
+    for layer in _program_video_layers(program):
+        reference = layer.lut
+        if reference is None:
+            continue
+        resolved = by_clip.get(layer.clip_id)
+        if resolved is None or resolved.state is not LutResolutionState.RESOLVED:
+            issues.append(
+                ProgramPreflightLutIssue(
+                    (
+                        ProgramPreflightBlockedCode.LUT_SIZE_MISMATCH
+                        if resolved is not None
+                        and resolved.state is LutResolutionState.SIZE_MISMATCH
+                        else ProgramPreflightBlockedCode.LUT_MISSING
+                    ),
+                    layer.clip_id,
+                    reference.lut_id,
+                    (
+                        LutResolutionState.SIZE_MISMATCH
+                        if resolved is not None
+                        and resolved.state is LutResolutionState.SIZE_MISMATCH
+                        else LutResolutionState.MISSING
+                    ),
+                )
+            )
+    return issues
+
+
+def _program_video_layers(program: ProgramEvaluationSuccess):
+    """Yield every Program video layer of any semantics shape."""
+
+    semantics = program.semantics
+    if isinstance(semantics, ProgramInstantSemantics):
+        return tuple(semantics.video_layers)
+    return tuple(
+        layer
+        for segment in semantics.segments
+        for layer in segment.video_layers
+    )
 
 
 def _media_issues(
@@ -1327,6 +1406,7 @@ _BLOCKED_ISSUE_TYPES = (
     ProgramPreflightCapabilityUnsupportedIssue,
     ProgramPreflightCapabilityUnknownIssue,
     ProgramPreflightColorIssue,
+    ProgramPreflightLutIssue,
 )
 
 
@@ -1362,8 +1442,11 @@ def evaluate_program_consumer_preflight(
             request.program,
             tuple(_canonical_issues(invalid)),
         )
-    blocked = media_blocked + capability_blocked + _color_issues(
-        request.program, request.media_evidence
+    blocked = (
+        media_blocked
+        + capability_blocked
+        + _color_issues(request.program, request.media_evidence)
+        + _lut_issues(request.program, request.lut_evidence)
     )
     if blocked:
         return ProgramPreflightBlocked(

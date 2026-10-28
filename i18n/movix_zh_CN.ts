@@ -2729,7 +2729,28 @@ Declared duration limit: %3 frames</source>
     <message><source> (Bypass view)</source><translation>（旁路视图）</translation></message>
       <message><source>Scope kind</source><translation>示波器类型</translation></message>
 </context>
-  <context>
+    <context>
+    <name>ClipLutPanel</name>
+    <message><source>Creative LUT</source><translation>创意 LUT</translation></message>
+    <message><source>No creative LUT applied</source><translation>未应用创意 LUT</translation></message>
+    <message><source>No creative LUT applied to {clip}</source><translation>“{clip}”未应用创意 LUT</translation></message>
+    <message><source>{name} — {percent}% intensity</source><translation>{name} — 强度 {percent}%</translation></message>
+    <message><source>Intensity</source><translation>强度</translation></message>
+    <message><source>LUT intensity</source><translation>LUT 强度</translation></message>
+    <message><source>LUT intensity slider</source><translation>LUT 强度滑块</translation></message>
+    <message><source>Full strength</source><translation>恢复全强度</translation></message>
+    <message><source>Remove LUT</source><translation>移除 LUT</translation></message>
+    <message><source>Available LUTs</source><translation>可用 LUT</translation></message>
+    <message><source>Apply LUT</source><translation>应用 LUT</translation></message>
+    <message><source>Import LUT…</source><translation>导入 LUT…</translation></message>
+    <message><source>Import a creative LUT</source><translation>导入创意 LUT</translation></message>
+    <message><source>Cube LUT (*.cube)</source><translation>Cube LUT (*.cube)</translation></message>
+    <message><source>This LUT cannot be imported: {reason}</source><translation>该 LUT 无法导入：{reason}</translation></message>
+    <message><source>The Clip Track is locked; unlock it to change the LUT.</source><translation>片段位于锁定轨道；请先解锁再修改 LUT。</translation></message>
+    <message><source>The applied LUT content is not available in the library. Apply another LUT or remove it.</source><translation>已应用的 LUT 内容不在库中。请应用其他 LUT 或将其移除。</translation></message>
+    <message><source>Enter an exact intensity between 0 and 1.</source><translation>请输入 0 到 1 之间的精确强度。</translation></message>
+  </context>
+<context>
     <name>_ScopeView</name>
     <message><source>No fresh Program frame.</source><translation>没有新的节目画面。</translation></message>
     <message><source>100 IRE</source><translation>100 IRE</translation></message>
@@ -3363,6 +3384,11 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The SRT import target is not available</source>
         <translation>SRT 导入目标不可用</translation>
     </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>The creative LUT could not be applied. Check the Track lock, the Clip target and the project revision.</source>
+        <translation>创意 LUT 未能应用。请检查轨道锁定、片段目标与工程修订。</translation>
+    </message>
 </context>
     <context>
         <name>_GraphicsPanel</name>
@@ -3904,6 +3930,14 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Program scopes</source>
         <translation>节目示波器</translation>
+    </message>
+    <message>
+        <source>Creative LUT</source>
+        <translation>创意 LUT</translation>
+    </message>
+    <message>
+        <source>Browse, preview and apply a creative 3D LUT.</source>
+        <translation>浏览、预览并应用创意 3D LUT。</translation>
     </message>
     <message>
         <source>Reveal a clip from a solid color.</source>

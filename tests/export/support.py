@@ -70,8 +70,14 @@ def build_test_export_plan(
     project: Project,
     timeline_id: str,
     preset_id: ExportPresetId,
+    *,
+    lut_library: object | None = None,
 ) -> ExportPlan:
-    return build_export_plan(make_export_program(project, timeline_id), preset_id)
+    return build_export_plan(
+        make_export_program(project, timeline_id),
+        preset_id,
+        lut_library=lut_library,
+    )
 
 
 def make_export_scenario(

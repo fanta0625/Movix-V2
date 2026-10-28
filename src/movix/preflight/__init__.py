@@ -16,6 +16,7 @@ from ._evidence import (
     ProgramAssetObservationProvenance,
     ProgramCapabilityEvidence,
     ProgramCapabilityEvidenceSet,
+    ProgramLutEvidence,
     ProgramMediaEvidenceSet,
     ProgramStreamEvidence,
 )
@@ -29,7 +30,10 @@ from ._evaluation import (
     accept_program_preflight_result,
     evaluate_program_consumer_preflight,
 )
-from ._assembly import build_program_consumer_preflight_request
+from ._assembly import (
+    build_program_consumer_preflight_request,
+    build_program_lut_evidence,
+)
 from ._issues import (
     ProgramMediaRecoveryAction,
     ProgramPreflightAssetChangedIssue,
@@ -47,6 +51,7 @@ from ._issues import (
     ProgramPreflightDecodeIssue,
     ProgramPreflightInvalidCode,
     ProgramPreflightInvalidIssue,
+    ProgramPreflightLutIssue,
     ProgramPreflightOriginIssue,
     ProgramPreflightRevisionIssue,
     ProgramPreflightSourceFactIssue,
@@ -71,6 +76,7 @@ __all__ = (
     "ProgramStreamEvidence",
     "ProgramAssetEvidence",
     "ProgramAssetObservationProvenance",
+    "ProgramLutEvidence",
     "ProgramMediaEvidenceSet",
     "ProgramSourceFactField",
     "ProgramPreflightInvalidCode",
@@ -93,6 +99,7 @@ __all__ = (
     "ProgramPreflightCapabilityUnsupportedIssue",
     "ProgramPreflightCapabilityUnknownIssue",
     "ProgramPreflightColorIssue",
+    "ProgramPreflightLutIssue",
     "ProgramPreflightBlockedIssue",
     "ProgramPreflightStaleIssue",
     "ProgramMediaRecoveryAction",
@@ -105,4 +112,5 @@ __all__ = (
     "evaluate_program_consumer_preflight",
     "accept_program_preflight_result",
     "build_program_consumer_preflight_request",
+    "build_program_lut_evidence",
 )

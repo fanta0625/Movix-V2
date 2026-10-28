@@ -22,8 +22,16 @@ from movix.program import (
     ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
+from movix.media import MediaError
+from movix.media.lut import (
+    LutLibrary,
+    LutResourceError,
+    default_lut_library,
+    resolve_creative_lut,
+)
 from movix.ui import (
     PreviewCaptionRequest,
+    PreviewCreativeLut,
     PreviewGraphicsObject,
     PreviewLayerRequest,
     PreviewRequest,
@@ -78,6 +86,7 @@ class _ProgramPreviewProjection:
         monitor_bypass: frozenset[tuple[str, str]] = frozenset(),
         monitor_color_bypass: frozenset[str] = frozenset(),
         monitor_draft: object | None = None,
+        lut_library: LutLibrary | None = None,
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -91,6 +100,12 @@ class _ProgramPreviewProjection:
         self._monitor_bypass = frozenset(monitor_bypass)
         self._monitor_color_bypass = frozenset(monitor_color_bypass)
         self._monitor_draft = _require_monitor_draft(monitor_draft)
+        if lut_library is None:
+            self._lut_library = default_lut_library()
+        elif not isinstance(lut_library, LutLibrary):
+            raise TypeError("lut_library must be a LutLibrary or None")
+        else:
+            self._lut_library = lut_library
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -335,10 +350,12 @@ class _ProgramPreviewProjection:
         effects = self._drafted_effects(video.clip_id, video.effects)
         transform = video.transform if draft.transform is None else draft.transform
         opacity = video.opacity if draft.opacity is None else draft.opacity
+        lut = video.lut if draft.lut is None else draft.lut
         if (
             transform == video.transform
             and opacity == video.opacity
             and effects == video.effects
+            and lut == video.lut
         ):
             return sample
         updated = replace(
@@ -346,8 +363,39 @@ class _ProgramPreviewProjection:
             transform=transform,
             opacity=opacity,
             effects=effects,
+            lut=lut,
         )
         return replace(sample, video=updated)
+
+    def _resolved_creative_lut(self, video: object) -> PreviewCreativeLut | None:
+        """Resolve one Clip's creative LUT to its verified grid.
+
+        The persistent reference is the exact content identity the Project
+        records, so resolution can only succeed or fail: there is no
+        same-name fallback and no silent unfiltered frame. A zero intensity is
+        the documented identity and is not sent to the compositor at all.
+        """
+
+        reference = getattr(video, "lut", None)
+        if reference is None or reference.intensity == 0:
+            return None
+        try:
+            resolved = resolve_creative_lut(reference, self._lut_library)
+        except LutResourceError as error:
+            raise MediaError(
+                error.code,
+                f"Creative LUT {reference.name!r} is not available",
+                details=(
+                    ("clip_id", getattr(video, "clip_id", "")),
+                    ("lut_id", reference.lut_id),
+                ),
+            ) from None
+        return PreviewCreativeLut(
+            lut_id=resolved.grid.lut_id,
+            size=resolved.grid.size,
+            intensity=resolved.intensity,
+            data=resolved.grid.data,
+        )
 
     def _layer_request(
         self,
@@ -388,6 +436,7 @@ class _ProgramPreviewProjection:
                 if video.clip_id in self._monitor_color_bypass
                 else video.color
             ),
+            lut=self._resolved_creative_lut(video),
         )
 
     def resolve_video_lookahead(

@@ -3,7 +3,7 @@
 ## 1. 状态、owner 与边界
 
 - 契约版本：movix.color.v0.1。
-- 状态：**Accepted；第一代 SDR / BT.709 基础色彩管理、单 Clip 静态基础校色、Reset / 仅监看 Bypass 与三种 Program scopes 已接线**。Core 持久值、v0.10 codec、统一 history、Media 颜色事实与归一化、Program 层语义与 capability、Preview/Export 共享 compositor、正式 Workspace 控件、中文 TS/QM 与自动验收同批完成。Accepted 本身不表示完整 Color 产品或发布验收完成；HDR、广色域、LUT、曲线、色轮、节点、二级校色、校色 Mask、跟踪与关键帧仍不在本代范围。
+- 状态：**Accepted；第一代 SDR / BT.709 基础色彩管理、单 Clip 静态基础校色、Reset / 仅监看 Bypass、三种 Program scopes 与受控创意 3D LUT 已接线**。Core 持久值、v0.10 codec、统一 history、Media 颜色事实与归一化、Program 层语义与 capability、Preview/Export 共享 compositor、正式 Workspace 控件、中文 TS/QM 与自动验收同批完成。Accepted 本身不表示完整 Color 产品或发布验收完成；HDR、广色域、input/display LUT、曲线、色轮、节点、二级校色、校色 Mask、跟踪与关键帧仍不在本代范围（创意 3D LUT 见 §12）。
 - 长期 owner：
   - 持久值（Clip 校色、输入解释、Program 颜色目标）归 movix.core；
   - 原始物理颜色事实、支持集合判定、白平衡/校色 kernel、归一化事实与 scopes 测量归 movix.media；
@@ -195,3 +195,99 @@ Source Monitor 若继续显示受限源，必须持续显示“restricted view /
 11. scopes 排除 overlay、seek 后 stale 丢弃、切标签隔离与关闭/取消释放；
 12. fixture generator、语言向量、公共导入面与依赖边；
 13. fresh facts admission：missing 未确认、conflict、unsupported、unknown、stale、binding mismatch 在 Preview 与 Export 均阻塞；Confirm 只解决 missing；Source Monitor 持续受限警告；active Export 的冻结解释不被后续修改影响。
+
+## 12. 受控 LUT 滤镜（`COLR-UC-001`，2026-10-28 交付）
+
+P2 首个受控增量：Clip-owned 创意 3D LUT。它不是 input LUT、不是 display LUT、不是输入解释，也不宣称 HDR 或广色域支持（`OPEN-037` 的 P0/P1 禁止 LUT 入口限定保持；本代只开放 SDR / BT.709 创意用途）。
+
+### 12.1 持久值
+
+    ClipCreativeLut
+      lut_id:    "sha256:" + 64 位小写十六进制（被应用文件的精确字节摘要）
+      name:      应用时捕获的显示标签（仅展示，从不参与解析）
+      size:      声明并复验的 3D 网格边长，2..65
+      intensity: 精确 Fraction，[0, 1]
+
+- 归属：`movix.core.Clip.lut`，**至多一个**；不是 effect stack entry，不可添加、重排、重复或 disable。
+- 存在规则：含视频 Element 的 Clip 可携带；无视频 Element 的 Clip 必须为 `None`。split/trim/slip/move/detach/duplicate 在有视频时原样保留，无视频时丢弃；placement/insert/overwrite/append/compiler 新 Clip 为 `None`。
+- `intensity = 0` 是文档化的恒等值（见 §12.5）。
+
+### 12.2 资源格式与解析（`movix.media`）
+
+首批只接受受控 Adobe `.cube` **3D** 子集：
+
+| 规则 | 闭合决定 |
+| --- | --- |
+| 编码 | UTF-8（可带 BOM），`#` 注释与空行忽略 |
+| 类型 | 只接受 `LUT_3D_SIZE`；`LUT_1D_SIZE`、`LUT_1D_INPUT_RANGE` 或任何 shaper 形式 = `lut_unsupported_format` |
+| 网格 | 2..65；越界 = `lut_unsupported_format` |
+| 域 | 省略或恰为 `DOMAIN_MIN 0 0 0` / `DOMAIN_MAX 1 1 1`；其他 = `lut_unsupported_format` |
+| 数据 | 恰好 `size³` 行、每行 3 个有限数值且落在 `[0, 1]`；行数/宽度/非数值/NaN/越界 = `lut_corrupt` |
+| 其他关键字 | `lut_unsupported_format` |
+| 体积 | 超过 8 MiB = `lut_file_too_large` |
+
+- 插值：**三线性**，在归一化编码域（0..1 的 8-bit 值）内，`.cube` 顺序（红色索引最快）。
+- 尺寸/域/行数不做猜测或重采样：不支持的 LUT 明确失败，绝不近似。
+- 内容身份：`lut_id = "sha256:" + sha256(文件精确字节)`。名称、路径、mtime 都不是身份。
+
+### 12.3 处理顺序
+
+    decode
+      -> source color normalization
+      -> Clip basic grade
+      -> **creative LUT（本层）**
+      -> effect stack（crop/blur/sharpen + mask）
+      -> Clip Transform（含镜像）
+      -> Opacity / blend
+      -> canvas coverage / 最终一次 8-bit round_half_up
+
+- 与基础校色的顺序固定为“先校色、后创意 LUT”：LUT 读取已校色的归一化 8-bit 栅格；基础校色中性时该栅格就是解码归一化结果。
+- LUT 只改 RGB，不改 alpha、几何或 mask 语义；因此 Crop/Mask/Blur 读取的是已应用 LUT 的像素。
+- Preview 与 Export 仍走唯一共享 compositor；不存在第二套 LUT 近似。
+
+### 12.4 强度语义
+
+- `intensity = 1`：完全使用三线性插值结果。
+- `0 < intensity < 1`：`out = in + (lut(in) - in) × intensity`，逐通道在编码域内线性混合，最后一次性 `round half up`。
+- `intensity = 0`：文档化恒等，**不携带 native kernel、不读取 LUT 内容**，逐字节保持 pre-LUT 栅格（与“中性校色不携带 kernel”一致）。
+
+### 12.5 资源 identity、库与可移植性
+
+- 唯一库 owner：`movix.media.LutLibrary`。根目录 = 随包发布的内置预设目录 + 每用户可写目录（`MOVIX_LUT_DIR` 覆盖，默认 `<LOCALAPPDATA>/Movix/luts`）。
+- 索引按内容身份（digest）建立；显示名不参与解析。相同内容的多个文件只出现一次。
+- 解析结果只有三种：`RESOLVED`（内容完全匹配）、`MISSING`（该内容不在库中）、`SIZE_MISMATCH`（内容边长与记录不符）。因为引用是内容寻址的，删除、替换、改写或损坏文件都表现为“该内容不可用”，**不存在“同名文件顶替”分支**。
+- 新鲜度由每次查询自己保证：浏览与解析都会对照物理文件/目录状态，索引仅在文件与目录未变化时复用；消费者 admission 不需要先显式刷新库。唯一例外是已构建 Export plan 中冻结的网格（§12.6）。
+- 可移植性：项目只记录 `lut_id`/`name`/`size`/`intensity`；目标机器只要库中存在同内容 LUT（内置预设总是存在）即可解析，不依赖绝对路径。缺失时明确阻塞，不静默换用其他 LUT，也不静默无滤镜输出。
+- 导入：`LutLibrary.import_file` 先校验源文件，再以内容身份原子发布到可写目录；相同内容复用，不重复复制；无效文件整条拒绝且库不变。应用不删除任何库文件，Undo/Remove 只改工程引用。
+
+### 12.6 失败政策与 admission
+
+- 引用存在且 `intensity > 0` 时，Preview 与 Export 都必须先解析内容：`MISSING` / `SIZE_MISMATCH` 以 typed blocked 结果拒绝（`lut_missing` / `lut_size_mismatch`），不产生 Program 帧、不启动 Export job、不回落到无滤镜画面。
+- 该门与颜色 readiness 门并列，位于共享 preflight（`movix.preflight`）；证据由消费者用自己的库解析 `Program` 层引用后提交，preflight 只做纯判定。
+- 证据必须精确覆盖 Program 中带 LUT 的 Clip；缺证据按 `lut_missing` 阻塞。
+- Export 在 plan 构建时把解析到的网格冻结进 plan；job 启动后文件变化不影响该 job。
+- 库中无法解析的文件不出现在浏览列表；导入时以 typed 错误报告具体原因。
+
+### 12.7 事务、UI 与作用域
+
+- 应用、替换、调强度、恢复全强度、移除各是一次显式提交 = 一个统一 history entry；同值 no-op；锁轨、stale、无视频目标整条拒绝且零副作用。
+- 浏览与预览不改工程：候选 LUT 经 PM-UC-001 的 session-only monitor draft（`MonitorVideoParameterDraft.lut`）进入 Preview，不进入 Project/history/dirty/revision/Save/Recovery/Export。
+- 强度手势沿用同一草稿（编辑器单一提交边界），释放时一次事务；Escape 恢复已接受值。滑块操作期间独占 Escape（窗口级 Escape 快捷键让位于字段），取消后不因防抖计时、后续释放或焦点变化而提交。
+- 强度字段渲染精确 `intensity` 原文（如 `1/3`），不显示四舍五入的浮点：仅聚焦并离开字段不产生任何写入，同值提交为 no-op。
+- 正式入口：功能库 Color「创意 LUT」→ Inspector「创意 LUT」页（库列表、Apply、强度、恢复全强度、移除、导入）。
+- 作用域：每标签独立；切标签、关闭标签丢弃草稿；`intensity = 0` 与“无 LUT”在像素上等价，但工程状态不同。
+
+### 12.8 本增量不包含
+
+input LUT / display LUT / 3D LUT 以外的格式、1D 或 shaper LUT、非恒等 DOMAIN、HDR/广色域 LUT、LUT 关键帧、多 LUT 串联、LUT 缩略图渲染、Track/Sequence 级 LUT、AI 自动 LUT。
+
+### 12.9 关键验收
+
+1. Core 值校验、video-only 存在规则、v0.14 codec 往返与拒绝矩阵；
+2. 结构编辑传播（split/trim/slip/move/detach/duplicate）与 Save/Reopen；
+3. `.cube` 受控子集解析、拒绝矩阵与内容身份；
+4. 库索引/去重/导入/解析三态（含同名不同内容不顶替，以及无显式刷新时的删除/替换/恢复可见性）；
+5. 共享 compositor 的恒等、已知线性映射、强度 0/中值/1、grade→LUT→effect 顺序；
+6. Program 层携带与 capability，共享 preflight 的 missing/size-mismatch 阻塞（Preview 与 Export）；
+7. 真实 Preview 像素（独立三线性 oracle）与真实 PyAV Export 像素；
+8. 真实 Workspace 浏览/预览/应用/强度/恢复/移除/Undo/Redo/Save/Reopen/锁轨与 zh_CN，含精确强度重聚焦不误写、滑块 Escape 结束操作且迟到事件不提交。

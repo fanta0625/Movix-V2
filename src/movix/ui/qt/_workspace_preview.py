@@ -150,6 +150,8 @@ _PREVIEW_PREFLIGHT_CODES = frozenset(
         "color_unknown",
         "color_stale",
         "color_binding_mismatch",
+        "lut_missing",
+        "lut_size_mismatch",
     }
 )
 _PREVIEW_ADMISSION_MESSAGES = {
@@ -186,6 +188,14 @@ _PREVIEW_ADMISSION_MESSAGES = {
     "color_binding_mismatch": (
         "Preview blocked: the source color evidence no longer matches the "
         "bound stream."
+    ),
+    "lut_missing": (
+        "Preview blocked: the applied creative LUT is not available in the "
+        "LUT library. Re-import it or remove the LUT from the Clip."
+    ),
+    "lut_size_mismatch": (
+        "Preview blocked: the applied creative LUT content does not match the "
+        "recorded grid size."
     ),
 }
 _PREVIEW_PLAYBACK_CAUGHT_CODES = {

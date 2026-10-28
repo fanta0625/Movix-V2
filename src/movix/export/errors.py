@@ -16,6 +16,7 @@ class ExportPlanErrorCode(str, Enum):
     FRAME_INDEX_OUT_OF_RANGE = "export_frame_index_out_of_range"
     SEGMENT_INDEX_OUT_OF_RANGE = "export_segment_index_out_of_range"
     AUDIO_FRAME_OUT_OF_RANGE = "export_audio_frame_out_of_range"
+    LUT_UNAVAILABLE = "export_lut_unavailable"
 
 
 class ExportPhase(str, Enum):

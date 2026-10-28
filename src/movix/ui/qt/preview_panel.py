@@ -148,6 +148,8 @@ from .real_media import (
     QtPreviewFrame,
 )
 from ._color_panel import ClipColorPanel, ClipColorProjection, ProgramScopesPanel
+from ._lut_panel import ClipLutPanel
+from movix.ui import ClipLutProjection
 from ._inspector_slider import _InspectorSliderField
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .semantic_theme import (
@@ -5390,6 +5392,14 @@ class ReferencePreviewPanel(QWidget):
         )
         self._color_panel = ClipColorPanel(self)
         layout.addWidget(self._color_panel, 0)
+        self._lut_panel = ClipLutPanel(self)
+        layout.addWidget(self._lut_panel, 0)
+        # The intensity slider is one more numeric parameter gesture: it owns
+        # Escape and its monitor draft, so the window-level Escape shortcut is
+        # released to the field while the operation is live.
+        self._lut_panel.gesture_active.connect(
+            self.parameter_gesture_changed.emit
+        )
         self._color_panel.color_committed.connect(self.color_committed.emit)
         self._color_panel.reset_requested.connect(
             self.color_reset_requested.emit
@@ -5634,6 +5644,17 @@ class ReferencePreviewPanel(QWidget):
 
     def color_panel(self) -> ClipColorPanel:
         return self._color_panel
+
+    def lut_panel(self) -> ClipLutPanel:
+        return self._lut_panel
+
+    def set_clip_lut_projection(
+        self, projection: ClipLutProjection | None
+    ) -> None:
+        self._lut_panel.set_projection(projection)
+
+    def clip_lut_projection(self) -> ClipLutProjection | None:
+        return self._lut_panel.projection()
 
     def scopes_panel(self) -> ProgramScopesPanel:
         return self._scopes_panel

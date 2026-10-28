@@ -151,6 +151,7 @@ class AVPreviewCoordinator:
         source_revisions: Mapping[str, int] | None = None,
         source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
         | None = None,
+        lut_library: object | None = None,
     ) -> None:
         if not isinstance(clock.now, Time):
             raise TypeError("clock.now must be a Time")
@@ -168,6 +169,7 @@ class AVPreviewCoordinator:
         self._monitor_bypass: frozenset[tuple[str, str]] = frozenset()
         self._monitor_color_bypass: frozenset[str] = frozenset()
         self._monitor_draft: MonitorDraft | None = None
+        self._lut_library = lut_library
         self._duration = program.semantics.header.eos
         self._edit_rate = program.semantics.header.edit_rate
         self._window_position = initial_position
@@ -318,6 +320,7 @@ class AVPreviewCoordinator:
             monitor_bypass=self._monitor_bypass,
             monitor_color_bypass=self._monitor_color_bypass,
             monitor_draft=self._monitor_draft,
+            lut_library=self._lut_library,
         )
 
     @staticmethod

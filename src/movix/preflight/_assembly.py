@@ -28,6 +28,7 @@ from ._evidence import (
     ProgramAssetObservationProvenance,
     ProgramCapabilityEvidence,
     ProgramCapabilityEvidenceSet,
+    ProgramLutEvidence,
     ProgramMediaEvidenceSet,
     ProgramStreamEvidence,
 )
@@ -52,6 +53,7 @@ def build_program_consumer_preflight_request(
     executor_id: str,
     executor_revision: int,
     capability_evidence: tuple[ProgramCapabilityEvidence, ...],
+    lut_evidence: tuple[ProgramLutEvidence, ...] = (),
 ) -> ProgramConsumerPreflightRequest:
     """Assemble frozen evidence without observing media or backend state."""
     if type(program) is not ProgramEvaluationSuccess:
@@ -233,7 +235,13 @@ def build_program_consumer_preflight_request(
         media_revision,
         capability_evidence,
     )
-    return ProgramConsumerPreflightRequest(correlation, program, media, capability)
+    return ProgramConsumerPreflightRequest(
+        correlation,
+        program,
+        media,
+        capability,
+        tuple(lut_evidence),
+    )
 
 
 def _validated_observation(
@@ -270,4 +278,68 @@ def _validated_observation(
     return result, location
 
 
-__all__ = ["build_program_consumer_preflight_request"]
+def build_program_lut_evidence(
+    program: ProgramEvaluationSuccess,
+    library: object | None = None,
+) -> tuple[ProgramLutEvidence, ...]:
+    """Resolve every creative LUT reference the Program layers record.
+
+    The library lookup is the consumer's own fresh resolution of the exact
+    content identity each Clip persists. It never substitutes a same-named
+    file, so an unavailable or contradictory LUT reaches preflight as a
+    blocking state instead of a silent unfiltered frame.
+    """
+
+    from movix.media import LutLibrary, LutResolutionState, default_lut_library
+
+    if type(program) is not ProgramEvaluationSuccess:
+        raise TypeError("program must be an exact ProgramEvaluationSuccess")
+    if library is None:
+        active = default_lut_library()
+    elif not isinstance(library, LutLibrary):
+        raise TypeError("library must be a LutLibrary or None")
+    else:
+        active = library
+    evidence: list[ProgramLutEvidence] = []
+    for layer in _program_video_layers(program):
+        reference = layer.lut
+        if reference is None:
+            continue
+        resolution = (
+            None
+            if reference.intensity == 0
+            else active.resolve(reference)
+        )
+        evidence.append(
+            ProgramLutEvidence(
+                clip_id=layer.clip_id,
+                lut_id=reference.lut_id,
+                name=reference.name,
+                size=reference.size,
+                state=(
+                    LutResolutionState.RESOLVED
+                    if resolution is None
+                    else resolution.state
+                ),
+            )
+        )
+    return tuple(evidence)
+
+
+def _program_video_layers(program: ProgramEvaluationSuccess):
+    from movix.program import ProgramInstantSemantics
+
+    semantics = program.semantics
+    if isinstance(semantics, ProgramInstantSemantics):
+        return tuple(semantics.video_layers)
+    return tuple(
+        layer
+        for segment in semantics.segments
+        for layer in segment.video_layers
+    )
+
+
+__all__ = [
+    "build_program_consumer_preflight_request",
+    "build_program_lut_evidence",
+]

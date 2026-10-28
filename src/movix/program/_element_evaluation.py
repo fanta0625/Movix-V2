@@ -57,6 +57,7 @@ from movix.core import (
     ClipBlendMode,
     ClipColorAdjustments,
     ClipCompositing,
+    ClipCreativeLut,
     ClipEffect,
     ClipTransform,
     Project,
@@ -153,6 +154,7 @@ class VisibleVideoLayer:
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments = ClipColorAdjustments()
+    lut: ClipCreativeLut | None = None
     speed: Fraction = Fraction(1)
     hold_source_duration: Time | None = None
 
@@ -534,6 +536,7 @@ def select_video_layers(
                             if item.color is not None
                             else ClipColorAdjustments()
                         ),
+                        lut=item.lut,
                     )
                 )
     layers.sort(key=lambda layer: layer.order)

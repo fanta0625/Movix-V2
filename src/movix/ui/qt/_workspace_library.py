@@ -383,6 +383,10 @@ class _WorkspaceLibrary(QWidget):
                              self.tr(
                                  "Exposure, contrast, white balance and saturation."
                              )),
+                _LibraryCard("lut", self.tr("Creative LUT"), basic,
+                             self.tr(
+                                 "Browse, preview and apply a creative 3D LUT."
+                             )),
                 _LibraryCard("scopes", self.tr("Program scopes"), basic,
                              self.tr("Waveform, RGB parade and vectorscope.")),
             ),

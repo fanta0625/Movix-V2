@@ -431,6 +431,7 @@ def _program_video_layer(
         blend_mode=layer.blend_mode,
         effects=layer.effects,
         color=layer.color,
+        lut=layer.lut,
     )
 
 
@@ -477,6 +478,7 @@ def _transition_video_layer(
             if clip.color is not None
             else ClipColorAdjustments()
         ),
+        lut=clip.lut,
         effects=tuple(
             effect for effect in clip.effects
             if effect.active_at(timeline_range.start - clip.timeline_range.start)
@@ -1275,6 +1277,7 @@ def _select_instant_video_layers(
                 blend_mode=layer.blend_mode,
                 effects=layer.effects,
                 color=layer.color,
+                lut=layer.lut,
                 transition_id=layer.transition_id,
                 mix_weight=layer.mix_weight,
                 fade_color=layer.fade_color,
@@ -1351,6 +1354,22 @@ def _semantics_contains_color_grade(
         return any(not layer.color.is_neutral for layer in semantics.video_layers)
     return any(
         not layer.color.is_neutral
+        for segment in semantics.segments
+        for layer in segment.video_layers
+    )
+
+
+def _semantics_contains_creative_lut(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    """Whether any Program video layer carries a creative LUT reference."""
+
+    if isinstance(semantics, ProgramInstantSemantics):
+        return any(layer.lut is not None for layer in semantics.video_layers)
+    return any(
+        layer.lut is not None
         for segment in semantics.segments
         for layer in segment.video_layers
     )
@@ -1586,6 +1605,12 @@ def _collect_capability_requirements(
         requirements.append(
             ProgramCapabilityRequirement(
                 kind=ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
+            )
+        )
+    if _semantics_contains_creative_lut(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.VIDEO_CLIP_CREATIVE_LUT,
             )
         )
 

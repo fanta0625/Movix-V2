@@ -163,6 +163,116 @@ fn apply_color_grade(
     Ok(output)
 }
 
+/// One Clip-owned creative 3D LUT resolved by the single `movix.media` entry.
+///
+/// The grid is the parsed `.cube` content in `.cube` order (red index fastest),
+/// three `f32` values per grid point, and `intensity` is the exact blend amount
+/// between the unprocessed raster and the full LUT result. The struct carries
+/// no identity of its own: the caller already resolved the persistent content
+/// identity, and the same value is embedded in the layer demand so a changed
+/// LUT can never reuse a cached composed frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LutSpec {
+    pub size: u32,
+    pub intensity: f64,
+    pub grid: std::sync::Arc<Vec<f32>>,
+}
+
+impl LutSpec {
+    pub fn is_valid(&self) -> bool {
+        let edge = self.size as usize;
+        (2..=65).contains(&edge)
+            && self.intensity.is_finite()
+            && (0.0..=1.0).contains(&self.intensity)
+            && self.grid.len() == edge * edge * edge * 3
+            && self.grid.iter().all(|value| value.is_finite())
+    }
+
+    fn is_neutral(&self) -> bool {
+        self.intensity <= 0.0
+    }
+}
+
+/// Apply one creative 3D LUT with trilinear interpolation.
+///
+/// Contract order is decode -> color normalization -> Clip grade -> creative
+/// LUT -> effect stack. The LUT therefore reads the already graded normalized
+/// 8-bit raster and writes back the same representation, blending each channel
+/// linearly between the unprocessed value and the interpolated LUT result by
+/// the exact intensity. A zero intensity never reaches this function, so the
+/// identity case keeps the byte-exact pre-LUT raster.
+fn apply_lut(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    lut: &LutSpec,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    if rgb.len() != width * height * 3 {
+        return Err(compositor_error("LUT input is not packed RGB24"));
+    }
+    let edge = lut.size as usize;
+    let last = (edge - 1) as f64;
+    let mut output = vec![0u8; rgb.len()];
+    for y in 0..height {
+        if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        for x in 0..width {
+            let offset = (y * width + x) * 3;
+            let mut coordinates = [0.0f64; 3];
+            let mut low = [0usize; 3];
+            let mut high = [0usize; 3];
+            let mut fraction = [0.0f64; 3];
+            for channel in 0..3 {
+                let normalized = rgb[offset + channel] as f64 / 255.0;
+                let position = (normalized * last).clamp(0.0, last);
+                let base = position.floor();
+                let index = base as usize;
+                low[channel] = index.min(edge - 1);
+                high[channel] = (index + 1).min(edge - 1);
+                fraction[channel] = position - base;
+                coordinates[channel] = normalized;
+            }
+            let mut sampled = [0.0f64; 3];
+            for (channel, value) in sampled.iter_mut().enumerate() {
+                let mut total = 0.0f64;
+                for corner in 0..8 {
+                    let red = if corner & 1 == 0 { low[0] } else { high[0] };
+                    let green = if corner & 2 == 0 { low[1] } else { high[1] };
+                    let blue = if corner & 4 == 0 { low[2] } else { high[2] };
+                    let weight = (if corner & 1 == 0 {
+                        1.0 - fraction[0]
+                    } else {
+                        fraction[0]
+                    }) * (if corner & 2 == 0 {
+                        1.0 - fraction[1]
+                    } else {
+                        fraction[1]
+                    }) * (if corner & 4 == 0 {
+                        1.0 - fraction[2]
+                    } else {
+                        fraction[2]
+                    });
+                    if weight == 0.0 {
+                        continue;
+                    }
+                    let index = ((blue * edge + green) * edge + red) * 3 + channel;
+                    total += weight * lut.grid[index] as f64;
+                }
+                *value = coordinates[channel]
+                    + (total - coordinates[channel]) * lut.intensity;
+            }
+            for channel in 0..3 {
+                let encoded = sampled[channel].clamp(0.0, 1.0);
+                output[offset + channel] =
+                    (encoded * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Ok(output)
+}
+
 /// One normalized RGB24 source layer with its exact compositing parameters.
 ///
 /// `raster` is tightly packed RGB24 (`width * height * 3` bytes).
@@ -212,6 +322,9 @@ pub struct CompositorLayer {
     /// Optional Clip-owned basic grade. It runs after color normalization and
     /// before the effect stack; a neutral grade is not sent at all.
     pub grade: Option<ColorGradeSpec>,
+    /// Optional Clip-owned creative LUT. It runs after the basic grade and
+    /// before the effect stack; a zero intensity is not sent at all.
+    pub lut: Option<LutSpec>,
 }
 
 /// Closed static mask shape of one effect entry (Contract section 3.6).
@@ -316,6 +429,13 @@ fn prepare_layer(
             ));
         }
     }
+    if let Some(lut) = &layer.lut {
+        if !lut.is_valid() {
+            return Err(compositor_error(
+                "Clip creative LUT grid is not finite, sized or in range",
+            ));
+        }
+    }
     let opacity = rational_to_f64(layer.opacity);
     let transformed;
     let (display_width, display_height, payload) =
@@ -390,11 +510,27 @@ fn prepare_layer(
         }
         _ => &payload,
     };
+    // Creative LUT stage: after the Clip basic grade and before the effect
+    // stack, so geometry, alpha and mask semantics never depend on it.
+    let mapped;
+    let mapped_payload: &[u8] = match &layer.lut {
+        Some(lut) if !lut.is_neutral() => {
+            mapped = apply_lut(
+                graded_payload,
+                display_width,
+                display_height,
+                lut,
+                cancel,
+            )?;
+            &mapped
+        }
+        _ => graded_payload,
+    };
     let rgba = if layer.effects.is_empty() {
         None
     } else {
         Some(apply_effects(
-            graded_payload,
+            mapped_payload,
             display_width,
             display_height,
             &layer.effects,
@@ -402,7 +538,7 @@ fn prepare_layer(
         )?)
     };
     Ok(PreparedLayer {
-        payload: graded_payload.to_vec(),
+        payload: mapped_payload.to_vec(),
         rgba,
         width: display_width,
         height: display_height,
@@ -1812,6 +1948,7 @@ mod tests {
             fade_color: None,
             effects: Vec::new(),
             grade: None,
+            lut: None,
         }
     }
 
@@ -2252,6 +2389,7 @@ mod tests {
             fade_color: None,
             effects: Vec::new(),
             grade: None,
+            lut: None,
         };
         let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
             .expect("display rotation compose");
@@ -2362,6 +2500,7 @@ mod tests {
             fade_color: None,
             effects: Vec::new(),
             grade: None,
+            lut: None,
         };
         let output = compose_canvas_layers(4, 1, one(), &[layer.clone()], &never_cancel())
             .expect("mirrored rotated compose");

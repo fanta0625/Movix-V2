@@ -285,6 +285,7 @@ def _apply_post_correlation_variant(
                         "compositing",
                         "effects",
                         "color",
+                        "lut",
                         "audio_fade",
                         "time_map",
                         "_metadata",

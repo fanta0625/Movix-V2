@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "horizontal_canvas",
   "project": {
-    "schema": "movix.project.v0.13",
+    "schema": "movix.project.v0.14",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -459,7 +459,7 @@
         {
           "name": "vertical_canvas",
           "project": {
-            "schema": "movix.project.v0.13",
+            "schema": "movix.project.v0.14",
             "id": "project-1",
             "name": "Program evaluation",
             "metadata": {},

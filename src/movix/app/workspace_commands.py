@@ -27,6 +27,7 @@ from movix.core import (
     Keyframe,
     KeyframeInterpolation,
     ClipColorAdjustments,
+    ClipCreativeLut,
     LocalFileObservation,
     MarkerColor,
     PositionKeyframe,
@@ -78,6 +79,7 @@ from movix.editing import (
     SetClipBlendModeEdit,
     SetClipMirrorEdit,
     SetClipColorEdit,
+    SetClipLutEdit,
     SetClipSpeedEdit,
     CreateFreezeFrameEdit,
     SetTrackAudioLevelEdit,
@@ -329,6 +331,7 @@ class CommandId(str, Enum):
     EDIT_SET_CLIP_MIRROR = "edit.set_clip_mirror"
     EDIT_SET_CLIP_BLEND_MODE = "edit.set_clip_blend_mode"
     EDIT_SET_CLIP_COLOR = "edit.set_clip_color"
+    EDIT_SET_CLIP_LUT = "edit.set_clip_lut"
     EDIT_SET_VIDEO_COLOR_INTERPRETATION = "edit.set_video_color_interpretation"
     EDIT_REMOVE_VIDEO_COLOR_INTERPRETATION = (
         "edit.remove_video_color_interpretation"
@@ -1251,6 +1254,26 @@ class SetClipColorCommandPayload:
         _identity(self.clip_id, "clip_id")
         if not isinstance(self.color, ClipColorAdjustments):
             raise TypeError("color must be a ClipColorAdjustments")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipLutCommandPayload:
+    """Apply, retune, reset or remove one video Clip's creative LUT.
+
+    The target Clip is explicit; a UI selection is never used in its place.
+    ``lut`` is the exact persistent reference the user applied - content
+    identity, display name, grid size and intensity - or ``None`` to remove it.
+    The Core value object rejects a malformed identity, size or intensity before
+    dispatch, so Preview/Export never consume an unvalidated claim.
+    """
+
+    clip_id: EntityId
+    lut: ClipCreativeLut | None
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if self.lut is not None and not isinstance(self.lut, ClipCreativeLut):
+            raise TypeError("lut must be a ClipCreativeLut or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2764,6 +2787,20 @@ _COMMAND_DEFINITIONS = (
         (SetClipColorCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_color",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_LUT,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipLutCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_lut",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -5917,6 +5954,30 @@ class WorkspaceCommandRouter:
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
             return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_SET_CLIP_LUT:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip creative LUT command requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, SetClipLutCommandPayload):
+                raise AssertionError(
+                    "Clip creative LUT payload gate accepted invalid data"
+                )
+            request_or_reason = _clip_lut_edit_request(b_projection, payload)
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
         if invocation.command_id in {
             CommandId.EDIT_SET_VIDEO_COLOR_INTERPRETATION,
             CommandId.EDIT_REMOVE_VIDEO_COLOR_INTERPRETATION,
@@ -8738,6 +8799,35 @@ def _clip_color_edit_request(
         projection.session.editing.version,
         (SetClipColorEdit(clip_id=payload.clip_id, color=payload.color),),
         "Set clip color",
+        impact_summary=(payload.clip_id,),
+    )
+
+
+def _clip_lut_edit_request(
+    projection: _TabProjection,
+    payload: SetClipLutCommandPayload,
+) -> ProjectEditRequest | str:
+    """Resolve one explicit Clip creative LUT submission.
+
+    The target is the payload's explicit clip_id; a UI selection is never used
+    in its place. A missing Clip, a locked Track or a Clip without a video
+    element is rejected with a stable code and zero side effects. A value equal
+    to the current value is a no-op in the shared history engine.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    try:
+        clip = project.timeline.get_clip(payload.clip_id)
+    except CoreError:
+        return "clip_target_invalid"
+    if clip.compositing is None or clip.color is None:
+        return "clip_lut_target_invalid"
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (SetClipLutEdit(clip_id=payload.clip_id, lut=payload.lut),),
+        "Set clip creative LUT",
         impact_summary=(payload.clip_id,),
     )
 

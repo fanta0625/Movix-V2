@@ -36,11 +36,20 @@ cooperative cancellation, and RGB24 conversion.  Neither layer reads
 Track/Clip/Transition semantics, chooses contributions or source mapping, owns
 UI demand acceptance, or modifies the Project, history, dirty, revision, or
 selection.  The canonical conform/frame-selection rule stays in `movix.program`;
-Rust only decodes the exact sample time it is given.  Multiple visual contributions, transitions/effects, the Clip-owned horizontal
-mirror (inside `Clip Transform`, after the effect stack and before scale and
-rotation), Opacity and Normal/Multiply/Screen/Overlay blending are executed by
-the single shared `compositor.rs` implementation; decode input color normalization and
-strict physical presentation remain outside this boundary.
+Rust only decodes the exact sample time it is given.  Multiple visual contributions, transitions/effects, the Clip-owned basic color
+grade, the Clip-owned creative 3D LUT (trilinear, after the grade and before the
+effect stack), the Clip-owned horizontal mirror (inside `Clip Transform`, after
+the effect stack and before scale and rotation), Opacity and
+Normal/Multiply/Screen/Overlay blending are executed by the single shared
+`compositor.rs` implementation; decode input color normalization and strict
+physical presentation remain outside this boundary.
+
+The creative LUT kernel receives the already parsed grid as packed little-endian
+`f32` RGB triples in `.cube` order plus the exact intensity. `NativeLut`
+validates the edge (2..65), the payload length and that every value is finite and
+inside `[0, 1]` once, so the per-pixel stage never re-checks the table. A zero
+intensity is the documented identity and is not sent at all, which keeps the
+pre-LUT raster byte-exact.
 
 ### Shared caption layout and rasterization
 

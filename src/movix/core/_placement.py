@@ -306,5 +306,6 @@ def assemble_clip(
         color=(
             ClipColorAdjustments() if compositing is not None else None
         ),
+        lut=None,
         audio_fade=None,
     )

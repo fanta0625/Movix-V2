@@ -158,6 +158,8 @@ _EXPORT_PREFLIGHT_CODES = frozenset(
         "color_unknown",
         "color_stale",
         "color_binding_mismatch",
+        "lut_missing",
+        "lut_size_mismatch",
     }
 )
 _EXPORT_PHASE_CODES = {
@@ -193,6 +195,14 @@ _EXPORT_STABLE_MESSAGES.update(
         "color_binding_mismatch": (
             "Export blocked: source color evidence no longer matches the "
             "bound stream."
+        ),
+        "lut_missing": (
+            "Export blocked: an applied creative LUT is not available in the "
+            "LUT library."
+        ),
+        "lut_size_mismatch": (
+            "Export blocked: an applied creative LUT does not match the "
+            "recorded grid size."
         ),
     }
 )

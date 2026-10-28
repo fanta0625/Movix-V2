@@ -39,6 +39,7 @@ from movix.core import (
 from ._native import load_native_module
 from .color import encode_native_color_grade
 from .errors import _media_error
+from .lut import ResolvedCreativeLut, encode_native_lut
 
 if TYPE_CHECKING:  # pragma: no cover - typing-only import
     from .caption_rendering import CaptionPaint
@@ -73,6 +74,7 @@ class CanvasCompositorLayer:
     color: ClipColorAdjustments = field(
         default_factory=ClipColorAdjustments
     )
+    lut: ResolvedCreativeLut | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.raster, bytes):
@@ -155,6 +157,13 @@ class CanvasCompositorLayer:
         if not isinstance(self.color, ClipColorAdjustments):
             raise TypeError(
                 "CanvasCompositorLayer color must be ClipColorAdjustments"
+            )
+        if self.lut is not None and not isinstance(
+            self.lut, ResolvedCreativeLut
+        ):
+            raise TypeError(
+                "CanvasCompositorLayer lut must be a ResolvedCreativeLut or "
+                "None"
             )
 
 
@@ -253,6 +262,16 @@ def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
         effects=[_to_native_effect(module, effect) for effect in layer.effects],
         color_grade=encode_native_color_grade(module, layer.color),
         clip_mirrored_horizontally=transform.mirror_horizontal,
+        creative_lut=(
+            None
+            if layer.lut is None
+            else encode_native_lut(
+                module,
+                size=layer.lut.grid.size,
+                intensity=layer.lut.intensity,
+                data=layer.lut.grid.data,
+            )
+        ),
     )
 
 

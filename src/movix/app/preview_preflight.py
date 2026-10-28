@@ -20,6 +20,7 @@ from movix.preflight import (
     ProgramConsumerPreflightResult,
     ProgramPreflightReady,
     build_program_consumer_preflight_request,
+    build_program_lut_evidence,
     evaluate_program_consumer_preflight,
 )
 from movix.program import (
@@ -43,6 +44,7 @@ _PREVIEW_SUPPORTED_CAPABILITIES = frozenset(
         ProgramCapabilityKind.VIDEO_TRANSITION,
         ProgramCapabilityKind.VIDEO_EFFECT_STACK,
         ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
+        ProgramCapabilityKind.VIDEO_CLIP_CREATIVE_LUT,
         ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
         ProgramCapabilityKind.VIDEO_HARD_CUT,
         ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
@@ -78,6 +80,7 @@ def evaluate_preview_program_preflight(
     request_id: str,
     batch: MediaObservationBatchDelivery,
     request_revision: int = 0,
+    lut_library: object | None = None,
 ) -> PreviewProgramPreflightResult:
     correlation = ProgramInputCorrelation(
         session_id,
@@ -107,6 +110,7 @@ def evaluate_preview_program_preflight(
         executor_id=_PREVIEW_EXECUTOR_ID,
         executor_revision=_PREVIEW_EXECUTOR_REVISION,
         capability_evidence=_preview_capability_evidence(program),
+        lut_evidence=build_program_lut_evidence(program, lut_library),
     )
     result = evaluate_program_consumer_preflight(request)
     return PreviewProgramPreflightResult(

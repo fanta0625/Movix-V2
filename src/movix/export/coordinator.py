@@ -10,6 +10,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from movix.core import LocalFileObservation, Time
+from movix.media import LutLibrary, default_lut_library
 from movix.program import ProgramEvaluationSuccess, ProgramFullSemantics
 
 from .backend import (
@@ -196,6 +197,7 @@ class ExportCoordinator:
         provider_variant: ProviderVariant,
         execution_policy: ExecutionPolicy = ExecutionPolicy(),
         job_id_factory: Callable[[], str] | None = None,
+        lut_library: LutLibrary | None = None,
     ) -> None:
         if not isinstance(profile_family, EncoderProfileFamily):
             raise TypeError("profile_family must be an EncoderProfileFamily")
@@ -211,6 +213,12 @@ class ExportCoordinator:
         self._provider_variant = provider_variant
         self._execution_policy = execution_policy
         self._job_id_factory = job_id_factory or _new_job_id
+        if lut_library is None:
+            self._lut_library = default_lut_library()
+        elif not isinstance(lut_library, LutLibrary):
+            raise TypeError("lut_library must be a LutLibrary or None")
+        else:
+            self._lut_library = lut_library
         self._executor: ThreadPoolExecutor | None = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="movix-export",
@@ -298,7 +306,11 @@ class ExportCoordinator:
                 else ExportPresetId.LANDSCAPE_1080P_V0_1
             )
             try:
-                plan = build_export_plan(program, preset_id)
+                plan = build_export_plan(
+                    program,
+                    preset_id,
+                    lut_library=self._lut_library,
+                )
                 spec = resolve_encoding_spec(
                     plan,
                     self._profile_family,

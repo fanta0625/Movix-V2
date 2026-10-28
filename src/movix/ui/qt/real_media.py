@@ -48,6 +48,7 @@ from movix.media import (
     compose_program_canvas_layers,
     encode_native_color_grade,
     encode_native_effect,
+    encode_native_lut,
     paint_caption_on_canvas,
     resolve_caption_font_for_preview,
 )
@@ -1010,6 +1011,16 @@ def encode_native_video_layer(
             encode_native_effect(module, effect) for effect in layer.effects
         ],
         color_grade=encode_native_color_grade(module, layer.color),
+        creative_lut=(
+            None
+            if layer.lut is None
+            else encode_native_lut(
+                module,
+                size=layer.lut.size,
+                intensity=layer.lut.intensity,
+                data=layer.lut.data,
+            )
+        ),
     )
 
 

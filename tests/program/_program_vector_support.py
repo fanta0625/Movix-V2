@@ -89,6 +89,10 @@ def _to_vector_value(value: object) -> Any:
             # implicit so existing expectations stay diff-free.
             if field.name == "fade" and item is None:
                 continue
+            # No creative LUT is the neutral/default value; vectors keep it
+            # implicit so existing expectations stay diff-free.
+            if field.name == "lut" and item is None:
+                continue
             projected[field.name] = _to_vector_value(item)
         return projected
     if isinstance(value, tuple):

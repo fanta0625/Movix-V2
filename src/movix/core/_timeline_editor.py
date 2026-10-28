@@ -599,7 +599,7 @@ class TimelineEditor:
             ),
             primary_element_id=clip.primary_element_id,
             metadata=clip.metadata, compositing=clip.compositing,
-            effects=clip.effects, color=clip.color,
+            effects=clip.effects, color=clip.color, lut=clip.lut,
             audio_fade=clip.audio_fade,
             time_map=clip.time_map,
         )
@@ -668,6 +668,7 @@ class TimelineEditor:
             compositing=clip.compositing,
             effects=clip.effects,
             color=clip.color,
+            lut=clip.lut,
             audio_fade=clip.audio_fade,
             time_map=clip.time_map,
         )
@@ -796,6 +797,7 @@ class TimelineEditor:
             compositing=clip.compositing,
             effects=clip.effects,
             color=clip.color,
+            lut=clip.lut,
             audio_fade=clip.audio_fade,
             time_map=clip.time_map,
         )
@@ -887,6 +889,7 @@ class TimelineEditor:
                 compositing=clip.compositing,
                 effects=clip.effects,
                 color=clip.color,
+                lut=clip.lut,
                 audio_fade=clip.audio_fade,
                 time_map=clip.time_map,
             )
@@ -1200,6 +1203,7 @@ class TimelineEditor:
             compositing=clip.compositing,
             effects=clip.effects,
             color=clip.color,
+            lut=clip.lut,
             time_map=ClipFreeze(),
         )
         if at > clip.timeline_range.start:
@@ -1828,6 +1832,7 @@ def _copy_clip_with(
         compositing=clip.compositing,
         effects=clip.effects,
         color=clip.color,
+        lut=clip.lut,
         audio_fade=clip.audio_fade,
         time_map=time_map,
     )
@@ -1866,6 +1871,7 @@ def _shift_clip(clip: Clip, delta: Time) -> Clip:
         compositing=clip.compositing,
         effects=clip.effects,
         color=clip.color,
+        lut=clip.lut,
         audio_fade=clip.audio_fade,
         time_map=clip.time_map,
     )

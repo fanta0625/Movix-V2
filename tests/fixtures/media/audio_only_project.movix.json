@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.13",
+  "schema": "movix.project.v0.14",
   "id": "audio-only-project",
   "name": "Movix Audio-only Acceptance",
   "metadata": {},

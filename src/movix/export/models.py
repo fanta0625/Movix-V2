@@ -24,7 +24,11 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
 )
-from movix.media import AudioSampleWindow, audio_sample_index_at_or_after
+from movix.media import (
+    AudioSampleWindow,
+    ResolvedCreativeLut,
+    audio_sample_index_at_or_after,
+)
 from movix.program import ProgramCaptionLayer, ProgramGraphicsLayer
 
 from .errors import ExportPlanErrorCode, _export_plan_error
@@ -182,6 +186,7 @@ class VideoRenderSource:
     blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments = ClipColorAdjustments()
+    lut: ResolvedCreativeLut | None = None
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -216,6 +221,12 @@ class VideoRenderSource:
         if not isinstance(self.color, ClipColorAdjustments):
             raise TypeError(
                 "VideoRenderSource color must be a ClipColorAdjustments"
+            )
+        if self.lut is not None and not isinstance(
+            self.lut, ResolvedCreativeLut
+        ):
+            raise TypeError(
+                "VideoRenderSource lut must be a ResolvedCreativeLut or None"
             )
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("VideoRenderSource transform must be a ClipTransform")

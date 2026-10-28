@@ -41,6 +41,41 @@ class PreviewErrorKind(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class PreviewCreativeLut:
+    """One verified creative LUT grid bound to a Program Preview layer.
+
+    This is the pure UI-side projection of an already resolved
+    ``movix.media`` creative LUT: the grid edge, the exact intensity and the
+    packed little-endian ``f32`` RGB grid in ``.cube`` order. It carries no
+    library, path or parse state, so a Preview demand can never re-resolve or
+    substitute the applied content.
+    """
+
+    lut_id: str
+    size: int
+    intensity: Fraction
+    data: bytes
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.lut_id, str) or not self.lut_id:
+            raise ValueError("lut_id must be a non-empty content identity")
+        if isinstance(self.size, bool) or not isinstance(self.size, int):
+            raise ValueError("size must be an integer")
+        if not 2 <= self.size <= 65:
+            raise ValueError("size must be inside the supported grid range")
+        if isinstance(self.intensity, bool) or not isinstance(
+            self.intensity, Fraction
+        ):
+            raise TypeError("intensity must be an exact Fraction")
+        if not 0 <= self.intensity <= 1:
+            raise ValueError("intensity must stay within [0, 1]")
+        if not isinstance(self.data, bytes):
+            raise TypeError("data must be bytes")
+        if len(self.data) != self.size**3 * 3 * 4:
+            raise ValueError("data must cover the whole RGB grid")
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewLayerRequest:
     """One ordered layer of an authoritative Program Preview frame.
 
@@ -74,6 +109,7 @@ class PreviewLayerRequest:
     fade_color: TransitionColor | None = None
     effects: tuple[ClipEffect, ...] = ()
     color: ClipColorAdjustments = ClipColorAdjustments()
+    lut: PreviewCreativeLut | None = None
 
     def __post_init__(self) -> None:
         for name in ("track_id", "clip_id", "element_id", "asset_id", "stream_id"):
@@ -151,6 +187,10 @@ class PreviewLayerRequest:
             raise TypeError(
                 "effects must be a tuple of enabled ClipEffect values"
             )
+        if self.lut is not None and not isinstance(
+            self.lut, PreviewCreativeLut
+        ):
+            raise TypeError("lut must be a PreviewCreativeLut or None")
         if self.transition_group is None and (
             self.mix_weight != Fraction(1) or self.fade_color is not None
         ):

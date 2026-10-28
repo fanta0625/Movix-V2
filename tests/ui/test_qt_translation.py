@@ -288,6 +288,57 @@ def test_mirror_strings_use_zh_catalogue_and_keep_source_fallback(
         fallback_owner.close()
 
 
+def test_creative_lut_strings_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "ClipLutPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Creative LUT") == "创意 LUT"
+        assert QCoreApplication.translate(context, "Apply LUT") == "应用 LUT"
+        assert QCoreApplication.translate(context, "Remove LUT") == "移除 LUT"
+        assert QCoreApplication.translate(context, "Full strength") == (
+            "恢复全强度"
+        )
+        assert QCoreApplication.translate(context, "Intensity") == "强度"
+        assert QCoreApplication.translate(
+            context, "No creative LUT applied"
+        ) == "未应用创意 LUT"
+        assert QCoreApplication.translate(
+            context,
+            "The applied LUT content is not available in the library. Apply "
+            "another LUT or remove it.",
+        ) == "已应用的 LUT 内容不在库中。请应用其他 LUT 或将其移除。"
+        assert QCoreApplication.translate(
+            context, "Enter an exact intensity between 0 and 1."
+        ) == "请输入 0 到 1 之间的精确强度。"
+        assert QCoreApplication.translate(
+            "_WorkspaceLibrary", "Creative LUT"
+        ) == "创意 LUT"
+        assert QCoreApplication.translate(
+            "_WorkspaceLibrary",
+            "Browse, preview and apply a creative 3D LUT.",
+        ) == "浏览、预览并应用创意 3D LUT。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The creative LUT could not be applied. Check the Track lock, the "
+            "Clip target and the project revision.",
+        ) == "创意 LUT 未能应用。请检查轨道锁定、片段目标与工程修订。"
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Creative LUT") == (
+            "Creative LUT"
+        )
+        assert QCoreApplication.translate(context, "Apply LUT") == "Apply LUT"
+    finally:
+        fallback_owner.close()
+
+
 def test_keyframe_strings_use_zh_catalogue_and_keep_source_fallback(
     qt_application: object,
 ) -> None:
