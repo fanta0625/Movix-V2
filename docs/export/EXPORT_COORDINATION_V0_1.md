@@ -193,6 +193,56 @@ v0.11.2 的 plan/backend code 原样进入 `ExportError`。Qt 至少区分：
 
 cancel、error 或 completed 都不调用 editing API，不移动 history cursor/saved cursor，不改变 dirty，不写 Project JSON。
 
+## 9.1 封面帧选择与管理（`EDL-UC-001`，2026-10-29 交付）
+
+封面是**交付元数据**，不是节目内容：它不新增 Clip、不修改 Timeline、不延长 `[0, EOS)`，
+也不承诺容器内嵌封面、平台上传或独立海报文件导出。
+
+- **持久选择归 Core/Sequence**：`Sequence.cover_frame`（`SequenceCoverFrame`）保存
+  精确 Program 时间 `frame`、已发布图像的内容身份 `image_sha256`、精确栅格
+  `image_width`/`image_height`，以及捕获时的节目内容摘要 `content_digest`
+  （[Project JSON v0.15](../formats/PROJECT_JSON_V0_15.md)）。
+- **图像本体是受管理派生资源**：`movix.app.cover_frame.CoverFrameStore` 负责
+  `<app-data>/covers/<sha256>.png` 的内容寻址存储，发布使用同目录临时文件 +
+  `os.replace` 原子完成；发布**先于**任何 Project 引用，发布失败不产生引用。
+  读取时同时校验内容摘要与 PNG IHDR 尺寸：缺失/被替换/尺寸不符分别是 typed
+  `cover_image_missing` / `cover_image_corrupt`，不换用同名图片、也不静默当作无封面。
+- **过期政策**：`content_digest` 刻意不含 `cover_frame` 自身，因此发布封面不会让自己
+  立即过期；其余任何工程语义变化（Asset、Sequence 设置、整棵 Timeline、输入颜色解释）
+  都会把已存封面投影为 `STALE`。过期时仍显示已捕获画面并明确提示，刷新入口是重新
+  捕获；不静默替换画面。资源不可读是 `UNAVAILABLE`，不是"过期"。
+- **捕获来源**：只能来自当前 Sequence 的**accepted** 节目帧。`PreviewRuntime.cover_frame_capture`
+  要求 runtime 打开且已 admit、无 live monitor draft、`VisualStatus.FRAME` 且面板显示的正是
+  该 accepted state 的同一帧（generation 与 `timeline_time` 都匹配）。loading/错误占位、
+  过期帧、source-monitor 画面与未提交草稿都不能成为封面。
+- **候选绑定捕获身份**：一个捕获候选除了画面与 Program 帧，还绑定捕获时的
+  tab session / runtime、工程 revision 与**节目内容摘要**。UI 在确认时校验
+  session/runtime/revision/摘要仍然成立；Router 独立再校验 payload 携带的
+  `expected_project_revision` 与 `content_digest`（不依赖 UI 结论）。
+  `content_digest` 一律使用候选携带的捕获值，**绝不在确认时用当前工程重新计算**——
+  否则旧图片会被重新铸造成"当前"身份并伪装成新鲜封面。
+- **事务与拒绝**：`SetSequenceCoverFrameEdit`（`EDIT_SET_SEQUENCE_COVER`）与
+  `SetSequenceCoverFrameEdit(None)`（`EDIT_CLEAR_SEQUENCE_COVER`）各一次 history
+  transaction；相同值 no-op；锁轨/stale/未对齐 edit frame/超出 `[0, EOS]` 的新捕获整条拒绝
+  且零副作用。捕获后有工程提交使候选的 revision 或摘要不再匹配时：
+  - UI 立即提示"确认将被拒绝，请重新捕获"（候选仍在屏幕上，便于显式确认）；
+  - Confirm 在本地校验失败即**零事务**丢弃候选并提示重新捕获，不发送命令；
+  - 即使绕过 UI 直接携带旧身份提交，Router 也返回 `cover_candidate_stale`（payload 带
+    `content_digest` + `expected_project_revision`），零事务且不改变 cover；
+  - 因此确认一旦被拒绝，候选不会保留成"可重试"的假象：重新捕获是唯一路径。
+  取消候选不写 Project/history/dirty/revision。
+- **读取期的范围政策**：已存封面的 `frame` 只校验 edit-rate 对齐；后续 trim 可以把节目末端
+  移到封面之前，此时选择仍是可解释的历史事实（投影为过期），文档不得因此无法打开。
+- **入口**：正式 Export 面板中的封面区（`movix-cover-frame-*`）：显示当前封面/状态/帧时间，
+  `使用当前帧` 生成候选、`确认封面`/`取消`、`清除封面`、`跳到封面帧`；静态文案走既有 i18n。
+- **未交付范围**：容器内嵌封面（`covr` atom）、平台上传、独立海报文件导出、封面模板/文字排版、
+  封面历史版本、以及跨机器可移植的封面资源（当前 store 是每用户本地资源）。
+- **验收入口**：`tests/core/test_sequence_cover_frame.py`、`tests/editing/test_sequence_cover_frame_edit.py`、
+  `tests/app/test_cover_frame.py`、`tests/app/test_cover_frame_commands.py`（Router 层的
+  `cover_candidate_stale` 与零事务、重新捕获只提交一次）、`tests/ui/test_qt_cover_frame_semantic.py`
+  （真实控件：捕获/取消/确认一次事务/Save/过期/Undo/清除，以及"捕获→编辑→确认拒绝→重新捕获→
+  一次事务→Undo/Redo→保存重开"），zh_CN 见 `tests/ui/test_qt_translation.py`。
+
 ## 10. 自动与人工验收
 
 v0.11.3历史最终自动基线为705 passed、0 skipped；PySide6、PyAV、libx264与h264_mf相关测试均实际执行。覆盖fake lifecycle、active job、unique/stale identity、20,000-frame常量状态、rapid cancel/close、Project/history只读、edit/undo/redo snapshot、Qt offscreen路径/preset/overwrite/progress/错误/重试/关闭，以及真实PyAV coordinator导出并重新打开verified MP4。历史`replace intent`验证只属于已删除的旧覆盖路线。

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from movix.core import (
     BlurEffectParams,
+    ChromaKeyEffectParams,
     ClipBlendMode,
     ClipColorAdjustments,
     ClipEffect,
@@ -279,6 +280,7 @@ _EFFECT_KIND_TOKENS = {
     ClipEffectKind.CROP: 0,
     ClipEffectKind.BLUR: 1,
     ClipEffectKind.SHARPEN: 2,
+    ClipEffectKind.CHROMA_KEY: 3,
 }
 _MASK_SHAPE_TOKENS = {
     EffectMaskShape.RECTANGLE: 0,
@@ -298,6 +300,8 @@ def _to_native_effect(module: object, effect: ClipEffect) -> object:
     crop_left = crop_top = crop_right = crop_bottom = Fraction(0)
     blur_radius = Fraction(0)
     sharpen_amount = Fraction(0)
+    key_red = key_green = key_blue = Fraction(0)
+    key_similarity = key_feather = Fraction(0)
     params = effect.params
     if isinstance(params, CropEffectParams):
         crop_left = params.left
@@ -308,6 +312,12 @@ def _to_native_effect(module: object, effect: ClipEffect) -> object:
         blur_radius = params.radius
     elif isinstance(params, SharpenEffectParams):
         sharpen_amount = params.amount
+    elif isinstance(params, ChromaKeyEffectParams):
+        key_red = params.key_red
+        key_green = params.key_green
+        key_blue = params.key_blue
+        key_similarity = params.similarity
+        key_feather = params.feather
     else:  # pragma: no cover - Core already rejects unknown params
         raise TypeError("effect carries unsupported params")
     mask = None
@@ -328,6 +338,16 @@ def _to_native_effect(module: object, effect: ClipEffect) -> object:
         sharpen_amount.numerator,
         sharpen_amount.denominator,
         mask=mask,
+        key_red_num=key_red.numerator,
+        key_red_den=key_red.denominator,
+        key_green_num=key_green.numerator,
+        key_green_den=key_green.denominator,
+        key_blue_num=key_blue.numerator,
+        key_blue_den=key_blue.denominator,
+        key_similarity_num=key_similarity.numerator,
+        key_similarity_den=key_similarity.denominator,
+        key_feather_num=key_feather.numerator,
+        key_feather_den=key_feather.denominator,
     )
 
 

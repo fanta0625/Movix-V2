@@ -7436,6 +7436,7 @@ class PreviewDriver(QtSemanticDriver):
             "crop": "movix-effect-add-crop",
             "blur": "movix-effect-add-blur",
             "sharpen": "movix-effect-add-sharpen",
+            "chroma_key": "movix-effect-add-chroma_key",
         }
         self.click_effect_control(names[kind])
 

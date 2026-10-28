@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.14",
+  "schema": "movix.project.v0.15",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -94,7 +94,8 @@
     "markers": [],
     "main_media_track_id": null,
     "main_caption_track_id": null,
-    "color_interpretations": []
+    "color_interpretations": [],
+    "cover_frame": null
   },
   "timeline": {
     "id": "sync-timeline",

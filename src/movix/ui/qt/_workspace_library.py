@@ -351,6 +351,11 @@ class _WorkspaceLibrary(QWidget):
                     ("blur", self.tr("Blur"), self.tr("Soften image detail.")),
                     ("sharpen", self.tr("Sharpen"),
                      self.tr("Enhance local image contrast.")),
+                    ("chroma_key", self.tr("Chroma Key"),
+                     self.tr(
+                         "Remove a solid background color explicitly, "
+                         "without AI segmentation."
+                     )),
                 )
             ),
             "audio": (
@@ -453,6 +458,7 @@ class _WorkspaceLibrary(QWidget):
                 "crop": self.tr("Add Crop"),
                 "blur": self.tr("Add Blur"),
                 "sharpen": self.tr("Add Sharpen"),
+                "chroma_key": self.tr("Add Chroma Key"),
             }.get(key)
         if section == "text":
             return {

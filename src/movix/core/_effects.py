@@ -19,6 +19,9 @@ Units (Contract section 3.6):
   with left + right < 1 and top + bottom < 1;
 * blur.radius is a length in source display pixels;
 * sharpen.amount is a unit-less strength in [0, 1];
+* chroma-key key_red/green/blue are the exact background color in the
+  normalized compositor RGB domain [0, 1]; similarity and feather are
+  unit-less fractions in [0, 1] describing the tolerance band;
 * mask center_x / center_y / width / height are normalized to the source
   display rectangle; feather is a fraction of the mask half-extent (0 is a
   hard edge).
@@ -42,6 +45,7 @@ from .time import Time, TimeRange
 __all__ = (
     "CLIP_EFFECT_BLUR_RADIUS_MAX",
     "BlurEffectParams",
+    "ChromaKeyEffectParams",
     "ClipEffect",
     "CropEffectParams",
     "EffectMask",
@@ -180,8 +184,49 @@ class SharpenEffectParams:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class ChromaKeyEffectParams:
+    """One explicit non-AI chroma key of the effect stack (Contract 3.6).
+
+    ``key_red``/``key_green``/``key_blue`` are the exact background color the
+    user picked, in the normalized compositor RGB domain. ``similarity`` is the
+    radius of the fully transparent tolerance band and ``feather`` is the width
+    of the partially transparent ramp above it; both are unit-less fractions of
+    the maximum normalized RGB distance, so a value does not depend on the
+    source raster size, the monitor zoom or the DPI. There is no fallback color,
+    no automatic key and no AI segmentation: an unsupported value is a typed
+    rejection here.
+    """
+
+    key_red: Fraction = Fraction(0)
+    key_green: Fraction = Fraction(1)
+    key_blue: Fraction = Fraction(0)
+    similarity: Fraction = Fraction(2, 5)
+    feather: Fraction = Fraction(1, 10)
+
+    def __post_init__(self) -> None:
+        zero = Fraction(0)
+        one = Fraction(1)
+        for name in (
+            "key_red",
+            "key_green",
+            "key_blue",
+            "similarity",
+            "feather",
+        ):
+            _bounded(
+                getattr(self, name),
+                field_name=name,
+                minimum=zero,
+                maximum=one,
+            )
+
+
 EffectParams: TypeAlias = (
-    CropEffectParams | BlurEffectParams | SharpenEffectParams
+    CropEffectParams
+    | BlurEffectParams
+    | SharpenEffectParams
+    | ChromaKeyEffectParams
 )
 
 
@@ -287,6 +332,8 @@ def default_effect_params(kind: ClipEffectKind) -> EffectParams:
         return BlurEffectParams()
     if kind is ClipEffectKind.SHARPEN:
         return SharpenEffectParams()
+    if kind is ClipEffectKind.CHROMA_KEY:
+        return ChromaKeyEffectParams()
     _effect_error(
         None,
         "kind",
@@ -348,6 +395,7 @@ class ClipEffect:
             ClipEffectKind.CROP: CropEffectParams,
             ClipEffectKind.BLUR: BlurEffectParams,
             ClipEffectKind.SHARPEN: SharpenEffectParams,
+            ClipEffectKind.CHROMA_KEY: ChromaKeyEffectParams,
         }[self.kind]
         if not isinstance(self.params, expected_type):
             _effect_error(
@@ -366,11 +414,11 @@ class ClipEffect:
                     reason="invalid_clip_effect_mask",
                     value=self.mask,
                 )
-            if self.kind is ClipEffectKind.CROP:
+            if not self.supports_mask:
                 _effect_error(
                     self.id,
                     "mask",
-                    "crop entries cannot own a mask",
+                    "only blur and sharpen entries can own a mask",
                     reason="invalid_clip_effect_mask",
                     value=self.kind.value,
                 )

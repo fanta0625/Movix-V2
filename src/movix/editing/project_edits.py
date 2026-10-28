@@ -89,6 +89,7 @@ from ._edits import (
     SetClipMirrorEdit,
     SetClipColorEdit,
     SetClipLutEdit,
+    SetSequenceCoverFrameEdit,
     SetVideoColorInterpretationEdit,
     RemoveVideoColorInterpretationEdit,
     SetClipOpacityEdit,

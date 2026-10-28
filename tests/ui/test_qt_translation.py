@@ -1414,3 +1414,86 @@ def test_unicut_batch_transform_strings_use_zh_catalogue(
         ) == "Add to favorites"
     finally:
         fallback_owner.close()
+
+
+def test_unicut_chroma_key_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    """The explicit non-AI key keeps the single zh_CN catalogue path."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_ClipEffectsPanel", "Add Chroma Key"
+        ) == "添加绿幕抠像"
+        assert QCoreApplication.translate(
+            "_ClipEffectsPanel", "Chroma key"
+        ) == "绿幕抠像"
+        assert QCoreApplication.translate(
+            "_ClipEffectsPanel", "Similarity"
+        ) == "相似度"
+        assert QCoreApplication.translate(
+            "_ClipEffectsPanel", "Key color green channel"
+        ) == "键色绿色通道"
+        assert QCoreApplication.translate(
+            "_WorkspaceLibrary", "Chroma Key"
+        ) == "绿幕抠像"
+        assert QCoreApplication.translate(
+            "_WorkspaceLibrary",
+            "Remove a solid background color explicitly, without AI "
+            "segmentation.",
+        ) == "显式移除纯色背景，不依赖 AI 分割。"
+    finally:
+        owner.close()
+
+
+def test_unicut_cover_frame_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    """Cover-frame strings keep the single zh_CN catalogue path."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "CoverFramePanel", "Cover frame"
+        ) == "封面帧"
+        assert QCoreApplication.translate(
+            "CoverFramePanel", "Use current frame"
+        ) == "使用当前帧"
+        assert QCoreApplication.translate(
+            "CoverFramePanel", "Confirm cover"
+        ) == "确认封面"
+        assert QCoreApplication.translate(
+            "CoverFramePanel", "Clear cover"
+        ) == "清除封面"
+        assert QCoreApplication.translate(
+            "CoverFramePanel", "Go to cover frame"
+        ) == "跳到封面帧"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The Project changed after this cover was captured. Choose a "
+            "cover again to refresh it.",
+        ) == "封面捕获后工程已改变。请重新选择封面以刷新。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "No accepted Program frame is available. Wait for the picture to "
+            "settle, cancel any monitor preview and try again.",
+        ) == (
+            "当前没有可用的接受后节目帧。请等待画面稳定、取消任何监视器预演后重试。"
+        )
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The Project changed after this capture, so the cover was not "
+            "applied. Capture the current Program frame again.",
+        ) == "本次捕获后工程已改变，封面未应用。请重新捕获当前节目帧。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The Project changed after this capture. Confirming will be "
+            "refused; capture the current Program frame again.",
+        ) == "本次捕获后工程已改变，确认将被拒绝；请重新捕获当前节目帧。"
+    finally:
+        owner.close()

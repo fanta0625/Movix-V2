@@ -54,11 +54,14 @@ from ._project_document_fields import (
     _non_negative_int,
     _parse_marker,
     _parse_metadata,
+    _parse_time,
+    _positive_int,
     _parse_program_settings,
     _program_settings_document,
     _required,
     _require_closed_fields,
     _string,
+    _time_document,
 )
 from ._project_document import (
     _asset_document,
@@ -69,6 +72,7 @@ from ._project_document import (
 )
 from ._types import JSONValue
 from .errors import CoreError
+from ._cover_frame import SequenceCoverFrame
 
 __all__ = (
     "PROJECT_JSON_SCHEMA",
@@ -96,9 +100,14 @@ PROJECT_JSON_V12_SCHEMA = "movix.project.v0.12"
 # creative LUT cutover.
 PROJECT_JSON_V13_SCHEMA = "movix.project.v0.13"
 
-# Current single writer/reader schema (Contract §4).
+# Historical schema token: v0.14 documents (Clip creative LUT) are rejected by
+# the current reader and are kept only as the documented history of the
+# Sequence cover-frame cutover.
 PROJECT_JSON_V14_SCHEMA = "movix.project.v0.14"
-PROJECT_JSON_SCHEMA = PROJECT_JSON_V14_SCHEMA
+
+# Current single writer/reader schema (Contract §4).
+PROJECT_JSON_V15_SCHEMA = "movix.project.v0.15"
+PROJECT_JSON_SCHEMA = PROJECT_JSON_V15_SCHEMA
 
 _ROOT_FIELDS = {
     "schema",
@@ -118,6 +127,7 @@ _SEQUENCE_FIELDS = {
     "main_media_track_id",
     "main_caption_track_id",
     "color_interpretations",
+    "cover_frame",
 }
 
 
@@ -132,7 +142,7 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V14_SCHEMA,
+        "schema": PROJECT_JSON_V15_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -156,6 +166,9 @@ def project_to_dict(
                 _color_interpretation_document(value)
                 for value in project.sequence.color_interpretations
             ],
+            "cover_frame": _cover_frame_document(
+                project.sequence.cover_frame
+            ),
         },
         "timeline": timeline_document(project.timeline),
     }
@@ -172,14 +185,14 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V14_SCHEMA:
+    if schema != PROJECT_JSON_V15_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V14_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V15_SCHEMA],
             },
         )
 
@@ -273,6 +286,10 @@ def project_from_dict(
                         "sequence.markers",
                     )
                 )
+            ),
+            cover_frame=_parse_cover_frame(
+                sequence_data.get("cover_frame"),
+                "sequence.cover_frame",
             ),
         )
 
@@ -478,3 +495,70 @@ def project_from_bytes(
             details={"message": str(error)},
         ) from error
     return project_from_dict(document, source_context=source_context)
+
+
+_COVER_FRAME_FIELDS = {
+    "frame",
+    "image_sha256",
+    "image_width",
+    "image_height",
+    "content_digest",
+}
+
+
+def _cover_frame_document(
+    value: SequenceCoverFrame | None,
+) -> dict[str, JSONValue] | None:
+    """Encode the optional Sequence cover-frame selection (v0.15)."""
+
+    if value is None:
+        return None
+    return {
+        "frame": _time_document(value.frame),
+        "image_sha256": value.image_sha256,
+        "image_width": value.image_width,
+        "image_height": value.image_height,
+        "content_digest": value.content_digest,
+    }
+
+
+def _parse_cover_frame(
+    value: object,
+    path: str,
+) -> SequenceCoverFrame | None:
+    """Decode the optional cover-frame selection as a closed object.
+
+    A missing field is the canonical "no cover" value; any present object must
+    carry exactly the five documented facts so an unknown candidate can never
+    be guessed into a resolvable reference.
+    """
+
+    if value is None:
+        return None
+    data = _closed_mapping(value, path, _COVER_FRAME_FIELDS)
+    _require_closed_fields(data, path, _COVER_FRAME_FIELDS)
+    try:
+        return SequenceCoverFrame(
+            frame=_parse_time(
+                _required(data, "frame", f"{path}.frame"),
+                f"{path}.frame",
+            ),
+            image_sha256=_string(
+                _required(data, "image_sha256", f"{path}.image_sha256"),
+                f"{path}.image_sha256",
+            ),
+            image_width=_positive_int(
+                _required(data, "image_width", f"{path}.image_width"),
+                f"{path}.image_width",
+            ),
+            image_height=_positive_int(
+                _required(data, "image_height", f"{path}.image_height"),
+                f"{path}.image_height",
+            ),
+            content_digest=_string(
+                _required(data, "content_digest", f"{path}.content_digest"),
+                f"{path}.content_digest",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error

@@ -155,6 +155,23 @@ class ExportPanel(QWidget):
         self._retry.setEnabled(False)
         self._open_output.setEnabled(False)
 
+    def attach_cover_panel(self, panel: QWidget) -> None:
+        """Place the Sequence cover editor under the export controls.
+
+        The cover is delivery metadata, so it belongs to this panel, but this
+        widget still owns no cover state: the Workspace captures, publishes and
+        commits, and the panel only presents the result.
+        """
+
+        layout = self._scroll_area.widget().layout()
+        layout.addWidget(panel, 11, 0, 1, 3)
+        layout.setRowStretch(12, 1)
+        self._cover_panel = panel
+
+    @property
+    def cover_panel(self) -> QWidget | None:
+        return getattr(self, "_cover_panel", None)
+
     @property
     def export_state(self) -> ExportState | None:
         return self._state

@@ -44,6 +44,7 @@ from movix.core import (
     AudioElement,
     AudioElementMix,
     BlurEffectParams,
+    ChromaKeyEffectParams,
     Clip,
     ClipAnimation,
     ClipAudioFade,
@@ -68,6 +69,7 @@ from movix.core import (
     ErrorCode,
     MarkerColor,
     ProgramSettings,
+    SequenceCoverFrame,
     SequenceMarker,
     Time,
     TimeRange,
@@ -223,6 +225,7 @@ __all__ = (
     "SetClipLutEdit",
     "SetClipOpacityEdit",
     "SetVideoColorInterpretationEdit",
+    "SetSequenceCoverFrameEdit",
     "RemoveVideoColorInterpretationEdit",
     "SetAudioElementMixEdit",
     "SetTrackAudioLevelEdit",
@@ -1145,6 +1148,29 @@ class RemoveVideoColorInterpretationEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SetSequenceCoverFrameEdit:
+    """Publish or clear the Sequence-owned cover-frame selection.
+
+    The cover is the persistent *selection* of one accepted Program picture
+    (EDL-UC-001): ``cover_frame`` carries the exact Program time, the content
+    identity of the published image and the program-content digest the picture
+    was captured from. ``None`` clears the selection. One submission is one
+    history transaction and a value equal to the current one is a no-op, so no
+    second writer and no second cover state exists.
+    """
+
+    cover_frame: SequenceCoverFrame | None
+
+    def __post_init__(self) -> None:
+        if self.cover_frame is not None and not isinstance(
+            self.cover_frame, SequenceCoverFrame
+        ):
+            raise TypeError(
+                "cover_frame must be a SequenceCoverFrame or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class AddClipEffectEdit:
     """Append one complete Clip-owned effect entry as one history transaction."""
 
@@ -1170,7 +1196,12 @@ class SetClipEffectParamsEdit:
         _require_entity_id(self.effect_id, field_name="effect_id")
         if not isinstance(
             self.params,
-            (CropEffectParams, BlurEffectParams, SharpenEffectParams),
+            (
+                CropEffectParams,
+                BlurEffectParams,
+                SharpenEffectParams,
+                ChromaKeyEffectParams,
+            ),
         ):
             raise TypeError("params must be an effect parameter value")
 
@@ -2140,6 +2171,7 @@ GraphEditOperation = (
     | SetClipLutEdit
     | SetClipAudioFadeEdit
     | SetVideoColorInterpretationEdit
+    | SetSequenceCoverFrameEdit
     | RemoveVideoColorInterpretationEdit
     | AddClipKeyframeEdit
     | AddClipKeyframesEdit
@@ -2229,6 +2261,7 @@ _DEFAULT_NAMES = {
     SetClipLutEdit: "Set Clip LUT",
     SetClipAudioFadeEdit: "Set Clip Audio Fade",
     SetVideoColorInterpretationEdit: "Set Video Color Interpretation",
+    SetSequenceCoverFrameEdit: "Set Sequence Cover Frame",
     RemoveVideoColorInterpretationEdit: "Remove Video Color Interpretation",
     AddClipKeyframeEdit: "Add Keyframe",
     AddClipKeyframesEdit: "Apply Clip Animation Preset",
@@ -3482,6 +3515,11 @@ def _apply_operation(
         _apply_clip_lut(editor, operation)
         candidate.validate()
         return candidate
+    if isinstance(operation, SetSequenceCoverFrameEdit):
+        candidate = project._clone_for_edit()
+        candidate.set_cover_frame(operation.cover_frame)
+        candidate.validate()
+        return candidate
     if isinstance(
         operation,
         (
@@ -4099,6 +4137,9 @@ def _transaction_for_candidate(
         or next_project.sequence.markers != project.sequence.markers
         or next_project.sequence.color_interpretations
         != project.sequence.color_interpretations
+        # The cover-frame selection is Sequence-owned content: without it a
+        # cover-only edit would look like a no-op and never commit.
+        or next_project.sequence.cover_frame != project.sequence.cover_frame
     ):
         changes.append(
             SequenceChange(

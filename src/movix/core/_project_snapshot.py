@@ -39,10 +39,11 @@ from .models import Asset
 __all__ = (
     "PROJECT_SEMANTIC_SNAPSHOT_SCHEMA",
     "ProjectSemanticSnapshot",
+    "create_cover_content_digest",
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.14"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.15"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +56,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.14")
+            raise ValueError("schema must be movix.project.v0.15")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):
@@ -73,13 +74,9 @@ def create_project_semantic_snapshot(
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
     project.validate()
-    normalized_bytes = json.dumps(
-        _semantic_document(project),
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    normalized_bytes = _normalized_bytes(
+        _semantic_document(project, include_cover=True)
+    )
     return ProjectSemanticSnapshot(
         schema=PROJECT_SEMANTIC_SNAPSHOT_SCHEMA,
         normalized_bytes=normalized_bytes,
@@ -87,7 +84,40 @@ def create_project_semantic_snapshot(
     )
 
 
-def _semantic_document(project: Project) -> dict[str, JSONValue]:
+def create_cover_content_digest(project: Project) -> str:
+    """Return the program-content digest a cover frame is bound to.
+
+    The cover selection itself is excluded, so publishing or replacing a cover
+    does not make that cover stale by its own act. Every other semantic fact -
+    assets, Sequence settings, the whole Timeline graph and the input color
+    interpretations - is included, so any later edit that can change a Program
+    picture changes this digest and the cover is reported stale instead of
+    silently showing an outdated picture.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    project.validate()
+    return hashlib.sha256(
+        _normalized_bytes(_semantic_document(project, include_cover=False))
+    ).hexdigest()
+
+
+def _normalized_bytes(document: dict[str, JSONValue]) -> bytes:
+    return json.dumps(
+        document,
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _semantic_document(
+    project: Project,
+    *,
+    include_cover: bool,
+) -> dict[str, JSONValue]:
     sequence = project.sequence
     return {
         "schema": PROJECT_SEMANTIC_SNAPSHOT_SCHEMA,
@@ -111,8 +141,29 @@ def _semantic_document(project: Project) -> dict[str, JSONValue]:
                 _semantic_color_interpretation(value)
                 for value in sequence.color_interpretations
             ],
+            "cover_frame": (
+                _semantic_cover_frame(sequence.cover_frame)
+                if include_cover
+                else None
+            ),
         },
         "timeline": timeline_document(project.timeline),
+    }
+
+
+def _semantic_cover_frame(value) -> dict[str, JSONValue] | None:
+    from ._cover_frame import SequenceCoverFrame
+
+    if value is None:
+        return None
+    if not isinstance(value, SequenceCoverFrame):
+        raise TypeError("Sequence cover_frame must be a SequenceCoverFrame")
+    return {
+        "frame": {"value": value.frame.value, "timescale": value.frame.timescale},
+        "image_sha256": value.image_sha256,
+        "image_width": value.image_width,
+        "image_height": value.image_height,
+        "content_digest": value.content_digest,
     }
 
 

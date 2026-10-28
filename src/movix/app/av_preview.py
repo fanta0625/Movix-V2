@@ -230,6 +230,17 @@ class AVPreviewCoordinator:
         return self._timeline_id
 
     @property
+    def monitor_draft(self):
+        """Return the one live session-only monitor draft, if any.
+
+        Read-only accessor for consumers that must not act on a picture which
+        still shows uncommitted values (for example cover-frame capture). It
+        never exposes a second draft state and never writes.
+        """
+
+        return self._monitor_draft
+
+    @property
     def state(self) -> AVPreviewState:
         return self._state
 

@@ -152,6 +152,7 @@ from ._detach import (
 from ._effects import (
     CLIP_EFFECT_BLUR_RADIUS_MAX,
     BlurEffectParams,
+    ChromaKeyEffectParams,
     ClipEffect,
     CropEffectParams,
     EffectMask,
@@ -176,6 +177,7 @@ from ._media_target import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._clip_edit import copy_clip
 from ._placement import PlacementComponent, assemble_clip
+from ._cover_frame import SEQUENCE_COVER_FRAME_MAX_IMAGE_EDGE, SequenceCoverFrame
 from ._project import Project, Sequence
 from ._project_codec import (
     PROJECT_JSON_SCHEMA,
@@ -183,10 +185,12 @@ from ._project_codec import (
     PROJECT_JSON_V12_SCHEMA,
     PROJECT_JSON_V13_SCHEMA,
     PROJECT_JSON_V14_SCHEMA,
+    PROJECT_JSON_V15_SCHEMA,
 )
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
     ProjectSemanticSnapshot,
+    create_cover_content_digest,
     create_project_semantic_snapshot,
 )
 from ._sampling import (
@@ -312,6 +316,7 @@ __all__ = [
     "AudioElement",
     "AudioStream",
     "BlurEffectParams",
+    "ChromaKeyEffectParams",
     "CLIP_COLOR_CONTRAST_MAX",
     "CLIP_COLOR_EXPOSURE_MAX_STOPS",
     "CLIP_COLOR_SATURATION_MAX",
@@ -426,6 +431,9 @@ __all__ = [
     "copy_clip",
     "caption_milliseconds_for_time",
     "caption_time_for_frame",
+    "SEQUENCE_COVER_FRAME_MAX_IMAGE_EDGE",
+    "SequenceCoverFrame",
+    "create_cover_content_digest",
     "create_project_semantic_snapshot",
     "crossing_insert_track_ids",
     "decode_local_media_locator",

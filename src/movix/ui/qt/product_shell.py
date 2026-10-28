@@ -127,6 +127,14 @@ from movix.app import (
     SetCaptionLanguageCommandPayload,
     SetCaptionStyleCommandPayload,
     SetClipMuteCommandPayload,
+    CoverFrameError,
+    CoverFrameImage,
+    CoverFrameState,
+    CoverFrameStore,
+    default_cover_frame_store,
+    evaluate_cover_frame,
+    publish_cover_frame_image,
+    read_cover_frame_image,
     SetMainCaptionTrackCommandPayload,
     SplitCaptionCueCommandPayload,
     BatchClipKeyframeCommand,
@@ -137,6 +145,8 @@ from movix.app import (
     CreateFreezeFrameCommandPayload,
     SetClipColorCommandPayload,
     SetClipLutCommandPayload,
+    SetSequenceCoverFrameCommandPayload,
+    ClearSequenceCoverFrameCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipsTransformCommandPayload,
     SetClipTransformCommandPayload,
@@ -209,6 +219,7 @@ from movix.app.magnetic import (
 )
 from movix.core import (
     AnimatableParameter,
+    create_cover_content_digest,
     ClipBlendMode,
     ClipEffectKind,
     AudioStream,
@@ -315,6 +326,7 @@ from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
+from ._cover_frame_panel import CoverFramePanel
 from ._voiceover_panel import _VoiceoverPanel
 from .recording_capture import QtVoiceoverAudition, QtVoiceoverCapturePort
 from ._caption_import_dialog import _CaptionImportDialog
@@ -1043,6 +1055,10 @@ class _TabRuntime:
     sequential_append_main_track_id: str | None = None
     last_content_end: Time | None = None
     audio_mix_panel: _AudioMixPanel | None = None
+    cover_frame_panel: CoverFramePanel | None = None
+    # One session-only cover capture candidate: never Project content until the
+    # explicit Confirm commits it as one history transaction.
+    cover_candidate: tuple | None = None
     transition_inspection_panel: _TransitionInspectionPanel | None = None
     caption_panel: _CaptionPanel | None = None
     graphics_panel: _GraphicsPanel | None = None
@@ -1120,6 +1136,7 @@ class WorkspaceWindow(QMainWindow):
         _media_favorites: MediaFavoritesOwner | None = None,
         _voiceover_recorder: VoiceoverRecorder | None = None,
         _voiceover_audition_factory: Callable[[QWidget], object] | None = None,
+        _cover_frame_store: CoverFrameStore | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1134,6 +1151,16 @@ class WorkspaceWindow(QMainWindow):
             if _media_favorites is None
             else _media_favorites
         )
+        # Sequence cover frames (EDL-UC-001): the content-addressed image store
+        # is an application resource, and every persistent reference points at
+        # an already published payload.
+        self._cover_frame_store = (
+            default_cover_frame_store()
+            if _cover_frame_store is None
+            else _cover_frame_store
+        )
+        if not isinstance(self._cover_frame_store, CoverFrameStore):
+            raise TypeError("_cover_frame_store must be a CoverFrameStore")
         # Voiceover recording (AUD-UC-002): the app owner holds the capture
         # lifecycle and its candidate files; the Qt port is the only device
         # adapter, and admission runs off the GUI thread with one bounded poll.
@@ -3299,6 +3326,7 @@ class WorkspaceWindow(QMainWindow):
                     # registered, because it resolves the tab's accepted
                     # interaction projection.
                     self._refresh_canvas_selection_editor(runtime, tab)
+                    self._project_cover_frame_panel(runtime, tab)
                 elif tab.project_revision != runtime.project_revision:
                     runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
@@ -3344,6 +3372,8 @@ class WorkspaceWindow(QMainWindow):
                             tab.project_revision,
                         )
                     self._refresh_clip_compositing_editor(runtime, tab)
+                    self._note_stale_cover_candidate(runtime, tab)
+                    self._project_cover_frame_panel(runtime, tab)
                     playhead_clamped = False
                     if old_end is not None and new_end < old_end:
                         target = self._target_for_tab(tab)
@@ -3651,6 +3681,8 @@ class WorkspaceWindow(QMainWindow):
         })
         export_panel = ExportPanel(page)
         export_panel.hide()
+        cover_frame_panel = CoverFramePanel(export_panel)
+        export_panel.attach_cover_panel(cover_frame_panel)
         media_panel_runtime = _WorkspaceMediaPanelRuntime(
             tab_id=tab.tab_id,
             session_id=tab.session_id,
@@ -3732,6 +3764,7 @@ class WorkspaceWindow(QMainWindow):
             playback_arbiter=playback_arbiter,
             last_content_end=project.timeline.duration,
             audio_mix_panel=audio_panel,
+            cover_frame_panel=cover_frame_panel,
             transition_inspection_panel=transition_panel,
             caption_panel=caption_panel,
             graphics_panel=graphics_panel,
@@ -3741,6 +3774,21 @@ class WorkspaceWindow(QMainWindow):
             lambda request, owned=runtime: self._dispatch_voiceover_commit(
                 owned, request
             )
+        )
+        cover_frame_panel.capture_requested.connect(
+            lambda owned=runtime: self._capture_cover_frame(owned)
+        )
+        cover_frame_panel.confirm_requested.connect(
+            lambda owned=runtime: self._confirm_cover_frame(owned)
+        )
+        cover_frame_panel.cancel_requested.connect(
+            lambda owned=runtime: self._cancel_cover_frame(owned)
+        )
+        cover_frame_panel.clear_requested.connect(
+            lambda owned=runtime: self._clear_cover_frame(owned)
+        )
+        cover_frame_panel.seek_requested.connect(
+            lambda owned=runtime: self._seek_to_cover_frame(owned)
         )
         audio_panel.apply_requested.connect(
             lambda payload: self._dispatch_clip_compositing(
@@ -4735,7 +4783,7 @@ class WorkspaceWindow(QMainWindow):
 
         layout = runtime.workspace_layout
         if section == "effects":
-            if tool not in {"crop", "blur", "sharpen"}:
+            if tool not in {"crop", "blur", "sharpen", "chroma_key"}:
                 return None
             preview = runtime.preview_panel
             if preview.clip_compositing_projection() is None:
@@ -5774,6 +5822,281 @@ class WorkspaceWindow(QMainWindow):
                 )
             )
         return result
+
+    def _capture_cover_frame(self, runtime: _TabRuntime) -> None:
+        """Capture the accepted Program frame as the cover candidate.
+
+        The runtime refuses a loading/error/stale/source-monitor picture and a
+        live monitor draft. A successful capture publishes the encoded image to
+        the content-addressed cover store *before* it can be confirmed, so a
+        publish failure leaves no candidate and no reference.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        panel = runtime.cover_frame_panel
+        if panel is None or runtime.cover_frame_panel is None:
+            return
+        if runtime.cover_candidate is not None:
+            return
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None or preview_runtime.is_closed:
+            panel.show_feedback(
+                self.tr("The Program preview is not available for a cover.")
+            )
+            return
+        capture = preview_runtime.cover_frame_capture()
+        if capture is None:
+            panel.show_feedback(
+                self.tr(
+                    "No accepted Program frame is available. Wait for the "
+                    "picture to settle, cancel any monitor preview and try "
+                    "again."
+                )
+            )
+            return
+        try:
+            image = publish_cover_frame_image(
+                self._cover_frame_store, capture.png
+            )
+        except CoverFrameError as error:
+            panel.show_feedback(
+                self.tr("The cover image could not be stored: {reason}").format(
+                    reason=error.code.value
+                )
+            )
+            return
+        runtime.cover_candidate = (capture, image, capture.png)
+        panel.set_pending(frame=capture.frame_time, image=capture.png)
+
+    def _confirm_cover_frame(self, runtime: _TabRuntime) -> None:
+        """Commit the pending candidate as one history transaction.
+
+        The candidate is accepted only with the identity it was captured with:
+        the same tab/session/runtime, the same accepted Project revision and the
+        same program-content digest. A Project edit between capture and confirm
+        therefore drops the candidate with a zero-transaction outcome and asks
+        for a fresh capture; it never re-labels the older picture as the current
+        Program content.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        panel = runtime.cover_frame_panel
+        candidate = runtime.cover_candidate
+        if panel is None or candidate is None:
+            return
+        capture, image, _png = candidate
+        if not self._cover_candidate_is_current(runtime, capture):
+            self._drop_cover_candidate(runtime, refused=True)
+            return
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_SEQUENCE_COVER,
+            SetSequenceCoverFrameCommandPayload(
+                capture.frame_time,
+                image.sha256,
+                image.width,
+                image.height,
+                capture.content_digest,
+                capture.project_revision,
+            ),
+        )
+        if result is None or result.status is not CommandResultStatus.EXECUTED:
+            # The candidate identity is spent: retrying the same payload could
+            # only fail again, so the candidate is dropped instead of pretending
+            # it can be confirmed later.
+            self._drop_cover_candidate(runtime, refused=True)
+            return
+        runtime.cover_candidate = None
+        panel.discard_pending()
+        self._project_cover_frame_panel(runtime)
+
+    def _cover_candidate_is_current(
+        self, runtime: _TabRuntime, capture: object
+    ) -> bool:
+        """Whether one candidate still describes this tab's accepted Project."""
+
+        if capture.session_id != runtime.session_id:
+            return False
+        if capture.runtime_id != runtime.runtime_id:
+            return False
+        tab = self._current_tab_for_runtime(runtime)
+        if tab is None or tab.project_revision != capture.project_revision:
+            return False
+        project = self._project_for_tab(tab)
+        if project is None:
+            return False
+        return create_cover_content_digest(project) == capture.content_digest
+
+    def _note_stale_cover_candidate(
+        self, runtime: _TabRuntime, tab: ProjectTabState | None = None
+    ) -> None:
+        """Warn that a pending candidate no longer matches the Project.
+
+        The candidate itself is kept so the explicit Confirm still reports the
+        structured refusal, but the user is told immediately that confirming it
+        cannot succeed and that the frame must be captured again.
+        """
+
+        candidate = runtime.cover_candidate
+        panel = runtime.cover_frame_panel
+        if candidate is None or panel is None:
+            return
+        capture = candidate[0]
+        if tab is None:
+            tab = self._current_tab_for_runtime(runtime)
+        if tab is None or tab.project_revision == capture.project_revision:
+            return
+        panel.show_feedback(
+            self.tr(
+                "The Project changed after this capture. Confirming will be "
+                "refused; capture the current Program frame again."
+            )
+        )
+
+    def _drop_cover_candidate(
+        self, runtime: _TabRuntime, *, refused: bool
+    ) -> None:
+        """Drop one candidate and project the recapture prompt."""
+
+        runtime.cover_candidate = None
+        panel = runtime.cover_frame_panel
+        if panel is None:
+            return
+        panel.discard_pending()
+        self._project_cover_frame_panel(runtime)
+        if refused:
+            panel.show_feedback(
+                self.tr(
+                    "The Project changed after this capture, so the cover was "
+                    "not applied. Capture the current Program frame again."
+                )
+            )
+
+    def _cancel_cover_frame(self, runtime: _TabRuntime) -> None:
+        """Drop the pending candidate with zero side effects."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        runtime.cover_candidate = None
+        panel = runtime.cover_frame_panel
+        if panel is not None:
+            panel.discard_pending()
+            self._project_cover_frame_panel(runtime)
+
+    def _clear_cover_frame(self, runtime: _TabRuntime) -> None:
+        """Clear the persisted cover selection (the Timeline is untouched)."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_CLEAR_SEQUENCE_COVER,
+            ClearSequenceCoverFrameCommandPayload(),
+        )
+        panel = runtime.cover_frame_panel
+        if panel is not None and (
+            result is None or result.status is not CommandResultStatus.EXECUTED
+        ):
+            panel.show_feedback(
+                self.tr("The cover could not be cleared. Retry the command.")
+            )
+
+    def _seek_to_cover_frame(self, runtime: _TabRuntime) -> None:
+        """Move the Program playhead to the stored cover frame."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None or preview_runtime.is_closed:
+            return
+        tab = self._current_tab_for_runtime(runtime)
+        if tab is None:
+            return
+        project = self._project_for_tab(tab)
+        if project is None or project.sequence.cover_frame is None:
+            return
+        observation = preview_runtime._seek(project.sequence.cover_frame.frame)
+        self._command_router.publish_preview_observation(observation)
+
+    def _project_cover_frame_panel(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState | None = None,
+    ) -> None:
+        """Project the persisted cover selection and its resource state."""
+
+        panel = runtime.cover_frame_panel
+        if panel is None:
+            return
+        if tab is None:
+            tab = self._current_tab_for_runtime(runtime)
+        if tab is None:
+            return
+        project = self._project_for_tab(tab)
+        if project is None:
+            return
+        if runtime.cover_candidate is not None:
+            return
+        try:
+            view = evaluate_cover_frame(project, self._cover_frame_store)
+        except CoverFrameError as error:  # pragma: no cover - defensive
+            panel.set_projection(
+                frame=None,
+                image=None,
+                state_text=error.code.value,
+                is_current=False,
+            )
+            return
+        if view is None:
+            panel.set_projection(
+                frame=None,
+                image=None,
+                state_text=self.tr(
+                    "No cover yet. Use the accepted Program frame to choose "
+                    "one."
+                ),
+                is_current=False,
+            )
+            return
+        image_bytes: bytes | None = None
+        if view.state is not CoverFrameState.UNAVAILABLE:
+            try:
+                image_bytes = read_cover_frame_image(
+                    self._cover_frame_store, view.cover
+                )
+            except CoverFrameError:
+                image_bytes = None
+        state_text = {
+            CoverFrameState.CURRENT: self.tr(
+                "The cover matches the current Program content."
+            ),
+            CoverFrameState.STALE: self.tr(
+                "The Project changed after this cover was captured. Choose a "
+                "cover again to refresh it."
+            ),
+            CoverFrameState.UNAVAILABLE: self.tr(
+                "The stored cover image is unavailable. Choose a cover again."
+            ),
+        }[view.state]
+        panel.set_projection(
+            frame=view.cover.frame,
+            image=image_bytes,
+            state_text=state_text,
+            is_current=view.state is CoverFrameState.CURRENT,
+        )
+
+    def _current_tab_for_runtime(self, runtime: _TabRuntime):
+        for tab in self._workspace.observe().tabs:
+            if (
+                tab.tab_id == runtime.tab_id
+                and tab.session_id == runtime.session_id
+                and tab.runtime_id == runtime.runtime_id
+                and tab.runtime_generation == runtime.runtime_generation
+            ):
+                return tab
+        return None
 
     def _toggle_color_bypass(
         self, runtime: _TabRuntime, bypassed: object

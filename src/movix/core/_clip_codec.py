@@ -50,6 +50,7 @@ from ._time_map import ClipConstantSpeed, ClipFreeze, ClipTimeMap
 from ._effects import (
     CLIP_EFFECT_BLUR_RADIUS_MAX,
     BlurEffectParams,
+    ChromaKeyEffectParams,
     CropEffectParams,
     EffectMask,
     SharpenEffectParams,
@@ -148,6 +149,13 @@ _MASK_FIELDS = {
 _CROP_FIELDS = {"left", "top", "right", "bottom"}
 _BLUR_FIELDS = {"radius"}
 _SHARPEN_FIELDS = {"amount"}
+_CHROMA_KEY_FIELDS = {
+    "key_red",
+    "key_green",
+    "key_blue",
+    "similarity",
+    "feather",
+}
 _TRANSFORM_FIELDS = {
     "position_x",
     "position_y",
@@ -637,6 +645,14 @@ def _effect_params_document(effect: ClipEffect) -> dict[str, JSONValue]:
         return {"radius": _signed_rational_document(params.radius)}
     if isinstance(params, SharpenEffectParams):
         return {"amount": _signed_rational_document(params.amount)}
+    if isinstance(params, ChromaKeyEffectParams):
+        return {
+            "key_red": _signed_rational_document(params.key_red),
+            "key_green": _signed_rational_document(params.key_green),
+            "key_blue": _signed_rational_document(params.key_blue),
+            "similarity": _signed_rational_document(params.similarity),
+            "feather": _signed_rational_document(params.feather),
+        }
     raise TypeError("ClipEffect carries an unsupported parameter value")
 
 
@@ -701,7 +717,12 @@ def _parse_effect_params(
     kind: ClipEffectKind,
     value: object,
     path: str,
-) -> CropEffectParams | BlurEffectParams | SharpenEffectParams:
+) -> (
+    CropEffectParams
+    | BlurEffectParams
+    | SharpenEffectParams
+    | ChromaKeyEffectParams
+):
     data = _closed_mapping(value, path, None)
     if kind is ClipEffectKind.CROP:
         _require_closed_fields(data, path, _CROP_FIELDS)
@@ -729,6 +750,21 @@ def _parse_effect_params(
                 f"{path}.radius", "blur radius is outside the supported range"
             )
         return BlurEffectParams(radius=radius)
+    if kind is ClipEffectKind.CHROMA_KEY:
+        _require_closed_fields(data, path, _CHROMA_KEY_FIELDS)
+        values = {}
+        for field_name in sorted(_CHROMA_KEY_FIELDS):
+            parsed = _parse_signed_rational(
+                _required(data, field_name, f"{path}.{field_name}"),
+                f"{path}.{field_name}",
+            )
+            if parsed < 0 or parsed > 1:
+                _invalid_compositing(
+                    f"{path}.{field_name}",
+                    "chroma key value must be within [0, 1]",
+                )
+            values[field_name] = parsed
+        return ChromaKeyEffectParams(**values)
     _require_closed_fields(data, path, _SHARPEN_FIELDS)
     amount = _parse_signed_rational(
         _required(data, "amount", f"{path}.amount"), f"{path}.amount"

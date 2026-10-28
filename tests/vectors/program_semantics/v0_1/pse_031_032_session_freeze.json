@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "new_session_and_frozen_export",
   "project": {
-    "schema": "movix.project.v0.14",
+    "schema": "movix.project.v0.15",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},

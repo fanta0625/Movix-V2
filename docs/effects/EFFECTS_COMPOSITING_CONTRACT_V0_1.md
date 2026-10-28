@@ -169,8 +169,9 @@ Transition {
     Clip.effects: tuple[ClipEffect, ...]             # 空 tuple = 无效果
     ClipEffect {
         id: EntityId                                  # 稳定 identity，不由顺序或类型充当
-        kind: crop | blur | sharpen                   # closed token
-        params: CropEffectParams | BlurEffectParams | SharpenEffectParams
+        kind: crop | blur | sharpen | chroma_key      # closed token
+        params: CropEffectParams | BlurEffectParams
+              | SharpenEffectParams | ChromaKeyEffectParams
         active_range: TimeRange | None  # Clip-local 半开区间；None = 整段
         enabled: bool                                 # 持久停用；默认 true
         mask: EffectMask | None                       # 仅 blur/sharpen
@@ -178,6 +179,11 @@ Transition {
     CropEffectParams    { left, top, right, bottom: Fraction }   # 默认全 0
     BlurEffectParams    { radius: Fraction }                     # 默认 8
     SharpenEffectParams { amount: Fraction }                     # 默认 1/2
+    ChromaKeyEffectParams {                                      # FXK-UC-004
+        key_red, key_green, key_blue: Fraction   # 背景键色，默认 (0, 1, 0)
+        similarity: Fraction                     # 默认 2/5
+        feather: Fraction                        # 默认 1/10
+    }
     EffectMask {
         shape: rectangle | ellipse                    # closed token
         center_x, center_y: Fraction                  # 默认 1/2
@@ -187,12 +193,12 @@ Transition {
     }
 
 - **单位与坐标**：crop inset 是 source display rectangle（Core display transform 之后、Clip Transform 之前）的归一化比例；blur radius 是 source display 像素；sharpen amount 无量纲；mask 的 center/size 归一化到 source display rectangle，feather 是 mask 半尺寸的比例（0 = 硬边）。所有值均为精确 Fraction；窗口 zoom、DPI、overlay 像素和 canvas 位置都不进入单位。
-- **范围**：crop 各 side 在 [0,1]，且 left+right < 1、top+bottom < 1（必须保留可见区域）；blur radius 在 [0,200]；sharpen amount 在 [0,1]；mask center 在 [0,1]、width/height 在 (0,1]、feather 在 [0,1]。范围常量由 Core 拥有。
+- **范围**：crop 各 side 在 [0,1]，且 left+right < 1、top+bottom < 1（必须保留可见区域）；blur radius 在 [0,200]；sharpen amount 在 [0,1]；chroma key 的 `key_red`/`key_green`/`key_blue`/`similarity`/`feather` 均在 [0,1]；mask center 在 [0,1]、width/height 在 (0,1]、feather 在 [0,1]。范围常量由 Core 拥有。
 - **身份**：每条 entry 的 id 是唯一持久身份；同一 Clip 内不得重复，也不得与 Clip/Element id 冲突。重排只改变 tuple 顺序，identity 不变；mask 的身份由所属 entry identity 唯一确定，没有独立 id。
-- **存在规则**：含视频 Element 的 Clip 可以持有任意条 entry（可为空）；无视频 Element 的 Clip 必须为空。crop 不得带 mask；blur/sharpen 至多一个。
+- **存在规则**：含视频 Element 的 Clip 可以持有任意条 entry（可为空）；无视频 Element 的 Clip 必须为空。`mask` 只能由 blur/sharpen 持有（crop 与 chroma_key 带 mask 是结构化拒绝）；blur/sharpen 至多一个。
 - **默认值与中性**：Add 使用上面的默认参数。blur radius 0、sharpen amount 0、crop 全 0 是中性参数；中性 stack 不改变既有画面。Reset 恢复本 kind 的默认值；Reset Blur/Sharpen 明确保留完整 mask（identity/类型/参数）。
 - **处理顺序**：tuple index 0 先执行，其后依次；顺序变化必须改变物理像素结果。固定阶段为 effect stack → Clip Transform → Opacity/blend compositing（§6.4）。
-- **算法 pin（物理语义由共享 compositor 拥有）**：crop 将区域外像素 alpha 置 0 且不改变几何；blur 是 premultiplied RGBA 的可分整数 box filter，radius 为显示像素并四舍五入；sharpen 是固定 3x3 unsharp mask，amount 为强度；mask 以归一化覆盖率把“该 effect 的结果”与“该 effect 之前的层状态”混合（矩形用 max 归一距离，椭圆用欧氏距离，feather 从 1 线性降到 0，invert 取反）。全部用确定性整数/浮点运算，最后一次 8-bit 舍入仍由 §6.5 统一完成。
+- **算法 pin（物理语义由共享 compositor 拥有）**：crop 将区域外像素 alpha 置 0 且不改变几何；blur 是 premultiplied RGBA 的可分整数 box filter，radius 为显示像素并四舍五入；sharpen 是固定 3x3 unsharp mask，amount 为强度；chroma key 用归一化 RGB 欧氏距离 `d = sqrt(Σ(c−k)² / 3)`（键色 `k` 与像素 `c` 都在归一化 [0,1] 域）计算键 alpha：`d ≤ similarity` 时 alpha=0，`similarity+distance ≤ similarity+feather` 区间内线性升到 1，`feather = 0` 时是阶跃；得到的键 alpha **乘以**该像素已有 alpha，因此先前 crop/前一条 key 的透明不会被复活；RGB 保持原值（后续阶段仍看到被键出的源色）。mask 以归一化覆盖率把“该 effect 的结果”与“该 effect 之前的层状态”混合（矩形用 max 归一距离，椭圆用欧氏距离，feather 从 1 线性降到 0，invert 取反）。全部用确定性整数/浮点运算，最后一次 8-bit 舍入仍由 §6.5 统一完成。
 - **disable / bypass / reset / delete 区分**：disable 是持久 enabled=false，保留参数、mask、identity 与顺序并进入 history/dirty；bypass 是 **session-only** 选中 entry 的 Preview 比较状态，不进入 Project/history/dirty/Export；Reset Effect 只重置该 entry 参数并保留 mask；Reset Mask 只恢复 mask 参数并保留 mask 类型/identity 和 effect；Delete Mask 只移除 mask；Delete Effect 在同一事务删除 entry 及其 mask，Undo 完整恢复两者。
 - **结构编辑传播**：move/slip 原值随 Clip 保留；trim/ripple/roll 的 head 原点变化按内容重基 active_range；split 两侧都复制 stack（含 mask），但**右侧使用新的 entry identity**；copy/duplicate 把整条 stack（顺序、enabled、参数、mask）与全部 Clip-local keyframe 复制到新 Clip，效果 entry 与 keyframe 均使用独立 identity 且 local time 不重定基；overwrite residue / detach 中含视频的结果复制 stack（新 Clip 使用新 identity），无视频结果为空；placement/insert/overwrite/append/compiler 新 Clip 默认为空 stack；Delete Clip 随 Clip 删除并由 Undo 恢复。
 - **非法值**：Core 构造/codec 在任何 mutation 前结构化拒绝，reason token 为 invalid_clip_effect / invalid_clip_effect_mask；不静默钳制、不猜 kind、不降级 mask。
@@ -392,7 +398,7 @@ ProgramVideoLayer {
 2. source color        按既有 Color/Export 政策解释源颜色（BT.709 limited 假设/校验）
 3. display transform   Core VideoDisplayTransform：先水平镜像，再顺时针旋转
 4. source display extent  按 source pixel aspect 计算源显示矩形 (Dw, Dh)（见下）
-4b. effect stack       在 display-oriented 源栅格 (W' x H') 上按 tuple 顺序执行 enabled crop/blur/sharpen；每步可用静态 mask 与 pre-step 状态混合；crop 只改 alpha，blur/sharpen 只改 RGB/alpha，几何 extent 不变
+4b. effect stack       在 display-oriented 源栅格 (W' x H') 上按 tuple 顺序执行 enabled crop/blur/sharpen/chroma_key；每步可用静态 mask 与 pre-step 状态混合（mask 仅 blur/sharpen）；crop 与 chroma_key 只改 alpha，blur/sharpen 只改 RGB/alpha，几何 extent 不变
 5. Clip Transform      以源显示矩形中心为锚点：Clip 水平镜像（若开启）-> 等比 scale -> 顺时针 rotation -> 平移 position
 6. canvas sampling     在画布显示坐标按逆变换取样，得到该像素颜色与覆盖分类
 7. coverage/opacity    按该层 blend mode（normal/multiply/screen/overlay）与精确opacity对下层合成；层外不参与
@@ -904,6 +910,34 @@ effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
   真实左右不对称 fixture 为 `tests/fixtures/media/export_bt709_asymmetric*.mp4`（生成器
   `tests/fixtures/media/generate_export_orientation_fixtures.py`）。
 
+### 9.7 非 AI 绿幕抠像（`FXK-UC-004`，2026-10-29 交付）
+
+显式色键是 effect stack 的**增量 kind**，不新增层、不新增持久对象、不新增第二个 compositor。
+
+- **持久 owner**：`ClipEffectKind.CHROMA_KEY` + `ChromaKeyEffectParams`（§3.6），entry 身份、`enabled`、
+  `active_range`、顺序与 mask 规则沿用既有 entry；`mask` 只能由 blur/sharpen 持有。
+  写入 [Project JSON v0.15](../formats/PROJECT_JSON_V0_15.md)（除 `sequence.cover_frame` 外形状同 v0.14）。
+- **颜色域与顺序**：键色与像素都在共享 compositor 收到的**归一化 BT.709 RGB24** 域比较；
+  key 在 effect stack 的 tuple 位置就地执行（Clip 基础校色与创意 LUT 之后、Clip Transform 之前），
+  因此它看到的就是 §6.4 第 4 步输入。不做 input/display LUT 解释，也不引入第二套颜色归一化。
+- **距离与边缘**：`d = sqrt(Σ(c−k)² / 3)`（[0,1]）；`d ≤ similarity` 时 alpha=0；
+  `similarity < d < similarity+feather` 线性升到 1；`similarity ≥ 1`（或 `similarity+feather ≥ 1`）时整帧键空。
+  键 alpha **乘以**像素已有 alpha，先前 crop/前一条 key 的透明不会被复活；RGB 值保持不变。
+  半透明边缘因此是"部分遮盖的半透明前景"，与下层真实画面合成，不是监视器遮罩。
+- **事务与拒绝**：添加/改参数/Reset/启停/删除复用既有的 `AddClipEffectEdit` /
+  `SetClipEffectParamsEdit` / `SetClipEffectEnabledEdit` / `RemoveClipEffectEdit`：一次提交一个事务，
+  相同值 no-op，锁轨/无视频 Element/stale 整条拒绝且零副作用。Reset 恢复上面文档化的默认键色与参数。
+- **Preview / Export 同路**：`CanvasCompositorLayer.effects` 携带该 entry，Preview 的 native demand 与
+  Export 的 `VideoRenderSource` 都经同一 `encode_native_effect`/原生 `apply_effects` 执行，没有第二条实现。
+  工程像素显示"键空处透出真实下层内容"；Export 编码的是同一结果。
+- **范围外**：AI/自动分割、spill suppression（溢色抑制）、多键色、键色遮罩/垃圾遮罩、键关键帧、
+  只监视器生效的键、以及任何隐藏的"默认绿幕"自动行为。未支持输入是结构化拒绝，不静默丢效果。
+- **验收入口**：`tests/core/test_clip_chroma_key.py`、`tests/editing/test_clip_chroma_key_edits.py`、
+  `tests/media/test_chroma_key_compositor.py`（键色透明/前景保留/羽化单调/下层透出/栈序）、
+  原生 `cargo test chroma`、`tests/ui/test_qt_chroma_key_pixels.py`（真实 Workspace + 真实共享 compositor
+  像素、草稿 Intensity、Undo、保存）、`tests/export/test_chroma_key_export_backend.py`（真实 PyAV 导出）、
+  `tests/ui/test_qt_translation.py`（zh_CN）。
+
 ## 10. 用户可见结果矩阵
 
 | 情况 | Project | history / dirty | Program | 新 Export |
@@ -914,6 +948,8 @@ effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
 | 转场 handles 不足 / decode 失败 / stale | 不变（草稿不写入） | 不变 | 当前合法 Project 继续 | 当前合法 Project 继续 |
 | move/trim 会破坏转场且未确认 | 不变 | 不变 | 不变 | 不变 |
 | 用户确认删除转场并继续 | 删除与结构编辑同时改变 | 一个原子事务 | fresh 新结构 | 使用已提交结果 |
+| 添加/调整/删除色键并改变值 | 成功后该 Clip 的 effect stack 改变 | 一个事务；相同值 no-op | fresh 按键后 alpha 合成，透出真实下层 | 使用同一 Program/共享 compositor 结果 |
+| 色键提交被锁轨/stale/无视频目标拒绝 | 不变 | 不变 | 恢复已接受画面 | 不变 |
 | 切换水平镜像并改变值 | 成功后该 Clip 的 `ClipTransform.mirror_horizontal` 改变 | 一个事务；相同值 no-op | fresh 按同一 `M` 合成 | 使用同一 Program/共享 compositor 结果 |
 | 镜像提交被锁轨/stale/无视频目标拒绝 | 不变（没有草稿写入） | 不变 | 恢复已接受画面 | 不变 |
 | no-op（提交值 = 当前值） | 不变 | 不产生 entry、不推进 revision、dirty 不变；结果为 unchanged | 不变 | 不变 |

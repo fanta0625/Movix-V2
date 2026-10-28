@@ -43,7 +43,13 @@ from movix.app.playback_exclusion import (
 from movix.app.media_observation_planning import (
     _build_media_observation_batch_plan_with_result,
 )
-from movix.core import EntityId, FrameRate, Project, Time
+from movix.core import (
+    EntityId,
+    FrameRate,
+    Project,
+    Time,
+    create_cover_content_digest,
+)
 from movix.media import (
     AssetObservedMedia,
     MediaObservationBatchDelivery,
@@ -257,6 +263,52 @@ class _ObservationSignals(QObject):
     completed = Signal(object)
 
 
+@dataclass(frozen=True, slots=True)
+class CoverFrameCapture:
+    """One accepted Program picture eligible as this Sequence's cover.
+
+    Produced only from the accepted canvas frame the formal Workspace is
+    currently presenting: no monitor draft, no loading/error placeholder and no
+    source-monitor picture can become a cover.
+
+    The candidate carries the identity it was captured with -- tab session,
+    runtime, Project revision, program-content digest and accepted frame
+    generation -- so confirmation can prove the picture still describes this
+    Project. Nothing here is derived again later: a candidate whose revision or
+    digest no longer matches is a stale candidate, not a fresh poster.
+    """
+
+    frame_time: Time
+    png: bytes
+    width: int
+    height: int
+    project_revision: int
+    content_digest: str
+    session_id: str
+    runtime_id: str
+    frame_generation: int
+
+
+def _cover_png(image: object) -> bytes | None:
+    """Encode one accepted QImage as PNG, or ``None`` when unencodable."""
+
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+
+    if image is None or image.isNull():
+        return None
+    payload = QByteArray()
+    device = QBuffer(payload)
+    if not device.open(QIODevice.OpenModeFlag.WriteOnly):
+        return None
+    try:
+        if not image.save(device, "PNG"):
+            return None
+    finally:
+        device.close()
+    data = bytes(payload)
+    return data or None
+
+
 class _WorkspacePreviewRuntime(QObject):
     """Exact per-tab Preview composition; AVPreviewCoordinator owns all state."""
 
@@ -376,6 +428,60 @@ class _WorkspacePreviewRuntime(QObject):
     @property
     def is_closed(self) -> bool:
         return self._closed
+
+    def cover_frame_capture(self) -> CoverFrameCapture | None:
+        """Return the accepted Program picture, or ``None`` when ineligible.
+
+        Eligibility is the product rule of EDL-UC-001, not "whatever is on
+        screen": the runtime must be open and admitted, no monitor parameter
+        draft may be live, the accepted frame must be the Program canvas frame
+        of the current accepted state, and the encoded picture must exist. A
+        loading, error, stale or source-monitor picture therefore never becomes
+        a cover candidate.
+        """
+
+        if self._closed or self._blocked_state is not None:
+            return None
+        coordinator = self._coordinator
+        if coordinator is None:
+            return None
+        if coordinator.monitor_draft is not None:
+            return None
+        state = coordinator.state
+        if (
+            state.error is not None
+            or state.visual_status is not VisualStatus.FRAME
+            or state.frame is None
+            or state.video_request is None
+        ):
+            return None
+        # The panel only presents this one Program canvas frame, so the accepted
+        # identity of the state is the only picture that may be captured: a
+        # retained frame across an invalidated contribution is refused here.
+        frame = self._panel.qt_av_frame
+        if frame is None or frame.frame != state.frame:
+            return None
+        if frame.frame.generation != state.generation:
+            return None
+        if frame.request.timeline_time != state.video_time:
+            return None
+        if not self._panel.has_preview_image:
+            return None
+        png = _cover_png(frame.image)
+        if png is None:
+            return None
+        observation = self._session.observe()
+        return CoverFrameCapture(
+            frame_time=frame.request.timeline_time,
+            png=png,
+            width=frame.image.width(),
+            height=frame.image.height(),
+            project_revision=observation.state.project_revision,
+            content_digest=create_cover_content_digest(observation.project),
+            session_id=self._session_id,
+            runtime_id=self._runtime_id,
+            frame_generation=frame.frame.generation,
+        )
 
     @property
     def project_path(self) -> Path:

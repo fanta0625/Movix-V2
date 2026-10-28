@@ -2593,6 +2593,17 @@ Declared duration limit: %3 frames</source>
     <message><source>Add Crop</source><translation>添加裁剪</translation></message>
     <message><source>Add Blur</source><translation>添加模糊</translation></message>
     <message><source>Add Sharpen</source><translation>添加锐化</translation></message>
+    <message><source>Add Chroma Key</source><translation>添加绿幕抠像</translation></message>
+    <message><source>Chroma key</source><translation>绿幕抠像</translation></message>
+    <message><source>Key red</source><translation>键色红</translation></message>
+    <message><source>Key green</source><translation>键色绿</translation></message>
+    <message><source>Key blue</source><translation>键色蓝</translation></message>
+    <message><source>Similarity</source><translation>相似度</translation></message>
+    <message><source>Key color red channel</source><translation>键色红色通道</translation></message>
+    <message><source>Key color green channel</source><translation>键色绿色通道</translation></message>
+    <message><source>Key color blue channel</source><translation>键色蓝色通道</translation></message>
+    <message><source>Chroma key similarity</source><translation>绿幕相似度</translation></message>
+    <message><source>Chroma key feather</source><translation>绿幕羽化</translation></message>
     <message><source>Clip effect stack</source><translation>剪辑效果栈</translation></message>
     <message><source>Up</source><translation>上移</translation></message>
     <message><source>Down</source><translation>下移</translation></message>
@@ -3780,6 +3791,18 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>添加锐化</translation>
     </message>
     <message>
+        <source>Add Chroma Key</source>
+        <translation>添加绿幕抠像</translation>
+    </message>
+    <message>
+        <source>Chroma Key</source>
+        <translation>绿幕抠像</translation>
+    </message>
+    <message>
+        <source>Remove a solid background color explicitly, without AI segmentation.</source>
+        <translation>显式移除纯色背景，不依赖 AI 分割。</translation>
+    </message>
+    <message>
         <source>Drag an effect onto a video clip, or use Add for the selection.</source>
         <translation>将特效拖到视频片段上，或点击“添加”应用到选中的片段。</translation>
     </message>
@@ -4813,4 +4836,49 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>Voiceover</source><translation>旁白录制</translation></message>
     <message><source>{name} (locked)</source><translation>{name}（已锁定）</translation></message>
 </context>
+  <context>
+    <name>CoverFramePanel</name>
+    <message><source>Cover frame</source><translation>封面帧</translation></message>
+    <message><source>Cover frame preview</source><translation>封面帧预览</translation></message>
+    <message><source>Use current frame</source><translation>使用当前帧</translation></message>
+    <message><source>Confirm cover</source><translation>确认封面</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Clear cover</source><translation>清除封面</translation></message>
+    <message><source>Go to cover frame</source><translation>跳到封面帧</translation></message>
+    <message><source>No cover yet</source><translation>尚无封面</translation></message>
+    <message><source>Cover image unavailable</source><translation>封面图像不可用</translation></message>
+    <message>
+        <source>Candidate cover from the accepted Program frame. Confirm to keep it; Cancel changes nothing.</source>
+        <translation>已从接受后的节目帧生成候选封面。确认后保留；取消不改变任何内容。</translation>
+    </message>
+  </context>
+  <context>
+    <name>WorkspaceWindow</name>
+    <message><source>The Program preview is not available for a cover.</source><translation>节目预览不可用于选择封面。</translation></message>
+    <message>
+        <source>No accepted Program frame is available. Wait for the picture to settle, cancel any monitor preview and try again.</source>
+        <translation>当前没有可用的接受后节目帧。请等待画面稳定、取消任何监视器预演后重试。</translation>
+    </message>
+    <message><source>The cover image could not be stored: {reason}</source><translation>无法保存封面图像：{reason}</translation></message>
+    <message>
+        <source>The cover could not be applied. Check the Track state and the project revision, then capture the frame again.</source>
+        <translation>无法应用封面。请检查轨道状态与工程版本，然后重新捕获该帧。</translation>
+    </message>
+    <message><source>The cover could not be cleared. Retry the command.</source><translation>无法清除封面。请重试该命令。</translation></message>
+    <message>
+        <source>The Project changed after this capture. Confirming will be refused; capture the current Program frame again.</source>
+        <translation>本次捕获后工程已改变，确认将被拒绝；请重新捕获当前节目帧。</translation>
+    </message>
+    <message>
+        <source>The Project changed after this capture, so the cover was not applied. Capture the current Program frame again.</source>
+        <translation>本次捕获后工程已改变，封面未应用。请重新捕获当前节目帧。</translation>
+    </message>
+    <message><source>No cover yet. Use the accepted Program frame to choose one.</source><translation>尚无封面。可使用接受后的节目帧选择。</translation></message>
+    <message><source>The cover matches the current Program content.</source><translation>封面与当前节目内容一致。</translation></message>
+    <message>
+        <source>The Project changed after this cover was captured. Choose a cover again to refresh it.</source>
+        <translation>封面捕获后工程已改变。请重新选择封面以刷新。</translation>
+    </message>
+    <message><source>The stored cover image is unavailable. Choose a cover again.</source><translation>已存储的封面图像不可用。请重新选择封面。</translation></message>
+  </context>
 </TS>

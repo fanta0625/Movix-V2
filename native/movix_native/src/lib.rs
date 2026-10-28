@@ -35,8 +35,9 @@ use caption::{
 };
 use compositor::{
     compose_canvas_layers as compose_layers_impl, ColorGradeSpec,
-    CompositorLayer, EffectSpec, LutSpec, MaskSpec, EFFECT_BLUR, EFFECT_CROP,
-    EFFECT_SHARPEN, MASK_ELLIPSE, MASK_RECTANGLE, NO_GROUP,
+    CompositorLayer, EffectSpec, LutSpec, MaskSpec, EFFECT_BLUR,
+    EFFECT_CHROMA_KEY, EFFECT_CROP, EFFECT_SHARPEN, MASK_ELLIPSE,
+    MASK_RECTANGLE, NO_GROUP,
 };
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
 use executor::{
@@ -1932,6 +1933,16 @@ impl NativeEffect {
         sharpen_amount_num=0,
         sharpen_amount_den=1,
         mask=None,
+        key_red_num=0,
+        key_red_den=1,
+        key_green_num=0,
+        key_green_den=1,
+        key_blue_num=0,
+        key_blue_den=1,
+        key_similarity_num=0,
+        key_similarity_den=1,
+        key_feather_num=0,
+        key_feather_den=1,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1950,10 +1961,23 @@ impl NativeEffect {
         sharpen_amount_num: i64,
         sharpen_amount_den: i64,
         mask: Option<Py<NativeEffectMask>>,
+        key_red_num: i64,
+        key_red_den: i64,
+        key_green_num: i64,
+        key_green_den: i64,
+        key_blue_num: i64,
+        key_blue_den: i64,
+        key_similarity_num: i64,
+        key_similarity_den: i64,
+        key_feather_num: i64,
+        key_feather_den: i64,
     ) -> PyResult<Self> {
-        if !matches!(kind, EFFECT_CROP | EFFECT_BLUR | EFFECT_SHARPEN) {
+        if !matches!(
+            kind,
+            EFFECT_CROP | EFFECT_BLUR | EFFECT_SHARPEN | EFFECT_CHROMA_KEY
+        ) {
             return Err(PyValueError::new_err(
-                "effect kind must be crop, blur or sharpen",
+                "effect kind must be crop, blur, sharpen or chroma_key",
             ));
         }
         let mask_spec = match mask {
@@ -1972,6 +1996,23 @@ impl NativeEffect {
                     sharpen_amount_num,
                     sharpen_amount_den,
                     "sharpen amount",
+                )?,
+                key_red: exact_rational(key_red_num, key_red_den, "key color red")?,
+                key_green: exact_rational(
+                    key_green_num,
+                    key_green_den,
+                    "key color green",
+                )?,
+                key_blue: exact_rational(key_blue_num, key_blue_den, "key color blue")?,
+                key_similarity: exact_rational(
+                    key_similarity_num,
+                    key_similarity_den,
+                    "key similarity",
+                )?,
+                key_feather: exact_rational(
+                    key_feather_num,
+                    key_feather_den,
+                    "key feather",
                 )?,
                 mask: mask_spec,
             },

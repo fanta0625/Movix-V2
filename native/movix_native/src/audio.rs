@@ -1966,6 +1966,7 @@ mod tests {
             format_stream_id: Some(2),
             output,
             block_target: Rational::new(1, 50),
+            speed: Rational::new(1, 1),
         }
     }
 

@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 from ._caption import validate_caption_cues_against_program
 from ._clip import validate_clip_media_bindings
 from ._color import VideoColorInterpretation
+from ._cover_frame import SequenceCoverFrame
 from ._timeline import Timeline
 from ._sequence_marker import SequenceMarker
 from ._sequence_program import (
@@ -69,6 +70,7 @@ class Sequence:
     main_media_track_id: EntityId | None
     main_caption_track_id: EntityId | None
     color_interpretations: tuple[VideoColorInterpretation, ...]
+    cover_frame: SequenceCoverFrame | None
 
     def __init__(
         self,
@@ -80,6 +82,7 @@ class Sequence:
         main_media_track_id: EntityId | None = None,
         color_interpretations: Sequence[VideoColorInterpretation] = (),
         main_caption_track_id: EntityId | None = None,
+        cover_frame: SequenceCoverFrame | None = None,
     ) -> None:
         sequence_id = validate_entity_id(id)
         resolved_timeline_id = validate_entity_id(timeline_id)
@@ -125,6 +128,17 @@ class Sequence:
             "color_interpretations",
             _validate_color_interpretations(tuple(color_interpretations)),
         )
+        if cover_frame is not None and not isinstance(
+            cover_frame, SequenceCoverFrame
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Sequence cover_frame must be a SequenceCoverFrame or None",
+                entity_id=sequence_id,
+                path=f"sequences.{sequence_id}.cover_frame",
+                details={"cover_frame": repr(cover_frame)},
+            )
+        object.__setattr__(self, "cover_frame", cover_frame)
 
 
 class Project:
@@ -355,6 +369,77 @@ class Project:
         )
         return current
 
+    def set_cover_frame(self, cover_frame: SequenceCoverFrame | None) -> None:
+        """Publish or clear the Sequence cover-frame selection.
+
+        The cover is Sequence-owned content: it never adds a Clip, never changes
+        the Timeline and never extends the Sequence duration. ``None`` clears
+        the selection. A misaligned frame, an out-of-range Program time or an
+        unresolvable value leaves the Project untouched because the candidate is
+        validated before the Sequence is replaced.
+        """
+
+        if cover_frame is not None and not isinstance(
+            cover_frame, SequenceCoverFrame
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "cover_frame must be a SequenceCoverFrame or None",
+                entity_id=self._sequence.id,
+                path=f"sequences.{self._sequence.id}.cover_frame",
+                details={"reason": "invalid_sequence_cover_frame"},
+            )
+        if cover_frame is not None:
+            self._validate_cover_frame_time(cover_frame)
+        self._replace_sequence(
+            replace(self._sequence, cover_frame=cover_frame)
+        )
+
+    def _validate_cover_frame_time(self, cover_frame: SequenceCoverFrame) -> None:
+        """Reject a newly captured cover time outside the current program.
+
+        A new selection must describe a picture this Sequence can really show, so
+        the time has to be an exact edit frame inside the closed Program range
+        ``[0, EOS]`` (frame-aligned ``EOS`` is the accepted final frame, not an
+        off-by-one). This range check runs when a cover is captured, not on every
+        aggregate validation: a later trim may legitimately move the Program end
+        in front of an existing poster, and that must be reported as a stale
+        selection instead of silently rewriting or rejecting the Project.
+        """
+
+        self._validate_cover_frame_alignment(cover_frame)
+        eos = self._timeline.duration
+        if cover_frame.frame > eos:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Cover frame time is outside the Sequence program range",
+                entity_id=self._sequence.id,
+                path=f"sequences.{self._sequence.id}.cover_frame.frame",
+                details={
+                    "reason": "cover_frame_out_of_range",
+                    "frame": repr(cover_frame.frame),
+                    "eos": repr(eos),
+                },
+            )
+
+    def _validate_cover_frame_alignment(
+        self, cover_frame: SequenceCoverFrame
+    ) -> None:
+        """Reject a cover time that is not an exact Sequence edit frame."""
+
+        edit_rate = self._sequence.program_settings.edit_rate
+        if not edit_rate.is_aligned(cover_frame.frame):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Cover frame time is not aligned to the Sequence edit rate",
+                entity_id=self._sequence.id,
+                path=f"sequences.{self._sequence.id}.cover_frame.frame",
+                details={
+                    "reason": "frame_misaligned",
+                    "frame": repr(cover_frame.frame),
+                },
+            )
+
     def _validate_color_target(
         self, interpretation: VideoColorInterpretation
     ) -> None:
@@ -426,6 +511,8 @@ class Project:
             )
         for interpretation in self.color_interpretations:
             self._validate_color_target(interpretation)
+        if self._sequence.cover_frame is not None:
+            self._validate_cover_frame_alignment(self._sequence.cover_frame)
         edit_rate = self._sequence.program_settings.edit_rate
         for track in self._timeline.caption_tracks:
             validate_caption_cues_against_program(

@@ -335,6 +335,7 @@ pub const MASK_ELLIPSE: u8 = 1;
 pub const EFFECT_CROP: u8 = 0;
 pub const EFFECT_BLUR: u8 = 1;
 pub const EFFECT_SHARPEN: u8 = 2;
+pub const EFFECT_CHROMA_KEY: u8 = 3;
 
 /// One static rectangle/ellipse mask, normalized to the source display raster.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,12 +359,44 @@ pub struct EffectSpec {
     pub crop_bottom: Rational,
     pub blur_radius: Rational,
     pub sharpen_amount: Rational,
+    /// Explicit chroma-key background color in the normalized RGB domain.
+    /// Only read for `EFFECT_CHROMA_KEY`; every other kind keeps the neutral
+    /// zero so an unused field can never reach the pixel stage.
+    pub key_red: Rational,
+    pub key_green: Rational,
+    pub key_blue: Rational,
+    /// Radius of the fully transparent tolerance band in [0, 1].
+    pub key_similarity: Rational,
+    /// Width of the partially transparent ramp above the tolerance band.
+    pub key_feather: Rational,
     pub mask: Option<MaskSpec>,
 }
 
 impl EffectSpec {
     fn kind_is_valid(&self) -> bool {
-        matches!(self.kind, EFFECT_CROP | EFFECT_BLUR | EFFECT_SHARPEN)
+        matches!(
+            self.kind,
+            EFFECT_CROP | EFFECT_BLUR | EFFECT_SHARPEN | EFFECT_CHROMA_KEY
+        )
+    }
+
+    /// Whether the closed parameters of this entry are usable by the kernel.
+    fn parameters_are_valid(&self) -> bool {
+        if self.kind != EFFECT_CHROMA_KEY {
+            return true;
+        }
+        [
+            self.key_red,
+            self.key_green,
+            self.key_blue,
+            self.key_similarity,
+            self.key_feather,
+        ]
+        .iter()
+        .all(|value| {
+            let resolved = rational_to_f64(*value);
+            resolved.is_finite() && (0.0..=1.0).contains(&resolved)
+        })
     }
 }
 
@@ -420,7 +453,16 @@ fn prepare_layer(
         ));
     }
     if layer.effects.len() > 0 && !layer.effects.iter().all(EffectSpec::kind_is_valid) {
-        return Err(compositor_error("Effect kind must be crop, blur or sharpen"));
+        return Err(compositor_error(
+            "Effect kind must be crop, blur, sharpen or chroma_key",
+        ));
+    }
+    if layer.effects.len() > 0
+        && !layer.effects.iter().all(EffectSpec::parameters_are_valid)
+    {
+        return Err(compositor_error(
+            "Chroma key parameters must be finite and in [0, 1]",
+        ));
     }
     if let Some(grade) = &layer.grade {
         if !grade.is_valid() {
@@ -1301,8 +1343,78 @@ fn apply_one_effect(
             *rgba = sharpened;
             Ok(())
         }
+        EFFECT_CHROMA_KEY => apply_chroma_key(rgba, width, height, effect, cancel),
         _ => Err(compositor_error("Unsupported effect kind")),
     }
+}
+
+/// Explicit non-AI chroma key over the straight-alpha working raster.
+///
+/// Contract §6.4: the key runs in stack order on the display-oriented raster
+/// after the Clip basic grade and creative LUT, so it measures the normalized
+/// BT.709 RGB24 the shared compositor received. The measured distance is the
+/// normalized Euclidean RGB distance (divided by `sqrt(3)`) between the pixel
+/// and the exact user key color, both in `[0, 1]`. Alpha becomes `0` inside
+/// `similarity`, ramps linearly across `feather`, and is left untouched above
+/// the band. The resulting key alpha multiplies the alpha already present, so
+/// a previous crop or key keeps its own transparency instead of being
+/// resurrected. No color is guessed, no pixel is discarded silently, and the
+/// straight RGB is kept so a later stage still sees the keyed source color.
+fn apply_chroma_key(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    effect: &EffectSpec,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), DecodeError> {
+    let key = [
+        rational_to_f64(effect.key_red),
+        rational_to_f64(effect.key_green),
+        rational_to_f64(effect.key_blue),
+    ];
+    let similarity = rational_to_f64(effect.key_similarity);
+    let feather = rational_to_f64(effect.key_feather);
+    if !key
+        .iter()
+        .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+        || !similarity.is_finite()
+        || !feather.is_finite()
+        || !(0.0..=1.0).contains(&similarity)
+        || !(0.0..=1.0).contains(&feather)
+    {
+        return Err(compositor_error(
+            "Chroma key parameters must be finite and in [0, 1]",
+        ));
+    }
+    for y in 0..height {
+        if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        for x in 0..width {
+            let offset = (y * width + x) * 4;
+            let red = rgba[offset] as f64 / 255.0 - key[0];
+            let green = rgba[offset + 1] as f64 / 255.0 - key[1];
+            let blue = rgba[offset + 2] as f64 / 255.0 - key[2];
+            let distance =
+                ((red * red + green * green + blue * blue) / 3.0).sqrt();
+            let key_alpha = if feather <= 0.0 {
+                if distance <= similarity {
+                    0.0
+                } else {
+                    1.0
+                }
+            } else {
+                ((distance - similarity) / feather).clamp(0.0, 1.0)
+            };
+            if key_alpha >= 1.0 {
+                continue;
+            }
+            let alpha = rgba[offset + 3] as f64 / 255.0;
+            let resolved = (alpha * key_alpha * 255.0).round().clamp(0.0, 255.0);
+            rgba[offset + 3] = resolved as u8;
+        }
+    }
+    Ok(())
 }
 
 /// Separable deterministic integer box blur over premultiplied RGBA24.
@@ -1952,6 +2064,110 @@ mod tests {
         }
     }
 
+    fn chroma_key_effect(
+        key: [Rational; 3],
+        similarity: Rational,
+        feather: Rational,
+    ) -> EffectSpec {
+        EffectSpec {
+            kind: EFFECT_CHROMA_KEY,
+            crop_left: zero(),
+            crop_top: zero(),
+            crop_right: zero(),
+            crop_bottom: zero(),
+            blur_radius: zero(),
+            sharpen_amount: zero(),
+            key_red: key[0],
+            key_green: key[1],
+            key_blue: key[2],
+            key_similarity: similarity,
+            key_feather: feather,
+            mask: None,
+        }
+    }
+
+    #[test]
+    fn chroma_key_removes_the_key_color_and_keeps_the_foreground() {
+        // 2x1 display raster: pure key green, then an opaque foreground red.
+        let mut layer = identity_layer(vec![0, 255, 0, 255, 0, 0], 2, 1);
+        layer.effects = vec![chroma_key_effect(
+            [zero(), one(), zero()],
+            Rational::new(1, 10),
+            zero(),
+        )];
+        let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
+            .expect("chroma key compose");
+        // The keyed pixel is transparent, so the program black shows through.
+        assert_eq!(&output[0..3], &[0, 0, 0]);
+        // The foreground is outside the tolerance band and stays intact.
+        assert_eq!(&output[3..6], &[255, 0, 0]);
+    }
+
+    #[test]
+    fn chroma_key_feather_ramps_alpha_monotonically() {
+        // Four pixels at increasing RGB distance from the green key color.
+        let mut layer = identity_layer(
+            vec![
+                0, 255, 0, // exact key color
+                0, 255, 64, // slightly off the key color
+                0, 255, 160, // in the middle of the ramp
+                255, 0, 255, // far above the band
+            ],
+            4,
+            1,
+        );
+        layer.effects = vec![chroma_key_effect(
+            [zero(), one(), zero()],
+            Rational::new(1, 10),
+            Rational::new(4, 5),
+        )];
+        let output = compose_canvas_layers(4, 1, one(), &[layer], &never_cancel())
+            .expect("feathered chroma key compose");
+        let luma = |index: usize| output[index * 3 + 1] as u32;
+        assert_eq!(luma(0), 0, "the exact key color must be fully removed");
+        assert!(luma(1) < luma(2), "the ramp must grow with the distance");
+        assert!(luma(2) < 255, "the middle of the ramp stays translucent");
+        assert_eq!(
+            &output[9..12],
+            &[255, 0, 255],
+            "the foreground above the band is untouched"
+        );
+    }
+
+    #[test]
+    fn chroma_key_runs_inside_the_ordered_stack_and_keeps_prior_alpha() {
+        // 2x1 raster: key green, red. Crop keeps only the right half first, so
+        // the left pixel is already transparent before the key runs.
+        let mut layer = identity_layer(vec![0, 255, 0, 255, 0, 0], 2, 1);
+        layer.effects = vec![
+            EffectSpec {
+                kind: EFFECT_CROP,
+                crop_left: Rational::new(1, 2),
+                crop_top: zero(),
+                crop_right: zero(),
+                crop_bottom: zero(),
+                blur_radius: zero(),
+                sharpen_amount: zero(),
+                key_red: zero(),
+                key_green: zero(),
+                key_blue: zero(),
+                key_similarity: zero(),
+                key_feather: zero(),
+                mask: None,
+            },
+            chroma_key_effect(
+                [one(), zero(), zero()],
+                Rational::new(1, 10),
+                zero(),
+            ),
+        ];
+        let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
+            .expect("stacked chroma key compose");
+        // Crop already removed the left pixel; the key removes the right one.
+        assert_eq!(&output[0..3], &[0, 0, 0]);
+        assert_eq!(&output[3..6], &[0, 0, 0]);
+    }
+
     fn identity_4x3() -> Vec<u8> {
         let mut payload = Vec::new();
         for y in 0..3u32 {
@@ -2021,6 +2237,11 @@ mod tests {
             crop_bottom: zero(),
             blur_radius: zero(),
             sharpen_amount: zero(),
+            key_red: zero(),
+            key_green: zero(),
+            key_blue: zero(),
+            key_similarity: zero(),
+            key_feather: zero(),
             mask: None,
         };
         let blur = EffectSpec {
@@ -2446,6 +2667,11 @@ mod tests {
             crop_bottom: zero(),
             blur_radius: zero(),
             sharpen_amount: zero(),
+            key_red: zero(),
+            key_green: zero(),
+            key_blue: zero(),
+            key_similarity: zero(),
+            key_feather: zero(),
             mask: None,
         }];
         layer.clip_mirrored_horizontally = true;

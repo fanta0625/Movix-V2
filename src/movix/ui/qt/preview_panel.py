@@ -66,6 +66,7 @@ from movix.core import (
     AnimatableParameter,
     BlurEffectParams,
     CLIP_EFFECT_BLUR_RADIUS_MAX,
+    ChromaKeyEffectParams,
     ClipBlendMode,
     ClipEffect,
     ClipEffectKind,
@@ -3455,6 +3456,15 @@ class _ClipEffectsPanel(QWidget):
         ("right", "movix-effect-crop-right"),
         ("bottom", "movix-effect-crop-bottom"),
     )
+    # Exact chroma-key fields: the picked background color in normalized RGB
+    # plus the two unit-less band widths. All five are Fractions in [0, 1].
+    _KEY_FIELDS = (
+        ("key_red", "movix-effect-key-red"),
+        ("key_green", "movix-effect-key-green"),
+        ("key_blue", "movix-effect-key-blue"),
+        ("similarity", "movix-effect-key-similarity"),
+        ("feather", "movix-effect-key-feather"),
+    )
     _MASK_FIELDS = (
         ("center_x", "movix-effect-mask-center-x"),
         ("center_y", "movix-effect-mask-center-y"),
@@ -3563,6 +3573,11 @@ class _ClipEffectsPanel(QWidget):
                 ClipEffectKind.SHARPEN,
                 self.tr("Add Sharpen"),
                 "movix-effect-add-sharpen",
+            ),
+            (
+                ClipEffectKind.CHROMA_KEY,
+                self.tr("Add Chroma Key"),
+                "movix-effect-add-chroma_key",
             ),
         ):
             button = QPushButton(label, self)
@@ -3707,6 +3722,39 @@ class _ClipEffectsPanel(QWidget):
             2,
         )
         self._effect_widgets.append(self._sharpen_editor)
+        self._key_label = QLabel(self.tr("Chroma key"), self)
+        params.addWidget(self._key_label, 9, 0, 1, 3)
+        self._key_editors: dict[str, QLineEdit] = {}
+        key_labels = {
+            "key_red": (self.tr("Key red"), self.tr("Key color red channel")),
+            "key_green": (
+                self.tr("Key green"), self.tr("Key color green channel")
+            ),
+            "key_blue": (
+                self.tr("Key blue"), self.tr("Key color blue channel")
+            ),
+            "similarity": (
+                self.tr("Similarity"), self.tr("Chroma key similarity")
+            ),
+            "feather": (self.tr("Feather"), self.tr("Chroma key feather")),
+        }
+        for index, (field_name, object_name) in enumerate(self._KEY_FIELDS):
+            caption_text, accessible = key_labels[field_name]
+            editor = self._param_editor(object_name, accessible)
+            caption = QLabel(caption_text, self)
+            caption.setBuddy(editor)
+            row = 10 + index
+            params.addWidget(caption, row, 0)
+            params.addWidget(editor, row, 1)
+            params.addWidget(
+                self._param_slider(
+                    field_name, editor, minimum=0.0, maximum=1.0, steps=100
+                ),
+                row,
+                2,
+            )
+            self._key_editors[field_name] = editor
+            self._effect_widgets.append(editor)
         layout.addLayout(params, 4, 0, 1, 4)
 
         mask = QGridLayout()
@@ -3954,6 +4002,7 @@ class _ClipEffectsPanel(QWidget):
                 *self._crop_editors.values(),
                 self._blur_editor,
                 self._sharpen_editor,
+                *self._key_editors.values(),
                 *self._mask_editors.values(),
             ):
                 editor.clear()
@@ -4033,6 +4082,7 @@ class _ClipEffectsPanel(QWidget):
                 (self._crop_label, ClipEffectKind.CROP),
                 (self._blur_label, ClipEffectKind.BLUR),
                 (self._sharpen_label, ClipEffectKind.SHARPEN),
+                (self._key_label, ClipEffectKind.CHROMA_KEY),
             ):
                 label.setVisible(effect is not None and effect.kind == kind)
             if projection is None or effect is None:
@@ -4045,6 +4095,7 @@ class _ClipEffectsPanel(QWidget):
                     *self._crop_editors.values(),
                     self._blur_editor,
                     self._sharpen_editor,
+                    *self._key_editors.values(),
                     *self._mask_editors.values(),
                 ):
                     editor.clear()
@@ -4063,6 +4114,7 @@ class _ClipEffectsPanel(QWidget):
                 *self._crop_editors.values(),
                 self._blur_editor,
                 self._sharpen_editor,
+                *self._key_editors.values(),
             ):
                 editor.setVisible(False)
             self._enabled_check.setChecked(effect.enabled)
@@ -4086,6 +4138,13 @@ class _ClipEffectsPanel(QWidget):
                 self._sharpen_editor.setText(
                     _fraction_text(effect.params.amount)
                 )
+            elif isinstance(effect.params, ChromaKeyEffectParams):
+                for field_name, _object_name in self._KEY_FIELDS:
+                    editor = self._key_editors[field_name]
+                    editor.setVisible(True)
+                    editor.setText(
+                        _fraction_text(getattr(effect.params, field_name))
+                    )
             self._move_up.setEnabled(index is not None and index > 0)
             self._move_down.setEnabled(
                 index is not None and index < len(projection.effects) - 1
@@ -4205,6 +4264,16 @@ class _ClipEffectsPanel(QWidget):
                 if parsed is None:
                     return _INVALID
                 return SharpenEffectParams(parsed)
+            if isinstance(effect.params, ChromaKeyEffectParams):
+                values = {}
+                for field_name, _object_name in self._KEY_FIELDS:
+                    parsed = _parse_fraction(
+                        self._key_editors[field_name].text()
+                    )
+                    if parsed is None:
+                        return _INVALID
+                    values[field_name] = parsed
+                return ChromaKeyEffectParams(**values)
         except (TypeError, ValueError, CoreError):
             return _INVALID
         return _INVALID

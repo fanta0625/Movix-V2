@@ -10,11 +10,16 @@ from types import MappingProxyType
 from typing import Callable, Protocol, TypeAlias
 from uuid import uuid4
 
+from movix.app.cover_frame import (
+    CoverFrameError,
+    build_sequence_cover_frame,
+)
 from movix.core import (
     AnimatableParameter,
     Asset,
     AudioElementMix,
     BlurEffectParams,
+    ChromaKeyEffectParams,
     ClipAudioFade,
     ClipBlendMode,
     ClipEffect,
@@ -35,6 +40,7 @@ from movix.core import (
     ProgramSettings,
     ProjectFormatError,
     ScalarKeyframe,
+    SequenceCoverFrame,
     SharpenEffectParams,
     Time,
     TimeRange,
@@ -80,6 +86,7 @@ from movix.editing import (
     SetClipMirrorEdit,
     SetClipColorEdit,
     SetClipLutEdit,
+    SetSequenceCoverFrameEdit,
     SetClipSpeedEdit,
     CreateFreezeFrameEdit,
     SetTrackAudioLevelEdit,
@@ -417,6 +424,8 @@ class CommandId(str, Enum):
     EDIT_SET_CLIP_AUDIO_FADE = "edit.set_clip_audio_fade"
     EDIT_SET_CLIP_SPEED = "edit.set_clip_speed"
     EDIT_CREATE_FREEZE_FRAME = "edit.create_freeze_frame"
+    EDIT_SET_SEQUENCE_COVER = "edit.set_sequence_cover"
+    EDIT_CLEAR_SEQUENCE_COVER = "edit.clear_sequence_cover"
 
 
 
@@ -1277,6 +1286,62 @@ class SetClipLutCommandPayload:
 
 
 @dataclass(frozen=True, slots=True)
+class SetSequenceCoverFrameCommandPayload:
+    """Publish one already published cover image as the Sequence poster.
+
+    The payload carries the exact accepted Program time plus the content
+    identity and raster size of an image the caller has already published to the
+    cover store. The resource is therefore committed only after it really
+    exists, so a published failure can never leave an unresolvable reference.
+
+    It also carries the **capture-time** identity of the candidate: the Project
+    revision and the program-content digest observed together with the picture.
+    Confirmation therefore verifies that the candidate still describes this
+    Project instead of re-minting the current digest for an older picture; a
+    mismatch is a stale-candidate rejection with a zero-transaction outcome.
+    """
+
+    frame: Time
+    image_sha256: str
+    image_width: int
+    image_height: int
+    content_digest: str
+    expected_project_revision: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.frame, Time):
+            raise TypeError("frame must be a Time")
+        if self.frame < Time.zero():
+            raise ValueError("frame must not be negative")
+        for field_name in ("image_sha256", "content_digest"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or len(value) != 64:
+                raise ValueError(
+                    f"{field_name} must be a 64-character hex digest"
+                )
+            int(value, 16)
+        for field_name in ("image_width", "image_height"):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{field_name} must be a positive integer")
+        revision = self.expected_project_revision
+        if (
+            isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 0
+        ):
+            raise ValueError(
+                "expected_project_revision must be a non-bool non-negative "
+                "integer"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ClearSequenceCoverFrameCommandPayload:
+    """Clear the Sequence cover-frame selection (never the Timeline)."""
+
+
+@dataclass(frozen=True, slots=True)
 class SetVideoColorInterpretationCommandPayload:
     """Persist one input color interpretation bound to a media revision."""
 
@@ -1491,7 +1556,12 @@ class SetClipEffectParamsCommandPayload:
         _identity(self.effect_id, "effect_id")
         if not isinstance(
             self.params,
-            (CropEffectParams, BlurEffectParams, SharpenEffectParams),
+            (
+                CropEffectParams,
+                BlurEffectParams,
+                SharpenEffectParams,
+                ChromaKeyEffectParams,
+            ),
         ):
             raise TypeError("params must be an effect parameter value")
 
@@ -3565,7 +3635,35 @@ _COMMAND_DEFINITIONS = (
         "preview_clip",
         "edit",
         "project_edit",
-    )
+    ),
+    _definition(
+        CommandId.EDIT_SET_SEQUENCE_COVER,
+        _C,
+        None,
+        _LOCAL,
+        (SetSequenceCoverFrameCommandPayload,),
+        _NO_RESUME,
+        "editing.set_sequence_cover",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_cover",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_CLEAR_SEQUENCE_COVER,
+        _C,
+        None,
+        _LOCAL,
+        (ClearSequenceCoverFrameCommandPayload,),
+        _NO_RESUME,
+        "editing.clear_sequence_cover",
+        (_T, _P),
+        _PRODUCT,
+        "sequence_cover",
+        "edit",
+        "project_edit",
+    ),
 )
 
 _COMMAND_REGISTRY = MappingProxyType(
@@ -5965,6 +6063,44 @@ class WorkspaceCommandRouter:
                     "Clip creative LUT payload gate accepted invalid data"
                 )
             request_or_reason = _clip_lut_edit_request(b_projection, payload)
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_SET_SEQUENCE_COVER,
+            CommandId.EDIT_CLEAR_SEQUENCE_COVER,
+        }:
+            if b_projection is None:
+                raise AssertionError(
+                    "Sequence cover command requires a target projection"
+                )
+            payload = invocation.payload
+            if invocation.command_id is CommandId.EDIT_SET_SEQUENCE_COVER:
+                if not isinstance(
+                    payload, SetSequenceCoverFrameCommandPayload
+                ):
+                    raise AssertionError(
+                        "Set Sequence cover payload gate accepted invalid data"
+                    )
+            elif not isinstance(
+                payload, ClearSequenceCoverFrameCommandPayload
+            ):
+                raise AssertionError(
+                    "Clear Sequence cover payload gate accepted invalid data"
+                )
+            request_or_reason = _sequence_cover_edit_request(
+                b_projection, payload
+            )
             if isinstance(request_or_reason, str):
                 return self._command_rejected(
                     origin,
@@ -8829,6 +8965,58 @@ def _clip_lut_edit_request(
         (SetClipLutEdit(clip_id=payload.clip_id, lut=payload.lut),),
         "Set clip creative LUT",
         impact_summary=(payload.clip_id,),
+    )
+
+
+def _sequence_cover_edit_request(
+    projection: _TabProjection,
+    payload: object,
+) -> ProjectEditRequest | str:
+    """Resolve one Sequence cover-frame submission (EDL-UC-001).
+
+    The cover is Sequence-owned, so the request targets the active Sequence and
+    never a Clip: it adds no Clip, does not extend the program and never touches
+    the Timeline. A misaligned or out-of-range frame is rejected by Core with
+    zero side effects.
+
+    A captured picture is committed only with the identity it was captured with:
+    the payload's Project revision must still be the revision being edited and
+    its program-content digest must still describe this Project. Otherwise the
+    command is rejected as ``cover_candidate_stale`` with no transaction, so an
+    older picture can never be re-labelled as the current Program content.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    if isinstance(payload, ClearSequenceCoverFrameCommandPayload):
+        return ProjectEditRequest(
+            projection.session.editing.version,
+            (SetSequenceCoverFrameEdit(None),),
+            "Clear sequence cover frame",
+            impact_summary=(project.sequence.id,),
+        )
+    if not isinstance(payload, SetSequenceCoverFrameCommandPayload):
+        return "sequence_cover_payload_invalid"
+    revision = projection.session.editing.version.project_revision
+    if payload.expected_project_revision != revision:
+        return "cover_candidate_stale"
+    try:
+        cover = build_sequence_cover_frame(
+            project,
+            frame=payload.frame,
+            image_sha256=payload.image_sha256,
+            image_width=payload.image_width,
+            image_height=payload.image_height,
+            content_digest=payload.content_digest,
+        )
+    except CoverFrameError as error:
+        return error.code.value
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (SetSequenceCoverFrameEdit(cover),),
+        "Set sequence cover frame",
+        impact_summary=(project.sequence.id,),
     )
 
 

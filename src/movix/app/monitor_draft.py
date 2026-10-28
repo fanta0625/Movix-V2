@@ -46,6 +46,7 @@ from movix.core import (
     AUDIO_LEVEL_MAX_DB,
     AUDIO_LEVEL_MIN_DB,
     BlurEffectParams,
+    ChromaKeyEffectParams,
     ClipAudioFade,
     ClipCreativeLut,
     ClipEffectKind,
@@ -65,6 +66,7 @@ _EFFECT_PARAMS_BY_KIND: dict[ClipEffectKind, type] = {
     ClipEffectKind.CROP: CropEffectParams,
     ClipEffectKind.BLUR: BlurEffectParams,
     ClipEffectKind.SHARPEN: SharpenEffectParams,
+    ClipEffectKind.CHROMA_KEY: ChromaKeyEffectParams,
 }
 
 
