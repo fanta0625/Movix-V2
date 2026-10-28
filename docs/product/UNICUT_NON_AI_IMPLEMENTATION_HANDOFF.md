@@ -445,6 +445,30 @@
 
 ## 12 动态贴纸与 Lottie
 
+### 设计准备：受控渲染接口选型
+
+已确定验证顺序：**第 11 节收口后，优先验证 `dotlottie-rs` 的受控渲染接口，再据结果决定采用它还是直接接 ThorVG。**
+这是一项待执行的选型计划，不表示依赖、支持子集、持久对象模型或 schema 已 Accepted，也不表示功能已实现。
+本节记录实施准备；最终公开行为与 owner 决定仍须写入 Titles/Media 对应契约。
+
+- 首选候选：[LottieFiles/dotlottie-rs](https://github.com/LottieFiles/dotlottie-rs)。评估其
+  `Animation`/`Renderer` 等低层接口与 ThorVG CPU 后端，利用既有 Rust 原生模块接入。
+  Movix Program 决定动画局部时间，库只按指定帧输出栅格；不让库的自动播放时钟、声音或交互状态机成为第二 owner。
+- 比较候选：[直接接 ThorVG](https://github.com/thorvg/thorvg)。若 dotlottie-rs 的接口、依赖裁剪或构建方式
+  无法满足同一验收，再验证直接接入的成本与能力；不得同时保留两套生产 renderer 或运行时 fallback。
+- 锁定候选版本/commit 与构建特性后，在 Windows 原生工具链验证编译、部署、运行时依赖及许可清单。
+  `.lottie` 容器、嵌入图片/字体属于待验证能力，不因上游支持就自动扩大 Movix 首版范围。
+- 用固定合法/非法 fixture 验证指定帧渲染、乱序 seek、重复渲染、循环边界、速度映射、透明边缘与 alpha 约定；
+  验证无窗口的 CPU 渲染输出可供卡片、Preview 与 Export 同路消费。像素期望须含独立 oracle，不能仅比较同一实现的两个调用。
+- 验证表达式、脚本、网络与不需要的音频/交互功能可被禁用或在资源进入引擎前可靠拒绝；覆盖不支持特性、损坏资源、
+  资源限额、取消及迟到结果。库能加载不等于 Movix 支持，不允许静默丢层。
+- 输出实测选型结论、可复现构建步骤、支持/拒绝矩阵与剩余限制。未选中的实验不进入生产依赖；只有具备真实消费者的最终边界
+  才进入 `src/`。方案满足既有需求后，同任务记录契约并继续实施，无须为常规技术选择重复请求确认。
+
+音乐卡片试听仍属 `MA-UC-002`：单独明确 session-only 生命周期及与 Program/Source/旁白试听的互斥，
+它不是 Lottie 栅格化验证的前置条件。两条工作在第 12 节内串行完成，不把任一未完成项计为整节交付。
+全部功能以本地资源、本机渲染为目标，不新增服务器或云服务依赖。
+
 ```text
 在 E:\projects\Movix-V2 实施“动态贴纸与 Lottie”，对齐 E:\projects\unicut 的相关非 AI 用户操作。
 
@@ -454,7 +478,8 @@
 - docs/product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md 的 MA-UC-002：素材卡片预览。
 继续定向读取：docs/titles/TITLES_GRAPHICS_CONTRACT_V0_1.md；docs/media/EXPECTED_MEDIA_BASELINE_V0_1.md；docs/media/PROGRAM_CANVAS_COMPOSITOR_V0_1.md；native/README.md。
 
-前置与路线：先评估成熟库、资源支持子集与唯一对象 owner；补齐任务 04 暂缺的 Lottie 动态卡片预览。
+前置与路线：第 11 节复审收口后才启动本节；先执行本节“设计准备：受控渲染接口选型”。优先验证 dotlottie-rs 的低层 Animation/Renderer + ThorVG CPU 后端，按指定帧离线渲染；若不满足接口、依赖裁剪或 Windows 构建要求，再比较直接接 ThorVG。记录实测证据并只选择一个生产 renderer，禁止双路线/fallback。验证通过不等于产品完成，随后明确资源支持子集与唯一对象 owner，并实施卡片、Preview、Export 全部消费者。
+选型验收必须包含 Windows 构建/部署与许可、乱序 seek/循环/速度、透明 alpha、独立像素 oracle、卡片与 Preview/Export 同路输出、不支持特性拒绝、禁用脚本/网络/非必要音频与交互、资源限额及取消。候选版本固定，不预先承诺 .lottie 容器或字体/图片支持，不提前切 schema。补齐任务 04 暂缺的动态卡片预览；音乐试听独立明确 session-only owner 与统一播放互斥，不作为动画渲染验证的前置依赖。最终决定写入对应 Titles/Media 契约；本节仅为实施导航。
 已有 Accepted 边界足够时直接实施；新的持久 schema、跨模块 owner、资源生命周期或共享边界先使用 repo-local movix-strategy，在同一任务解决具体设计并同步契约后继续。遇有效来源实质冲突或必须由用户选择的产品结果，只停止受影响分支并说明具体问题；不能把“尚未设计”泛称外部阻塞。
 
 范围：资源管理、节目对象/codec/editing、Program 与共享动画渲染、Qt 素材库、Preview/Export。无云接口、任意脚本或静默丢层。
