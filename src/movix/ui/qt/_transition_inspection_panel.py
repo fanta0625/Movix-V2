@@ -64,6 +64,12 @@ class _PendingAdmission:
     expected: object
 
 
+#: Duration a library drop applies when the target cut has no transition yet.
+#: The Timeline drop preview reads this same value, so a previewed candidate and
+#: the committed transition always agree on their span.
+DROP_DEFAULT_DURATION_FRAMES: int = 25
+
+
 class _TransitionInspectionPanel(QGroupBox):
     """Project-bound transition editor; never owns or commits Project content."""
 
@@ -274,12 +280,23 @@ class _TransitionInspectionPanel(QGroupBox):
             self._loading = False
 
     def _existing_transition(self) -> Transition | None:
-        project = self._project
+        return self._existing_for(
+            self._project, self._kind(), self._selected
+        )
+
+    def _existing_for(
+        self,
+        project: Project | None,
+        kind: TransitionKind,
+        selected: tuple[str, ...],
+    ) -> Transition | None:
+        """Return the transition already bound to one exact target."""
+
         if project is None:
             return None
         try:
-            if self._kind() is TransitionKind.CROSS_DISSOLVE:
-                pair = _selected_cut(project, self._selected)
+            if kind is TransitionKind.CROSS_DISSOLVE:
+                pair = _selected_cut(project, selected)
                 if pair is None:
                     return None
                 track = project.timeline.find_track_for_clip(pair[0].id)
@@ -288,17 +305,34 @@ class _TransitionInspectionPanel(QGroupBox):
                     left_clip_id=pair[0].id,
                     right_clip_id=pair[1].id,
                 )
-            clip = _selected_fade_clip(project, self._selected)
+            clip = _selected_fade_clip(project, selected)
             if clip is None:
                 return None
             return project.timeline.find_transition_for_fade(
                 clip_id=clip.id,
-                fade_from_start=(
-                    self._kind() is TransitionKind.FADE_FROM_COLOR
-                ),
+                fade_from_start=(kind is TransitionKind.FADE_FROM_COLOR),
             )
         except Exception:
             return None
+
+    def drop_draft(
+        self,
+        project: Project,
+        kind: TransitionKind,
+        selected: tuple[str, ...],
+    ) -> tuple[int, TransitionAlignment]:
+        """Return the exact duration/alignment a library drop would commit.
+
+        A target that already carries a transition of the same kind keeps its
+        persisted duration and alignment (the drop becomes an update); a fresh
+        target uses the documented drop default. The Timeline candidate preview
+        and ``apply_drop`` both read this, so they cannot disagree.
+        """
+
+        existing = self._existing_for(project, kind, selected)
+        if existing is not None:
+            return existing.duration_frames, existing.alignment
+        return DROP_DEFAULT_DURATION_FRAMES, TransitionAlignment.CENTER
 
     def _target_changed(self) -> None:
         self._loaded_signature = None
@@ -536,7 +570,7 @@ class _TransitionInspectionPanel(QGroupBox):
         """Commit the dropped-on cut through the same fresh admission path."""
         if self._existing is None:
             # A new placement must not inherit another cut's unsent draft.
-            self.duration.setValue(25)
+            self.duration.setValue(DROP_DEFAULT_DURATION_FRAMES)
             self.alignment.setCurrentIndex(
                 self.alignment.findData(TransitionAlignment.CENTER.value)
             )

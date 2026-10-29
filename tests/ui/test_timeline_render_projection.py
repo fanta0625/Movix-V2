@@ -1451,3 +1451,32 @@ def test_viewport_reuses_tick_horizon_inside_a_smooth_pan() -> None:
     )
     assert rebuilt is not None
     assert rebuilt.snapshot.ticks is not zoomed.snapshot.ticks
+
+
+def test_audio_level_lines_share_the_card_lane_geometry() -> None:
+    """Each playable Audio Element gets one leaf-safe volume line."""
+
+    view_model = _linked_view_model()
+    projection = _TimelineRenderProjection(view_model)
+    card = projection.snapshot.cards[0]
+    assert card.has_audio is True
+    assert len(card.audio_levels) == 1
+    line = card.audio_levels[0]
+    # 64 px card: filmstrip band 42 px, the Audio Element lane is the rest.
+    assert line.lane_top == Fraction(42)
+    assert line.lane_height == Fraction(22)
+    assert line.lane_index == 0 and line.lane_count == 1
+    assert line.level_db == Fraction(0)
+    assert line.muted is False
+    assert line.element_visual_key.startswith(card.visual_key)
+    # The leaf-safe line never carries a Core identity.
+    assert "|lane-" in line.element_visual_key
+
+    position = projection_module._audio_level_position
+    level = projection_module._audio_level_from_position
+    assert position(Fraction(0)) == Fraction(19, 25)
+    assert level(Fraction(19, 25)) == 0
+    assert level(Fraction(0)) == Fraction(-60)
+    assert level(Fraction(1)) == Fraction(24)
+    for db in (Fraction(-3257, 100), Fraction(6), Fraction(-12)):
+        assert level(position(db)) == db

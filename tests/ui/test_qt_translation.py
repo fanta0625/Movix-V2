@@ -1497,3 +1497,44 @@ def test_unicut_cover_frame_strings_use_zh_catalogue(
         ) == "本次捕获后工程已改变，确认将被拒绝；请重新捕获当前节目帧。"
     finally:
         owner.close()
+
+
+def test_zh_cn_timeline_volume_and_transition_candidate_strings(
+    qt_application: object,
+) -> None:
+    """The new Timeline overlay/volume strings keep the one catalogue path."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    sources = (
+        (
+            "timeline_leaf",
+            "In",
+            "入点",
+        ),
+        (
+            "timeline_leaf",
+            "Out",
+            "出点",
+        ),
+        (
+            "_AudioMixPanel",
+            "The Clip volume could not be applied. Check the track lock and "
+            "the project revision.",
+            "无法应用片段音量。请检查轨道锁定及工程修订状态。",
+        ),
+    )
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        for context, source, _translation in sources:
+            assert QCoreApplication.translate(context, source) == source
+    finally:
+        fallback.close()
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert owner._translator is not None
+        for context, source, translation in sources:
+            assert QCoreApplication.translate(context, source) == translation
+    finally:
+        owner.close()

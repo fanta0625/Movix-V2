@@ -833,15 +833,16 @@ def test_independent_audio_asymmetric_envelope_contrasts_with_background(
         > background.red() + background.green() + background.blue() + 150
     )
     # Real min/max are preserved rather than mirrored: the positive extent
-    # (0.6) reaches past a quarter of the card height above the midline, while
-    # the negative extent (0.3) does not reach that far below it.
+    # (0.6) reaches far above the midline, while the negative extent (0.3) does
+    # not. The sample stays clear of the Clip volume line, which draws the
+    # Element level (unity sits at 0.26 of the lane above the midline).
     above_deep = _wait_for_pixel(
         qt_application,
         adapter,
         published,
         card,
         cell,
-        baseline - 0.25 * height,
+        baseline - 0.18 * height,
         _waveform_like,
         description="two-sided positive extent",
     )

@@ -1511,57 +1511,67 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
 <context>
     <name>timeline_leaf</name>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="88"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="141"/>
+        <source>In</source>
+        <translation>入点</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="141"/>
+        <source>Out</source>
+        <translation>出点</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="555"/>
         <source>Timeline</source>
         <translation>时间线</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="91"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="558"/>
         <source>Checking media</source>
         <translation>正在检查媒体</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="94"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="561"/>
         <source>Media status unavailable</source>
         <translation>媒体状态不可用</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="99"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="566"/>
         <source>Video track %1</source>
         <translation>视频轨道 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="103"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="570"/>
         <source>Audio track %1</source>
         <translation>音频轨道 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="107"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="574"/>
         <source>Subtitle track %1</source>
         <translation>字幕轨道 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="112"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="579"/>
         <source>Video clip %1</source>
         <translation>视频片段 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="116"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="583"/>
         <source>Audio clip %1</source>
         <translation>音频片段 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="120"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="587"/>
         <source>Text clip %1</source>
         <translation>文本片段 %1</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="227"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="865"/>
         <source>Timeline renderer degraded</source>
         <translation>时间线渲染器已降级</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="228"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="866"/>
         <source>Timeline renderer unavailable</source>
         <translation>时间线渲染器不可用</translation>
     </message>
@@ -1576,28 +1586,28 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <translation>剃刀</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="500"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="2055"/>
         <source>LINKED</source>
         <translation>已关联</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="769"/>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="830"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="2470"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="2500"/>
         <source>Track actions</source>
         <translation>轨道操作</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="932"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="365"/>
         <source>Rename Track...</source>
         <translation>重命名轨道...</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="937"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="366"/>
         <source>Move Track Up</source>
         <translation>上移轨道</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="942"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="367"/>
         <source>Move Track Down</source>
         <translation>下移轨道</translation>
     </message>
@@ -1872,12 +1882,12 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <translation>新建视频轨道</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="975"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="1970"/>
         <source>New media track</source>
         <translation>新建媒体轨道</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="1196"/>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="1527"/>
         <source>%1 audio</source>
         <translation>%1 路音频</translation>
     </message>
@@ -2354,6 +2364,7 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Audio element</source><translation>音频元素</translation></message>
     <message><source>Audio mix</source><translation>音频混音</translation></message>
     <message><source>Audio mix could not be applied. Check the track lock, source channels and project revision.</source><translation>无法应用音频混音。请检查轨道锁定、源声道及工程修订状态。</translation></message>
+    <message><source>The Clip volume could not be applied. Check the track lock and the project revision.</source><translation>无法应用片段音量。请检查轨道锁定及工程修订状态。</translation></message>
     <message><source>Automatic mono / stereo</source><translation>自动单声道 / 立体声</translation></message>
     <message><source>Clear overload indicators</source><translation>清除过载指示</translation></message>
     <message><source>Custom source channels</source><translation>自定义源声道</translation></message>

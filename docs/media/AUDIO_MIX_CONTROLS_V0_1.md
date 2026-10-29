@@ -128,6 +128,27 @@ Workspace 音频面板的提交边界（2026-10-24 起）：
   清除/Undo/Redo/Save-Reopen/切对象/取消与中文 catalogue。回归入口：
   `tests/ui/test_qt_audio_fade_field_semantic.py`、`tests/export/test_audio_fade_export_backend.py`。
 
+## Clip 内音量线（2026-10-31 交付）
+
+用户结果：直接在 Timeline 的音频区域看到并拖动某条 Audio Element 的音量线，
+不需要打开音频面板，也不改变轨道高度、Clip 时长或视频几何。
+
+- **绑定身份**：每个可播放 Audio Element 一条线，顺序与 `Clip.elements` 一致；
+  复合 Clip 使用 65/35 分界的音频带，每个 Element 一个 lane。线只表达该
+  Element 的 `AudioElementMix.level_db`，Track 电平仍是独立控制，两者不合并。
+- **布局与命中**：线是纯推导的 presentation（lane 顶/高来自卡高与 filmstrip
+  比例，与波形 lane 共享同一 filter），逻辑像素容差 ±5，卡片两端 14 像素裁剪
+  lane 优先于线，因此倒角裁剪仍可触达；鼠标为 `SizeVerCursor`。
+- **标度**：拖动使用与混音推子同一 taper（-60 dB → 0，+24 dB → 1，0 dB 在
+  0.76）；候选值量化到两位小数，因此拖动与手输产生同样可持久的值。
+- **交互**：按下即选中所属 Clip 并开始垂直拖动；拖动期间发布唯一
+  `MonitorAudioLevelDraft`（session-only 预听）并在指针旁显示 dB 数值；释放经
+  `SetAudioMixCommandPayload` 一次事务提交，同值零事务；Escape、revision/标签
+  变化、锁定轨都取消草稿且零副作用。音量为独立标量，mute 仍由 Clip/Track mute
+  表达；拖动绝不修改 `channels`、Track 电平、Clip 区间或轨道高度。
+- **与转场共存**：覆盖同一卡片主体的转场块不隐藏音量线——线是更精确的内层
+  目标，命中优先级高于转场块。
+
 ## Meter observation
 
 shared mixer 从最终饱和前的真实 PCM 产生每个 Track 和 master 的 sample peak（按设备/导出协商的 mono/stereo 输出声道）；

@@ -11,6 +11,10 @@ Item {
     property var themeTokens: ({})
     property var rejectionVisual: ({})
     property var libraryDropTarget: ({})
+    // One placed-transition candidate while a functional-library drag is over
+    // a legal (or explicitly refused) cut. It is presentation input only: the
+    // adapter owns the exact Program range, the leaf only draws it.
+    property var transitionDropCandidate: ({})
     property var selectionMarquee: ({})
     Rectangle {
         objectName: "timelineSelectionMarquee"
@@ -31,6 +35,10 @@ Item {
         height: parent.height
         clip: true
         z: 10000
+
+        // A library effect drag outlines the Clip that would actually receive
+        // it. A refused target (locked Track) keeps the same outline in the
+        // error token so it never reads as an acceptable drop.
         Rectangle {
             objectName: "timelineLibraryDropTarget"
             visible: root.libraryDropTarget.width !== undefined
@@ -40,7 +48,104 @@ Item {
             height: root.libraryDropTarget.height || 0
             color: "transparent"
             border.width: 2
-            border.color: root.themeColor("playhead")
+            border.color: root.libraryDropTarget.rejected === true
+                ? root.themeColor("error")
+                : root.themeColor("playhead")
+
+            // A faint tint marks the whole receiving Clip; only the fill is
+            // translucent, so the outline stays a full-strength cue.
+            Rectangle {
+                anchors.fill: parent
+                color: root.libraryDropTarget.rejected === true
+                    ? root.themeColor("error")
+                    : root.themeColor("text_primary")
+                opacity: root.libraryDropTarget.rejected === true ? 0.12 : 0.08
+            }
+        }
+
+        // The transition candidate shows the exact coverage, the cut marker and
+        // the In/Out direction with the duration, so the drop result is already
+        // readable before the release.
+        Item {
+            objectName: "timelineTransitionDropCandidate"
+            visible: root.transitionDropCandidate.width !== undefined
+            x: (root.transitionDropCandidate.x || 0) - parent.x
+            y: (root.transitionDropCandidate.y || 0) - bodyViewport.y
+            width: root.transitionDropCandidate.width || 0
+            height: root.transitionDropCandidate.height || 0
+            readonly property bool accepted:
+                root.transitionDropCandidate.accepted === true
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 2
+                color: parent.accepted
+                    ? root.themeColor("accent_violet")
+                    : root.themeColor("error")
+                opacity: parent.accepted ? 0.35 : 0.18
+                border.width: 2
+                border.color: parent.accepted
+                    ? root.themeColor("playhead")
+                    : root.themeColor("error")
+            }
+
+            OverlayHatch {
+                anchors.fill: parent
+                visible: parent.accepted
+                stripeOpacity: 0.3
+            }
+
+            Rectangle {
+                objectName: "timelineTransitionDropCut"
+                visible: (root.transitionDropCandidate.cutX || -1) >= 0
+                    && parent.width > 6
+                x: Math.max(
+                    0,
+                    Math.min(
+                        parent.width - 3,
+                        (root.transitionDropCandidate.cutX || 0)
+                            - (root.transitionDropCandidate.x || 0)
+                            - 1
+                    )
+                )
+                y: 0
+                width: 3
+                height: parent.height
+                color: parent.accepted
+                    ? root.themeColor("playhead")
+                    : root.themeColor("error")
+            }
+
+            Rectangle {
+                objectName: "timelineTransitionDropLabelChip"
+                x: 3
+                y: 3
+                width: Math.min(
+                    Math.max(1, parent.width - 6),
+                    transitionDropLabel.implicitWidth + 12
+                )
+                height: Math.min(Math.max(1, parent.height - 6), 16)
+                radius: 2
+                color: root.themeColor("timeline_background")
+                opacity: 0.85
+
+                Text {
+                    id: transitionDropLabel
+                    objectName: "timelineTransitionDropLabel"
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    verticalAlignment: Text.AlignVCenter
+                    text: (root.transitionDropCandidate.label || "") + "  "
+                        + (root.transitionDropCandidate.edge === "start"
+                            ? qsTr("In") : qsTr("Out"))
+                    color: parent.parent.accepted
+                        ? root.themeColor("text_primary")
+                        : root.themeColor("error")
+                    font.pixelSize: 9
+                    elide: Text.ElideRight
+                }
+            }
         }
     }
     property var dragPlacementPreview: []
@@ -113,6 +218,9 @@ Item {
     property var cardWaveform: ({})
     property var cardResources: ({})
     property var selectionVisual: []
+    // One Clip volume-line gesture: which Element line is hovered or dragged,
+    // the exact candidate fader position and the dB readout. Presentation only.
+    property var audioLevelPointer: ({})
     // Per-key delegate creation serials; used to prove that unrelated
     // publishes never recreate existing card or sample delegates.
     property var cardDelegateSerials: ({})
@@ -137,6 +245,37 @@ Item {
         border.width: 1
         border.color: root.themeColor(valid ? "text_primary" : "error")
     }
+
+    // One shared 45-degree hatch used by a placed transition and by the
+    // library drag candidate. Both read the same theme tokens, so a candidate
+    // and the committed block never look like two different things.
+    component OverlayHatch: Item {
+        id: hatch
+        property real step: 10
+        property real stripeOpacity: 0.18
+        clip: true
+        readonly property int stripeCount: Math.max(
+            0,
+            Math.min(80, Math.ceil((width + height) / step))
+        )
+
+        Repeater {
+            objectName: "timelineOverlayHatchStripes"
+            model: hatch.stripeCount
+            delegate: Rectangle {
+                required property int index
+                width: 1
+                height: Math.max(2, hatch.height * 2)
+                x: index * hatch.step - hatch.height * 0.5
+                y: -hatch.height * 0.5
+                rotation: 45
+                transformOrigin: Item.Center
+                color: root.themeColor("text_secondary")
+                opacity: hatch.stripeOpacity
+            }
+        }
+    }
+
     property int renderedCardCount: cardsModel ? cardsModel.cardCount : 0
     property int renderedTrackCount: projection.tracks.length
     property int renderedTickCount: projectionTicks.length
@@ -1392,6 +1531,121 @@ Item {
                         }
                     }
 
+                    // Clip volume lines: one per Audio Element lane. Each line
+                    // presents exactly that Element's persisted level on a
+                    // fader taper; the Track level stays its own mixer control.
+                    // The leaf only draws the accepted value or the in-flight
+                    // candidate published by the adapter's drag gesture.
+                    Repeater {
+                        objectName: "timelineCardVolumeLines"
+                        model: card.visual.audioLevels || []
+                        delegate: Item {
+                            id: volumeLine
+                            required property var modelData
+                            required property int index
+                            readonly property var levelPointer:
+                                root.audioLevelPointer
+                            readonly property bool active:
+                                levelPointer.elementKey !== undefined
+                                && levelPointer.elementKey
+                                    === modelData.elementKey
+                            readonly property real position:
+                                active && levelPointer.position !== undefined
+                                    ? levelPointer.position
+                                    : modelData.position
+                            objectName: "timelineCardVolumeLine-"
+                                + modelData.elementKey
+                            x: 0
+                            y: modelData.laneTop + modelData.laneHeight
+                                * (1.0 - position)
+                            width: card.width
+                            height: 2
+                            z: 40
+
+                            // A one-pixel dark shadow keeps the line readable
+                            // over bright filmstrip pixels, like the wave it
+                            // sits on.
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.topMargin: 1
+                                height: 1
+                                color: root.themeColor("timeline_background")
+                                opacity: 0.65
+                            }
+
+                            Rectangle {
+                                objectName: "timelineCardVolumeLineStroke"
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: active ? 2 : 1
+                                color: root.themeColor(
+                                    modelData.muted
+                                        ? "text_disabled"
+                                        : "text_primary"
+                                )
+                                opacity: active ? 1.0 : 0.9
+                            }
+
+                            Rectangle {
+                                objectName: "timelineCardVolumeHandle"
+                                visible: active
+                                x: Math.max(
+                                    0,
+                                    Math.min(
+                                        card.width - 7,
+                                        (levelPointer.pointerX || 0) - 3
+                                    )
+                                )
+                                y: -3
+                                width: 7
+                                height: 7
+                                radius: 3.5
+                                color: root.themeColor("text_primary")
+                                border.width: 1
+                                border.color:
+                                    root.themeColor("timeline_background")
+                            }
+
+                            Rectangle {
+                                objectName: "timelineCardVolumeTip"
+                                visible: active
+                                    && levelPointer.pressed === true
+                                x: Math.max(
+                                    2,
+                                    Math.min(
+                                        Math.max(
+                                            2,
+                                            card.width
+                                                - volumeTipLabel.implicitWidth
+                                                - 14
+                                        ),
+                                        (levelPointer.pointerX || 0) + 10
+                                    )
+                                )
+                                y: -22
+                                width: volumeTipLabel.implicitWidth + 12
+                                height: 18
+                                radius: 2
+                                color: root.themeColor("elevated_surface")
+                                border.width: 1
+                                border.color: root.themeColor("border")
+                                z: 80
+
+                                Text {
+                                    id: volumeTipLabel
+                                    objectName: "timelineCardVolumeTipLabel"
+                                    anchors.centerIn: parent
+                                    text: levelPointer.tipText || ""
+                                    color: root.themeColor("text_primary")
+                                    font.pixelSize: 10
+                                }
+                            }
+                        }
+                    }
+
                     Text {
                         x: 8
                         y: 5
@@ -1541,6 +1795,14 @@ Item {
                         : (pointer.edge || "")
                     readonly property bool pointerPressed: pointer !== null
                         && pointer.pressed === true
+                    readonly property bool hovered: pointer !== null
+                        && pointer.pressed !== true
+                    // A placed transition is a Timeline-owned seam object, not
+                    // a second media Clip: it hatches the covered Clip body,
+                    // keeps the Clip name readable above it and shows its own
+                    // name in a chip instead of pretending to be a Clip.
+                    readonly property bool isTransition:
+                        modelData.kind === "transition"
                     objectName: "timelineCaptionCue-" + modelData.cueKey
                     x: captionCue.geometry.x
                         * root.projectionViewport.scaleX
@@ -1553,40 +1815,78 @@ Item {
                     )
                     height: Math.max(1, captionCue.geometry.height)
                     z: modelData.layerZ
+                    readonly property color transitionBorder:
+                        captionCue.selected
+                            ? root.themeColor("accent_violet")
+                            : captionCue.hovered
+                            ? root.themeColor("text_primary")
+                            : root.themeColor("text_secondary")
 
                     Rectangle {
+                        id: captionCueBody
                         anchors.fill: parent
                         radius: 2
-                        color: root.themeColor(modelData.themeToken)
-                        opacity: captionCue.locked ? 0.55 : 0.85
-                        border.width: captionCue.selected ? 2 : 1
-                        border.color: captionCue.selected
-                            ? root.themeColor("accent_violet")
-                            : root.themeColor("border")
+                        color: captionCue.isTransition
+                            ? root.themeColor("timeline_background")
+                            : root.themeColor(modelData.themeToken)
+                        // A transition scrim dims the covered body but keeps
+                        // the Clip recognizable underneath, like FilmCraft's
+                        // black-alpha block; other overlays stay opaque chips.
+                        opacity: captionCue.locked
+                            ? 0.55
+                            : (captionCue.isTransition ? 0.5 : 0.85)
+                        border.width: captionCue.isTransition
+                            ? (captionCue.selected || captionCue.hovered
+                                ? 2 : 1)
+                            : (captionCue.selected ? 2 : 1)
+                        border.color: captionCue.isTransition
+                            ? captionCue.transitionBorder
+                            : (captionCue.selected
+                                ? root.themeColor("accent_violet")
+                                : root.themeColor("border"))
+                    }
+
+                    OverlayHatch {
+                        objectName: "timelineTransitionHatch"
+                        anchors.fill: parent
+                        visible: captionCue.isTransition
+                        stripeOpacity: captionCue.hovered ? 0.34 : 0.24
                     }
 
                     Text {
                         objectName: "timelineCaptionCueLabel-"
                             + modelData.cueKey
                         x: 4
-                        y: 0
+                        y: captionCue.isTransition ? 2 : 0
                         width: Math.max(1, captionCue.width - 8)
-                        height: captionCue.height
-                        verticalAlignment: Text.AlignVCenter
+                        height: captionCue.isTransition
+                            ? Math.min(13, Math.max(1, captionCue.height))
+                            : captionCue.height
+                        verticalAlignment: captionCue.isTransition
+                            ? Text.AlignTop
+                            : Text.AlignVCenter
                         text: root.localizedProjectionLabel(
                             modelData.label || ""
                         )
                         color: root.themeColor("text_primary")
-                        font.pixelSize: 10
+                        font.pixelSize: captionCue.isTransition ? 9 : 10
+                        font.bold: captionCue.isTransition
+                        style: captionCue.isTransition
+                            ? Text.Outline : Text.Normal
+                        styleColor: "#CC000000"
                         elide: Text.ElideRight
                     }
 
                     // The visible grips only appear while a gesture is pressed;
                     // they never widen the logical-pixel edge hit lanes the
-                    // adapter resolves.
+                    // adapter resolves. A placed transition keeps both ends
+                    // visible on hover/selection so the duration is
+                    // discoverable.
                     Rectangle {
                         objectName: "timelineCaptionCueGripStart"
                         visible: captionCue.pointerPressed
+                            || (captionCue.isTransition
+                                && (captionCue.hovered || captionCue.selected))
                         x: -2
                         y: 2
                         width: 4
@@ -1600,6 +1900,8 @@ Item {
                     Rectangle {
                         objectName: "timelineCaptionCueGripEnd"
                         visible: captionCue.pointerPressed
+                            || (captionCue.isTransition
+                                && (captionCue.hovered || captionCue.selected))
                         x: captionCue.width - 2
                         y: 2
                         width: 4

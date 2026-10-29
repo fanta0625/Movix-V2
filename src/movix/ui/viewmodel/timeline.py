@@ -57,6 +57,20 @@ _TRACK_HEIGHT_CAPTION_OFFSET = -16
 # adapter always agree on the cue's vertical extent.
 _CAPTION_CUE_VERTICAL_INSET = 6
 
+# A Clip card always keeps its own name readable at the top. Clip-owned effect
+# bars and Timeline transitions are overlay rectangles inside the card, so they
+# start below this band instead of painting over the label.
+_CLIP_NAME_BAND_HEIGHT = 20
+# The bottom strip stays the Clip's own gesture area, so a Clip edge can still
+# be trimmed while a transition block covers the body.
+_CLIP_OVERLAY_BOTTOM_INSET = 12
+# Filmstrip band of a Clip that also owns Audio Elements. This mirrors the Qt
+# leaf's 65/35 split so an overlay never covers the waveform/volume region that
+# stays interactive for the same card.
+_CLIP_FILMSTRIP_FRACTION_PERCENT = 65
+# Overlay bars must keep a usable press target even on the shortest card.
+_MIN_OVERLAY_HEIGHT = 8
+
 
 @dataclass(frozen=True, slots=True)
 class TrackView:
@@ -90,6 +104,9 @@ class ClipElementView:
     local_start: Time
     local_duration: Time
     muted: bool = False
+    # Exact persisted level of one Audio Element. ``None`` for a Video Element:
+    # a level exists only where Core owns an ``AudioElementMix``.
+    level_db: Fraction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,8 +335,19 @@ class TimelineViewModel:
         for card in clips:
             clip = timeline.get_clip(card.id)
             lane = tracks[card.track_index]
+            body_top, body_bottom = _card_overlay_band(
+                card.y,
+                card.height,
+                has_video=card.has_video,
+                has_audio=card.has_audio,
+            )
             row_height = min(
-                18, max(3, (card.height - 24) // max(1, len(clip.effects)))
+                18,
+                max(
+                    3,
+                    int(body_bottom - body_top)
+                    // max(1, len(clip.effects)),
+                ),
             )
             for index, effect in enumerate(clip.effects):
                 local = effect.active_range
@@ -335,7 +363,7 @@ class TimelineViewModel:
                     card.track_id, card.track_index, "clip_effect",
                     effect.kind.value, start, end - start,
                     _time_to_pixels(start, resolved.pixels_per_second),
-                    card.y + index * row_height,
+                    body_top + index * row_height,
                     _time_to_pixels(end - start, resolved.pixels_per_second),
                     row_height, lane.locked,
                 ))
@@ -356,13 +384,24 @@ class TimelineViewModel:
                     transition.duration_frames, edit_rate
                 )
             duration = Time.frames(transition.duration_frames, edit_rate)
+            # A placed transition takes over the Clip body so its coverage is
+            # readable at a glance, exactly like FilmCraft's hatch block. The
+            # name band stays clear and, on a composite Clip, the waveform /
+            # volume band stays interactive instead of being hidden.
+            overlay_top, overlay_bottom = _card_overlay_band(
+                card.y,
+                card.height,
+                has_video=card.has_video,
+                has_audio=card.has_audio,
+            )
             overlays.append(_ClipOverlayView(
                 transition.id, card.track_id, card.track_index, "transition",
                 transition.kind.value, start, duration,
                 _time_to_pixels(start, resolved.pixels_per_second),
-                card.y + max(20, card.height // 2),
+                overlay_top,
                 _time_to_pixels(duration, resolved.pixels_per_second),
-                min(26, card.height // 2), tracks[card.track_index].locked,
+                max(_MIN_OVERLAY_HEIGHT, int(overlay_bottom - overlay_top)),
+                tracks[card.track_index].locked,
             ))
         return cls._assemble(
             timeline_id=timeline.id,
@@ -454,6 +493,41 @@ class _ProjectionParameters:
             ruler_height=_non_negative_int(ruler_height, "ruler_height"),
             tick_interval=_positive_time(tick_interval, "tick_interval"),
         )
+
+
+def _clip_filmstrip_region_height(card_height: int) -> int:
+    """Return the exact filmstrip band of a composite Clip card.
+
+    The Qt leaf and the overlay geometry must agree on this single band, so the
+    value is rounded once here (half up, like ``Math.round`` in the leaf) and
+    never recomputed by a consumer.
+    """
+
+    clipped = max(0, card_height)
+    return (clipped * _CLIP_FILMSTRIP_FRACTION_PERCENT + 50) // 100
+
+
+def _card_overlay_band(
+    card_y: Fraction,
+    card_height: int,
+    *,
+    has_video: bool,
+    has_audio: bool,
+) -> tuple[Fraction, Fraction]:
+    """Return the ``(top, bottom)`` overlay band inside one Clip card.
+
+    One rule owns the name band, the Clip's own bottom gesture strip and the
+    composite 65/35 audio band, so a placed overlay and an in-flight library
+    candidate can never disagree about the area they cover.
+    """
+
+    top = card_y + _CLIP_NAME_BAND_HEIGHT
+    bottom = card_y + max(1, card_height - _CLIP_OVERLAY_BOTTOM_INSET)
+    if has_video and has_audio:
+        bottom = min(
+            bottom, card_y + _clip_filmstrip_region_height(card_height)
+        )
+    return top, max(top + _MIN_OVERLAY_HEIGHT, bottom)
 
 
 def _clip_view(
@@ -601,6 +675,11 @@ def _element_view(element) -> ClipElementView:
         local_start=element.clip_range.start,
         local_duration=element.clip_range.duration,
         muted=isinstance(element, AudioElement) and element.muted,
+        level_db=(
+            element.mix.level_db
+            if isinstance(element, AudioElement)
+            else None
+        ),
     )
 
 

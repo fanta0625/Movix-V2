@@ -125,6 +125,7 @@ from movix.app import (
     ReplaceCaptionFontCommandPayload,
     SelectionSummary,
     SetCaptionCueCommandPayload,
+    SetAudioMixCommandPayload,
     SetCaptionLanguageCommandPayload,
     SetCaptionStyleCommandPayload,
     SetClipMuteCommandPayload,
@@ -220,6 +221,7 @@ from movix.app.magnetic import (
 )
 from movix.core import (
     AnimatableParameter,
+    AudioElementMix,
     create_cover_content_digest,
     ClipBlendMode,
     ClipEffectKind,
@@ -235,6 +237,7 @@ from movix.core import (
     Time,
     TimeRange,
     TransitionAlignment,
+    TransitionKind,
     TrackKind,
     VideoColorInterpretation,
     VideoStream,
@@ -297,11 +300,13 @@ from movix.ui.viewmodel._timeline_render_projection import (
 )
 from ._timeline_quick_adapter import (
     TIMELINE_FOCUS_SHORTCUTS,
+    _AudioLevelEditRequest,
     _BladeSplitRequest,
     _CaptionCueEditRequest,
     _TimelineQuickAdapter,
     _TrackHeaderAction,
     _TrackHeaderIntent,
+    _TransitionDropCandidate,
 )
 from ._shortcut_reference import _ShortcutRow, _open_shortcut_reference
 from .export_panel import ExportPanel
@@ -339,6 +344,7 @@ from ._transition_inspection_panel import (
     _TransitionCommitRequest,
     _TransitionInspectionPanel,
 )
+from movix.app._transition_inspection import _inspect_transition
 from ._workspace_program_settings import (
     _ProgramSettingsDialog,
     _ProgramSettingsPanel,
@@ -1021,6 +1027,21 @@ def _timeline_tool_projection(
     return enabled and state.visible, _command_feedback_text(
         action, reason_code
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _LibraryDropTarget:
+    """One resolved functional-library drop target.
+
+    ``clip_ids`` is the exact receiving selection (one Clip for an effect or a
+    one-sided Fade, the bound left/right pair for a Cross Dissolve).
+    ``rejected_clip_id`` is set when the pointer is over a real Clip the drop
+    must refuse, so the Timeline can show that refusal instead of nothing.
+    """
+
+    clip_ids: tuple[str, ...] = ()
+    rejected_clip_id: str | None = None
+    edge: str = ""
 
 
 @dataclass(slots=True)
@@ -4692,6 +4713,29 @@ class WorkspaceWindow(QMainWindow):
                 owned, request
             )
         )
+        timeline.audio_level_draft_previewed.connect(
+            lambda draft, owned=runtime: self._preview_monitor_draft(
+                owned, draft
+            )
+        )
+        timeline.audio_level_preview_cleared.connect(
+            lambda owned=runtime: self._clear_monitor_draft(owned)
+        )
+        timeline.audio_level_commit_requested.connect(
+            lambda request, owned=runtime: self._commit_audio_level(
+                owned, request
+            )
+        )
+        timeline.audio_level_gesture_changed.connect(
+            lambda active: self._set_timeline_escape_shortcut_enabled(
+                not active
+            )
+        )
+        timeline.overlay_duration_requested.connect(
+            lambda kind, identity, owned=runtime: (
+                self._focus_transition_duration(owned, kind, identity)
+            )
+        )
         timeline.drag_active_changed.connect(
             lambda active, owned=runtime: self._publish_timeline_drag(owned, active)
         )
@@ -7109,39 +7153,175 @@ class WorkspaceWindow(QMainWindow):
         self._library_drag = (runtime, runtime.project_revision, section, tool)
         self._set_timeline_escape_shortcut_enabled(False)
 
-    def _library_drop_selection(
+    def _library_drop_target(
         self, runtime: _TabRuntime, position: QPointF,
-    ) -> tuple[str, ...]:
+    ) -> _LibraryDropTarget:
+        """Resolve the exact Clip/Clip-pair a library drag would receive.
+
+        A hovered but illegal target (locked Track, missing cut partner) is
+        reported as rejected instead of silently absent, so the Timeline can
+        refuse the position explicitly rather than pretend nothing is there.
+        """
+
         gesture = self._library_drag
         if gesture is None or gesture[0] is not runtime:
-            return ()
+            return _LibraryDropTarget()
         if (runtime is not self._current_runtime()
                 or runtime.project_revision != gesture[1]):
-            return ()
+            return _LibraryDropTarget()
         project = self._current_project_for(runtime)
         if project is None:
-            return ()
+            return _LibraryDropTarget()
         _, _, section, tool = gesture
         hits = runtime.timeline.library_drop_hits(position)
+        best: tuple[tuple[float, int], _LibraryDropTarget] | None = None
         for clip_id, start_distance, end_distance in hits:
-            track = project.timeline.find_track_for_clip(clip_id)
-            if track.locked:
+            try:
+                track = project.timeline.find_track_for_clip(clip_id)
+            except CoreError:
                 continue
-            clip = next(item for item in track.items if item.id == clip_id)
+            clip = next(
+                (item for item in track.items if item.id == clip_id), None,
+            )
+            if clip is None:
+                continue
             if section == "effects":
-                if start_distance >= 0 and end_distance <= 0:
-                    return (clip_id,)
-            elif tool == "cross_dissolve" and abs(end_distance) <= 8:
-                right = next((item for item in track.items
-                              if item.timeline_range.start
-                              == clip.timeline_range.end), None)
-                if right is not None:
-                    return (clip_id, right.id)
-            elif tool == "fade_from_color" and abs(start_distance) <= 8:
-                return (clip_id,)
-            elif tool == "fade_to_color" and abs(end_distance) <= 8:
-                return (clip_id,)
-        return ()
+                if start_distance < 0 or end_distance > 0:
+                    continue
+                if track.locked:
+                    return _LibraryDropTarget(rejected_clip_id=clip_id)
+                return _LibraryDropTarget(clip_ids=(clip_id,))
+            if section != "transitions":
+                continue
+            if tool == "fade_from_color":
+                edge = "start"
+            elif tool == "fade_to_color":
+                edge = "end"
+            else:
+                edge = (
+                    "start"
+                    if abs(start_distance) < abs(end_distance)
+                    else "end"
+                )
+            # Adjacent Clips share the aimed-at cut, so several cards can match
+            # the same pointer: the nearest Clip edge decides which side (and
+            # therefore which direction) reports. An exact tie means the
+            # pointer sits on the shared cut, where the outgoing side wins.
+            reach = (
+                min(abs(start_distance), abs(end_distance)),
+                0 if edge == "end" else 1,
+            )
+            if best is not None and reach >= best[0]:
+                continue
+            if tool == "cross_dissolve":
+                if edge == "start":
+                    right = clip
+                    left = next(
+                        (item for item in track.items
+                         if item.timeline_range.end
+                         == clip.timeline_range.start),
+                        None,
+                    )
+                else:
+                    left = clip
+                    right = next(
+                        (item for item in track.items
+                         if item.timeline_range.start
+                         == clip.timeline_range.end),
+                        None,
+                    )
+                if left is None or right is None:
+                    best = (reach, _LibraryDropTarget(
+                        rejected_clip_id=clip_id, edge=edge,
+                    ))
+                    continue
+                clip_ids = (left.id, right.id)
+            else:
+                clip_ids = (clip.id,)
+            if track.locked:
+                best = (reach, _LibraryDropTarget(
+                    rejected_clip_id=clip_id, edge=edge,
+                ))
+                continue
+            best = (reach, _LibraryDropTarget(clip_ids=clip_ids, edge=edge))
+        return _LibraryDropTarget() if best is None else best[1]
+
+    def _transition_drop_candidate(
+        self,
+        runtime: _TabRuntime,
+        tool: str,
+        target: _LibraryDropTarget,
+    ) -> object | None:
+        """Resolve the exact transition a drop would commit, as a preview.
+
+        The preview reuses the same declared-position estimate the transition
+        inspector shows and the same default duration the drop will use, so the
+        highlighted coverage, the cut marker and the committed transition are
+        one result. Fresh media admission can still refuse the drop later; the
+        Timeline never claims that verification here.
+        """
+
+        project = self._current_project_for(runtime)
+        panel = runtime.transition_inspection_panel
+        if project is None or panel is None:
+            return None
+        try:
+            kind = TransitionKind(tool)
+        except ValueError:
+            return None
+        tried = target.clip_ids or (
+            (target.rejected_clip_id,)
+            if target.rejected_clip_id is not None else ()
+        )
+        if not tried:
+            return None
+        rate = project.sequence.program_settings.edit_rate
+        frames, alignment = panel.drop_draft(project, kind, tried)
+        estimate = _inspect_transition(
+            project, tried, frames, alignment, kind
+        )
+        anchor = project.timeline.get_clip(tried[0])
+        duration = Time.frames(frames, rate)
+        accepted = (
+            target.rejected_clip_id is None
+            and estimate.reason is None
+            and estimate.requested_range is not None
+        )
+        if accepted:
+            candidate_start = estimate.requested_range.start
+            candidate_duration = estimate.requested_range.duration
+        else:
+            # Show where the refused drop would land instead of hiding it: a
+            # drop that exceeds the handles or the cut must read as refused.
+            if kind is TransitionKind.FADE_FROM_COLOR:
+                candidate_start = anchor.timeline_range.start
+            elif kind is TransitionKind.CROSS_DISSOLVE and len(tried) == 2:
+                cut = project.timeline.get_clip(tried[0]).timeline_range.end
+                candidate_start = max(
+                    Time.zero(), cut - Time.frames(frames // 2, rate)
+                )
+            else:
+                candidate_start = max(
+                    Time.zero(), anchor.timeline_range.end - duration
+                )
+            candidate_duration = duration
+        label = runtime.workspace_layout.library.drag_label(tool)
+        cut = (
+            project.timeline.get_clip(tried[0]).timeline_range.end
+            if kind is TransitionKind.CROSS_DISSOLVE and len(tried) == 2
+            else None
+        )
+        return _TransitionDropCandidate(
+            candidate_start,
+            candidate_duration,
+            accepted,
+            f"{label}  {frames}f",
+            target.edge or (
+                "start" if kind is TransitionKind.FADE_FROM_COLOR else "end"
+            ),
+            anchor.id,
+            cut,
+        )
 
     def _update_library_drag(
         self, runtime: _TabRuntime, position: QPointF,
@@ -7169,15 +7349,24 @@ class WorkspaceWindow(QMainWindow):
                 runtime.timeline.show_graphics_drop_target(*placement)
                 self._media_drag_preview.hide_preview()
             return
-        selected = self._library_drop_selection(runtime, position)
-        runtime.workspace_layout.library.set_drop_allowed(bool(selected))
-        edge = None
-        if gesture is not None and gesture[2] == "transitions":
-            edge = "start" if gesture[3] == "fade_from_color" else "end"
+        target = self._library_drop_target(runtime, position)
+        runtime.workspace_layout.library.set_drop_allowed(bool(target.clip_ids))
+        if gesture[2] == "transitions":
+            candidate = self._transition_drop_candidate(
+                runtime, gesture[3], target
+            )
+            runtime.timeline.show_transition_drop_candidate(candidate)
+            runtime.timeline.show_library_drop_target(None)
+            if candidate is not None and bool(target.clip_ids):
+                self._media_drag_preview.hide_preview()
+            return
+        runtime.timeline.show_transition_drop_candidate(None)
         runtime.timeline.show_library_drop_target(
-            selected[0] if selected else None, edge=edge,
+            target.clip_ids[0] if target.clip_ids
+            else target.rejected_clip_id,
+            rejected=bool(target.rejected_clip_id),
         )
-        if selected:
+        if target.clip_ids:
             self._media_drag_preview.hide_preview()
 
     def _cancel_library_drag(self, runtime: _TabRuntime) -> None:
@@ -7187,6 +7376,7 @@ class WorkspaceWindow(QMainWindow):
             self._media_drag_preview.release()
         runtime.timeline.update_library_drag_pointer(None)
         runtime.timeline.show_library_drop_target(None)
+        runtime.timeline.show_transition_drop_candidate(None)
 
     def _graphics_drop_placement(
         self, runtime: _TabRuntime, position: QPointF,
@@ -7217,7 +7407,8 @@ class WorkspaceWindow(QMainWindow):
             self._release_graphics_drop(runtime, position, gesture)
             self._cancel_library_drag(runtime)
             return
-        selected = self._library_drop_selection(runtime, position)
+        target = self._library_drop_target(runtime, position)
+        selected = target.clip_ids
         self._cancel_library_drag(runtime)
         if gesture is None or not selected:
             return
@@ -8076,6 +8267,82 @@ class WorkspaceWindow(QMainWindow):
                 _caption_cue_rejection_code(result) or "caption_cue_rejected",
             )
         return result
+
+    def _commit_audio_level(
+        self, runtime: _TabRuntime, request: object,
+    ) -> WorkspaceCommandResult | None:
+        """Commit one Clip volume-line release as its own transaction.
+
+        Only the dragged Audio Element's level changes; the persisted source
+        channel mapping and the Track level travel with it unchanged, exactly
+        like a committed Element level in the audio panel.
+        """
+
+        if not isinstance(request, _AudioLevelEditRequest):
+            return None
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        project = self._current_project_for(runtime)
+        if project is None:
+            self._clear_monitor_draft(runtime)
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id, session_id=runtime.session_id,
+            )
+            clip = project.timeline.get_clip(request.clip_id)
+            element = clip.element(request.element_id)
+            track = project.timeline.get_track(request.track_id)
+            version = session.observe().editing.version
+        except Exception:
+            self._clear_monitor_draft(runtime)
+            return None
+        if request.level_db == element.mix.level_db:
+            # A same-value release is not an edit: no transaction, no history.
+            self._clear_monitor_draft(runtime)
+            return None
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_AUDIO_MIX,
+            SetAudioMixCommandPayload(
+                version,
+                track.id,
+                track.audio_level_db,
+                clip.id,
+                element.id,
+                AudioElementMix(request.level_db, element.mix.channels),
+            ),
+        )
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            # The accepted level replaced the candidate, so the session-only
+            # draft is reclaimed instead of stacking a second adjustment on the
+            # next Program admission.
+            self._clear_monitor_draft(runtime)
+        panel = runtime.audio_mix_panel
+        if (panel is not None
+                and result is not None
+                and result.status is not CommandResultStatus.EXECUTED):
+            panel.feedback.setText(panel.tr(
+                "The Clip volume could not be applied. Check the track lock "
+                "and the project revision."
+            ))
+        return result
+
+    def _focus_transition_duration(
+        self, runtime: _TabRuntime, kind: str, identity: str,
+    ) -> None:
+        """Reveal the one duration editor for a double-clicked transition."""
+
+        if kind != "transition":
+            return
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        self._on_clip_overlay_selected(runtime, kind, identity)
+        panel = runtime.transition_inspection_panel
+        if panel is None:
+            return
+        panel.duration.setFocus(Qt.FocusReason.OtherFocusReason)
+        panel.duration.selectAll()
 
     def _on_effect_inspector_selection(
         self, runtime: _TabRuntime, clip_id: object, effect_id: object,

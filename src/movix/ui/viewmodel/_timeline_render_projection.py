@@ -22,6 +22,7 @@ from .timeline import (
     ClipView,
     TimelineViewModel,
     TrackView,
+    _clip_filmstrip_region_height,
     _format_time_label,
 )
 
@@ -138,6 +139,26 @@ _TIMELINE_WAVEFORM_LAYOUT_BAND: Final[str] = "band"
 _TIMELINE_WAVEFORM_MODE_DETAILED: Final[str] = "detailed"
 _TIMELINE_WAVEFORM_MODE_COMPACT: Final[str] = "compact"
 
+# Clip volume line. The line is drawn on the same taper as a mixer fader so a
+# drag reads like a fader move, and the persisted value is the exact dB level of
+# one Audio Element (never the Track level). Points are (dB, position 0..1).
+_AUDIO_LEVEL_TAPER: Final[tuple[tuple[Fraction, Fraction], ...]] = (
+    (Fraction(-60), Fraction(0)),
+    (Fraction(-48), Fraction(10, 100)),
+    (Fraction(-36), Fraction(22, 100)),
+    (Fraction(-24), Fraction(36, 100)),
+    (Fraction(-18), Fraction(44, 100)),
+    (Fraction(-12), Fraction(53, 100)),
+    (Fraction(-6), Fraction(64, 100)),
+    (Fraction(0), Fraction(76, 100)),
+    (Fraction(6), Fraction(87, 100)),
+    (Fraction(12), Fraction(94, 100)),
+    (Fraction(24), Fraction(100, 100)),
+)
+# A persisted level has two decimals (the Workspace slider resolution); a drag
+# therefore never invents a level the audio panel could not also enter.
+_AUDIO_LEVEL_QUANTUM: Final[Fraction] = Fraction(1, 100)
+
 
 @dataclass(frozen=True, slots=True)
 class _PixelGeometry:
@@ -252,6 +273,7 @@ class _TimelineRenderCard:
     z_order: int
     muted: bool = False
     has_audio: bool = False
+    audio_levels: tuple[_TimelineAudioLevelLine, ...] = ()
 
     def __post_init__(self) -> None:
         _identity(self.visual_key, "card visual_key")
@@ -262,6 +284,20 @@ class _TimelineRenderCard:
             raise ValueError("card role is not supported")
         if type(self.has_audio) is not bool:
             raise TypeError("card has_audio must be a bool")
+        if not isinstance(self.audio_levels, tuple):
+            raise TypeError("card audio_levels must be a tuple")
+        if any(
+            not isinstance(item, _TimelineAudioLevelLine)
+            for item in self.audio_levels
+        ):
+            raise TypeError(
+                "card audio_levels must contain _TimelineAudioLevelLine values"
+            )
+        keys = tuple(item.element_visual_key for item in self.audio_levels)
+        if len(set(keys)) != len(keys):
+            raise ValueError("card audio_levels must not repeat an element")
+        if not self.has_audio and self.audio_levels:
+            raise ValueError("a card without audio cannot project volume lines")
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,6 +422,90 @@ class _TimelineFilmstripPlan:
     sample_height_pixels: int
     cells: tuple[_TimelineFilmstripCell, ...]
     element_id: EntityId | None = None
+
+
+def _audio_level_position(level_db: Fraction) -> Fraction:
+    """Return the 0..1 fader position of one exact dB level."""
+
+    if level_db <= _AUDIO_LEVEL_TAPER[0][0]:
+        return Fraction(0)
+    for (db0, pos0), (db1, pos1) in zip(
+        _AUDIO_LEVEL_TAPER, _AUDIO_LEVEL_TAPER[1:]
+    ):
+        if level_db <= db1:
+            return pos0 + (pos1 - pos0) * (level_db - db0) / (db1 - db0)
+    return Fraction(1)
+
+
+def _audio_level_from_position(position: Fraction) -> Fraction:
+    """Return the exact dB level at one 0..1 fader position.
+
+    The result is quantized to the same two decimals the audio panel edits, so
+    a drag and a typed value always describe the same persisted level.
+    """
+
+    bounded = min(Fraction(1), max(Fraction(0), position))
+    for (db0, pos0), (db1, pos1) in zip(
+        _AUDIO_LEVEL_TAPER, _AUDIO_LEVEL_TAPER[1:]
+    ):
+        if bounded <= pos1:
+            if pos1 == pos0:
+                return db1
+            span = (bounded - pos0) / (pos1 - pos0)
+            value = db0 + (db1 - db0) * span
+            break
+    else:
+        value = _AUDIO_LEVEL_TAPER[-1][0]
+    quantized = round(value / _AUDIO_LEVEL_QUANTUM) * _AUDIO_LEVEL_QUANTUM
+    low, high = _AUDIO_LEVEL_TAPER[0][0], _AUDIO_LEVEL_TAPER[-1][0]
+    return min(high, max(low, quantized))
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineAudioLevelLine:
+    """One Audio Element's volume line inside its own card lane.
+
+    The line presents exactly one persisted ``AudioElementMix.level_db``; it
+    never becomes a second level owner, a Track control or a keyframe lane.
+    ``lane_top``/``lane_height`` are content pixels relative to the card top, so
+    the Qt leaf and the adapter hit test share exactly one geometry.
+    """
+
+    element_visual_key: str
+    lane_index: int
+    lane_count: int
+    lane_top: Fraction
+    lane_height: Fraction
+    level_db: Fraction
+    muted: bool = False
+
+    def __post_init__(self) -> None:
+        _identity(self.element_visual_key, "audio level line key")
+        if (
+            isinstance(self.lane_index, bool)
+            or not isinstance(self.lane_index, int)
+            or self.lane_index < 0
+        ):
+            raise ValueError("audio level line lane_index must be non-negative")
+        if (
+            isinstance(self.lane_count, bool)
+            or not isinstance(self.lane_count, int)
+            or self.lane_count < 1
+            or self.lane_index >= self.lane_count
+        ):
+            raise ValueError(
+                "audio level line lane_count must cover lane_index"
+            )
+        _fraction_scalar(self.lane_top, "audio level line lane_top")
+        _fraction_scalar(self.lane_height, "audio level line lane_height")
+        if self.lane_top < 0:
+            raise ValueError("audio level line lane_top must not be negative")
+        if self.lane_height <= 0:
+            raise ValueError("audio level line lane_height must be positive")
+        if not isinstance(self.level_db, Fraction):
+            raise TypeError("audio level line level_db must be exact")
+        if type(self.muted) is not bool:
+            raise TypeError("audio level line muted must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1296,6 +1416,7 @@ class _TimelineRenderProjection:
     """Own the private visual projection and its Qt-adapter resolver."""
 
     __slots__ = (
+        "_audio_element_id_by_level_key",
         "_caption_cue_keys_by_id",
         "_caption_cue_targets_by_visual_key",
         "_clip_ids_by_visual_key",
@@ -1345,6 +1466,7 @@ class _TimelineRenderProjection:
         self._cue_key_registry = cue_key_registry
         self._member_track_locked_by_visual_key: dict[str, bool] = {}
         self._member_track_id_by_visual_key: dict[str, str] = {}
+        self._audio_element_id_by_level_key: dict[str, EntityId] = {}
         self._track_targets_by_visual_key: dict[str, _TimelineTrackTarget] = {}
         self._track_key_namespace = track_key_namespace
         self._filmstrip_sources: dict[str, _TimelineFilmstripSource] = {}
@@ -1387,6 +1509,9 @@ class _TimelineRenderProjection:
         )
         projection._member_track_id_by_visual_key = dict(
             self._member_track_id_by_visual_key
+        )
+        projection._audio_element_id_by_level_key = dict(
+            self._audio_element_id_by_level_key
         )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
@@ -1441,6 +1566,9 @@ class _TimelineRenderProjection:
         )
         projection._member_track_id_by_visual_key = dict(
             self._member_track_id_by_visual_key
+        )
+        projection._audio_element_id_by_level_key = dict(
+            self._audio_element_id_by_level_key
         )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
@@ -1562,6 +1690,9 @@ class _TimelineRenderProjection:
         projection._member_track_id_by_visual_key = dict(
             self._member_track_id_by_visual_key
         )
+        projection._audio_element_id_by_level_key = dict(
+            self._audio_element_id_by_level_key
+        )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
         )
@@ -1649,6 +1780,9 @@ class _TimelineRenderProjection:
         projection._member_track_id_by_visual_key = dict(
             self._member_track_id_by_visual_key
         )
+        projection._audio_element_id_by_level_key = dict(
+            self._audio_element_id_by_level_key
+        )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
         )
@@ -1715,6 +1849,9 @@ class _TimelineRenderProjection:
         )
         projection._member_track_id_by_visual_key = dict(
             self._member_track_id_by_visual_key
+        )
+        projection._audio_element_id_by_level_key = dict(
+            self._audio_element_id_by_level_key
         )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
@@ -1897,6 +2034,23 @@ class _TimelineRenderProjection:
         if not isinstance(visual_key, str):
             raise TypeError("visual_key must be a string")
         return bool(self._member_track_locked_by_visual_key.get(visual_key, False))
+
+    def _resolve_audio_level_element(self, level_key: str) -> EntityId:
+        """Return the Audio Element identity of one volume-line key.
+
+        Private sibling of the leaf-safe line: a consumer that turns a user
+        gesture into an edit needs the Core identity, while the render snapshot
+        never carries it.
+        """
+
+        if not isinstance(level_key, str):
+            raise TypeError("level_key must be a string")
+        try:
+            return self._audio_element_id_by_level_key[level_key]
+        except KeyError as error:
+            raise KeyError(
+                f"Unknown Timeline audio level key: {level_key}"
+            ) from error
 
     def _member_track_id(self, visual_key: str) -> str | None:
         """Return the opaque owning Track id for one member visual key.
@@ -2095,6 +2249,7 @@ class _TimelineRenderProjection:
             )
             for index, clip in enumerate(view_model.clips)
         }
+        clip_view_by_id = {clip.id: clip for clip in view_model.clips}
         clips: list[_TimelineRenderClip] = []
         for index, clip in enumerate(view_model.clips):
             visual_key = visual_key_by_clip_id[clip.id]
@@ -2132,21 +2287,33 @@ class _TimelineRenderProjection:
                 )
             )
 
-        cards: list[_TimelineRenderCard] = [
-            _TimelineRenderCard(
-                geometry=clip.geometry,
-                label=clip.label,
-                theme_token=clip.theme_token,
-                visual_key=clip.visual_key,
-                role=(
-                    "audio" if clip.visual_kind == "audio_clip" else "video"
+        cards: list[_TimelineRenderCard] = []
+        for clip in clips:
+            level_lines, level_element_ids = _card_audio_levels(
+                clip_view_by_id.get(
+                    self._clip_ids_by_visual_key[clip.visual_key]
                 ),
-                z_order=clip.z_order,
-                muted=clip.muted,
-                has_audio=clip.has_audio,
+                card_height=clip.geometry.height,
+                card_visual_key=clip.visual_key,
             )
-            for clip in clips
-        ]
+            self._audio_element_id_by_level_key.update(level_element_ids)
+            cards.append(
+                _TimelineRenderCard(
+                    geometry=clip.geometry,
+                    label=clip.label,
+                    theme_token=clip.theme_token,
+                    visual_key=clip.visual_key,
+                    role=(
+                        "audio"
+                        if clip.visual_kind == "audio_clip"
+                        else "video"
+                    ),
+                    z_order=clip.z_order,
+                    muted=clip.muted,
+                    has_audio=clip.has_audio,
+                    audio_levels=level_lines,
+                )
+            )
 
         resource_visuals = tuple(
             _make_timeline_resource_visual(
@@ -2157,7 +2324,6 @@ class _TimelineRenderProjection:
             for clip in clips
         )
 
-        clip_view_by_id = {clip.id: clip for clip in view_model.clips}
         rendered_by_visual_key = {clip.visual_key: clip for clip in clips}
         for card in cards:
             rendered = rendered_by_visual_key.get(card.visual_key)
@@ -2201,16 +2367,7 @@ class _TimelineRenderProjection:
             if primary_view is not None and primary_view.elements:
                 if card.geometry.width > 0:
                     lane_index = 0
-                    for element in primary_view.elements:
-                        if element.kind.value != "audio":
-                            continue
-                        if (
-                            element.asset_id is None
-                            or element.stream_id is None
-                            or element.source_start is None
-                            or element.local_duration <= Time.zero()
-                        ):
-                            continue
+                    for element in _audio_lane_elements(primary_view):
                         lanes.append(
                             _TimelineWaveformSource(
                                 card_visual_key=card.visual_key,
@@ -3878,6 +4035,73 @@ def _waveform_plans(
             lanes=tuple(lanes),
         )
     return plans
+
+
+def _audio_lane_elements(clip_view: ClipView) -> tuple[object, ...]:
+    """Return the Audio Elements that own a lane in this card, in stable order.
+
+    The waveform plan and the volume lines share this one filter, so a volume
+    line can never point at a lane the waveform does not draw.
+    """
+
+    return tuple(
+        element
+        for element in clip_view.elements
+        if element.kind.value == "audio"
+        and element.asset_id is not None
+        and element.stream_id is not None
+        and element.source_start is not None
+        and element.local_duration > Time.zero()
+    )
+
+
+def _card_audio_levels(
+    clip_view: ClipView | None,
+    *,
+    card_height: int,
+    card_visual_key: str,
+) -> tuple[
+    tuple[_TimelineAudioLevelLine, ...], dict[str, EntityId]
+]:
+    """Project one volume line per playable Audio Element of a card.
+
+    The line binds exactly one ``AudioElementMix.level_db``; the Track level
+    stays a separate mixer control and is never folded into this value. The
+    returned mapping is the projection's private element-identity resolver: the
+    leaf-safe line itself never carries a Core identity.
+    """
+
+    if clip_view is None or not clip_view.has_audio or card_height <= 0:
+        return (), {}
+    elements = _audio_lane_elements(clip_view)
+    if not elements:
+        return (), {}
+    lane_count = len(elements)
+    region_top = (
+        _clip_filmstrip_region_height(card_height)
+        if clip_view.has_video
+        else 0
+    )
+    region_height = max(1, card_height - region_top)
+    lane_height = Fraction(region_height, lane_count)
+    lines: list[_TimelineAudioLevelLine] = []
+    element_ids: dict[str, EntityId] = {}
+    for index, element in enumerate(elements):
+        level_key = f"{card_visual_key}|lane-{index}"
+        element_ids[level_key] = str(element.id)
+        level = element.level_db
+        lines.append(
+            _TimelineAudioLevelLine(
+                element_visual_key=level_key,
+                lane_index=index,
+                lane_count=lane_count,
+                lane_top=Fraction(region_top) + lane_height * index,
+                lane_height=lane_height,
+                level_db=Fraction(0) if level is None else level,
+                muted=bool(element.muted),
+            )
+        )
+    return tuple(lines), element_ids
 
 
 def _waveform_lane_height_px(

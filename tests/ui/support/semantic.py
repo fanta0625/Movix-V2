@@ -2923,6 +2923,18 @@ class WorkspaceDriver(QtSemanticDriver):
         ]
 
 
+def _rendered_descendant(item: Any, object_name: str) -> Any:
+    """Find one rendered item by ``objectName`` in the visual item tree."""
+
+    for child in item.childItems():
+        if str(child.objectName()) == object_name:
+            return child
+        found = _rendered_descendant(child, object_name)
+        if found is not None:
+            return found
+    return None
+
+
 class TimelineDriver(QtSemanticDriver):
     """Drive Timeline controls through the rendered Qt Quick surface."""
 
@@ -5956,6 +5968,219 @@ class TimelineDriver(QtSemanticDriver):
         if projection is None:
             raise AssertionError("Timeline has no active projection")
         return str(projection._resolve_visual_key(clip_id))
+
+    def wait_for_accepted_render_generation(self) -> None:
+        """Wait until the leaf's input envelope is the newest render.
+
+        A press is only meaningful once the renderer's latest projection has
+        been accepted; otherwise the adapter correctly refuses the selection
+        and overlay publish as stale.
+        """
+
+        self.wait_for(
+            lambda: (
+                self.root._input_envelope() is not None
+                and self.root._input_envelope().render_generation
+                == self.root._render_owner.render_generation
+            ),
+            description="Timeline to accept the newest render generation",
+        )
+        self.process_events()
+
+    # -- functional-library drop feedback --------------------------------
+
+    def library_drop_target_visual(self) -> dict[str, Any]:
+        """Return the effect-drop outline currently published to the leaf."""
+
+        value = self.qml_root.property("libraryDropTarget")
+        return dict(value) if isinstance(value, dict) else {}
+
+    def transition_drop_candidate_visual(self) -> dict[str, Any]:
+        """Return the transition drop candidate currently drawn."""
+
+        value = self.qml_root.property("transitionDropCandidate")
+        return dict(value) if isinstance(value, dict) else {}
+
+    # -- Clip volume lines -----------------------------------------------
+
+    def card_child_item(self, clip_id: str, object_name: str) -> Any:
+        """Return one rendered child item of a Clip card delegate.
+
+        A ``Repeater`` delegate is a visual child, not a ``QObject`` child, so
+        the lookup walks the rendered item tree instead of ``findChild``.
+        """
+
+        from PySide6.QtCore import QObject
+
+        repeater = self.qml_root.findChild(QObject, "timelineCards")
+        if repeater is None:
+            raise AssertionError("Timeline has no rendered card repeater")
+        count = repeater.property("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise AssertionError("Timeline card count is not an integer")
+        target = f"timelineCard-{self.card_visual_key(clip_id)}"
+        for index in range(count):
+            candidate = self._repeater_item(repeater, index)
+            if candidate is None:
+                continue
+            if str(candidate.objectName()) != target:
+                continue
+            return _rendered_descendant(candidate, object_name)
+        raise AssertionError(f"Timeline has no rendered card for {clip_id!r}")
+
+    def card_volume_lines(self, clip_id: str) -> tuple[dict[str, Any], ...]:
+        """Return the projected volume lines of one Clip card."""
+
+        visual_key = self.card_visual_key(clip_id)
+        visuals = self.qml_root.property("cardVisuals")
+        visual = visuals.get(visual_key) if isinstance(visuals, dict) else None
+        if not isinstance(visual, dict):
+            raise AssertionError(
+                f"Timeline card {clip_id!r} has no projected visual"
+            )
+        return tuple(visual.get("audioLevels") or ())
+
+    def card_volume_line_point(
+        self,
+        clip_id: str,
+        *,
+        index: int = 0,
+        fraction: float = 0.5,
+    ) -> Any:
+        """Window point on one drawn volume line, from projected geometry."""
+
+        from PySide6.QtCore import QPoint
+
+        lines = self.card_volume_lines(clip_id)
+        if not 0 <= index < len(lines):
+            raise AssertionError(
+                f"Clip {clip_id!r} has no volume line {index}"
+            )
+        line = lines[index]
+        left, top, width, _height, _card = self._card_window_box(clip_id)
+        y = (
+            top
+            + float(line["laneTop"])
+            + float(line["laneHeight"]) * (1.0 - float(line["position"]))
+        )
+        return QPoint(round(left + width * fraction), round(y))
+
+    def volume_line_pointer_visual(self) -> dict[str, Any]:
+        """Return the hovered/dragged volume-line state the leaf draws."""
+
+        value = self.qml_root.property("audioLevelPointer")
+        return dict(value) if isinstance(value, dict) else {}
+
+    def hover_card_volume_line(self, clip_id: str, *, index: int = 0) -> None:
+        """Hover one volume line with the real pointer."""
+
+        from PySide6.QtTest import QTest
+
+        QTest.mouseMove(
+            self.quick_view,
+            self.card_volume_line_point(clip_id, index=index),
+        )
+        self.process_events()
+
+    def drag_card_volume_line(
+        self,
+        clip_id: str,
+        *,
+        index: int = 0,
+        delta_pixels: float = 0.0,
+        cancel: bool = False,
+        before_release: Any = None,
+    ) -> None:
+        """Drag one volume line vertically with real pointer input.
+
+        A positive ``delta_pixels`` moves the pointer up (a louder level).
+        ``before_release`` observes the in-flight presentation state, exactly
+        the way a user would see it while holding the button.
+        """
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self.card_volume_line_point(clip_id, index=index)
+        self._timeline_drag_pointer = point
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+        target = QPoint(point.x(), round(point.y() - delta_pixels))
+        self._timeline_drag_pointer = target
+        QTest.mouseMove(self.quick_view, target)
+        self.process_events()
+        if before_release is not None:
+            before_release()
+        if cancel:
+            QTest.keyClick(self.quick_view, Qt.Key.Key_Escape)
+            self._timeline_drag_pointer = None
+            self.process_events()
+            return
+        QTest.mouseRelease(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            target,
+        )
+        self._timeline_drag_pointer = None
+        self.process_events()
+
+    def double_click_caption_cue(
+        self,
+        visual_key: str,
+        *,
+        fraction: float = 0.5,
+    ) -> None:
+        """Double-click one drawn overlay rectangle with real input."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.caption_cue_window_point(visual_key, fraction=fraction)
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        QTest.mouseDClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def caption_cue_child_visible(
+        self, visual_key: str, object_name: str,
+    ) -> bool:
+        """Return whether one drawn cue delegate child is visible."""
+
+        from PySide6.QtCore import QObject
+        from PySide6.QtQuick import QQuickItem
+
+        repeater = self.qml_root.findChild(QObject, "timelineCaptionCues")
+        if repeater is None:
+            raise AssertionError("Timeline has no rendered caption cue repeater")
+        count = repeater.property("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise AssertionError("Timeline caption cue count is not an integer")
+        for index in range(count):
+            candidate = self._repeater_item(repeater, index)
+            if candidate is None:
+                continue
+            if str(candidate.objectName()) != f"timelineCaptionCue-{visual_key}":
+                continue
+            child = candidate.findChild(QQuickItem, object_name)
+            return child is not None and child.isVisible()
+        raise AssertionError(
+            f"Timeline has no rendered cue {visual_key!r}"
+        )
 
     def press_delete_key(self) -> None:
         from PySide6.QtCore import Qt

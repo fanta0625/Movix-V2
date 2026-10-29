@@ -40,7 +40,7 @@ except ModuleNotFoundError as error:
 
 from shiboken6 import isValid
 
-from movix.app import CommandId
+from movix.app import CommandId, MonitorAudioLevelDraft
 from movix.app.target_patch import (
     MediaDragIdentity,
     TargetPatchBlocker,
@@ -59,7 +59,10 @@ from movix.ui import (
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
-from movix.ui.viewmodel.timeline import _format_time_label
+from movix.ui.viewmodel.timeline import (
+    _card_overlay_band,
+    _format_time_label,
+)
 from movix.ui.viewmodel._timeline_render_projection import (
     _PixelGeometry,
     _TimelineDragOverlay,
@@ -74,6 +77,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderTick,
     _TimelineRenderTrack,
     _TimelineRenderProjectionOwner,
+    _TimelineAudioLevelLine,
     _TimelineFilmstripSample,
     _TimelineFilmstripVisual,
     _TimelineWaveformSample,
@@ -84,6 +88,8 @@ from movix.ui.viewmodel._timeline_render_projection import (
     TIMELINE_GUTTER_WIDTH,
     _TimelineResourceVisual,
     _TimelineSelectionVisual,
+    _audio_level_from_position,
+    _audio_level_position,
     _build_snap_targets,
     _selection_visual,
     _TimelineViewportPayload,
@@ -248,6 +254,12 @@ _PLAYHEAD_LINE_HIT_HALF_WIDTH: Final[Fraction] = Fraction(5, 1)
 # narrower than both lanes resolves to its body at the exact center, exactly
 # like a narrow Clip card.
 _CAPTION_CUE_EDGE_LANE_WIDTH: Final[Fraction] = Fraction(8, 1)
+# Vertical press tolerance of one Clip volume line. The line is a 1 px target,
+# so the tolerance is what makes it grabbable with a real pointer; it is wider
+# than the drawn line and narrower than half an audio lane. Volume lines also
+# resolve before a placed transition's body block: the transition covers the
+# Clip body, but the thin Element line must stay reachable.
+_VOLUME_LINE_HIT_PX: Final[Fraction] = Fraction(5, 1)
 
 
 class _PointerMode(str, Enum):
@@ -374,6 +386,81 @@ class _BladeSplitRequest:
 
     intent: SplitClipIntent
     correlation: _BladePressCorrelation
+
+
+@dataclass(slots=True)
+class _VolumeLinePointerState:
+    """One in-flight Clip volume-line drag.
+
+    It carries only the presentation identity, the exact accepted base level
+    and the gesture correlation. No Project value is written until the release
+    turns it into one typed commit request.
+    """
+
+    card_visual_key: str
+    element_visual_key: str
+    clip_id: str
+    element_id: str
+    track_id: str
+    press_window_y: Fraction
+    lane_height: Fraction
+    base_position: Fraction
+    base_level_db: Fraction
+    correlation: _CaptionCuePressCorrelation
+    pending_level_db: Fraction
+    feedback_active: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _AudioLevelEditRequest:
+    """One release of a Clip volume-line drag, resolved to an exact level."""
+
+    clip_id: str
+    element_id: str
+    track_id: str
+    level_db: Fraction
+
+    def __post_init__(self) -> None:
+        for name in ("clip_id", "element_id", "track_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{name} must be a non-empty EntityId")
+        if not isinstance(self.level_db, Fraction):
+            raise TypeError("level_db must be an exact Fraction")
+
+
+@dataclass(frozen=True, slots=True)
+class _TransitionDropCandidate:
+    """One library-drag transition candidate, resolved by the app layer.
+
+    It carries only what the leaf must draw: the exact candidate Program range,
+    whether the drop is accepted, the kind label and which clip edge the drag is
+    aiming at. It is presentation input, never Project state.
+    """
+
+    start: Time
+    duration: Time
+    accepted: bool
+    label: str
+    edge: str
+    clip_id: str
+    cut: Time | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.start, Time):
+            raise TypeError("start must be a Time")
+        if not isinstance(self.duration, Time) or self.duration <= Time.zero():
+            raise ValueError("duration must be a positive Time")
+        if type(self.accepted) is not bool:
+            raise TypeError("accepted must be a bool")
+        if not isinstance(self.label, str) or not self.label:
+            raise ValueError("label must be a non-empty string")
+        if self.edge not in {"start", "end"}:
+            raise ValueError("edge must be start or end")
+        if not isinstance(self.clip_id, str) or not self.clip_id:
+            raise ValueError("clip_id must be a non-empty EntityId")
+        if self.cut is not None and not isinstance(self.cut, Time):
+            raise TypeError("cut must be a Time or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -754,6 +841,18 @@ class _TimelineQuickAdapter(QWidget):
     graphics_object_selected = Signal(object)
     clip_overlay_selected = Signal(str, str)
     caption_cue_edit_requested = Signal(object)
+    # One Clip volume-line gesture: the live monitor draft, the single commit
+    # request on release, and the cancellation that reclaims the draft.
+    audio_level_draft_previewed = Signal(object)
+    audio_level_commit_requested = Signal(object)
+    audio_level_preview_cleared = Signal()
+    # A Clip volume-line drag is a Timeline-local gesture: it owns no Project
+    # drag binding, so it only needs Escape arbitration to stand down while it
+    # is held.
+    audio_level_gesture_changed = Signal(bool)
+    # A double-click on a placed transition asks its existing editor for the
+    # exact frame duration; the Timeline never opens a second duration owner.
+    overlay_duration_requested = Signal(str, str)
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
     viewport_feedback = Signal(str)
@@ -849,6 +948,10 @@ class _TimelineQuickAdapter(QWidget):
         self._marker_drag_content_x: Fraction | None = None
         self._qml_caption_cues: list[object] | None = None
         self._caption_cue_pointer: _CaptionCuePointerState | None = None
+        self._volume_line_pointer: _VolumeLinePointerState | None = None
+        self._hover_volume_line_key: str | None = None
+        self._qml_audio_level_pointer: dict[str, object] | None = None
+        self._qml_transition_drop_candidate: dict[str, object] | None = None
         self._overlay_bounds: dict[str, tuple[Time, Time, Time | None, bool]] = {}
         self._hover_caption_cue_key: str | None = None
         self._last_caption_cue_request: _CaptionCueEditRequest | None = None
@@ -957,7 +1060,9 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def has_active_drag(self) -> bool:
         return (
-            self._pointer_state is not None or self._marquee_origin is not None
+            self._pointer_state is not None
+            or self._marquee_origin is not None
+            or self._volume_line_pointer is not None
         )
 
     @property
@@ -1523,6 +1628,14 @@ class _TimelineQuickAdapter(QWidget):
             return self._begin_blade_press(position, envelope)
         hit = self._hit_test_at(position, envelope)
         self._hover_hit = hit
+        volume_line = (
+            self._volume_line_at(position, envelope)
+            if not self._blade_enabled
+            and hit is not None
+            and hit.edge is None
+            and not modifiers & _ADVANCED_TRIM_MODIFIER
+            else None
+        )
         if hit is None:
             layout = self._scrollbar_layout
             if (layout is not None
@@ -1585,6 +1698,12 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return True
+        if volume_line is not None and self._begin_volume_line_press(
+            position, envelope
+        ):
+            # A press on a Clip's volume line selects the Clip (above) and then
+            # owns a vertical level drag instead of moving the card.
+            return True
 
         mode = hit.edge or _PointerMode.MOVE
         if advanced_body:
@@ -1644,6 +1763,8 @@ class _TimelineQuickAdapter(QWidget):
             return self._apply_marker_drag(position, envelope)
         if self._caption_cue_pointer is not None:
             return self._apply_caption_cue_drag(position, envelope)
+        if self._volume_line_pointer is not None:
+            return self._apply_volume_line_drag(position, envelope)
         if self._blade_pending is not None:
             if _pointer_distance_from_anchor(
                 self._blade_pending.press_window_x,
@@ -1753,6 +1874,14 @@ class _TimelineQuickAdapter(QWidget):
                 self._cancel_caption_cue_gesture()
                 return None
             return self._release_caption_cue_pointer(
+                _as_qpointf(window_pos),
+                envelope,
+            )
+        if self._volume_line_pointer is not None:
+            if envelope is None:
+                self._cancel_volume_line_gesture()
+                return None
+            return self._release_volume_line_pointer(
                 _as_qpointf(window_pos),
                 envelope,
             )
@@ -2454,9 +2583,17 @@ class _TimelineQuickAdapter(QWidget):
         })
 
     def show_library_drop_target(
-        self, clip_id: str | None, *, edge: str | None = None,
+        self,
+        clip_id: str | None,
+        *,
+        edge: str | None = None,
+        rejected: bool = False,
     ) -> None:
-        """Present a target outline without changing the accepted selection."""
+        """Present a target outline without changing the accepted selection.
+
+        ``rejected`` keeps the same geometry but marks it as an explicit
+        refusal (locked Track), so a user never mistakes it for a legal target.
+        """
         envelope = self._input_envelope()
         view = self._quick_view
         if view is None or view.rootObject() is None:
@@ -2472,8 +2609,82 @@ class _TimelineQuickAdapter(QWidget):
                 left = left + (width if edge == "end" else 0) - 4
                 width = 8
             payload = dict(x=float(left), y=float(top),
-                           width=float(width), height=float(height))
-        view.rootObject().setProperty("libraryDropTarget", payload)
+                           width=float(width), height=float(height),
+                           rejected=bool(rejected))
+        root = view.rootObject()
+        if root is not None:
+            root.setProperty("libraryDropTarget", payload)
+
+    def show_transition_drop_candidate(
+        self, candidate: _TransitionDropCandidate | None,
+    ) -> None:
+        """Previews the exact transition a library drop would commit.
+
+        The accepted envelope remains the only geometry owner: the candidate
+        Program range is converted here with the same time-to-pixel mapping the
+        cards use, so the previewed coverage and the committed transition can
+        never disagree about their span.
+        """
+
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        view = self._quick_view
+        if view is None:
+            return
+        try:
+            root = view.rootObject()
+        except RuntimeError:
+            root = None
+        if root is None:
+            return
+        payload: dict[str, object] = {}
+        if (
+            envelope is not None
+            and projection is not None
+            and candidate is not None
+        ):
+            visual = envelope.viewport_visual
+            card = self._card_for_clip_id(envelope, candidate.clip_id)
+            pps = Fraction(projection._pixels_per_second)
+            left = (
+                Fraction(_TIMELINE_GUTTER_WIDTH)
+                + visual.framing_inset_x
+                + candidate.start.to_fraction() * pps * visual.scale_x
+                - visual.pixel_scroll_x
+            )
+            width = candidate.duration.to_fraction() * pps * visual.scale_x
+            cut_x = -1.0
+            if candidate.cut is not None:
+                cut_x = float(
+                    Fraction(_TIMELINE_GUTTER_WIDTH)
+                    + visual.framing_inset_x
+                    + candidate.cut.to_fraction() * pps * visual.scale_x
+                    - visual.pixel_scroll_x
+                )
+            band_top = 0.0
+            band_height = 0.0
+            if card is not None:
+                top, bottom = _card_overlay_band(
+                    card.geometry.y,
+                    card.geometry.height,
+                    has_video=card.role == "video",
+                    has_audio=card.has_audio,
+                )
+                band_top = float(top) - float(visual.pixel_scroll_y)
+                band_height = float(bottom - top)
+            payload = {
+                "x": float(left),
+                "y": band_top,
+                "width": float(width),
+                "height": band_height,
+                "accepted": candidate.accepted,
+                "label": candidate.label,
+                "edge": candidate.edge,
+                "cutX": cut_x,
+            }
+        if payload != self._qml_transition_drop_candidate:
+            root.setProperty("transitionDropCandidate", payload)
+            self._qml_transition_drop_candidate = payload
 
     def _resolve_media_drop_placement(
         self,
@@ -3400,25 +3611,30 @@ class _TimelineQuickAdapter(QWidget):
         """Update opaque pointer feedback without changing owner state."""
 
         self._last_pointer_window_x = _fraction_from_float(window_pos.x())
-        if self._pointer_state is not None or self._caption_cue_pointer is not None:
-            cursor = (
-                Qt.CursorShape.SizeAllCursor
-                if (
-                    self._pointer_state is not None
-                    and self._pointer_state.mode is _PointerMode.MOVE
-                )
-                or (
-                    self._caption_cue_pointer is not None
-                    and self._caption_cue_pointer.mode == "move"
-                )
-                else Qt.CursorShape.SizeHorCursor
-            )
+        if (
+            self._pointer_state is not None
+            or self._caption_cue_pointer is not None
+            or self._volume_line_pointer is not None
+        ):
+            if self._volume_line_pointer is not None:
+                cursor = Qt.CursorShape.SizeVerCursor
+            elif (
+                self._pointer_state is not None
+                and self._pointer_state.mode is _PointerMode.MOVE
+            ) or (
+                self._caption_cue_pointer is not None
+                and self._caption_cue_pointer.mode == "move"
+            ):
+                cursor = Qt.CursorShape.SizeAllCursor
+            else:
+                cursor = Qt.CursorShape.SizeHorCursor
             self._set_pointer_cursor(cursor)
             return cursor
         envelope = self._input_envelope()
         if envelope is None:
             self._hover_hit = None
             self._hover_caption_cue_key = None
+            self._set_hover_volume_line(None)
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return Qt.CursorShape.ArrowCursor
@@ -3428,9 +3644,34 @@ class _TimelineQuickAdapter(QWidget):
         ):
             self._hover_hit = None
             self._hover_caption_cue_key = None
+            self._set_hover_volume_line(None)
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
             return Qt.CursorShape.SizeHorCursor
+        volume_hit = self._volume_line_at(_as_qpointf(window_pos), envelope)
+        if volume_hit is not None:
+            # The volume line is the innermost precise target of a card, so it
+            # resolves before the card body and before a placed transition
+            # block that covers the same area.
+            card, line = volume_hit
+            projection = self._render_owner.projection
+            locked = projection is not None and (
+                projection._member_track_locked(card.visual_key)
+            )
+            self._hover_hit = None
+            self._hover_caption_cue_key = None
+            self._set_hover_volume_line(
+                None if locked else line.element_visual_key
+            )
+            self._set_pointer_visual()
+            cursor = (
+                Qt.CursorShape.ArrowCursor
+                if locked
+                else Qt.CursorShape.SizeVerCursor
+            )
+            self._set_pointer_cursor(cursor)
+            return cursor
+        self._set_hover_volume_line(None)
         cue_hit = self._caption_cue_hit_at(_as_qpointf(window_pos), envelope)
         if cue_hit is not None:
             # A locked Caption Track still shows its cues and their truthful
@@ -5981,6 +6222,334 @@ class _TimelineQuickAdapter(QWidget):
         self._finish_caption_cue_gesture()
         return True
 
+    def _request_overlay_duration(self, window_pos: QPointF) -> bool:
+        """Ask the existing transition editor for the exact frame duration.
+
+        A double-click is the FilmCraft gesture for Set Transition Duration. The
+        Timeline never opens a second duration owner: it selects the transition
+        and reveals the one editor that already owns the frame spin box.
+        """
+
+        envelope = self._input_envelope()
+        if envelope is None:
+            return False
+        if self._media_drag_context is not None or self._blade_enabled:
+            return False
+        if self._qml_owns_pointer_at(window_pos):
+            return False
+        hit = self._caption_cue_hit_at(_as_qpointf(window_pos), envelope)
+        if hit is None or hit.kind != "transition":
+            return False
+        self._hover_hit = None
+        self._hover_caption_cue_key = hit.visual_key
+        self._set_pointer_visual()
+        self.clip_overlay_selected.emit(hit.kind, hit.cue_id)
+        self.overlay_duration_requested.emit(hit.kind, hit.cue_id)
+        return True
+
+    # -- Clip volume line gesture ---------------------------------------
+
+    def _volume_line_window_y(
+        self,
+        card: _TimelineRenderCard,
+        line: _TimelineAudioLevelLine,
+        position: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> Fraction:
+        """Return the window-space y of one volume line at `position`."""
+
+        _left, top, _width, _height = self._card_window_geometry(
+            card, envelope
+        )
+        offset = line.lane_top + line.lane_height * (
+            Fraction(1) - position
+        )
+        return top + offset
+
+    def _volume_line_at(
+        self,
+        window_pos: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[_TimelineRenderCard, _TimelineAudioLevelLine] | None:
+        """Resolve the Audio Element volume line under the pointer.
+
+        The line is the innermost precise target of a card: it is checked
+        before the card body and before a placed transition block, and it never
+        widens the card's own trim lanes.
+        """
+
+        current_x = _fraction_from_float(window_pos.x())
+        current_y = _fraction_from_float(window_pos.y())
+        for card in reversed(envelope.snapshot.cards):
+            if not card.audio_levels:
+                continue
+            left, top, width, height = self._card_window_geometry(
+                card, envelope
+            )
+            if not (left <= current_x <= left + width):
+                continue
+            if current_x - left <= _EDGE_LANE_WIDTH / 2:
+                continue
+            if left + width - current_x <= _EDGE_LANE_WIDTH / 2:
+                continue
+            for line in card.audio_levels:
+                line_y = self._volume_line_window_y(
+                    card,
+                    line,
+                    _audio_level_position(line.level_db),
+                    envelope,
+                )
+                if top > line_y or line_y > top + height:
+                    continue
+                if abs(current_y - line_y) <= _VOLUME_LINE_HIT_PX:
+                    return card, line
+        return None
+
+    def _set_hover_volume_line(self, element_visual_key: str | None) -> None:
+        """Publish the hovered volume line without repeating a value."""
+
+        if self._hover_volume_line_key == element_visual_key:
+            return
+        self._hover_volume_line_key = element_visual_key
+        self._publish_audio_level_pointer()
+
+    def _begin_volume_line_press(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Arm one volume-line drag on an unlocked Media Track."""
+
+        hit = self._volume_line_at(position, envelope)
+        if hit is None:
+            return False
+        card, line = hit
+        projection = self._render_owner.projection
+        if projection is None:
+            return False
+        clip_id = str(projection._resolve_clip_id(card.visual_key))
+        track_id = projection._member_track_id(card.visual_key)
+        if track_id is None:
+            return False
+        self._hover_hit = None
+        self._hover_caption_cue_key = None
+        self._hover_volume_line_key = line.element_visual_key
+        if projection._member_track_locked(card.visual_key):
+            # A locked Media Track keeps showing its levels read-only and never
+            # arms a gesture or dispatches a level edit.
+            self._set_pointer_visual()
+            self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+            return True
+        self._volume_line_pointer = _VolumeLinePointerState(
+            card_visual_key=card.visual_key,
+            element_visual_key=line.element_visual_key,
+            clip_id=clip_id,
+            element_id=str(
+                projection._resolve_audio_level_element(
+                    line.element_visual_key
+                )
+            ),
+            track_id=track_id,
+            press_window_y=_fraction_from_float(position.y()),
+            lane_height=line.lane_height,
+            base_position=_audio_level_position(line.level_db),
+            base_level_db=line.level_db,
+            correlation=self._caption_cue_correlation(envelope),
+            pending_level_db=line.level_db,
+        )
+        self._rejection_from_drag = False
+        self._publish_audio_level_pointer()
+        self._set_pointer_visual()
+        self._set_pointer_cursor(Qt.CursorShape.SizeVerCursor)
+        self._capture_pointer()
+        self.audio_level_gesture_changed.emit(True)
+        return True
+
+    def _volume_line_gesture_current(
+        self,
+        state: _VolumeLinePointerState,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Return whether one frozen volume drag is still current."""
+
+        if self._closed or not self._acceptance_active:
+            return False
+        if not self._render_owner.accepts(envelope):
+            return False
+        if self._caption_cue_correlation(envelope) != state.correlation:
+            return False
+        card = self._card_for_key(envelope, state.card_visual_key)
+        if card is None:
+            return False
+        return any(
+            line.element_visual_key == state.element_visual_key
+            for line in card.audio_levels
+        )
+
+    def _audio_level_candidate(
+        self,
+        state: _VolumeLinePointerState,
+        window_y: Fraction,
+    ) -> Fraction:
+        """Resolve the pointer height into one exact candidate level."""
+
+        if state.lane_height <= 0:
+            return state.base_level_db
+        delta = (state.press_window_y - window_y) / state.lane_height
+        return _audio_level_from_position(state.base_position + delta)
+
+    def _apply_volume_line_drag(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        state = self._volume_line_pointer
+        if state is None:
+            return False
+        if not self._volume_line_gesture_current(state, envelope):
+            self._cancel_volume_line_gesture()
+            return True
+        window_y = _fraction_from_float(position.y())
+        if not state.feedback_active and abs(
+            window_y - state.press_window_y
+        ) < QApplication.startDragDistance():
+            return True
+        state.feedback_active = True
+        level = self._audio_level_candidate(state, window_y)
+        if level != state.pending_level_db:
+            state.pending_level_db = level
+            if level == state.base_level_db:
+                self.audio_level_preview_cleared.emit()
+            else:
+                self.audio_level_draft_previewed.emit(
+                    MonitorAudioLevelDraft(
+                        state.track_id,
+                        clip_id=state.clip_id,
+                        element_id=state.element_id,
+                        element_level_adjustment_db=(
+                            level - state.base_level_db
+                        ),
+                    )
+                )
+        self._publish_audio_level_pointer()
+        self._set_pointer_cursor(Qt.CursorShape.SizeVerCursor)
+        return True
+
+    def _release_volume_line_pointer(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _AudioLevelEditRequest | None:
+        """Turn one release into at most one exact level commit request."""
+
+        state = self._volume_line_pointer
+        if state is None:
+            return None
+        if not self._volume_line_gesture_current(state, envelope):
+            self._cancel_volume_line_gesture()
+            return None
+        window_y = _fraction_from_float(position.y())
+        request: _AudioLevelEditRequest | None = None
+        if state.feedback_active:
+            level = self._audio_level_candidate(state, window_y)
+            if level != state.base_level_db:
+                request = _AudioLevelEditRequest(
+                    clip_id=state.clip_id,
+                    element_id=state.element_id,
+                    track_id=state.track_id,
+                    level_db=level,
+                )
+        self._finish_volume_line_gesture()
+        if request is None:
+            self.audio_level_preview_cleared.emit()
+        else:
+            self.audio_level_commit_requested.emit(request)
+        return request
+
+    def _clear_volume_line_state(self) -> None:
+        self._volume_line_pointer = None
+        self._left_press_handled = False
+        self._hover_hit = None
+        self._last_pointer_window_x = None
+        self._hover_volume_line_key = None
+
+    def _finish_volume_line_gesture(self) -> None:
+        was_active = self._volume_line_pointer is not None
+        self._clear_volume_line_state()
+        self._publish_audio_level_pointer()
+        self._release_pointer_capture()
+        self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        if was_active:
+            self.audio_level_gesture_changed.emit(False)
+
+    def _cancel_volume_line_gesture(self) -> bool:
+        """Abort one volume drag, reclaiming its monitor draft."""
+
+        if self._volume_line_pointer is None:
+            return False
+        self._finish_volume_line_gesture()
+        self.audio_level_preview_cleared.emit()
+        return True
+
+    def _publish_audio_level_pointer(self) -> None:
+        view = self._quick_view
+        if view is None:
+            return
+        try:
+            root = view.rootObject()
+        except RuntimeError:
+            return
+        if root is None:
+            return
+        state = self._volume_line_pointer
+        if state is not None:
+            card_left, _top, card_width, _height = 0.0, 0.0, 0.0, 0.0
+            envelope = self._accepted_render_envelope
+            card = (
+                self._card_for_key(envelope, state.card_visual_key)
+                if envelope is not None else None
+            )
+            if card is not None and envelope is not None:
+                left, top, width, height = self._card_window_geometry(
+                    card, envelope
+                )
+                card_left, _top, card_width, _height = (
+                    float(left), float(top), float(width), float(height)
+                )
+            pointer_x = 0.0
+            if self._last_pointer_window_x is not None and card_width > 0:
+                pointer_x = min(
+                    max(
+                        float(self._last_pointer_window_x) - card_left,
+                        0.0,
+                    ),
+                    card_width,
+                )
+            payload: dict[str, object] = {
+                "cardKey": state.card_visual_key,
+                "elementKey": state.element_visual_key,
+                "pressed": True,
+                "dragging": state.feedback_active,
+                "pointerX": pointer_x,
+                "position": float(
+                    _audio_level_position(state.pending_level_db)
+                ),
+                "tipText": _audio_level_tip(state.pending_level_db),
+            }
+        elif self._hover_volume_line_key is not None:
+            payload = {
+                "elementKey": self._hover_volume_line_key,
+                "pressed": False,
+                "dragging": False,
+            }
+        else:
+            payload = {}
+        if payload == self._qml_audio_level_pointer:
+            return
+        root.setProperty("audioLevelPointer", payload)
+        self._qml_audio_level_pointer = payload
+
+
     def _publish_caption_cue_visual(self) -> None:
         quick_view = self._quick_view
         if quick_view is None:
@@ -6110,6 +6679,14 @@ class _TimelineQuickAdapter(QWidget):
             # Cancel keeps the pre-drag geometry: the accepted envelope is
             # untouched and only the presentation-only drag visual is dropped.
             self._clear_caption_cue_state()
+        volume_active = self._volume_line_pointer is not None
+        if volume_active:
+            self._clear_volume_line_state()
+            self._publish_audio_level_pointer()
+            self.audio_level_preview_cleared.emit()
+            # This gesture owns its own Escape arbitration (it opens no Clip
+            # drag binding), so it must end exactly once on every cancel path.
+            self.audio_level_gesture_changed.emit(False)
         was_active = self._pointer_state is not None
         had_new_track_band = (
             self._active_move_bounds is not None
@@ -7900,6 +8477,14 @@ class _TimelineQuickAdapter(QWidget):
             if handled:
                 event.accept()
                 return True
+        elif event_type is getattr(QEvent.Type, "MouseButtonDblClick", None):
+            position = self._event_window_position(watched, event)
+            if position is not None and self._request_overlay_duration(
+                position
+            ):
+                event.accept()
+                return True
+            return super().eventFilter(watched, event)
         elif event_type is QEvent.Type.Wheel:
             position = self._event_window_position(watched, event)
             if position is not None:
@@ -8099,6 +8684,7 @@ class _TimelineQuickAdapter(QWidget):
             and (
                 self._pointer_state is not None
                 or self._caption_cue_pointer is not None
+                or self._volume_line_pointer is not None
                 or self._left_press_handled
             )
         ):
@@ -8138,6 +8724,17 @@ class _TimelineQuickAdapter(QWidget):
             )
         ):
             self._clear_marquee()
+        if (
+            self._volume_line_pointer is not None
+            and not self._volume_line_gesture_current(
+                self._volume_line_pointer,
+                envelope,
+            )
+        ):
+            # A Project edit, a replaced Clip/Element or a changed tab identity
+            # ends the level gesture right here, so its session-only draft is
+            # reclaimed promptly instead of waiting for the next pointer event.
+            self._cancel_volume_line_gesture()
         if (
             self._caption_cue_pointer is not None
             and not self._caption_cue_correlation_matches(
@@ -8977,7 +9574,6 @@ class _TimelineQuickAdapter(QWidget):
         self._publish_rejection_visual()
         if clear_projection:
             self._clear_qml_projection()
-
     def _clear_qml_projection(self) -> None:
         quick_view = self._quick_view
         if quick_view is None:
@@ -8992,6 +9588,8 @@ class _TimelineQuickAdapter(QWidget):
                 root.setProperty("captionCues", [])
                 root.setProperty("captionCuePointer", {})
                 root.setProperty("captionCueDrag", {})
+                root.setProperty("audioLevelPointer", {})
+                root.setProperty("transitionDropCandidate", {})
                 root.setProperty("scrubPlayhead", {})
                 root.setProperty("cardVisuals", {})
                 root.setProperty("cardGeometry", {})
@@ -9024,6 +9622,8 @@ class _TimelineQuickAdapter(QWidget):
         self._qml_card_resources = {}
         self._qml_selection_visual = None
         self._qml_caption_cues = None
+        self._qml_audio_level_pointer = None
+        self._qml_transition_drop_candidate = None
 
     def _publish_rejection_visual(self) -> None:
         quick_view = self._quick_view
@@ -9938,7 +10538,27 @@ def _qml_card_visual(card: _TimelineRenderCard) -> dict[str, object]:
         "role": card.role,
         "hasAudio": card.has_audio,
         "layerZ": card.z_order,
+        "audioLevels": [
+            {
+                "elementKey": line.element_visual_key,
+                "laneIndex": line.lane_index,
+                "laneCount": line.lane_count,
+                "laneTop": float(line.lane_top),
+                "laneHeight": float(line.lane_height),
+                "position": float(_audio_level_position(line.level_db)),
+                "muted": line.muted,
+            }
+            for line in card.audio_levels
+        ],
     }
+
+
+def _audio_level_tip(level_db: Fraction) -> str:
+    """Return the dB readout shown next to the pointer while dragging."""
+
+    if _audio_level_position(level_db) <= 0:
+        return "-\u221e dB"
+    return f"{float(level_db):+.2f} dB"
 
 
 def _qml_card_resources(
