@@ -168,11 +168,26 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "lut_content_id",
         "parse_cube_lut",
         "resolve_creative_lut",
+        "ANIMATION_RESOURCE_CORRUPT",
+        "ANIMATION_RESOURCE_MISSING",
+        "ANIMATION_RESOURCE_UNREADABLE",
+        "ANIMATION_STICKER_MAX_RASTER_WIDTH",
+        "AnimationDocumentProbe",
+        "AnimationRaster",
+        "AnimationResourceResolution",
+        "AnimationResourceResolver",
+        "AnimationResourceState",
+        "AnimationStickerRaster",
+        "animation_resource_resolution",
+        "probe_animation_document",
+        "probe_animation_target",
+        "render_animation_frame",
+        "render_animation_sticker",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 151
-    assert len(set(media.__all__)) == 151
+    assert len(media.__all__) == 166
+    assert len(set(media.__all__)) == 166
     for name in expected:
         assert getattr(media, name) is not None
 

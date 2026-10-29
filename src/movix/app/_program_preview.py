@@ -5,6 +5,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 from movix.core import (
+    AnimationStickerObject,
     AudioFadeEnvelope,
     ClipColorAdjustments,
     CoreError,
@@ -22,7 +23,11 @@ from movix.program import (
     ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
-from movix.media import MediaError
+from movix.media import (
+    AnimationResourceResolver,
+    MediaError,
+    render_animation_sticker,
+)
 from movix.media.lut import (
     LutLibrary,
     LutResourceError,
@@ -35,6 +40,7 @@ from movix.ui import (
     PreviewGraphicsObject,
     PreviewLayerRequest,
     PreviewRequest,
+    PreviewStickerRaster,
 )
 
 from .monitor_draft import (
@@ -87,6 +93,7 @@ class _ProgramPreviewProjection:
         monitor_color_bypass: frozenset[str] = frozenset(),
         monitor_draft: object | None = None,
         lut_library: LutLibrary | None = None,
+        animation_resolver: AnimationResourceResolver | None = None,
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -106,6 +113,15 @@ class _ProgramPreviewProjection:
             raise TypeError("lut_library must be a LutLibrary or None")
         else:
             self._lut_library = lut_library
+        if animation_resolver is None:
+            self._animation_resolver = AnimationResourceResolver()
+        elif not isinstance(animation_resolver, AnimationResourceResolver):
+            raise TypeError(
+                "animation_resolver must be an AnimationResourceResolver or "
+                "None"
+            )
+        else:
+            self._animation_resolver = animation_resolver
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -241,17 +257,56 @@ class _ProgramPreviewProjection:
         """
 
         layers = self._window.graphics_at(at)
-        return tuple(
-            PreviewGraphicsObject(
-                track_id=layer.track_id,
-                object_id=layer.object_id,
-                graphic=self._graphics_value(layer),
-                opacity=layer.alpha_at(at),
-                reveal_elapsed=layer.reveal_elapsed_at(at),
-                fallback_allowed=True,
+        canvas = self._window.canvas_intent.canvas
+        projected: list[PreviewGraphicsObject] = []
+        for layer in layers:
+            graphic = self._graphics_value(layer)
+            sticker = None
+            failure = ""
+            if isinstance(graphic, AnimationStickerObject):
+                resource = layer.animation_resource
+                if resource is None or resource.id != graphic.resource_id:
+                    failure = "animation_resource_missing"
+                else:
+                    resolution = self._animation_resolver.resolve(resource)
+                    if not resolution.is_resolved:
+                        failure = resolution.code
+                    else:
+                        try:
+                            rendered = render_animation_sticker(
+                                resolution,
+                                sticker=graphic,
+                                at=at,
+                                canvas=canvas,
+                            )
+                        except MediaError as error:
+                            failure = error.code
+                        else:
+                            if rendered is not None:
+                                raster = rendered.raster
+                                sticker = PreviewStickerRaster(
+                                    width=raster.width,
+                                    height=raster.height,
+                                    rgba=raster.rgba,
+                                    source_width=rendered.source_width,
+                                    source_height=rendered.source_height,
+                                )
+            alpha = layer.alpha_at(at)
+            if isinstance(graphic, AnimationStickerObject):
+                alpha = alpha * graphic.opacity
+            projected.append(
+                PreviewGraphicsObject(
+                    track_id=layer.track_id,
+                    object_id=layer.object_id,
+                    graphic=graphic,
+                    opacity=alpha,
+                    reveal_elapsed=layer.reveal_elapsed_at(at),
+                    fallback_allowed=True,
+                    sticker=sticker,
+                    sticker_failure=failure,
+                )
             )
-            for layer in layers
-        )
+        return tuple(projected)
 
     def _graphics_value(self, layer: object) -> object:
         """Return one Program graphics value, with the monitor draft applied.

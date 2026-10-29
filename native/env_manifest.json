@@ -22,7 +22,10 @@
       "fontdb": "0.23.0",
       "swash": "0.2.10",
       "harfrust": "0.5.2",
-      "unicode-linebreak": "0.1.5"
+      "unicode-linebreak": "0.1.5",
+      "thorvg-sys": "0.4.0+thorvg-1.1.2",
+      "serde_json": "1.0.154",
+      "bindgen": "0.71.1"
     },
     "rustup_home": "%USERPROFILE%\\.rustup",
     "cargo_home": "%USERPROFILE%\\.cargo",
@@ -61,7 +64,10 @@
       "fontdb": "0.23.0",
       "swash": "0.2.10",
       "harfrust": "0.5.2",
-      "unicode-linebreak": "0.1.5"
+      "unicode-linebreak": "0.1.5",
+      "thorvg-sys": "0.4.0+thorvg-1.1.2",
+      "serde_json": "1.0.154",
+      "bindgen": "0.71.1"
     },
     "layout_contract": {
       "line_height": "line advance = 1.2 * font_size_pixels; reported block height = round(line_count * line advance)",
@@ -70,6 +76,53 @@
       "shadow": "hard offset of the glyph alpha mask; no blur",
       "outline": "separable max-filter dilation of the glyph alpha mask",
       "maximum_text_characters": 2048
+    }
+  },
+  "lottie_renderer": {
+    "owner_module": "native/movix_native/src/lottie.rs",
+    "status": "delivered: pyo3 lottie_inspect/lottie_render_frame + NativeGraphicsRaster; movix.media entry, Core resources/stickers, v0.16, Preview/Export and Workspace Inspector wired",
+    "consumer": "movix.media.animation -> Preview / Export / Workspace animation sticker panel (docs/titles/TITLES_GRAPHICS_CONTRACT_V0_1.md §12)",
+    "contract": "docs/titles/TITLES_GRAPHICS_CONTRACT_V0_1.md §12",
+    "evidence": "tests/manual_smoke/2026-10-29-lottie-renderer-selection.md",
+    "dependency_classification": "mandatory runtime dependency of the native extension; not a Python movix.media dependency and not part of movix.core",
+    "renderer": {
+      "library": "ThorVG",
+      "library_version": "1.1.2",
+      "crate": "thorvg-sys",
+      "crate_version": "0.4.0+thorvg-1.1.2",
+      "features": "vendored, lottie (no fonts, png, expressions, threads, svg or video)",
+      "linking": "static library compiled by cc-rs into movix._native; no runtime DLL",
+      "license": "MIT (ThorVG and thorvg-sys)"
+    },
+    "engine_policy": {
+      "initialization": "tvg_engine_init(0) once per process (single-threaded, deterministic); never terminated, because the engine is process-global",
+      "concurrency": "every engine-touching section is serialised by one process mutex; ThorVG 1.1.2 is not safe to rasterise into two canvases from two threads (native crashes reproduced 2/10 in the module test suite and 2/20 in a 4-thread 512x512 process probe). ThorVG 1.1.3, as pinned by dotlottie-rs v0.1.60, produced no crash in 80 concurrent process runs, but upstream commit 993a4751 only serialises engine init/term and states that the task scheduler hinders multithreaded use; that is not a thread-safety guarantee, so the mutex stays.",
+      "output": "tightly packed RGBA, straight (non-premultiplied) alpha, at the requested raster size",
+      "frame_selection": "tvg_animation_set_frame reports TVG_RESULT_INSUFFICIENT_CONDITION when the requested frame equals the loader's current frame (including the first request for frame 0); the module treats it as non-fatal and still redraws",
+      "external_resources": "THORVG_FILE_IO_SUPPORT is not defined for this feature set, so path-based loading is compiled out: tvg_picture_load(<existing absolute path>) returns TVG_RESULT_NOT_SUPPORTED. External and relative resource reads are therefore impossible at the engine level, not only rejected by the validator."
+    },
+    "limits": {
+      "document_bytes": 8388608,
+      "source_dimension": 4096,
+      "frame_rate_max": 120,
+      "frame_count": 100000,
+      "layers": 512,
+      "precomp_depth": 4
+    },
+    "validation": {
+      "owner": "native/movix_native/src/lottie.rs (inspect)",
+      "parser": "serde_json 1.0.154 (integers and shortest round-trip decimal text only; frame rate never inherits binary float error)",
+      "policy": "engine-level support is not the contract: unsupported features are rejected with a named feature token before any byte reaches ThorVG, because ThorVG 1.1.2 and 1.1.3 silently accept and then mis-render text layers, expressions, effects, time remap, track mattes, blend modes and missing image assets instead of failing",
+      "blend_mode": "layers[].bm != 0 is rejected as lottie_feature_unsupported (blend_mode), matching the measured engine behaviour where bm was ignored"
+    },
+    "candidates_reviewed": {
+      "dotlottie-rs": {
+        "pinned": "git tag v0.1.60 = 03cb06acb4e3d0b0b755a36dbfa2bfbefed35a8a",
+        "bundled_thorvg": "589bc4120f2097fb1b135e552c2ef39f6581612b (1.1.3)",
+        "features_probe": "tvg, tvg-cpu (no dotlottie container, state machines, theming, audio, fonts, png, jpg, webp, expressions or threads)",
+        "result": "not adopted: controlled frame rendering works and output is byte-identical to thorvg-sys, but the bundled build always defines THORVG_FILE_IO_SUPPORT for non-wasm targets with no feature to disable it, the public surface adds a player/asset-resolver/path-loader, and the crate has no non-alpha crates.io release",
+        "evidence": "tests/manual_smoke/2026-10-29-lottie-renderer-selection.md"
+      }
     }
   },
   "environment_variables": {

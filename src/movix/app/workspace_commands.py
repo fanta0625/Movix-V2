@@ -177,6 +177,11 @@ from .caption_commands import (
     build_caption_track_request,
     validate_caption_import_binding,
 )
+from .animation_commands import (
+    ImportAnimationResourceCommandPayload,
+    RemoveAnimationResourceCommandPayload,
+    build_animation_request,
+)
 from .graphics_commands import (
     AddGraphicsObjectCommandPayload,
     AddGraphicsTrackCommandPayload,
@@ -405,6 +410,8 @@ class CommandId(str, Enum):
     EDIT_REMOVE_CAPTION_CUES = "edit.remove_caption_cues"
     EDIT_SPLIT_CAPTION_CUE = "edit.split_caption_cue"
     EDIT_MERGE_CAPTION_CUES = "edit.merge_caption_cues"
+    EDIT_IMPORT_ANIMATION_RESOURCE = "edit.import_animation_resource"
+    EDIT_REMOVE_ANIMATION_RESOURCE = "edit.remove_animation_resource"
     EDIT_ADD_GRAPHICS_TRACK = "edit.add_graphics_track"
     EDIT_ADD_GRAPHICS_OBJECT = "edit.add_graphics_object"
     EDIT_SET_GRAPHICS_OBJECT = "edit.set_graphics_object"
@@ -3397,6 +3404,34 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_SPLIT_CAPTION_CUE, _C, None, _LOCAL, (SplitCaptionCueCommandPayload,), _NO_RESUME, "editing.split_caption_cue", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
     _definition(CommandId.EDIT_MERGE_CAPTION_CUES, _C, None, _LOCAL, (MergeCaptionCuesCommandPayload,), _NO_RESUME, "editing.merge_caption_cues", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
     _definition(
+        CommandId.EDIT_IMPORT_ANIMATION_RESOURCE,
+        _C,
+        None,
+        _LOCAL,
+        (ImportAnimationResourceCommandPayload,),
+        _NO_RESUME,
+        "editing.import_animation_resource",
+        (_T, _P),
+        _PRODUCT,
+        "animation_resource",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_ANIMATION_RESOURCE,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveAnimationResourceCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_animation_resource",
+        (_T, _P),
+        _PRODUCT,
+        "animation_resource",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.EDIT_ADD_GRAPHICS_TRACK,
         _C,
         None,
@@ -3684,6 +3719,12 @@ _CAPTION_TRACK_COMMANDS = frozenset(
         CommandId.EDIT_SET_CAPTION_LANGUAGE,
         CommandId.EDIT_SET_CAPTION_STYLE,
         CommandId.EDIT_REPLACE_CAPTION_FONT,
+    }
+)
+_ANIMATION_COMMANDS = frozenset(
+    {
+        CommandId.EDIT_IMPORT_ANIMATION_RESOURCE,
+        CommandId.EDIT_REMOVE_ANIMATION_RESOURCE,
     }
 )
 _GRAPHICS_TRACK_COMMANDS = frozenset(
@@ -5601,6 +5642,28 @@ class WorkspaceCommandRouter:
             if b_projection is None:
                 raise AssertionError("Caption command requires a target projection")
             request_or_reason = build_caption_cue_request(
+                b_projection.session.editing.version,
+                invocation.payload,
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in _ANIMATION_COMMANDS:
+            if b_projection is None:
+                raise AssertionError(
+                    "Animation command requires a target projection"
+                )
+            request_or_reason = build_animation_request(
                 b_projection.session.editing.version,
                 invocation.payload,
             )

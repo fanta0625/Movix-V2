@@ -306,6 +306,7 @@ class GraphicsKind(str, Enum):
     TITLE = "title"
     LOWER_THIRD = "lower_third"
     GRAPHIC = "graphic"
+    ANIMATION_STICKER = "animation_sticker"
 
 
 class GraphicsTextAnimationPreset(str, Enum):
@@ -1143,15 +1144,30 @@ class GraphicObject:
         return GraphicObject(self.id, self.timeline_range, fade, self.shape)
 
 
-GraphicsItem = TitleObject | LowerThirdObject | GraphicObject
+from ._animation_sticker import AnimationStickerObject
+
+GraphicsItem = (
+    TitleObject
+    | LowerThirdObject
+    | GraphicObject
+    | AnimationStickerObject
+)
 
 
 def _require_graphics_item(value: object, *, index: int) -> GraphicsItem:
-    if not isinstance(value, (TitleObject, LowerThirdObject, GraphicObject)):
+    if not isinstance(
+        value,
+        (
+            TitleObject,
+            LowerThirdObject,
+            GraphicObject,
+            AnimationStickerObject,
+        ),
+    ):
         raise _graphics_error(
             "invalid_graphics_object",
-            "Graphics objects must be TitleObject, LowerThirdObject or "
-            "GraphicObject values",
+            "Graphics objects must be TitleObject, LowerThirdObject, "
+            "GraphicObject or AnimationStickerObject values",
             path=f"graphics.objects[{index}]",
             details={"value_type": type(value).__name__},
         )

@@ -93,6 +93,51 @@ Documented caption contract facts:
   against `MAX_CANVAS_DIMENSION` and `MAX_CANVAS_WORKING_BYTES` before use,
   and a block outside the canvas is clipped without panicking.
 
+### Controlled Lottie (animation sticker) rasterizer
+
+`native/movix_native/src/lottie.rs` owns the single controlled Lottie raster
+primitive (`inspect` + `render_frame`) on top of the vendored ThorVG 1.1.2
+(`thorvg-sys`, features `vendored` + `lottie` only, statically linked, MIT).
+It is the production renderer behind the `movix.media` animation entry that
+Program Preview, Export and the Workspace animation sticker panel share
+([Titles / Graphics Contract §12](../docs/titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)).
+The Python surface is `lottie_inspect` / `lottie_render_frame` plus
+`NativeGraphicsRaster`; no second renderer or runtime fallback exists.
+
+Two rules make the stage controllable rather than best-effort:
+
+* **The document validator owns the supported subset, not the engine.** `inspect`
+  rejects oversized documents, unusable metadata (size, exact frame rate parsed
+  from the decimal text, `op > ip`, frame count), unsupported features with a
+  named token (fonts, text/image/audio layers, external or embedded assets,
+  expressions, effects, time remapping, track mattes, 3D layers, time stretch or
+  offset, unknown layer/shape types) and structures above the limits (512 layers,
+  pre-composition depth 4, no cycles). This is not optional hardening: a measured
+  probe showed ThorVG *loads successfully and silently mis-renders* an image layer
+  whose file is missing, a text layer without fonts, a string expression, an
+  effect, a time remap, a track matte and a non-normal blend mode, so a subset that
+  relied on engine errors would render an incomplete or mis-timed sticker. Two
+  measured exceptions bound what the engine can guarantee on its own: path-based
+  loading is compiled out here (`file-io` feature off, `tvg_picture_load` returns
+  `NOT_SUPPORTED`), and the rejected-subset list is ours to maintain (`bm != 0`
+  is now rejected as `blend_mode`,
+  [Contract §12.6](../docs/titles/TITLES_GRAPHICS_CONTRACT_V0_1.md#126-校验限额与-typed-拒绝我方-owner)).
+* **Engine access is serialised.** ThorVG is initialised once per process with
+  `tvg_engine_init(0)` (single-threaded, deterministic) and never terminated.
+  Rendering into two canvases from two threads at once is not safe in 1.1.2: the
+  module's parallel test runs hit `STATUS_ACCESS_VIOLATION` twice in ten runs,
+  while single-threaded runs were clean. One process mutex serialises every
+  engine-touching section (~1.7 ms per 512x512 frame including validation and
+  load), so callers may call from any thread and frames are queued, not
+  interleaved.
+
+`render_frame(data, width, height, frame)` returns tightly packed straight-alpha
+RGBA at the requested raster size. It owns no time policy: Program time mapping,
+looping, speed, placement, opacity and Fade belong to Core, and the returned RGBA
+is composited by the shared graphics stage. Version pins, engine policy, limits
+and the license classification live in `native/env_manifest.json`
+(`lottie_renderer`).
+
 The audio executor (`native/movix_native/src/audio_executor.rs`) owns the
 Preview audio work management: the bounded work queue, the latest-wins
 authoritative task selection, generation cancellation and the result acceptance

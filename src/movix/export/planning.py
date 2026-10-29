@@ -183,6 +183,7 @@ def build_export_plan(
         _program_render_segment(value, dependencies, lut_library)
         for value in semantics.segments
     )
+    animation_resolutions = _animation_resolutions(semantics.graphics_layers)
     duration = header.eos
     _validate_partition(segments, duration)
     video_frame_count = video_frame_index_at_or_after(duration, header.edit_rate)
@@ -217,7 +218,44 @@ def build_export_plan(
         source_revision_requests=_source_revision_requests(segments),
         caption_layers=tuple(semantics.caption_layers),
         graphics_layers=tuple(semantics.graphics_layers),
+        animation_resolutions=animation_resolutions,
     )
+
+
+def _animation_resolutions(
+    layers: tuple[object, ...],
+) -> tuple[object, ...]:
+    """Freeze the exact animation documents one Export plan needs.
+
+    A manifest for a sticker must be resolved before the job starts: a missing,
+    replaced or unsupported document blocks the plan instead of silently
+    rendering a different sticker (or nothing) in the output.
+    """
+
+    from movix.media.animation import animation_resource_resolution
+
+    frozen: dict[str, object] = {}
+    for layer in layers:
+        resource = getattr(layer, "animation_resource", None)
+        if resource is None:
+            continue
+        if resource.id in frozen:
+            continue
+        resolution = animation_resource_resolution(resource)
+        if not resolution.is_resolved:
+            raise _export_plan_error(
+                ExportPlanErrorCode.ANIMATION_RESOURCE_UNAVAILABLE,
+                "Export requires every animation sticker document to be "
+                "available and unchanged",
+                entity_id=resource.id,
+                details={
+                    "reason": resolution.code,
+                    "resource_id": resource.id,
+                    "message": resolution.message,
+                },
+            )
+        frozen[resource.id] = resolution
+    return tuple(frozen[key] for key in sorted(frozen))
 
 
 def _program_render_segment(

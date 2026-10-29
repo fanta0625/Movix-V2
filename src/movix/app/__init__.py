@@ -297,6 +297,23 @@ from .graphics_presets import (
     apply_graphics_style_preset,
     graphics_style_preset,
 )
+from .media_audition import (
+    MediaAuditionOwner,
+    MediaAuditionRejection,
+    MediaAuditionSource,
+    plan_media_audition,
+    MediaAuditionState,
+    MediaAuditionStatus,
+    MediaAuditionTarget,
+)
+from .animation_commands import (
+    ImportAnimationResourceCommandPayload,
+    RemoveAnimationResourceCommandPayload,
+    animation_default_sticker,
+    animation_resource_id,
+    build_animation_request,
+    create_animation_resource,
+)
 from .graphics_commands import (
     AddGraphicsObjectCommandPayload,
     AddGraphicsTrackCommandPayload,
@@ -451,6 +468,19 @@ __all__ = [
     "GraphicsStylePreset",
     "apply_graphics_style_preset",
     "graphics_style_preset",
+    "ImportAnimationResourceCommandPayload",
+    "RemoveAnimationResourceCommandPayload",
+    "MediaAuditionOwner",
+    "MediaAuditionRejection",
+    "MediaAuditionSource",
+    "plan_media_audition",
+    "MediaAuditionState",
+    "MediaAuditionStatus",
+    "MediaAuditionTarget",
+    "animation_default_sticker",
+    "animation_resource_id",
+    "build_animation_request",
+    "create_animation_resource",
     "graphics_default_graphic",
     "graphics_default_lower_third",
     "graphics_default_title",

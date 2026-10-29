@@ -13,6 +13,7 @@ from fractions import Fraction
 from uuid import uuid4
 
 from movix.core import (
+    AnimationStickerObject,
     EntityId,
     GraphicObject,
     GraphicsFade,
@@ -206,7 +207,13 @@ class AddGraphicsObjectCommandPayload:
         if self.new_track_name is not None:
             _require_id(self.new_track_name, "new_track_name")
         if not isinstance(
-            self.object, (TitleObject, LowerThirdObject, GraphicObject)
+            self.object,
+            (
+                TitleObject,
+                LowerThirdObject,
+                GraphicObject,
+                AnimationStickerObject,
+            ),
         ):
             raise TypeError("object must be a graphics object value")
         if not isinstance(self.start, Time) or not isinstance(
@@ -227,7 +234,13 @@ class SetGraphicsObjectCommandPayload:
         _require_id(self.track_id, "track_id")
         _require_id(self.origin_id, "origin_id")
         if not isinstance(
-            self.object, (TitleObject, LowerThirdObject, GraphicObject)
+            self.object,
+            (
+                TitleObject,
+                LowerThirdObject,
+                GraphicObject,
+                AnimationStickerObject,
+            ),
         ):
             raise TypeError("object must be a graphics object value")
 

@@ -796,8 +796,14 @@ class _GraphicsPanel(QGroupBox):
         self._revision = revision
         self._edit_rate = project.sequence.program_settings.edit_rate
         rows: list[_ObjectRow] = []
+        from movix.core import AnimationStickerObject
+
         for track in project.timeline.graphics_tracks:
             for item in track.graphics_objects:
+                if isinstance(item, AnimationStickerObject):
+                    # Animation stickers have their own Inspector owner; this
+                    # panel only lists text/shape objects it can edit.
+                    continue
                 rows.append(
                     _ObjectRow(
                         track_id=track.id,

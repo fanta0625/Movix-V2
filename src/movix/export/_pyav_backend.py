@@ -584,31 +584,66 @@ def _paint_caption(
     return painted
 
 
-def _graphics_paint(target: object) -> object | None:
+def _graphics_paint(
+    target: object,
+    plan: ExportPlan,
+    canvas: ProgramCanvas,
+) -> object | None:
     """Build the shared graphics paint DTO for one frozen frame target.
 
     Every visible object keeps the Fade alpha resolved by the one Core policy for
     this exact output frame, so Export and Preview paint the same per-frame
-    result. Burn-in never allows a fallback face.
+    result. Animation stickers are rasterized from the plan's frozen resolution,
+    so a job never reads different sticker bytes than the plan admitted.
+    Burn-in never allows a fallback face.
     """
 
     layers = getattr(target, "graphics_layers", ())
     if not layers:
         return None
+    from movix.core import AnimationStickerObject
+    from movix.media import render_animation_sticker
     from movix.media.graphics_rendering import GraphicsObjectPaint, GraphicsPaint
 
     timeline_time = target.timeline_time
-    return GraphicsPaint(
-        objects=tuple(
+    resolutions = {
+        resolution.resource.id: resolution
+        for resolution in plan.animation_resolutions
+    }
+    objects = []
+    for layer in layers:
+        sticker = None
+        if isinstance(layer.graphics, AnimationStickerObject):
+            resolution = resolutions.get(layer.graphics.resource_id)
+            if resolution is None or not resolution.is_resolved:
+                raise _export_backend_error(
+                    ExportBackendErrorCode.ANIMATION_RESOURCE_UNAVAILABLE,
+                    "Animation sticker document is not available for this plan",
+                    ExportPhase.RENDER,
+                    entity_id=layer.object_id,
+                    details={
+                        "reason": "animation_resource_unavailable",
+                        "resource_id": layer.graphics.resource_id,
+                    },
+                )
+            sticker = render_animation_sticker(
+                resolution,
+                sticker=layer.graphics,
+                at=timeline_time,
+                canvas=canvas,
+            )
+        alpha = layer.alpha_at(timeline_time)
+        if isinstance(layer.graphics, AnimationStickerObject):
+            alpha = alpha * layer.graphics.opacity
+        objects.append(
             GraphicsObjectPaint(
                 graphic=layer.graphics,
-                opacity=layer.alpha_at(timeline_time),
+                opacity=alpha,
                 reveal_elapsed=layer.reveal_elapsed_at(timeline_time),
+                sticker=sticker,
             )
-            for layer in layers
-        ),
-        allow_fallback=False,
-    )
+        )
+    return GraphicsPaint(objects=tuple(objects), allow_fallback=False)
 
 
 def _paint_graphics(
@@ -685,7 +720,7 @@ def _iter_video_frames(
             target = resolve_export_video_frame(request.plan, frame_index)
             descriptor = VideoFrameDescriptor(frame_index, frame_index, 1)
             caption = _caption_paint(target.caption_layer)
-            graphics = _graphics_paint(target)
+            graphics = _graphics_paint(target, request.plan, canvas)
             if target.kind is ExportVideoFrameKind.BLACK:
                 if caption is None and graphics is None:
                     payload = _black_video_frame(av, request.spec, descriptor)

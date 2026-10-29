@@ -13,6 +13,7 @@ from movix.core import (
     ClipTransform,
     ContainerStreamBinding,
     EntityId,
+    AnimationStickerObject,
     GraphicObject,
     GraphicsItem,
     LocalSemanticMediaTarget,
@@ -246,6 +247,37 @@ class PreviewCaptionRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PreviewStickerRaster:
+    """One already-rendered animation sticker frame for this monitor frame.
+
+    A pure projection DTO: ``rgba`` is straight-alpha RGBA bytes produced by the
+    single ``movix.media`` animation entry, and the source composition size is
+    kept so the shared graphics stage can preserve the resource aspect ratio.
+    No placement, opacity or Fade is resolved here.
+    """
+
+    width: int
+    height: int
+    rgba: bytes
+    source_width: int
+    source_height: int
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("width", self.width),
+            ("height", self.height),
+            ("source_width", self.source_width),
+            ("source_height", self.source_height),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if not isinstance(self.rgba, bytes):
+            raise TypeError("rgba must be bytes")
+        if len(self.rgba) != self.width * self.height * 4:
+            raise ValueError("rgba must be tightly packed RGBA")
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewGraphicsObject:
     """One Title/Lower Third/Graphic object visible over one Program frame.
 
@@ -264,6 +296,8 @@ class PreviewGraphicsObject:
     opacity: Fraction
     reveal_elapsed: Time | None = None
     fallback_allowed: bool = True
+    sticker: PreviewStickerRaster | None = None
+    sticker_failure: str = ""
 
     def __post_init__(self) -> None:
         for name in ("track_id", "object_id"):
@@ -271,9 +305,33 @@ class PreviewGraphicsObject:
             if not isinstance(value, str) or not value:
                 raise ValueError(f"{name} must be a non-empty EntityId")
         if not isinstance(
-            self.graphic, (TitleObject, LowerThirdObject, GraphicObject)
+            self.graphic,
+            (
+                TitleObject,
+                LowerThirdObject,
+                GraphicObject,
+                AnimationStickerObject,
+            ),
         ):
-            raise TypeError("graphic must be a Title/Lower Third/Graphic value")
+            raise TypeError(
+                "graphic must be a Title/Lower Third/Graphic/AnimationSticker "
+                "value"
+            )
+        if isinstance(self.graphic, AnimationStickerObject):
+            if not isinstance(self.sticker, PreviewStickerRaster):
+                if not self.sticker_failure:
+                    raise ValueError(
+                        "an animation sticker requires a raster or a typed "
+                        "failure reason"
+                    )
+            elif self.sticker_failure:
+                raise ValueError(
+                    "a rendered sticker must not carry a failure reason"
+                )
+        elif self.sticker is not None or self.sticker_failure:
+            raise ValueError(
+                "only an animation sticker carries a raster or failure reason"
+            )
         if isinstance(self.opacity, bool) or not isinstance(
             self.opacity, Fraction
         ):
@@ -423,6 +481,7 @@ class PreviewState:
 __all__ = [
     "PreviewCaptionRequest",
     "PreviewGraphicsObject",
+    "PreviewStickerRaster",
     "PreviewError",
     "PreviewErrorKind",
     "PreviewFrame",

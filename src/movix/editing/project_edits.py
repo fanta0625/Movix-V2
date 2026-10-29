@@ -13,6 +13,7 @@ from typing import TypeAlias
 from uuid import uuid4
 
 from movix.core import (
+    AnimationResource,
     Asset,
     AssetStream,
     AudioStream,
@@ -126,6 +127,27 @@ def _require_entity_id(value: object, *, field_name: str) -> EntityId:
     if not value:
         raise ValueError(f"{field_name} must be a non-empty string")
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class ImportAnimationResourceEdit:
+    """Add one controlled animation resource to the Project."""
+
+    resource: AnimationResource
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource, AnimationResource):
+            raise TypeError("resource must be an AnimationResource")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveAnimationResourceEdit:
+    """Remove one unreferenced animation resource from the Project."""
+
+    resource_id: EntityId
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.resource_id, field_name="resource_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +292,9 @@ class ReselectMediaStreamsEdit:
 
 
 AssetEditOperation: TypeAlias = (
-    ImportMediaAssetsEdit
+    ImportAnimationResourceEdit
+    | RemoveAnimationResourceEdit
+    | ImportMediaAssetsEdit
     | RemoveMediaAssetEdit
     | RelinkMediaAssetEdit
     | ReplaceMediaAssetEdit
@@ -350,6 +374,8 @@ def _build_project_mutation_transaction(
 
 __all__ = [
     "AddCaptionTrackEdit",
+    "ImportAnimationResourceEdit",
+    "RemoveAnimationResourceEdit",
     "AddClipKeyframeEdit",
     "AddClipKeyframesEdit",
     "AddSequenceMarkerEdit",

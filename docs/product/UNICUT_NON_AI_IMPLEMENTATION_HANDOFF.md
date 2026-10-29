@@ -447,8 +447,22 @@
 
 ### 设计准备：受控渲染接口选型
 
+执行状态：**已作为实施任务交付（2026-10-29）**。`TGC-UC-003`（导入/真实悬停预览/添加/参数编辑/Preview/Export/资源失效）
+与 `MA-UC-002`（卡片试听/停止/位置定位/双向互斥）均已接线；证据见
+[动态贴纸与卡片试听验收记录](../../tests/manual_smoke/2026-10-29-animation-stickers.md)。
+当前路线、支持子集及实现边界以
+[Titles / Graphics Contract §12](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)和
+[选型证据](../../tests/manual_smoke/2026-10-29-lottie-renderer-selection.md)为准。
+下述选型顺序保留为决策背景；接手时先核实既有证据与 diff，不重启已经完成的比较。
+本节是**一个端到端实施任务**：地基、绑定、模型、消费者、UI、验证都是内部步骤，不是逐步请求授权的停止点。
+
+候选复核已完成（同日第二轮）：`dotlottie-rs` 固定到 Git `v0.1.60`（`03cb06ac`，内置 ThorVG 1.1.3）后，
+不再需要 Conan，低层 `TvgAnimation`/`TvgRenderer` 能完成受控指定帧渲染，输出与直接 `thorvg-sys` **逐字节一致**；
+不采用它是由于控制边界（ThorVG `file-io` 无法关断、额外播放器/资产解析面）与 Git+子模块依赖成本，
+**不是“不能用”**。结论与反例均在上述两处证据中，本条不重复。
+
 已确定验证顺序：**第 11 节收口后，优先验证 `dotlottie-rs` 的受控渲染接口，再据结果决定采用它还是直接接 ThorVG。**
-这是一项待执行的选型计划，不表示依赖、支持子集、持久对象模型或 schema 已 Accepted，也不表示功能已实现。
+该顺序已执行完毕，保留为决策背景，不再是待执行计划。
 本节记录实施准备；最终公开行为与 owner 决定仍须写入 Titles/Media 对应契约。
 
 - 首选候选：[LottieFiles/dotlottie-rs](https://github.com/LottieFiles/dotlottie-rs)。评估其
@@ -471,6 +485,19 @@
 
 ```text
 在 E:\projects\Movix-V2 实施“动态贴纸与 Lottie”，对齐 E:\projects\unicut 的相关非 AI 用户操作。
+
+执行方式：用户要求将第 12 项作为一个任务连续完成，不再每完成一步询问“是否开始下一步”。承接已有未提交的原生实现与设计，核验归属后继续到 TGC-UC-003 与 MA-UC-002 的完整产品闭环。不要因步骤编号、耗时或上下文压缩结束任务；压缩后保留已完成结果继续工作。仅遇有效来源实质冲突、需要用户决定的产品结果、额外权限或无法排除的外部阻塞时停止受影响分支，并继续独立工作。不得为追求一次交付跳过校验或假报完成。
+
+当前起点：读取 Titles/Graphics Contract §12、tests/manual_smoke/2026-10-29-lottie-renderer-selection.md、native/env_manifest.json 与 native/movix_native/src/lottie.rs。已有回流选择 thorvg-sys vendored ThorVG，包含受控校验与引擎串行化；先核验这些结果，不机械重做 dotlottie-rs 选型，不把单帧性能或重复测试成功外推成完整产品保证。原生原语尚无消费者不能作为本任务终点。
+
+在本任务内按依赖连续完成：
+1. 核验并复用原生原语，接 pyo3 与 movix.media 的唯一受控入口、资源身份/生命周期和结构化失败；不得复制一套 Python 校验或替代 renderer。
+2. 按已记录设计完成 Core 动画资源/贴纸对象、codec、editing、Program 时间映射与资源解析；检查精确速度、循环、trim/split、锁轨、stale、Undo/Redo。schema 以执行时基线与 owner 契约为准；全部消费者就绪后同批原子切换，不以半接线 schema 为交付。
+3. 接通卡片、Preview、Export 的同一路径真实渲染与资源冻结/失效，完成导入/选择/悬停/添加、Timeline/Inspector 正式控件及 zh_CN。
+4. 完成 MA-UC-002 音乐卡片试听、停止与定位及 Program/Source/旁白试听互斥；沿用已确定 owner，剩余必要设计在同任务用 movix-strategy 收口，不因“需要设计”自动拆出下一任务。取消、切标签、关闭和资源变化撤销接受权，旧回调不得影响新播放。
+5. 完成正式 Workspace 语义回归、真实像素与 PCM/导出证据、原生构建与测试、受影响契约及最终完整 pytest；复用未变化代码的有效证据。复审整体 diff 后一次交付逐需求结果和真实剩余限制。
+
+停止线：第 12 项完成前不主动建议提交某个内部步骤；不留只被测试消费的原语作为最终结果。若确有阻塞，准确交付尚未闭环的状态，不把 foundation、按钮或静态缩略图计为完成。禁止 git add/commit/push；当前提示词修改不授权立刻启动实现，用户将本节作为实施任务下达时才开始。
 
 先读取 AGENTS.md、docs/PROJECT_CONTEXT.md 和 docs/DOCUMENTATION_INDEX.md。
 需求锚点：

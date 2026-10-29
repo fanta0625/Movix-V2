@@ -29,14 +29,15 @@
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（202）
+## 2. `movix.core`（222）
 
 公共入口：`from movix.core import ...`。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | Project JSON error/版本 / `movix.core._project_document_fields`, `movix.core._project_codec` | `ProjectFormatError`, `ProjectFormatErrorCode`, `PROJECT_JSON_SCHEMA` | [Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_composite_project_chain.py` |
-| Project aggregate与Sequence / `movix.core._project` | `Project`, `Sequence` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_composite_project_aggregate.py` |
+| Project aggregate与Sequence / `movix.core._project` | `Project`, `Sequence` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.16](formats/PROJECT_JSON_V0_16.md)，`tests/core/test_composite_project_aggregate.py` |
+| 动态贴纸资源与对象 / `movix.core._animation_sticker` | `AnimationResource`, `AnimationPlayback`, `AnimationStickerObject`, `animation_source_frame`, `is_content_sha256`, `ANIMATION_FORMAT_LOTTIE_JSON`, `ANIMATION_FORMATS`, `ANIMATION_NAME_MAX_LENGTH`, `ANIMATION_PLAYBACK_SPEED_MIN`, `ANIMATION_PLAYBACK_SPEED_MAX`, `ANIMATION_RESOURCE_MAX_BYTES`, `ANIMATION_RESOURCE_MAX_DIMENSION`, `ANIMATION_RESOURCE_MAX_FRAME_COUNT`, `ANIMATION_RESOURCE_MAX_FRAME_RATE`, `ANIMATION_STICKER_MIN_WIDTH_FRACTION`, `ANIMATION_STICKER_MAX_WIDTH_FRACTION` | [Titles / Graphics Contract §12](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md#12-动态贴纸与-lottietgc-uc-003)、[Project JSON v0.16](formats/PROJECT_JSON_V0_16.md)，`tests/core/test_animation_sticker.py`、`tests/program/test_program_animation_sticker.py` |
 | semantic snapshot / `movix.core._project_snapshot` | `ProjectSemanticSnapshot`, `create_project_semantic_snapshot`, `create_cover_content_digest` | [Project JSON v0.15](formats/PROJECT_JSON_V0_15.md)，`tests/core/test_project_semantic_snapshot_foundation.py`、`tests/core/test_sequence_cover_frame.py` |
 | Sequence节目设置 / `movix.core._sequence_program` | `ProgramCanvas`, `ProgramSettings` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_project_aggregate.py` |
 | Sequence point marker / `movix.core._sequence_marker` | `MarkerColor`, `SequenceMarker` | [Sequence / Program Model §4.3.1](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_sequence_marker.py` |
@@ -128,7 +129,7 @@
 
 上述51项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（151）
+## 7. `movix.media`（166）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -147,7 +148,8 @@
 | Timeline filmstrip sampling / `movix.media.timeline_filmstrip` | `TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION`, `TimelineFilmstripOwner`, `TimelineFilmstripSampleArtifact`, `TimelineFilmstripSampleDelivery`, `TimelineFilmstripSampleIdentity`, `TimelineFilmstripSampleRequest`, `TimelineFilmstripSampleResult`, `TimelineFilmstripSampleSubscription` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)，`tests/media/test_timeline_filmstrip.py` |
 | Timeline waveform peak sampling / `movix.media.timeline_waveform` | `TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION`, `WAVEFORM_BASE_BUCKET_SAMPLES`, `WAVEFORM_CHUNK_BUCKETS`, `WAVEFORM_CHUNK_SAMPLES`, `AudioWaveformSource`, `TimelineWaveformChunkArtifact`, `TimelineWaveformChunkDelivery`, `TimelineWaveformChunkIdentity`, `TimelineWaveformChunkRequest`, `TimelineWaveformChunkResult`, `TimelineWaveformChunkSubscription`, `TimelineWaveformOwner` | [Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/media/test_timeline_waveform.py` |
 | 共享物理 compositor / `movix.media.compositing` | `CanvasCompositorLayer`, `compose_program_canvas_layers`, `encode_native_effect` | [Effects / Compositing Contract §6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)，`tests/media/test_program_canvas_compositor.py`、`tests/media/test_effect_compositor.py`、`tests/export/test_shared_compositor_consumption.py`、`tests/export/test_blend_export_backend.py`、`tests/ui/test_preview_blend_pixels.py` |
-| 共享图文光栅化 / `movix.media.graphics_rendering` | `GraphicsPaint`, `GraphicsPaintReport`, `GraphicsObjectPaint`, `GraphicsPreviewPaint`, `GraphicsFontResolution`, `graphics_display_raster_size`, `graphics_font_reliability`, `graphics_text_length_ok`, `paint_graphics_on_canvas`, `paint_graphics_preview_on_canvas`, `resolve_graphics_fonts_for_preview` | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/media/test_graphics_rendering.py` |
+| 动态贴纸资源 / `movix.media.animation` | `AnimationDocumentProbe`, `AnimationRaster`, `AnimationResourceResolution`, `AnimationResourceResolver`, `AnimationResourceState`, `AnimationStickerRaster`, `animation_resource_resolution`, `probe_animation_document`, `probe_animation_target`, `render_animation_frame`, `render_animation_sticker`, `ANIMATION_RESOURCE_MISSING`, `ANIMATION_RESOURCE_CORRUPT`, `ANIMATION_RESOURCE_UNREADABLE`, `ANIMATION_STICKER_MAX_RASTER_WIDTH` | [Titles / Graphics Contract §12](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md#12-动态贴纸与-lottietgc-uc-003)、[Project JSON v0.16](formats/PROJECT_JSON_V0_16.md)，`tests/media/test_animation_resource.py`、`tests/media/test_animation_graphics_stage.py`、`tests/export/test_animation_sticker_export.py` |
+| 共享图文光栅化 / `movix.media.graphics_rendering` | `GraphicsPaint`, `GraphicsPaintReport`, `GraphicsObjectPaint`, `GraphicsPreviewPaint`, `GraphicsFontResolution`, `AnimationStickerRaster`, `graphics_display_raster_size`, `graphics_font_reliability`, `graphics_text_length_ok`, `paint_graphics_on_canvas`, `paint_graphics_preview_on_canvas`, `resolve_graphics_fonts_for_preview` | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/media/test_graphics_rendering.py` |
 | 共享字幕光栅化 / `movix.media.caption_rendering` | `CaptionPaint`, `CaptionPaintReport`, `CaptionFontObservation`, `CaptionFontResolution`, `caption_font_families`, `observe_caption_font`, `caption_missing_glyphs`, `caption_display_raster_size`, `resolve_caption_font_for_preview`, `paint_caption_on_canvas` | [Caption Contract §7/§9](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)、[ADR-0012](adr/0012-caption-text-layout-and-shared-rasterizer.md)，`tests/media/test_caption_rendering.py`、`tests/ui/test_qt_preview_caption_pixels.py` |
 
 上述114项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state、representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner与共享物理 compositor的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
@@ -180,12 +182,12 @@
 
 ## 10. UI公共入口
 
-### 10.1 `movix.ui`（24）
+### 10.1 `movix.ui`（25）
 
 | Owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | `movix.ui.intents` | `DeleteClipIntent`, `MoveClipIntent`, `MoveMarkerIntent`, `RippleTrimClipEndIntent`, `RippleTrimClipStartIntent`, `RollTrimIntent`, `SlideClipIntent`, `SlipClipIntent`, `SplitClipIntent`, `TrimClipEndIntent`, `TrimClipStartIntent` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/` |
-| `movix.ui.preview` | `PreviewError`, `PreviewErrorKind`, `PreviewFrame`, `PreviewLayerRequest`, `PreviewCreativeLut`, `PreviewRequest`, `PreviewState`, `PreviewStatus`, `PreviewCaptionRequest` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)、[Caption Contract §9](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/ui/test_qt_preview.py`、`tests/ui/test_qt_preview_caption_pixels.py` |
+| `movix.ui.preview` | `PreviewError`, `PreviewErrorKind`, `PreviewFrame`, `PreviewLayerRequest`, `PreviewCreativeLut`, `PreviewRequest`, `PreviewState`, `PreviewStatus`, `PreviewCaptionRequest`, `PreviewStickerRaster` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)、[Caption Contract §9](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/ui/test_qt_preview.py`、`tests/ui/test_qt_preview_caption_pixels.py` |
 | `movix.ui._color_editor` | `ClipColorProjection` | [Color Contract](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/ui/test_clip_color_semantic.py` |
 | `movix.ui._lut_editor` | `ClipLutProjection`, `LutLibraryItem` | [Color Contract §12](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/ui/test_qt_clip_lut_semantic.py` |
 

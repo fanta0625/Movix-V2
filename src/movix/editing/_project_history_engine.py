@@ -10,6 +10,7 @@ from movix.core._project_snapshot import create_project_semantic_snapshot
 from movix.core._validation import validate_entity_id
 
 from ._project_history import (
+    AnimationResourceCollectionChange,
     AssetCollectionChange,
     SequenceChange,
     TimelineChange,
@@ -360,6 +361,37 @@ def _apply_change(
                 },
             )
         candidate._replace_sequence(target)
+        return candidate
+    if isinstance(change, AnimationResourceCollectionChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        if not isinstance(candidate, Project):
+            raise _EngineRejection(
+                invalid_code,
+                "Animation resource change requires a composite Project",
+                {"reason": "project_backend_mismatch"},
+            )
+        if change.project_id != candidate.id:
+            raise _EngineRejection(
+                conflict_code,
+                "Current Project does not match the declared animation "
+                "resource change",
+                {
+                    "reason": "project_identity_mismatch",
+                    "project_id": change.project_id,
+                },
+            )
+        if candidate.animation_resources != expected:
+            raise _EngineRejection(
+                conflict_code,
+                "Current animation resource set does not match the declared "
+                "state",
+                {
+                    "reason": "animation_resource_collection_state_mismatch",
+                    "project_id": change.project_id,
+                },
+            )
+        candidate._replace_animation_resources(target)
         return candidate
     if isinstance(change, AssetCollectionChange):
         expected = change.before if forward else change.after

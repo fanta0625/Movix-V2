@@ -18,6 +18,7 @@ from ._lut_editor import ClipLutProjection, LutLibraryItem
 from .preview import (
     PreviewCaptionRequest,
     PreviewGraphicsObject,
+    PreviewStickerRaster,
     PreviewError,
     PreviewErrorKind,
     PreviewFrame,
@@ -37,6 +38,7 @@ __all__ = [
     "MoveMarkerIntent",
     "PreviewCaptionRequest",
     "PreviewGraphicsObject",
+    "PreviewStickerRaster",
     "PreviewError",
     "PreviewErrorKind",
     "PreviewFrame",

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -529,5 +529,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.export_plan.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.15",
+    "schema": "movix.project.v0.16",
     "id": "export-vector-project",
     "name": "Export vector",
     "metadata": {},
@@ -249,7 +249,8 @@
         }
       ],
       "transitions": []
-    }
+    },
+    "animation_resources": []
   },
   "cases": [
     {

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from movix.core import (
     GRAPHICS_TEXT_MAX_CHARACTERS,
+    AnimationStickerObject,
     GraphicObject,
     GraphicsColor,
     GraphicsFont,
@@ -42,11 +43,38 @@ from movix.core import (
 )
 
 from ._native import load_native_module
+from .animation import AnimationRaster
 from .compositing import _native_error_parts
 from .errors import MediaError, _media_error
 
 if TYPE_CHECKING:  # pragma: no cover - typing-only import
     from types import ModuleType
+
+
+@dataclass(frozen=True, slots=True)
+class AnimationStickerRaster:
+    """One already-rasterized animation sticker frame for one program frame.
+
+    ``raster`` carries straight-alpha RGBA bytes rendered by the single
+    ``movix.media.animation`` entry; ``source_width``/``source_height`` are the
+    resource's declared composition facts, used to preserve the aspect ratio
+    when the sticker is placed on the Program Canvas. No placement, opacity or
+    Fade is resolved here: those stay Core values on the sticker object.
+    """
+
+    raster: AnimationRaster
+    source_width: int
+    source_height: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.raster, AnimationRaster):
+            raise TypeError("raster must be an AnimationRaster")
+        for name, value in (
+            ("source_width", self.source_width),
+            ("source_height", self.source_height),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,12 +91,31 @@ class GraphicsObjectPaint:
     graphic: GraphicsItem
     opacity: Fraction = Fraction(1)
     reveal_elapsed: Time | None = None
+    sticker: AnimationStickerRaster | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(
-            self.graphic, (TitleObject, LowerThirdObject, GraphicObject)
+            self.graphic,
+            (
+                TitleObject,
+                LowerThirdObject,
+                GraphicObject,
+                AnimationStickerObject,
+            ),
         ):
-            raise TypeError("graphic must be a Title/Lower Third/Graphic value")
+            raise TypeError(
+                "graphic must be a Title/Lower Third/Graphic/AnimationSticker "
+                "value"
+            )
+        if isinstance(self.graphic, AnimationStickerObject):
+            if not isinstance(self.sticker, AnimationStickerRaster):
+                raise TypeError(
+                    "an animation sticker requires its rendered frame raster"
+                )
+        elif self.sticker is not None:
+            raise ValueError(
+                "only an animation sticker accepts a rendered frame raster"
+            )
         if isinstance(self.opacity, bool) or not isinstance(
             self.opacity, Fraction
         ):
@@ -155,6 +202,8 @@ def _text_blocks(graphic: GraphicsItem) -> tuple[GraphicsTextBlock, ...]:
 
 
 def _shapes(graphic: GraphicsItem) -> tuple[GraphicsShapeStyle, ...]:
+    if isinstance(graphic, AnimationStickerObject):
+        return ()
     if isinstance(graphic, GraphicObject):
         return (graphic.shape,)
     if graphic.background is None:
@@ -246,15 +295,58 @@ def _native_reveal(
     )
 
 
+def _sticker_raster(
+    module: ModuleType,
+    item: GraphicsObjectPaint,
+    canvas: ProgramCanvas,
+) -> object:
+    """Encode one rendered sticker frame with its exact display rectangle.
+
+    The Core sticker owns the normalized top-left position and width; the height
+    is derived from the resource's declared aspect ratio and the display-raster
+    aspect, so placement stays one persistent value and the same projection runs
+    in Preview and Export.
+    """
+
+    sticker = item.graphic
+    frame = item.sticker
+    if not isinstance(sticker, AnimationStickerObject):
+        raise TypeError("item.graphic must be an animation sticker")
+    if not isinstance(frame, AnimationStickerRaster):
+        raise TypeError("an animation sticker requires a rendered frame raster")
+    display_width, display_height = graphics_display_raster_size(canvas)
+    height_fraction = (
+        sticker.width_fraction
+        * Fraction(frame.source_height, frame.source_width)
+        * Fraction(display_width, display_height)
+    )
+    return module.NativeGraphicsRaster(
+        sticker.x_fraction.numerator,
+        sticker.x_fraction.denominator,
+        sticker.y_fraction.numerator,
+        sticker.y_fraction.denominator,
+        sticker.width_fraction.numerator,
+        sticker.width_fraction.denominator,
+        height_fraction.numerator,
+        height_fraction.denominator,
+        frame.raster.width,
+        frame.raster.height,
+        frame.raster.rgba,
+    )
+
+
 def _to_native_graphics(
     module: ModuleType,
     paint: GraphicsPaint,
     fonts: Sequence[GraphicsFont | None] | None,
+    canvas: ProgramCanvas,
 ) -> object:
     """Encode one GraphicsPaint as the native pure-value layer."""
 
     if not isinstance(paint, GraphicsPaint):
         raise TypeError("paint must be a GraphicsPaint")
+    if not isinstance(canvas, ProgramCanvas):
+        raise TypeError("canvas must be a ProgramCanvas")
     objects = []
     for index, item in enumerate(paint.objects):
         graphic = item.graphic
@@ -276,6 +368,11 @@ def _to_native_graphics(
                     reveal,
                 )
             )
+        rasters = (
+            []
+            if item.sticker is None
+            else [_sticker_raster(module, item, canvas)]
+        )
         objects.append(
             module.NativeGraphicsObject(
                 item.opacity.numerator,
@@ -285,6 +382,7 @@ def _to_native_graphics(
                     for shape in _shapes(graphic)
                 ],
                 texts,
+                rasters,
             )
         )
     return module.NativeGraphicsLayer(
@@ -494,7 +592,7 @@ def _paint(
             width,
             height,
             canvas_rgb24,
-            _to_native_graphics(module, paint, fonts),
+            _to_native_graphics(module, paint, fonts, canvas),
         )
     except module.NativeMediaError as error:
         raise _native_error(error) from None
@@ -539,6 +637,7 @@ def paint_graphics_preview_on_canvas(
 
 
 __all__ = [
+    "AnimationStickerRaster",
     "GraphicsFontResolution",
     "GraphicsObjectPaint",
     "GraphicsPaint",

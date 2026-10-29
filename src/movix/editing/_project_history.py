@@ -200,8 +200,60 @@ class AssetCollectionChange:
         return ("assets", self.project_id)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class AnimationResourceCollectionChange:
+    """The Project-owned animation resource set before/after one edit."""
+
+    project_id: EntityId
+    before: tuple[object, ...]
+    after: tuple[object, ...]
+
+    def __init__(
+        self,
+        *,
+        project_id: EntityId,
+        before: Sequence[object],
+        after: Sequence[object],
+    ) -> None:
+        from movix.core import AnimationResource
+
+        resolved_project_id = validate_entity_id(project_id)
+        before_values = _require_ordered_sequence(before, field_name="before")
+        after_values = _require_ordered_sequence(after, field_name="after")
+        for side_name, resources in (
+            ("before", before_values),
+            ("after", after_values),
+        ):
+            if any(
+                not isinstance(resource, AnimationResource)
+                for resource in resources
+            ):
+                raise TypeError(
+                    f"{side_name} must contain AnimationResource values"
+                )
+            resource_ids = [resource.id for resource in resources]
+            if len(resource_ids) != len(set(resource_ids)):
+                raise ValueError(
+                    f"{side_name} animation resource IDs must be unique"
+                )
+        object.__setattr__(self, "project_id", resolved_project_id)
+        object.__setattr__(self, "before", before_values)
+        object.__setattr__(self, "after", after_values)
+
+    @property
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("animation_resources", self.project_id)
+
+
 ProjectChange: TypeAlias = (
-    AssetCollectionChange | SequenceChange | TimelineChange
+    AssetCollectionChange
+    | AnimationResourceCollectionChange
+    | SequenceChange
+    | TimelineChange
 )
 
 
@@ -243,6 +295,23 @@ def _merge_changes(
             before_main_media_track_id=previous.before_main_media_track_id,
             after_main_media_track_id=current.after_main_media_track_id,
         )
+    if isinstance(previous, AnimationResourceCollectionChange) and isinstance(
+        current, AnimationResourceCollectionChange
+    ):
+        if previous.project_id != current.project_id:
+            raise ValueError(
+                "Consecutive animation resource changes must keep Project "
+                "identity"
+            )
+        if previous.after != current.before:
+            raise ValueError(
+                "Consecutive animation resource changes must be continuous"
+            )
+        return AnimationResourceCollectionChange(
+            project_id=previous.project_id,
+            before=previous.before,
+            after=current.after,
+        )
     if isinstance(previous, AssetCollectionChange) and isinstance(
         current, AssetCollectionChange
     ):
@@ -282,6 +351,7 @@ class ProjectChangeSet:
                     SequenceChange,
                     TimelineChange,
                     AssetCollectionChange,
+                    AnimationResourceCollectionChange,
                 ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")

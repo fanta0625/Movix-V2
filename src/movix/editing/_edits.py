@@ -28,6 +28,7 @@ from uuid import uuid4
 
 from movix.core import (
     AnimatableParameter,
+    AnimationStickerObject,
     GraphicObject,
     GraphicsFade,
     GraphicsItem,
@@ -93,6 +94,7 @@ from ._operations import (
     place_clip,
 )
 from ._project_history import (
+    AnimationResourceCollectionChange,
     AssetCollectionChange,
     SequenceChange,
     TimelineChange,
@@ -1862,7 +1864,15 @@ def _require_graphics_objects(
 
 
 def _require_graphics_object(value: object, *, field_name: str) -> object:
-    if not isinstance(value, (TitleObject, LowerThirdObject, GraphicObject)):
+    if not isinstance(
+        value,
+        (
+            TitleObject,
+            LowerThirdObject,
+            GraphicObject,
+            AnimationStickerObject,
+        ),
+    ):
         raise TypeError(f"{field_name} must be a graphics object")
     return value
 
@@ -2314,6 +2324,9 @@ _DEFAULT_NAMES = {
     RenameSequenceMarkerEdit: "Rename Sequence Marker",
     RecolorSequenceMarkerEdit: "Recolor Sequence Marker",
     DeleteSequenceMarkerEdit: "Delete Sequence Marker",
+    # Model-independent Asset/resource edits (project_edits) are added below
+    # the graph entries so the single fallback-name table stays complete.
+
 }
 
 
@@ -2995,13 +3008,25 @@ def _apply_operation(
     operation: GraphEditOperation,
 ) -> Project:
     from .project_edits import (
+        ImportAnimationResourceEdit,
         ImportMediaAssetsEdit,
         RelinkMediaAssetEdit,
+        RemoveAnimationResourceEdit,
         RemoveMediaAssetEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
     )
 
+    if isinstance(operation, ImportAnimationResourceEdit):
+        candidate = project._clone_for_edit()
+        candidate.add_animation_resource(operation.resource)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, RemoveAnimationResourceEdit):
+        candidate = project._clone_for_edit()
+        candidate.remove_animation_resource(operation.resource_id)
+        candidate.validate()
+        return candidate
     if isinstance(operation, ImportMediaAssetsEdit):
         candidate = project._clone_for_edit()
         candidate._replace_assets((*candidate.assets, *operation.assets))
@@ -3869,12 +3894,41 @@ def _apply_graphics_operation(
     )
 
 
+def _default_operation_name(operation: object) -> str:
+    """Return the fallback history name for one supported operation."""
+
+    name = _DEFAULT_NAMES.get(type(operation))
+    if name is not None:
+        return name
+    from .project_edits import (
+        ImportAnimationResourceEdit,
+        ImportMediaAssetsEdit,
+        RelinkMediaAssetEdit,
+        RemoveAnimationResourceEdit,
+        RemoveMediaAssetEdit,
+        ReplaceMediaAssetEdit,
+        ReselectMediaStreamsEdit,
+    )
+
+    return {
+        ImportAnimationResourceEdit: "Import Animation Resource",
+        RemoveAnimationResourceEdit: "Remove Animation Resource",
+        ImportMediaAssetsEdit: "Import Media Assets",
+        RemoveMediaAssetEdit: "Remove Media Asset",
+        RelinkMediaAssetEdit: "Relink Media Asset",
+        ReplaceMediaAssetEdit: "Replace Media Asset",
+        ReselectMediaStreamsEdit: "Reselect Media Streams",
+    }.get(type(operation), "Edit Project")
+
+
 def _is_supported_graph_operation(operation: object) -> bool:
     """Accept composite graph edits plus the model-independent Asset edits."""
 
     from .project_edits import (
+        ImportAnimationResourceEdit,
         ImportMediaAssetsEdit,
         RelinkMediaAssetEdit,
+        RemoveAnimationResourceEdit,
         RemoveMediaAssetEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
@@ -3884,6 +3938,8 @@ def _is_supported_graph_operation(operation: object) -> bool:
         operation,
         (
             *GraphEditOperation.__args__,
+            ImportAnimationResourceEdit,
+            RemoveAnimationResourceEdit,
             ImportMediaAssetsEdit,
             RemoveMediaAssetEdit,
             RelinkMediaAssetEdit,
@@ -4097,8 +4153,19 @@ def _transaction_for_candidate(
         else f"transaction-{uuid4().hex}"
     )
     changes: list[
-        AssetCollectionChange | TimelineChange | SequenceChange
+        AnimationResourceCollectionChange
+        | AssetCollectionChange
+        | TimelineChange
+        | SequenceChange
     ] = []
+    if next_project.animation_resources != project.animation_resources:
+        changes.append(
+            AnimationResourceCollectionChange(
+                project_id=project.id,
+                before=project.animation_resources,
+                after=next_project.animation_resources,
+            )
+        )
     if next_project.assets != project.assets:
         changes.append(
             AssetCollectionChange(
@@ -4199,5 +4266,5 @@ def build_transaction(
         impact_summary=impact_summary,
         origin=origin,
         transaction_id=transaction_id,
-        fallback_name=_DEFAULT_NAMES[type(operation)],
+        fallback_name=_default_operation_name(operation),
     )

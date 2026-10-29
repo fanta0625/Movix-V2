@@ -34,6 +34,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from ._animation_sticker import (
+    AnimationResource,
+    AnimationStickerObject,
+    validate_animation_resource_references,
+)
 from ._caption import validate_caption_cues_against_program
 from ._clip import validate_clip_media_bindings
 from ._color import VideoColorInterpretation
@@ -152,6 +157,7 @@ class Project:
         sequence: Sequence,
         timeline: Timeline,
         metadata: Metadata | None = None,
+        animation_resources: Sequence[AnimationResource] = (),
     ) -> None:
         project_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -178,6 +184,9 @@ class Project:
         self._assets: tuple[Asset, ...] = ()
         self._sequence = sequence
         self._timeline = timeline
+        self._animation_resources: tuple[AnimationResource, ...] = tuple(
+            animation_resources
+        )
         self._metadata = validate_metadata(metadata)
         self.validate()
 
@@ -196,6 +205,12 @@ class Project:
     @property
     def assets(self) -> tuple[Asset, ...]:
         return self._assets
+
+    @property
+    def animation_resources(self) -> tuple[AnimationResource, ...]:
+        """The persistent controlled animation resources of this Project."""
+
+        return self._animation_resources
 
     @property
     def color_interpretations(self) -> tuple[VideoColorInterpretation, ...]:
@@ -286,6 +301,89 @@ class Project:
             path=f"assets.{requested_id}",
             details={"entity_type": "asset"},
         )
+
+    def get_animation_resource(
+        self, resource_id: EntityId
+    ) -> AnimationResource:
+        """Return one persistent animation resource or raise a typed error."""
+
+        requested_id = validate_entity_id(resource_id)
+        for resource in self._animation_resources:
+            if resource.id == requested_id:
+                return resource
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Project animation resource was not found",
+            entity_id=requested_id,
+            path=f"animation_resources.{requested_id}",
+            details={"entity_type": "animation_resource"},
+        )
+
+    def add_animation_resource(self, resource: AnimationResource) -> None:
+        """Publish one animation resource, rejecting duplicate identity."""
+
+        if not isinstance(resource, AnimationResource):
+            raise CoreError(
+                ErrorCode.INVALID_ANIMATION,
+                "Animation resources must be AnimationResource values",
+                path="animation_resources",
+                details={"reason": "invalid_animation_resource"},
+            )
+        if any(
+            existing.id == resource.id
+            for existing in self._animation_resources
+        ):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Animation resource ID already exists in this Project",
+                entity_id=resource.id,
+                path=f"animation_resources.{resource.id}",
+            )
+        self._replace_animation_resources(
+            (*self._animation_resources, resource)
+        )
+
+    def remove_animation_resource(
+        self, resource_id: EntityId
+    ) -> AnimationResource:
+        """Remove one unreferenced animation resource."""
+
+        resource = self.get_animation_resource(resource_id)
+        for track in self._timeline.graphics_tracks:
+            for item in track.graphics_objects:
+                if (
+                    isinstance(item, AnimationStickerObject)
+                    and item.resource_id == resource.id
+                ):
+                    raise CoreError(
+                        ErrorCode.ENTITY_IN_USE,
+                        "Animation resource is referenced by a sticker",
+                        entity_id=resource.id,
+                        path=f"animation_resources.{resource.id}",
+                        details={
+                            "track_id": track.id,
+                            "object_id": item.id,
+                        },
+                    )
+        self._replace_animation_resources(
+            tuple(
+                value
+                for value in self._animation_resources
+                if value.id != resource.id
+            )
+        )
+        return resource
+
+    def _replace_animation_resources(
+        self, resources: Sequence[AnimationResource]
+    ) -> None:
+        previous = self._animation_resources
+        self._animation_resources = tuple(resources)
+        try:
+            self.validate()
+        except CoreError:
+            self._animation_resources = previous
+            raise
 
     def get_color_interpretation(
         self,
@@ -511,6 +609,28 @@ class Project:
             )
         for interpretation in self.color_interpretations:
             self._validate_color_target(interpretation)
+        resource_ids = {resource.id for resource in self._animation_resources}
+        if len(resource_ids) != len(self._animation_resources):
+            seen: set[EntityId] = set()
+            duplicate: EntityId | None = None
+            for resource in self._animation_resources:
+                if resource.id in seen:
+                    duplicate = resource.id
+                    break
+                seen.add(resource.id)
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Project animation resource IDs must be unique",
+                entity_id=duplicate,
+                path=f"animation_resources.{duplicate}",
+            )
+        for track in self._timeline.graphics_tracks:
+            for item in track.graphics_objects:
+                if isinstance(item, AnimationStickerObject):
+                    validate_animation_resource_references(
+                        resources=self._animation_resources,
+                        sticker=item,
+                    )
         if self._sequence.cover_frame is not None:
             self._validate_cover_frame_alignment(self._sequence.cover_frame)
         edit_rate = self._sequence.program_settings.edit_rate
@@ -544,6 +664,7 @@ class Project:
         clone._assets = self._assets
         clone._sequence = self._sequence
         clone._timeline = self._timeline
+        clone._animation_resources = self._animation_resources
         clone._metadata = self._metadata
         return clone
 

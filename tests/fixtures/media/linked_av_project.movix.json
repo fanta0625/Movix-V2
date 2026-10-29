@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -1025,5 +1025,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

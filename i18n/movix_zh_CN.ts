@@ -1884,6 +1884,21 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
 </context>
 <context>
     <name>_WorkspaceMediaPanel</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py"/>
+        <source>试听</source>
+        <translation>试听</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py"/>
+        <source>Audition the selected audio asset</source>
+        <translation>试听所选音频素材</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py"/>
+        <source>Audition position</source>
+        <translation>试听位置</translation>
+    </message>
     <message><source>Remove from Project…</source><translation>从项目移除…</translation></message>
     <message><source>Remove the selected Asset from the Project</source><translation>从项目移除所选素材</translation></message>
     <message>
@@ -3397,6 +3412,26 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>The sticker change was not saved. Check the Track lock, the object overlap, the Fade length and the project revision.</source>
+        <translation>贴纸修改未能保存。请检查轨道锁定、对象重叠、Fade 长度与工程修订。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Audition is unavailable: {0}</source>
+        <translation>试听不可用：{0}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>The selected asset has no playable audio stream.</source>
+        <translation>所选素材没有可播放的音频流。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>The animation change was not saved. Check the document, its supported features and the project revision.</source>
+        <translation>动画修改未能保存。请检查文档、其支持的特性与工程修订。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
         <source>The creative LUT could not be applied. Check the Track lock, the Clip target and the project revision.</source>
         <translation>创意 LUT 未能应用。请检查轨道锁定、片段目标与工程修订。</translation>
     </message>
@@ -4881,4 +4916,144 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
     <message><source>The stored cover image is unavailable. Choose a cover again.</source><translation>已存储的封面图像不可用。请重新选择封面。</translation></message>
   </context>
+    <context>
+        <name>AnimationStickerPanel</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Import…</source>
+        <translation>导入…</translation>
+    </message>
+
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Dynamic stickers</source>
+        <translation>动态贴纸</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Import animation…</source>
+        <translation>导入动画…</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Import animation</source>
+        <translation>导入动画</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Lottie JSON (*.json)</source>
+        <translation>Lottie JSON (*.json)</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Remove resource</source>
+        <translation>移除资源</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Hover a sticker to preview it</source>
+        <translation>将鼠标悬停在贴纸上即可预览</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Add sticker at playhead</source>
+        <translation>在播放头添加贴纸</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>No sticker selected</source>
+        <translation>未选择贴纸</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Duration (s)</source>
+        <translation>时长（秒）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Speed (x)</source>
+        <translation>速度（倍）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Source frame</source>
+        <translation>源帧</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Loop</source>
+        <translation>循环</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>X (%)</source>
+        <translation>X（%）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Y (%)</source>
+        <translation>Y（%）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Width (%)</source>
+        <translation>宽度（%）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Opacity (%)</source>
+        <translation>不透明度（%）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Fade in (s)</source>
+        <translation>淡入（秒）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Fade out (s)</source>
+        <translation>淡出（秒）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Reset</source>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Animation unavailable: {0}</source>
+        <translation>动画不可用：{0}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Check the sticker values (speed 1/8–8, 0–100%).</source>
+        <translation>请检查贴纸参数（速度 1/8–8，0–100%）。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>{0} · {1} frames · {2} fps</source>
+        <translation>{0} · {1} 帧 · {2} fps</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_animation_sticker_panel.py"/>
+        <source>Sticker on {0}</source>
+        <translation>贴纸：{0}</translation>
+    </message>
+    </context>
 </TS>

@@ -9,6 +9,8 @@ from movix.core._project_snapshot import (
     ProjectSemanticSnapshot,
 )
 from movix.core import (
+    AnimationResource,
+    AnimationStickerObject,
     AudioFadeEnvelope,
     CaptionLanguage,
     CaptionStyle,
@@ -35,6 +37,7 @@ from movix.core import (
     TimeRange,
     TransitionColor,
     VideoColorInterpretation,
+    animation_source_frame,
     graphics_fade_alpha,
     VideoDisplayTransform,
     VideoFrameRateMode,
@@ -558,6 +561,7 @@ class ProgramGraphicsLayer:
     timeline_range: TimeRange
     graphics: GraphicsItem
     frame_time: Time | None = None
+    animation_resource: AnimationResource | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -572,9 +576,28 @@ class ProgramGraphicsLayer:
             raise TypeError("kind must be a GraphicsKind")
         _require_time_range(self.timeline_range, field_name="timeline_range")
         if not isinstance(
-            self.graphics, (TitleObject, LowerThirdObject, GraphicObject)
+            self.graphics,
+            (
+                TitleObject,
+                LowerThirdObject,
+                GraphicObject,
+                AnimationStickerObject,
+            ),
         ):
             raise TypeError("graphics must be a graphics object value")
+        if isinstance(self.graphics, AnimationStickerObject):
+            if (
+                not isinstance(self.animation_resource, AnimationResource)
+                or self.animation_resource.id != self.graphics.resource_id
+            ):
+                raise ValueError(
+                    "an animation sticker layer requires its resolved "
+                    "resource value"
+                )
+        elif self.animation_resource is not None:
+            raise ValueError(
+                "only an animation sticker layer carries an animation resource"
+            )
         if self.graphics.id != self.object_id:
             raise ValueError("graphics object identity must match object_id")
         if self.graphics.kind is not self.kind:
@@ -589,6 +612,28 @@ class ProgramGraphicsLayer:
         """Return the exact Fade alpha of this object at one program time."""
 
         return graphics_fade_alpha(self.timeline_range, self.graphics.fade, at)
+
+    def animation_frame_at(self, at: Time) -> int | None:
+        """Return the animation-local frame this layer shows at one time.
+
+        The mapping itself is Core's single policy; Program only forwards the
+        persisted playback policy, the resource facts and this object's own
+        persistent range, so Preview and Export cannot diverge on speed,
+        looping or clamping.
+        """
+
+        if not isinstance(self.graphics, AnimationStickerObject):
+            return None
+        resource = self.animation_resource
+        if not isinstance(resource, AnimationResource):
+            return None
+        return animation_source_frame(
+            frame_count=resource.frame_count,
+            frame_rate=resource.frame_rate,
+            playback=self.graphics.playback,
+            timeline_range=self.timeline_range,
+            at=at,
+        )
 
     def reveal_elapsed_at(self, at: Time) -> Time | None:
         """Return this object's per-character reveal elapsed time, or ``None``.

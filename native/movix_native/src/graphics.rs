@@ -55,6 +55,25 @@ impl GraphicsShapeKind {
     }
 }
 
+/// One pre-rasterized straight-alpha RGBA image placed on the canvas.
+///
+/// The shared graphics stage never decodes or rasterises animation documents
+/// itself: the controlled `movix.media` animation entry renders one exact
+/// animation-local frame into `rgba`, and this stage only composites it with
+/// the same object stacking order, Fade alpha and straight-alpha policy used by
+/// Title/Lower Third/Graphic objects. `rgba` is tightly packed R, G, B, A with
+/// straight (non-premultiplied) alpha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicsRasterSpec {
+    pub x_fraction: Rational,
+    pub y_fraction: Rational,
+    pub width_fraction: Rational,
+    pub height_fraction: Rational,
+    pub raster_width: u32,
+    pub raster_height: u32,
+    pub rgba: Vec<u8>,
+}
+
 /// One graphics object: Fade alpha, static shapes and text blocks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphicsObjectSpec {
@@ -62,6 +81,8 @@ pub struct GraphicsObjectSpec {
     pub opacity: Rational,
     pub shapes: Vec<GraphicsShapeSpec>,
     pub texts: Vec<TextBlockSpec>,
+    /// Pre-rasterized animation sticker frames, painted in payload order.
+    pub rasters: Vec<GraphicsRasterSpec>,
 }
 
 /// One graphics paint request: every visible object, bottom to top.
@@ -204,10 +225,95 @@ fn paint_with_runtime(
                 }
             }
         }
+        for raster in &object.rasters {
+            paint_raster(rgb, width, height, raster, opacity)?;
+        }
         report.painted_objects += 1;
     }
     report.missing_glyphs.sort_unstable();
     Ok(report)
+}
+
+fn paint_raster(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    raster: &GraphicsRasterSpec,
+    object_opacity: f64,
+) -> Result<(), CaptionError> {
+    if raster.raster_width == 0 || raster.raster_height == 0 {
+        return Ok(());
+    }
+    let expected = (raster.raster_width as usize)
+        .checked_mul(raster.raster_height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| {
+            CaptionError::new(
+                CAPTION_CANVAS_INVALID,
+                "Graphics raster size is not representable",
+            )
+        })?;
+    if raster.rgba.len() != expected {
+        return Err(CaptionError::new(
+            CAPTION_CANVAS_INVALID,
+            format!(
+                "Graphics raster must be tightly packed straight-alpha RGBA: \
+                 expected {expected} bytes, got {}",
+                raster.rgba.len()
+            ),
+        ));
+    }
+    let left = scale(&raster.x_fraction, width).floor();
+    let top = scale(&raster.y_fraction, height).floor();
+    let dest_width = scale(&raster.width_fraction, width).round();
+    let dest_height = scale(&raster.height_fraction, height).round();
+    if dest_width <= 0.0 || dest_height <= 0.0 {
+        return Ok(());
+    }
+    let left = left as i64;
+    let top = top as i64;
+    let right = (left as f64 + dest_width).round() as i64;
+    let bottom = (top as f64 + dest_height).round() as i64;
+    let left = left.max(0);
+    let top = top.max(0);
+    let right = right.min(width as i64);
+    let bottom = bottom.min(height as i64);
+    if right <= left || bottom <= top {
+        return Ok(());
+    }
+    let source_width = raster.raster_width as i64;
+    let source_height = raster.raster_height as i64;
+    let full_left = scale(&raster.x_fraction, width).floor() as i64;
+    let full_top = scale(&raster.y_fraction, height).floor() as i64;
+    let full_right = (full_left as f64 + dest_width).round() as i64;
+    let full_bottom = (full_top as f64 + dest_height).round() as i64;
+    let full_width = (full_right - full_left).max(1);
+    let full_height = (full_bottom - full_top).max(1);
+    let opacity = object_opacity.clamp(0.0, 1.0);
+
+    for dest_y in top..bottom {
+        let source_y = ((dest_y - full_top) * source_height / full_height)
+            .clamp(0, source_height - 1) as usize;
+        let row_source = source_y * raster.raster_width as usize;
+        let row_dest = dest_y as usize * width as usize;
+        for dest_x in left..right {
+            let source_x = ((dest_x - full_left) * source_width / full_width)
+                .clamp(0, source_width - 1) as usize;
+            let source = (row_source + source_x) * 4;
+            let alpha = (raster.rgba[source + 3] as f64 / 255.0) * opacity;
+            if alpha <= 0.0 {
+                continue;
+            }
+            let target = (row_dest + dest_x as usize) * 3;
+            for channel in 0..3 {
+                let value = raster.rgba[source + channel] as f64;
+                let blended = value * alpha
+                    + rgb[target + channel] as f64 * (1.0 - alpha);
+                rgb[target + channel] = blended.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn paint_shape(
@@ -386,6 +492,7 @@ mod tests {
                 opacity: fraction_value(1, 1),
                 shapes: vec![rectangle_shape()],
                 texts: vec![],
+                rasters: vec![],
             }],
         };
         let report = paint_rgb24(&mut rgb, 64, 64, &request, false).expect("paint");
@@ -410,6 +517,7 @@ mod tests {
                     opacity: fraction_value(1, 1),
                 }],
                 texts: vec![],
+                rasters: vec![],
             }],
         };
         paint_rgb24(&mut rgb, 32, 16, &request, false).expect("paint");
@@ -428,6 +536,7 @@ mod tests {
                     ..rectangle_shape()
                 }],
                 texts: vec![],
+                rasters: vec![],
             }],
         };
         paint_rgb24(&mut rgb, 64, 64, &request, false).expect("paint");
@@ -443,6 +552,7 @@ mod tests {
                 opacity: fraction_value(1, 2),
                 shapes: vec![rectangle_shape()],
                 texts: vec![],
+                rasters: vec![],
             }],
         };
         paint_rgb24(&mut rgb, 64, 64, &request, false).expect("paint");
@@ -463,6 +573,7 @@ mod tests {
                 opacity: fraction_value(1, 1),
                 shapes: vec![],
                 texts: vec![text_block(&family, "Movix")],
+                rasters: vec![],
             }],
         };
         let report = paint_rgb24(&mut rgb, 128, 128, &request, false).expect("paint");
@@ -494,6 +605,7 @@ mod tests {
                 opacity: fraction_value(1, 1),
                 shapes: vec![rectangle_shape()],
                 texts: vec![text_block(&family, "Movix")],
+                rasters: vec![],
             }],
         };
         let mut first = vec![0u8; 128 * 128 * 3];

@@ -66,7 +66,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [CLIP_TIME_MAPPING_CONTRACT_V0_1.md](core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) | Clip 恒定正向变速与定格帧的唯一时间映射：持久值、Core 不变量、编辑事务、Program/Preview/Export/采样一致性与音频保调政策 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_15.md](formats/PROJECT_JSON_V0_15.md) | 当前唯一 Project JSON：v0.15 = v0.14 + Sequence-owned `cover_frame`（封面帧选择与内容身份）；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_16.md](formats/PROJECT_JSON_V0_16.md) | 当前唯一 Project JSON：v0.16 = v0.15 + Project-owned `animation_resources` 与 Graphics `animation_sticker` 对象；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_15.md](formats/PROJECT_JSON_V0_15.md) | Historical / Superseded：v0.15 = v0.14 + Sequence-owned `cover_frame`；由 v0.16 取代 |
 | [PROJECT_JSON_V0_14.md](formats/PROJECT_JSON_V0_14.md) | Historical / Superseded：v0.14 = v0.13 + Clip-owned `lut`（受控创意 3D LUT）；由 v0.15 取代 |
 | [PROJECT_JSON_V0_13.md](formats/PROJECT_JSON_V0_13.md) | Historical / Superseded：v0.13 = v0.12 + Clip-owned `time_map`（恒定正向变速与定格帧）；由 v0.14 取代 |
 | [PROJECT_JSON_V0_12.md](formats/PROJECT_JSON_V0_12.md) | Historical / Superseded：v0.12 = v0.11 + `tracks[].graphics`（Title/Lower Third/Graphic 对象、样式、背景与 Fade）；由 v0.13 取代 |
@@ -179,6 +180,8 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | 文档 | 用途 |
 | --- | --- |
 | [2026-10-21 Clip 复制 / 粘贴 / 副本](../tests/manual_smoke/2026-10-21-clip-copy-paste.md) | Timeline Clip Copy / Paste / Duplicate 的自动证据范围（Core/editing/Router/真实 Workspace/真实 Export/i18n）、未覆盖边界与正式入口人工验收清单 |
+| [2026-10-29 Lottie 渲染选型](../tests/manual_smoke/2026-10-29-lottie-renderer-selection.md) | 动态贴纸受控渲染接口选型的实测证据：当前 Git 版 `dotlottie-rs` 的版本/构建/接口复核、与生产 `thorvg-sys` 路线的同条件逐字节比较、引擎静默忽略特性的更正、并发崩溃矩阵、受控边界（`file-io` 可关断性）与未覆盖边界 |
+| [2026-10-29 动态贴纸与卡片试听验收](../tests/manual_smoke/2026-10-29-animation-stickers.md) | TGC-UC-003 与 MA-UC-002 的交付证据：受控 Lottie 资源/真实帧预览/Program/Preview/Export、三态失效与卡片试听互斥；正式物理 DPI/音箱/性能仍 `DEFERRED` |
 | [2026-10-23 Project Recovery](../tests/manual_smoke/2026-10-23-project-recovery.md) | 恢复保护的产品闭环自动证据（存储/调度/真实 Workspace/跨进程异常退出/i18n）、失败注入结果与未覆盖的物理环境边界 |
 | [2026-10-22 Titles / Graphics 首次 P1](../tests/manual_smoke/2026-10-22-titles-graphics.md) | Title/Lower Third/Graphic 的 Core/codec/editing/Program/共享渲染/Export 自动证据范围与未覆盖边界 |
 | [2026-10-18 产品后续工作人工 smoke](../tests/manual_smoke/2026-10-18-product-followthrough.md) | Transform/Opacity/Preview 复审、媒体组合筛选、导出常规覆盖与 Element/Track 音频控制及 meter 的累计正式入口验收 |

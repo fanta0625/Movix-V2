@@ -63,14 +63,41 @@ Media Panel 卡片提供星标切换（`media-card-favorite`）、toolbar 的“
 写入失败不破坏内存状态。`tests/app/test_media_favorites.py` 拥有 owner 语义，
 `tests/ui/test_media_favorites_semantic.py` 拥有真实 Workspace 卡片路径。
 
-## 6. 未交付：素材卡片试听（MA-UC-002）
+## 6. 素材卡片试听（MA-UC-002）：已交付（2026-10-29）
 
-音乐卡片的显式试听/停止/进度定位与动画卡片悬停预览**不在本批**：
+状态：**已交付**。`movix.app.media_audition`、`PlaybackTargetKind.AUDITION`、Media Panel 试听/停止/进度定位
+与 Qt 适配器已接线；真实 Workspace 控件证据见 `tests/ui/test_qt_media_audition_semantic.py`。
+物理音箱/DPI/性能证据仍按根规则 `DEFERRED`。
 
-- Source Monitor 的 `SourcePlaybackCoordinator` 当前只驱动画面，未接入音频设备/解码，
-  因此不能把“打开 Source Monitor”当作可听的试听证据。
-- 直接新建第二个音频设备/mixer owner 会违反唯一 Preview 调度与监听互斥规则；复用 Program
-  设备需要一次明确的共享 owner 决策（哪一个 runtime 拥有设备、切标签/关闭时如何回收、
-  PM-UC-001 草稿与试听如何互斥）。
+### 6.1 owner 与生命周期
 
-该分支保持未实现，不提供假按钮；动态贴纸预览仍按交接由任务 12 在其真实渲染实现就绪后接线。
+- 新增 `movix.app.media_audition`（`MediaAuditionOwner`）拥有**每标签 session-only** 的单卡片试听：
+  目标身份（`asset_id` + 归一化路径 + 媒体 revision）、播放位置（精确 `Time`）、
+  `IDLE`/`PLAYING`/`PAUSED`/`FAILED` 状态与接受身份（`tab_id`、`session_id`、目标 revision、generation）。
+- 试听**不进入** Project/history/dirty/revision/Save/Recovery/Export；关闭标签即丢弃。
+- 音频设备与解码不新建第二 owner：解码复用 `movix.media` 的既有音频解码与共享 mix 内核
+  （单贡献、unity 增益，不复制混音政策）；输出只经 `movix.ui.qt.audio_playback` 的既有
+  `QtAudioDeviceAdapter` 边界，试听期间按需打开、停止/失败/关闭即释放，绝不与 Program/Source 同时播放。
+- 长素材按内部有界解码块连续续接（首版 10 秒），解码块不是产品时长上限；播放位置取设备
+  `processed_duration`，结束要求资源解码完成且设备队列排空，不以墙钟单独宣称播放完成。
+  reset/write/start 与运行期设备错误都转为 typed `FAILED`，释放设备并停止 timer，异常不逃出 Qt slot。
+
+### 6.2 互斥
+
+- 复用唯一 `PlaybackExclusionArbiter`，把 `PlaybackTargetKind` 扩展为第三个目标 `AUDITION`
+  （不新建第二个 arbiter，也不让 Media Panel 直接持有 Source/Program runtime）。
+- Program 或 Source 开始播放 → 试听立即停止并释放设备；试听开始 → Program 与 Source 暂停并停音频。
+- 离开卡片/悬停切换/失焦/切标签/关闭/工程 revision 变化/目标素材失效都撤销接受权：
+  `session`/`generation` 不匹配的迟到解码结果与设备事件零副作用，不复活播放。
+  Workspace 在切标签、关标签、退出、Media Panel 选择目标变化与工程 revision 变化处显式 stop/close 试听；
+  续接块解码失败（例如素材失效）显示 typed 失败并释放设备，不保留 PLAYING。
+
+### 6.3 入口与验收边界
+
+- 音乐卡片：Media Panel 选中音频资产后显式试听/停止与位置滑块定位，不自动播放；浏览本身零事务。
+  实现入口：`movix.ui.qt._workspace_media_panel` 的 `movix-media-panel-audition` /
+  `movix-media-panel-audition-position`。
+- 动画卡片悬停预览依赖动态贴纸的真实渲染就绪（[Titles / Graphics Contract §12](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)），
+  同一时间只允许一个卡片预览，离开/失焦停止；不得用静态缩略图冒充动画预览。
+- 验收要点：试听/定位/停止、Program 播放期间切换、快速悬停切换、离线素材 typed 错误、
+  解码与缓存预算、真实设备输出（物理音箱证据仍属环境 `DEFERRED`）。

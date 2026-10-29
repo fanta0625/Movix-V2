@@ -43,7 +43,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.15"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.16"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +56,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.15")
+            raise ValueError("schema must be movix.project.v0.16")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):
@@ -148,6 +148,38 @@ def _semantic_document(
             ),
         },
         "timeline": timeline_document(project.timeline),
+        "animation_resources": [
+            _semantic_animation_resource(resource)
+            for resource in project.animation_resources
+        ],
+    }
+
+
+def _semantic_animation_resource(resource) -> dict[str, JSONValue]:
+    from ._animation_sticker import AnimationResource
+
+    if not isinstance(resource, AnimationResource):
+        raise TypeError(
+            "Project animation_resources contains an unsupported value"
+        )
+    target = resource.semantic_media_target
+    return {
+        "id": resource.id,
+        "name": resource.name,
+        "semantic_media_target": {
+            "kind": "local",
+            "path_flavor": target.path_flavor.value,
+            "normalized_absolute_path": target.normalized_absolute_path,
+        },
+        "content_sha256": resource.content_sha256,
+        "width": resource.width,
+        "height": resource.height,
+        "frame_count": resource.frame_count,
+        "frame_rate": {
+            "numerator": resource.frame_rate.numerator,
+            "denominator": resource.frame_rate.denominator,
+        },
+        "format": resource.format,
     }
 
 

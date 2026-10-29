@@ -294,3 +294,190 @@ Inspector 与功能库的显式 Title/Lower Third/Graphic 添加读取当前标�
   `movix_zh_CN.qm`，`tests/ui/test_qt_translation.py` 断言运行期 catalogue 生效。
 
 未覆盖：自定义预设库/导入导出/资源打包、预设字体族覆盖与第三方字体分发、正式物理 GUI/DPI 验收（`DEFERRED`）。
+
+## 12. 动态贴纸与 Lottie（TGC-UC-003）
+
+状态：**已交付（2026-10-29）**。选型验证门 VERIFIED；Rust 渲染原语、受控校验器与 pyo3 绑定、
+`movix.media` 唯一入口、Core 资源/贴纸对象、`Project JSON v0.16`、editing、Program、Preview/Export、
+Media Panel 卡片与 Inspector、`MA-UC-002` 卡片试听已全部接线。正式物理 DPI/声音/性能门仍 `DEFERRED`。
+候选复核结论：当前 Git 版 `dotlottie-rs`（`v0.1.60`）可实现受控指定帧渲染、与现路线逐字节等价，但因引擎 `file-io`
+无法关断与 Git+子模块依赖成本**不采用**，生产路线不变；此前“因 Conan 被拒”的理由只适用于 crates.io alpha.1。
+`Project JSON v0.16` 已原子切换（见 [v0.16](../formats/PROJECT_JSON_V0_16.md)）；`movix.core` 公开
+`AnimationResource`/`AnimationPlayback`/`AnimationStickerObject`/`animation_source_frame`，`movix.media`
+公开三态解析、探测与唯一栅格入口。静态 `GraphicObject` 仍是独立对象，不冒充本能力。
+
+### 12.1 唯一生产渲染器：ThorVG（vendored，静态链接）
+
+| 候选 | 结论 | 实测依据 |
+| --- | --- | --- |
+| `dotlottie-rs` Git `v0.1.60`（`03cb06ac`，内置 ThorVG 1.1.3 `589bc41`） | **可用，但不采用** | 不再需要 Conan：内置子模块由 `cc` 在现有 MSVC 工具链下静态编译成功（clean release 46.05s），最小特性 `tvg + tvg-cpu` 即可用 `TvgAnimation::set_frame` + `Renderer::{update,draw,sync}` 完成受控指定帧渲染，输出与我方路线**逐字节一致**（20 个文档 × 45 行输出无差异）。不采用的理由是控制边界与依赖成本：ThorVG `file-io` 在非 wasm 目标被**无条件编译进来且无特性可关**（`tvg_picture_load(路径)` 可达，而我方特性集下返回 `NOT_SUPPORTED`），公开面还包含播放器、asset resolver 与路径加载入口；且 crates.io 仍无 `0.1.60`，只能 Git + 子模块 pin |
+| `dotlottie-rs` 0.1.0-alpha.1（crates.io） | **拒绝** | 该版本构建期强制调用 Conan（找不到 `conan` 即 panic）。此结论只适用于 alpha.1，**不外推到当前 Git 版本** |
+| `thorvg` 0.6.0 安全包装 | **不使用** | `Picture::duplicate()` 会切断 `Animation` 与画布的联动：`set_frame` 后几何不变（0/15/30/45/59 各帧输出同一 checksum）。crate 自述 WIP、API 可能变更 |
+| `thorvg-sys` 0.4.0 （vendored ThorVG 1.1.2） | **采用** | 已有 MSVC 工具链 + `cc` 静态编译成功（release 35.6s，无新增外部工具、无 CMake/Conan）；`tvg_paint_ref` + `tvg_canvas_add` 后 `set_frame` 逐帧生效；见 §12.2 |
+
+- 唯一生产路径：`native/movix_native/src/lottie.rs`（已落地，随 §12.9 的 `cargo test` 交付）直接消费
+  `thorvg-sys` 的 C API，由我们自己持有极薄的安全封装（引擎生命周期、画布/目标缓冲生命周期、typed 错误）。
+  不引入 `thorvg` 安全包装，也不保留第二渲染器或 fallback。该模块在 Python 消费方接线前不出现在任何 Python 公共面。
+- **进程模型（实测修正）**：引擎以 `tvg_engine_init(0)` 每进程初始化一次且**不终止**（引擎是进程全局，Preview 与
+  Export 都长于单帧）；所有引擎操作由**一个进程内互斥量串行**。ThorVG 1.1.2 **不能**从两个线程同时向两张画布栅格化：
+  本模块测试套件并行运行时 10 次中有 2 次 `STATUS_ACCESS_VIOLATION`，单线程连跑 10 次全部正常；独立的 4 线程
+  512² 探测在 20 次进程里复现 2 次原生崩溃。ThorVG 1.1.3（`dotlottie-rs` 路线）在 80 次并发进程中没有崩溃，
+  但上游 `993a4751` 只给 init/term 加锁并留下 `TODO: TaskScheduler would hinder multithreaded use of ThorVG`，
+  **不构成线程安全依据**：互斥量保持现状，帧被排队而不是交错。串行成本可接受：512² 单帧引擎栅格 0.23 ms、
+  1080² 约 1.0 ms、1920² 约 3.3 ms（§12.2）。
+- ThorVG 以静态库编入 `movix._native`，**不新增运行时 DLL**；构建期新增 `thorvg-sys`（bindgen + `cc`）与
+  `serde_json`（仅用于受控校验，不信任其中的浮点元数据），与既有 `ffmpeg-sys-next` 使用同一
+  `LIBCLANG_PATH`/MSVC 约定。三者都是 native 扩展的强制运行时依赖，不是 Python `movix.media` 依赖，也不进入 `movix.core`。
+  版本、许可与限制已写入 `native/env_manifest.json` 的 `lottie_renderer` 段。许可：ThorVG MIT、`thorvg-sys` MIT、
+  `serde_json` MIT/Apache-2.0，与项目 `LGPL-2.1-or-later` 兼容。
+- 编译特性固定为 `vendored + lottie`（**不带** `fonts`/`png`/`expressions`/`threads`/`svg`/`video`，也**不带**
+  `file-io`）：缺字体、表达式、图片解码与**按路径加载**能力在引擎层即被编译掉——`tvg_picture_load(存在的绝对路径)`
+  实测返回 `TVG_RESULT_NOT_SUPPORTED`。这是唯一的引擎级保证；除此之外（§12.2）引擎会静默接受多类不支持特性，
+  因此受控子集仍由 `lottie.rs` 的校验器拥有。
+
+### 12.2 实测行为（引擎层探测，2026-10-29）
+
+环境：`win64-msvc`、`rustc/cargo 1.98.1`、VS 2019 BuildTools 14.29、`thorvg-sys 0.4.0+thorvg-1.1.2`、
+`ABGR8888S`（straight alpha）。同一批文档也在 `dotlottie-rs v0.1.60`（ThorVG 1.1.3）下重跑，
+20 个文档 × 45 行输出的位置/覆盖/整缓冲哈希**逐字节相同**。证据、命令与失败证据见
+[选型验收记录](../../tests/manual_smoke/2026-10-29-lottie-renderer-selection.md)。
+
+| 探测 | 结果 |
+| --- | --- |
+| 指定帧渲染 | 帧 0/15/30/45/59 的图形位置线性推进（`min_x` 0→31） |
+| 乱序 seek 与重复帧 | `59→3→59→3`、连续两次同一帧均与顺序渲染逐字节一致；跨进程两次运行输出完全相同。同一帧连续请求返回 `INSUFFICIENT_CONDITION`（引擎“帧未变化”语义），按非致命处理 |
+| 分数帧 | 0.5/1.0/1.5 生效（亚帧插值），生产不使用分数帧（见 §12.5） |
+| 越界帧 | 60/61 钳制到末帧，不报错 → **循环必须由我方时间映射决定**，不能交给库 |
+| 透明与 alpha | 空白区 `[0,0,0,0]`；50% 红底 → `[255,0,0,127]`；50% 绿叠其上 → `[84,170,0,190]`，与独立解析 `(85,170,191)` 一致（straight-alpha source-over） |
+| 输出尺寸 | 同一动画按目标尺寸缩放（64→128 时 16px 方块 → 32px） |
+| 性能（仅 `update/draw/sync`） | 512² 0.23 ms、1080² 约 1.0 ms、1920² 约 3.3 ms；加载约 0.08–0.10 ms |
+| 非法文档 | `tvg_picture_load_data` 返回 `TVG_RESULT_INVALID_ARGUMENT`，`total_frame=0`，可 typed 拒绝 |
+| 缺图片/外部资源 | **静默丢层**：`assets[].p` 指向不存在或已存在的文件都加载成功、该层不绘制（无 `png`/`jpg` 解码器）→ 必须由我方校验器拒绝（见 §12.6） |
+| 文字层 `ty:5` | 加载成功、文字不绘制（只出底图）→ 静默丢内容，**不是加载期拒绝** |
+| 表达式（字符串 `x`） | 加载成功、**整层丢失** → 静默丢层 |
+| 效果 `ef` | 加载成功、按无效果绘制 → 静默忽略效果 |
+| 时间重映射 `tm` | **引擎忽略**：动画 `tm` 0→2 的 fixture 与无 `tm` 逐字节同输出 → 校验层拒绝（`time_remap`），否则静默错时 |
+| 轨道遮罩 `tt` | **引擎忽略**：`tt:1` 实测未应用遮罩、直接覆盖底层 → 校验层拒绝（`track_matte`） |
+| 层时间键 `st`/`sr` | **引擎忽略**：`st:30` 与 `sr:2` 的 fixture 与 `st:0`/`sr:1` 逐字节同输出 → 校验层拒绝（`time_offset`/`time_stretch`），否则会静默错时 |
+| 音频层（`ty:6`） | 加载成功但不绘制；本增量仍在校验层拒绝，避免暗示贴纸带声音 |
+| 预合成嵌套 | 深度 2/4/6 均加载并正确绘制内层内容 → 可用；深度上限仍由我方校验器拥有（§12.6） |
+| 修剪路径 / 重复器 / 多边形 | 已用合法 fixture 与独立几何 oracle 验证：修剪 0–50% 只保留左半、重复器按 3 份 +16px 偏移落在 28–35/44–51/60–63、五角星与解析多边形掩码差异 ≤30 px |
+| 混合模式 `bm` | **引擎忽略**：`bm:3` 与 normal 绘制相同 → 校验器拒绝 `blend_mode`（§12.6） |
+| 渐变 `gf`/`gs` | 已用合法 fixture 验证线性红→蓝端点与中点、单调斜坡、描边 8px 宽度与描边外透明；非法 stop 数/越界 stop/动画渐变/缺 type 均结构化拒绝 |
+
+结论：引擎能满足“只按指定帧出栅格 + 透明 alpha + 确定性 + CPU 无线程渲染”，但**不支持特性判定必须由我方校验器拥有**：
+引擎不仅对缺图片资源静默成功，也对文字层、表达式、效果、`tm`、`tt`、`bm` 静默接受并以丢层/丢效果/错时间/错合成
+继续出图；它的 `INVALID_ARGUMENT` 既不区分特性，也只覆盖非法文档。第一轮把上述特性记为“加载期拒绝”的表格行是
+**非法 JSON fixture 造成的误判**，已更正。
+
+### 12.3 Media owner：受控动画资源
+
+- 动画文件身份与生命周期归 **Media**（沿用 LUT 的内容寻址先例），不伪装成 `Asset`：
+  当前 `Asset` 要求至少一个 Video/Audio Stream 与 `ExpectedMediaBaseline`，Lottie 没有 AV 流。
+- 新增 Core 受控纯值（`movix.core`，随 v0.16 持久化）：`AnimationResource` = 稳定 `id` +
+  展示 `name` + `SemanticMediaTarget`（本地绝对路径）+ `content_sha256`（被引用文件的字节身份）+
+  原生 `width`/`height` + `frame_count` + 精确 `frame_rate` + 闭合 `format` token（首版只 `lottie_json`）。
+  渲染与去重按 `content_sha256` 判定，同名不同内容不顶替。
+- 解析状态三态（与 LUT 同构）：`RESOLVED` / `MISSING`（文件不存在或不可读）/ `CORRUPT`
+  （字节 hash 不符、或探测/校验失败）。三态都是**可见的 typed 结果**，Preview 显示明确失败占位、
+  Export preflight 阻塞；任何状态都不允许“贴纸消失但仍出片”。
+- 首版不提供 relink：缺失时按上述 typed 结果拒绝导出，用户重新导入同一文件（hash 相同）即自动恢复引用。
+- `.lottie`（zip 容器）、内嵌图片/字体、外部资源目录、网络 URL 全部拒绝，不因上游支持而扩大首版范围。
+
+### 12.4 节目对象 owner：`TrackKind.GRAPHICS` 的闭合对象 kind
+
+- 动画贴纸是**图文轨拥有的对象**，不是新 Track 类型、不是 Clip、不是 Video Clip effect、
+  也不是第二个 Program 图层 owner。理由：它需要精确 Program 区间、自身 Fade、同轨不重叠、
+  Timeline 投影、统一 history 与 Inspector——这些已由 `GraphicsTrack`/`GraphicsItem` 唯一拥有。
+- 新增闭合对象 `AnimationStickerObject`：`id` + `timeline_range` + `fade`(复用 `GraphicsFade`) +
+  `resource_id` + `playback`(见 §12.5) + `x_fraction`/`y_fraction`/`width_fraction`（等比，高度由资源宽高比推导）+
+  `opacity`。没有文字、背景、形状、效果或遮罩字段；没有资源内脚本、交互或音频。
+- 不变量沿用既有图形规则（`graphics_overlap`、`graphics_fade_exceeds_duration`、`duplicate_id`、
+  `validate_graphics_objects_against_program` 的帧对齐），新增：`resource_id` 必须存在且 `RESOLVED`
+  （`animation_resource_missing`/`animation_resource_corrupt`）、`width_fraction ∈ (1/1000, 1]`、
+  位置 ∈ [0,1]²、`opacity ∈ [0, 1]`（与 `GraphicsShapeStyle.opacity` 同域）、`playback` 各字段在闭合域内（`invalid_graphics_animation`）。
+- 编辑操作复用既有 10 类 Graphics 事务语义（一次提交 = 一个 history entry、同值 no-op、锁轨/stale/
+  重叠/Fade 容量整条拒绝、Undo/Redo/Save-Reopen 由同一路径覆盖）；创建与参数编辑新增唯一请求
+  （创建携带 `resource_id` 与初始区间，参数编辑携带 `playback`/`opacity`/`rect`），**不引入第二 operation family**。
+- Timeline 投影复用既有图文 leaf 矩形通道，用新 `kind` token 区分；不新增第二套卡片/选择协议。
+
+### 12.5 时间、速度与循环政策（唯一实现）
+
+Core 单一纯函数（`movix.core`，与 `graphics_fade_alpha` 同层）解析每帧源帧号，Preview 与 Export 共用：
+
+```text
+elapsed        = at - timeline_range.start            # 精确 Time
+source_frame   = source_start_frame + elapsed × frame_rate × speed   # 精确 Fraction
+loop = true    : 取 source_frame 对 frame_count 取模（负数按模回归）
+loop = false   : 钳制到 [0, frame_count - 1]
+渲染帧号        = floor(source_frame)                  # 不用分数帧，保证两端逐帧一致
+对象 alpha     = graphics_fade_alpha(range, fade, at) × opacity
+```
+
+- `playback = (speed, loop, source_start_frame)`：`speed` 是精确 `Fraction`，闭合域 `[1/8, 8]`（含两端）；
+  `source_start_frame` 为非负整数且 `< frame_count`。
+- 循环是**对象级政策**，不是库的自动播放：超过一个循环长度后回到 `source_start_frame` 相位；
+  不循环的贴纸在末帧静帧保持到对象区间结束，不冻结为空白。
+- 帧率与 Program `edit_rate` 不做重采样对齐：贴纸源帧率与编辑帧率各自独立，按上式逐编辑帧取值。
+
+### 12.6 校验、限额与 typed 拒绝（我方 owner）
+
+在把字节交给 ThorVG **之前**，由 `movix.media` 拥有的一次校验产出 typed 结果：
+
+| 规则（首版） | 拒绝 token |
+| --- | --- |
+| 文档字节 ≤ 8 MiB | `lottie_resource_too_large` |
+| 根 `w`/`h` ∈ [1, 4096]，`fr` ∈ (0, 120]，`op > ip`，`frame_count ≤ 100000` | `lottie_metadata_invalid` |
+| 层数 ≤ 512，预合成嵌套深度 ≤ 4 | `lottie_structure_limit` |
+| 出现 `assets[].p`/`e:1`（外部或内嵌图片）、`fonts`、文本层 `ty:5`、`x` 表达式、`ef` 效果、`tm` 时间重映射、`tt` 轨道遮罩、`au`/`ty:6` 音频、未识别层/形状类型 | `lottie_feature_unsupported`（携带特性 token） |
+| 允许的 `gf`/`gs`/`tm`/`rp`/`sr` 参数不完整或越界：渐变 stop 数组非 4 的倍数/少于 8/超过 256、stop 非单调或超出 [0,1]、颜色分量越界、非 1/2 渐变类型、动画渐变、描边缺 `w`；修剪缺 `s`/`e`/`o` 或 `m` 不在 1..4；重复器缺 `c`/`tr`；多边形缺 `sy`/`pt`/`or`/`os`/`ir`/`is` 或 `sy` 非 1/2 | `lottie_document_invalid` |
+| `layers[].st ≠ 0`、`layers[].sr ≠ 1`（引擎实测忽略这两个键） | `lottie_feature_unsupported`（`time_offset`/`time_stretch`） |
+| `layers[].bm ≠ 0`（引擎实测忽略混合模式，按 normal 绘制） | `lottie_feature_unsupported`（`blend_mode`）——已实现并由 `cargo test` 覆盖 |
+| JSON 非法、加载期 `TVG_RESULT_*` 失败 | `lottie_document_invalid` |
+
+- 拒绝发生在导入/探测与每次渲染前解析资源时，零副作用；**绝不静默丢层**（引擎对缺图片、文字层、表达式、
+  `tm`、`tt`、`bm` 的行为均已实测不安全）。
+- 渲染侧限额与既有画布限额一致：输出像素尺寸受 `ProgramCanvas` 预算约束，超限按既有
+  `media_image_conversion_failed`/画布尺寸拒绝处理，不做截断。
+
+### 12.7 Program 与共享渲染
+
+```text
+1. 视频层（既有）
+2. Graphics 阶段：按 Track 顺序逐个对象；Title/Graphic 走既有文字/形状阶段，
+   AnimationSticker 走 lottie 栅格 + straight-alpha 覆盖（同一阶段、同一层序、同一 alpha）
+3. Caption（既有）
+```
+
+- Program 只产出解析结果（`resource` 身份、`source_frame`、归一化 `rect`、`opacity`、逐帧 `alpha`），
+  不读像素、不打开文件。
+- 唯一栅格入口是 `movix.media` 的动画渲染包装（内部调用 Rust `lottie`）；Preview 与 Export 同批消费，
+  pixel 期望含独立 oracle（几何位置 + 解析合成），不只比较同一实现两次调用。
+- Export 在 plan 构建时冻结资源身份与 `content_sha256`；活动 job 不受后续编辑影响，资源失效按 §12.3 typed 失败。
+
+### 12.8 入口与未决实现项
+
+正式入口（已实现）：
+
+- Inspector「动态贴纸」页（`_AnimationStickerPanel`）：导入/移除资源、真实帧悬停预览、按播放头添加、
+  区间/速度/循环/源帧/位置/宽度/不透明度/Fade、Apply/Reset/Delete；一次提交一个事务。资源导入与移除各一个事务。
+- 卡片预览由同一 `movix.media` 栅格入口按资源帧率出帧，离开/失焦/切标签停止；不得用静态缩略图冒充。
+- `MA-UC-002` 音乐卡片试听：`movix.app.media_audition` 拥有每标签 session-only 目标与接受代次，
+  `PlaybackTargetKind.AUDITION` 接入唯一 arbiter；Qt 侧按需打开既有 `QtAudioDeviceAdapter` 边界并在停止/关闭时释放，
+  Program/Source 开始即暂停试听。物理音箱输出证据仍 `DEFERRED`。
+
+非目标：`.lottie` 容器、内嵌图片/字体、文本层、表达式/脚本、效果、时间重映射、轨道遮罩、音频、交互、
+GPU(WebGPU/GL) 后端、远程拉取、HDR/广色域、贴纸逐参数关键帧。
+
+### 12.9 验证计划（实现期）
+
+- Rust（已交付）：`native/movix_native/src/lottie.rs` 的 26 个 `cargo test` 覆盖精确元数据（含 `29.97` →
+  `2997/100`）、逐帧几何推进、乱序 seek 与重复渲染逐字节一致、透明/半透明 alpha 的独立解析 oracle、输出缩放、
+  帧与输出越界、非法 JSON、元数据越界、11 类不支持特性 token、外部/内嵌资源与 fonts、单层与循环/过深预合成、
+  层数上限、拒绝后引擎仍可渲染，以及单帧成本记录。循环相位与取消的端到端证据属消费者接线批次（Core/Preview 拥有）。
+  `bm`（混合模式）拒绝已补齐（§12.6）。合法 `gf`/`gs`、修剪路径、重复器、多边形 fixture 先由 `inspect` 证明 JSON 与参数有效，再用独立像素/几何 oracle 验证；非法参数结构化拒绝。消费者接线批次补充了真实 Preview/Export 像素、三态资源解析、卡片预览与 Inspector 证据。
+- 独立 oracle：几何位置与 alpha 用解析计算（不从实现生成期望值）；同一 fixture 跨进程输出逐字节一致。
+- Core/codec/editing：v0.16 往返与拒绝矩阵、10 类图形事务、`source_frame` 纯函数边界、Save/Reopen、Undo/Redo。
+- 真实像素：真实 Preview `QImage` 与真实 PyAV Export 同 fixture 同帧一致；透明合成叠在真实视频上验证。
+- 真实 Workspace：语义 Driver 覆盖导入、卡片预览、添加、参数提交（一次事务）、锁轨/stale 拒绝、zh_CN。
+- 资源失效：`MISSING`/`CORRUPT`/hash 变化/尺寸不符的 Preview 占位与 Export 阻塞；限额与取消零副作用。

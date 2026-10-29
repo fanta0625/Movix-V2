@@ -20,6 +20,7 @@ class ErrorCode(str, Enum):
     INVALID_CAPTION = "invalid_caption"
     CAPTION_OVERLAP = "caption_overlap"
     INVALID_GRAPHICS = "invalid_graphics"
+    INVALID_ANIMATION = "invalid_animation"
     GRAPHICS_OVERLAP = "graphics_overlap"
     SOURCE_OUT_OF_BOUNDS = "source_out_of_bounds"
     TRACK_TYPE_MISMATCH = "track_type_mismatch"

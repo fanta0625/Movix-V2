@@ -57,6 +57,7 @@ from movix.app import (
     ClipPasteAdmissionLifecycle,
     ClipPasteAdmissionRunner,
     ClipPasteKind,
+    MediaAuditionRejection,
     MediaFavoritesOwner,
     PasteClipsCommandPayload,
     begin_clip_paste_admission,
@@ -321,6 +322,7 @@ from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_removal import MediaAssetRemovalDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
 from ._workspace_media_reselect import MediaStreamReselectReviewDialog
+from .media_audition import QtMediaAuditionRuntime
 from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
@@ -330,6 +332,7 @@ from ._cover_frame_panel import CoverFramePanel
 from ._voiceover_panel import _VoiceoverPanel
 from .recording_capture import QtVoiceoverAudition, QtVoiceoverCapturePort
 from ._caption_import_dialog import _CaptionImportDialog
+from ._animation_sticker_panel import AnimationStickerPanel
 from ._graphics_panel import _GraphicsPanel
 from ._caption_panel import _CaptionPanel
 from ._transition_inspection_panel import (
@@ -1062,7 +1065,9 @@ class _TabRuntime:
     transition_inspection_panel: _TransitionInspectionPanel | None = None
     caption_panel: _CaptionPanel | None = None
     graphics_panel: _GraphicsPanel | None = None
+    animation_sticker_panel: AnimationStickerPanel | None = None
     voiceover_panel: _VoiceoverPanel | None = None
+    media_audition_runtime: QtMediaAuditionRuntime | None = None
     # Session-only "which graphics object is selected": the Inspector list owns
     # it and the Timeline highlight reads it. It never enters Project/history/
     # dirty/revision.
@@ -1137,6 +1142,8 @@ class WorkspaceWindow(QMainWindow):
         _voiceover_recorder: VoiceoverRecorder | None = None,
         _voiceover_audition_factory: Callable[[QWidget], object] | None = None,
         _cover_frame_store: CoverFrameStore | None = None,
+        _media_audition_device_factory: Callable[[QObject], object] | None = None,
+        _media_audition_decoder: Callable[[object], object] | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1181,6 +1188,8 @@ class WorkspaceWindow(QMainWindow):
         self._voiceover_audition_factory = _voiceover_audition_factory or (
             lambda parent: QtVoiceoverAudition(parent)
         )
+        self._media_audition_device_factory = _media_audition_device_factory
+        self._media_audition_decoder = _media_audition_decoder
         self._voiceover_admissions: dict[str, _VoiceoverAdmissionToken] = {}
         self._voiceover_executor = ThreadPoolExecutor(
             max_workers=1,
@@ -1208,6 +1217,10 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
         )
         self._tabs_by_id: dict[str, _TabRuntime] = {}
+        # Last tab this window actually synchronized, independent of the
+        # QTabWidget's own current-widget change order. Used to revoke a
+        # session-only audition when the user switches tabs.
+        self._last_synced_tab_id: str | None = None
         # In-flight paste admission per tab (session-only; never Project state).
         self._pending_paste_admissions: dict[str, ClipPasteAdmissionRunner] = {}
         # Queued on purpose: the app admission owner can deliver a terminal
@@ -3277,6 +3290,8 @@ class WorkspaceWindow(QMainWindow):
                         self._command_router._unbind_preview_runtime(
                             runtime.preview_runtime
                         )
+                    if runtime.media_audition_runtime is not None:
+                        runtime.media_audition_runtime.close()
                     voiceover_panel = runtime.voiceover_panel
                     if voiceover_panel is not None:
                         voiceover_panel.stop_audition()
@@ -3328,6 +3343,8 @@ class WorkspaceWindow(QMainWindow):
                     self._refresh_canvas_selection_editor(runtime, tab)
                     self._project_cover_frame_panel(runtime, tab)
                 elif tab.project_revision != runtime.project_revision:
+                    if runtime.media_audition_runtime is not None:
+                        runtime.media_audition_runtime.stop()
                     runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
                     if runtime.timeline_resource_runtime is not None:
@@ -3473,6 +3490,17 @@ class WorkspaceWindow(QMainWindow):
                 else self._tabs_by_id.get(state.current_tab_id)
             )
             if (
+                self._last_synced_tab_id is not None
+                and self._last_synced_tab_id != state.current_tab_id
+            ):
+                leaving = self._tabs_by_id.get(self._last_synced_tab_id)
+                if (
+                    leaving is not None
+                    and leaving.media_audition_runtime is not None
+                ):
+                    leaving.media_audition_runtime.stop()
+            self._last_synced_tab_id = state.current_tab_id
+            if (
                 previous_runtime is not None
                 and previous_runtime is not current_runtime
             ):
@@ -3498,6 +3526,9 @@ class WorkspaceWindow(QMainWindow):
                     previous_runtime.source_runtime.handle_tab_switch_away()
                 if previous_runtime.preview_runtime is not None:
                     previous_runtime.preview_runtime.pause_for_foreground_loss()
+                if previous_runtime.media_audition_runtime is not None:
+                    # A card audition is accepted only by the current tab.
+                    previous_runtime.media_audition_runtime.stop()
                 if previous_runtime.voiceover_panel is not None:
                     # Leaving a tab stops a running capture but keeps that
                     # tab's candidate so the user can return and confirm it.
@@ -3650,6 +3681,15 @@ class WorkspaceWindow(QMainWindow):
             if render_owner.projection is not None else Time.zero(),
         )
         graphics_panel.project(project, tab.project_revision)
+        animation_sticker_panel = AnimationStickerPanel(
+            panel._scroll_content,
+            playhead=lambda: (
+                render_owner.projection._playhead
+                if render_owner.projection is not None
+                else Time.zero()
+            ),
+        )
+        animation_sticker_panel.project(project, tab.project_revision)
         voiceover_audition = self._voiceover_audition_factory(page)
         voiceover_panel = _VoiceoverPanel(
             self._voiceover_recorder,
@@ -3673,7 +3713,7 @@ class WorkspaceWindow(QMainWindow):
             "audio": (audio_panel,),
             "transitions": (transition_panel,),
             "captions": (caption_panel,),
-            "text": (graphics_panel,),
+            "text": (graphics_panel, animation_sticker_panel),
             "scopes": (
                 preview_panel.scopes_toggle(), preview_panel.scopes_panel(),
             ),
@@ -3696,11 +3736,40 @@ class WorkspaceWindow(QMainWindow):
             import_action=self._actions["import_media"],
             parent=page,
         )
+        playback_arbiter = PlaybackExclusionArbiter()
+        media_audition_runtime = QtMediaAuditionRuntime(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            notifications=playback_arbiter,
+            device_factory=self._media_audition_device_factory,
+            decoder=self._media_audition_decoder,
+            parent=page,
+        )
+        playback_arbiter.register_audition(media_audition_runtime.pause)
+        media_audition_runtime.status_observed.connect(
+            lambda _projection, owned=media_audition_runtime: (
+                self._project_media_audition(owned)
+            )
+        )
+        media_panel_runtime.panel.audition_toggled.connect(
+            lambda playing, owned=media_audition_runtime: (
+                self._toggle_media_audition(owned, playing)
+            )
+        )
+        media_panel_runtime.panel.audition_seeked.connect(
+            lambda fraction, owned=media_audition_runtime: (
+                self._seek_media_audition(owned, fraction)
+            )
+        )
+        media_panel_runtime.panel.selection_intended.connect(
+            lambda asset_id, owned=media_audition_runtime: (
+                self._on_media_audition_selection_changed(owned, asset_id)
+            )
+        )
         media_panel_runtime.set_favorites(self._media_favorites.favorites())
         media_panel_runtime.panel.favorites_only_changed.connect(
             media_panel_runtime.set_favorites_only
         )
-        playback_arbiter = PlaybackExclusionArbiter()
         source_panel = SourceMonitorPanel(page)
         source_runtime = _WorkspaceSourceRuntime(
             tab_id=tab.tab_id,
@@ -3768,7 +3837,9 @@ class WorkspaceWindow(QMainWindow):
             transition_inspection_panel=transition_panel,
             caption_panel=caption_panel,
             graphics_panel=graphics_panel,
+            animation_sticker_panel=animation_sticker_panel,
             voiceover_panel=voiceover_panel,
+            media_audition_runtime=media_audition_runtime,
         )
         voiceover_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_voiceover_commit(
@@ -3880,6 +3951,21 @@ class WorkspaceWindow(QMainWindow):
         graphics_panel.object_selected.connect(
             lambda object_id, owned=runtime: setattr(
                 owned, "graphics_selected_object_id", object_id
+            )
+        )
+        animation_sticker_panel.object_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
+        animation_sticker_panel.resource_imported.connect(
+            lambda payload, owned=runtime: self._dispatch_animation(
+                owned, payload
+            )
+        )
+        animation_sticker_panel.resource_removed.connect(
+            lambda payload, owned=runtime: self._dispatch_animation(
+                owned, payload
             )
         )
         graphics_panel.draft_previewed.connect(
@@ -7500,6 +7586,179 @@ class WorkspaceWindow(QMainWindow):
         }
         return mapping.get(type(payload))
 
+    def _toggle_media_audition(
+        self,
+        runtime: QtMediaAuditionRuntime,
+        playing: bool,
+    ) -> None:
+        """Explicit Media-card audition start/stop through the one owner."""
+
+        panel = self._audition_panel(runtime)
+        if not playing:
+            projection = runtime.stop()
+            if panel is not None:
+                panel.set_audition_projection(
+                    playing=False,
+                    position_fraction=0.0,
+                    enabled=panel.audition_enabled(),
+                )
+            return
+        source = self._audition_source(runtime)
+        if source is None:
+            if panel is not None:
+                panel.set_audition_projection(
+                    playing=False,
+                    position_fraction=0.0,
+                    enabled=False,
+                    rejected=self.tr(
+                        "The selected asset has no playable audio stream."
+                    ),
+                )
+            return
+        target = source.target
+        runtime.toggle(
+            asset_id=target.asset_id,
+            stream=source.stream,
+            media_target=target.media_target,
+            media_revision=target.media_revision,
+            duration=target.duration,
+        )
+        self._project_media_audition(runtime)
+
+    def _seek_media_audition(
+        self,
+        runtime: QtMediaAuditionRuntime,
+        fraction: float,
+    ) -> None:
+        """Seek within the active audition; idle audition ignores the intent."""
+
+        if runtime.owner.status.state.value != "playing":
+            return
+        source = self._audition_source(runtime)
+        if source is None:
+            return
+        target = source.target
+        position = Time.seconds(
+            Fraction(fraction) * target.duration.to_fraction()
+        )
+        runtime.seek(
+            asset_id=target.asset_id,
+            stream=source.stream,
+            media_target=target.media_target,
+            media_revision=target.media_revision,
+            duration=target.duration,
+            position=position,
+        )
+        self._project_media_audition(runtime)
+
+    def _on_media_audition_selection_changed(
+        self,
+        runtime: QtMediaAuditionRuntime,
+        asset_id: str,
+    ) -> None:
+        """A different card target revokes the current audition acceptance."""
+
+        target = runtime.owner.status.target
+        if target is not None and target.asset_id != asset_id:
+            runtime.stop()
+
+    def _audition_panel(self, runtime: QtMediaAuditionRuntime):
+        tab_runtime = next(
+            (
+                value
+                for value in self._tabs_by_id.values()
+                if value.media_audition_runtime is runtime
+            ),
+            None,
+        )
+        if tab_runtime is None or tab_runtime.media_panel_runtime is None:
+            return None
+        return tab_runtime.media_panel_runtime.panel
+
+    def _audition_source(self, runtime: QtMediaAuditionRuntime):
+        tab_runtime = next(
+            (
+                value
+                for value in self._tabs_by_id.values()
+                if value.media_audition_runtime is runtime
+            ),
+            None,
+        )
+        if tab_runtime is None or tab_runtime.media_panel_runtime is None:
+            return None
+        asset_id = tab_runtime.media_panel_runtime.selected_asset_id
+        project = self._current_project_for(tab_runtime)
+        tab = self._tab_for_runtime(tab_runtime)
+        if not asset_id or project is None or tab is None:
+            return None
+        from movix.app import plan_media_audition
+
+        planned = plan_media_audition(
+            project,
+            tab_id=tab_runtime.tab_id,
+            session_id=tab_runtime.session_id,
+            asset_id=asset_id,
+            media_revision=tab.project_revision,
+        )
+        if isinstance(planned, MediaAuditionRejection):
+            return None
+        return planned
+
+    def _project_media_audition(
+        self, runtime: QtMediaAuditionRuntime
+    ) -> None:
+        panel = self._audition_panel(runtime)
+        if panel is None:
+            return
+        projection = runtime.projection()
+        panel.set_audition_projection(
+            playing=projection.state == "playing",
+            position_fraction=projection.position_fraction,
+            enabled=panel.audition_enabled(),
+            rejected=(
+                self.tr("Audition is unavailable: {0}").format(projection.code)
+                if projection.code
+                else ""
+            ),
+        )
+
+    _ANIMATION_COMMAND_IDS = {
+        "ImportAnimationResourceCommandPayload": (
+            "EDIT_IMPORT_ANIMATION_RESOURCE"
+        ),
+        "RemoveAnimationResourceCommandPayload": (
+            "EDIT_REMOVE_ANIMATION_RESOURCE"
+        ),
+    }
+
+    def _dispatch_animation(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        """Dispatch one animation-resource payload through the Router."""
+
+        command_name = self._ANIMATION_COMMAND_IDS.get(
+            type(payload).__name__
+        )
+        if command_name is None:
+            return None
+        command_id = getattr(CommandId, command_name)
+        result = self._dispatch_clip_compositing(runtime, command_id, payload)
+        panel = runtime.animation_sticker_panel
+        if panel is not None and result is not None:
+            if result.status is CommandResultStatus.EXECUTED:
+                panel.report_failure("")
+            else:
+                panel.report_failure(
+                    self.tr(
+                        "The animation change was not saved. Check the "
+                        "document, its supported features and the project "
+                        "revision."
+                    )
+                )
+        return result
+
     _GRAPHICS_COMMAND_IDS = {
         "AddGraphicsTrackCommandPayload": "EDIT_ADD_GRAPHICS_TRACK",
         "AddGraphicsObjectCommandPayload": "EDIT_ADD_GRAPHICS_OBJECT",
@@ -7559,6 +7818,19 @@ class WorkspaceWindow(QMainWindow):
                         "project revision."
                     )
                 )
+                sticker_panel = runtime.animation_sticker_panel
+                if sticker_panel is not None and type(payload).__name__ in (
+                    "AddGraphicsObjectCommandPayload",
+                    "SetGraphicsObjectCommandPayload",
+                    "RemoveGraphicsObjectsCommandPayload",
+                ):
+                    sticker_panel.report_failure(
+                        self.tr(
+                            "The sticker change was not saved. Check the Track "
+                            "lock, the object overlap, the Fade length and the "
+                            "project revision."
+                        )
+                    )
         return result
 
     def _dispatch_caption_payload(
@@ -7963,6 +8235,9 @@ class WorkspaceWindow(QMainWindow):
         panel = runtime.graphics_panel
         if panel is not None:
             panel.select_object(object_id)
+        sticker_panel = runtime.animation_sticker_panel
+        if sticker_panel is not None:
+            sticker_panel.select_object("", object_id)
         tab = self._tab_for_runtime(runtime)
         if tab is not None:
             self._refresh_graphics_panel(runtime, tab)
@@ -8107,6 +8382,12 @@ class WorkspaceWindow(QMainWindow):
         panel.project(project, tab.project_revision)
         if runtime.graphics_selected_object_id:
             panel.select_object(runtime.graphics_selected_object_id)
+        sticker_panel = runtime.animation_sticker_panel
+        if sticker_panel is not None:
+            sticker_panel.project(project, tab.project_revision)
+            selected = runtime.graphics_selected_object_id
+            if selected:
+                sticker_panel.select_object("", selected)
         try:
             from movix.media import caption_font_families
 

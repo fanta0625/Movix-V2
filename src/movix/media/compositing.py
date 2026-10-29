@@ -215,6 +215,7 @@ def compose_program_canvas_layers(
             module,
             graphics,
             fonts if isinstance(fonts, tuple) else None,
+            canvas,
         )
     aspect = canvas.pixel_aspect_ratio
     try:

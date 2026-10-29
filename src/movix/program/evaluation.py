@@ -27,6 +27,7 @@ from movix.core import (
     validate_timeline_transitions,
 )
 from movix.core._caption import CaptionCue
+from movix.core._animation_sticker import AnimationStickerObject
 from movix.core._graphics import GraphicsItem
 from movix.core._clip import (
     AudioElement,
@@ -1049,6 +1050,7 @@ def _graphics_layers_at(
                     item,
                     track_index=track_index,
                     frame_time=frame_time,
+                    project=admission.project,
                 )
             )
     return tuple(layers)
@@ -1074,6 +1076,7 @@ def _graphics_layers_for_range(
                     track,
                     item,
                     track_index=track_index,
+                    project=admission.project,
                 )
             )
     return tuple(layers)
@@ -1085,7 +1088,11 @@ def _program_graphics_layer(
     *,
     track_index: int,
     frame_time: Time | None = None,
+    project: object | None = None,
 ) -> ProgramGraphicsLayer:
+    resource = None
+    if isinstance(item, AnimationStickerObject):
+        resource = project.get_animation_resource(item.resource_id)
     return ProgramGraphicsLayer(
         track_id=track.id,
         track_index=track_index,
@@ -1094,6 +1101,7 @@ def _program_graphics_layer(
         timeline_range=item.timeline_range,
         graphics=item,
         frame_time=frame_time,
+        animation_resource=resource,
     )
 
 

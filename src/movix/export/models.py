@@ -29,6 +29,7 @@ from movix.media import (
     ResolvedCreativeLut,
     audio_sample_index_at_or_after,
 )
+from movix.media.animation import AnimationResourceResolution
 from movix.program import ProgramCaptionLayer, ProgramGraphicsLayer
 
 from .errors import ExportPlanErrorCode, _export_plan_error
@@ -626,6 +627,7 @@ class ExportPlan:
     source_revision_requests: tuple[SourceRevisionRequest, ...]
     caption_layers: tuple[ProgramCaptionLayer, ...] = ()
     graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
+    animation_resolutions: tuple[AnimationResourceResolution, ...] = ()
 
     def __post_init__(self) -> None:
         if self.plan_version != EXPORT_PLAN_VERSION:
@@ -663,14 +665,25 @@ class ExportPlan:
                 "ExportPlan graphics_layers must contain ProgramGraphicsLayer "
                 "values"
             )
+        resolutions = tuple(self.animation_resolutions)
+        if any(
+            not isinstance(value, AnimationResourceResolution)
+            for value in resolutions
+        ):
+            raise TypeError(
+                "ExportPlan animation_resolutions must contain "
+                "AnimationResourceResolution values"
+            )
         object.__setattr__(self, "segments", segments)
         object.__setattr__(self, "source_revision_requests", requests)
+        object.__setattr__(self, "animation_resolutions", resolutions)
 
 
 RenderSource: TypeAlias = VideoRenderSource | AudioRenderSource
 
 
 __all__ = [
+    "AnimationResourceResolution",
     "AudioOutputWindow",
     "AudioRenderSource",
     "EXPORT_AUDIO_SAMPLE_RATE",

@@ -73,7 +73,24 @@ from .caption_rendering import (
     paint_caption_on_canvas,
     resolve_caption_font_for_preview,
 )
+from .animation import (
+    ANIMATION_RESOURCE_CORRUPT,
+    ANIMATION_RESOURCE_MISSING,
+    ANIMATION_RESOURCE_UNREADABLE,
+    ANIMATION_STICKER_MAX_RASTER_WIDTH,
+    AnimationDocumentProbe,
+    AnimationRaster,
+    AnimationResourceResolution,
+    AnimationResourceResolver,
+    AnimationResourceState,
+    animation_resource_resolution,
+    probe_animation_document,
+    probe_animation_target,
+    render_animation_frame,
+    render_animation_sticker,
+)
 from .graphics_rendering import (
+    AnimationStickerRaster,
     GraphicsFontResolution,
     GraphicsObjectPaint,
     GraphicsPaint,
@@ -185,6 +202,21 @@ from .timeline_waveform import (
 )
 
 __all__ = [
+    "ANIMATION_RESOURCE_CORRUPT",
+    "ANIMATION_RESOURCE_MISSING",
+    "ANIMATION_RESOURCE_UNREADABLE",
+    "ANIMATION_STICKER_MAX_RASTER_WIDTH",
+    "AnimationDocumentProbe",
+    "AnimationRaster",
+    "AnimationResourceResolution",
+    "AnimationResourceResolver",
+    "AnimationResourceState",
+    "AnimationStickerRaster",
+    "animation_resource_resolution",
+    "probe_animation_document",
+    "probe_animation_target",
+    "render_animation_frame",
+    "render_animation_sticker",
     "AudioOutputSpec",
     "AudioDecodeCancelled",
     "AudioMixContribution",

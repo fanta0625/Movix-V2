@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "project-unbound",
   "name": "Movix Linked A/V Unbound Sample",
   "metadata": {},
@@ -256,5 +256,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

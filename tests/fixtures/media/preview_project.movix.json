@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -517,5 +517,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

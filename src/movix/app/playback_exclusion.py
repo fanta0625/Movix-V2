@@ -19,6 +19,7 @@ class PlaybackTargetKind(str, Enum):
 
     SOURCE = "source"
     PROGRAM = "program"
+    AUDITION = "audition"
 
 
 @runtime_checkable
@@ -51,6 +52,7 @@ class PlaybackExclusionArbiter:
     def __init__(self) -> None:
         self._source_pause_callback: Callable[[], None] | None = None
         self._program_pause_callback: Callable[[], None] | None = None
+        self._audition_pause_callback: Callable[[], None] | None = None
         self._active_target: PlaybackTargetKind | None = None
         self._is_closed: bool = False
 
@@ -74,6 +76,18 @@ class PlaybackExclusionArbiter:
             raise TypeError("on_pause callback must be callable")
         self._program_pause_callback = on_pause
 
+    def register_audition(self, on_pause: Callable[[], None]) -> None:
+        """Register the pause callback for the Media Panel card audition."""
+        if not callable(on_pause):
+            raise TypeError("on_pause callback must be callable")
+        self._audition_pause_callback = on_pause
+
+    def unregister_audition(self) -> None:
+        """Unregister the audition pause callback."""
+        self._audition_pause_callback = None
+        if self._active_target is PlaybackTargetKind.AUDITION:
+            self._active_target = None
+
     def unregister_source(self) -> None:
         """Unregister the Source Monitor pause callback."""
         self._source_pause_callback = None
@@ -96,19 +110,35 @@ class PlaybackExclusionArbiter:
         self._active_target = target
 
         if target is PlaybackTargetKind.SOURCE:
-            callback = self._program_pause_callback
-            if callback is not None:
-                try:
-                    callback()
-                except Exception:
-                    pass
+            for callback in (
+                self._program_pause_callback,
+                self._audition_pause_callback,
+            ):
+                if callback is not None:
+                    try:
+                        callback()
+                    except Exception:
+                        pass
         elif target is PlaybackTargetKind.PROGRAM:
-            callback = self._source_pause_callback
-            if callback is not None:
-                try:
-                    callback()
-                except Exception:
-                    pass
+            for callback in (
+                self._source_pause_callback,
+                self._audition_pause_callback,
+            ):
+                if callback is not None:
+                    try:
+                        callback()
+                    except Exception:
+                        pass
+        elif target is PlaybackTargetKind.AUDITION:
+            for callback in (
+                self._source_pause_callback,
+                self._program_pause_callback,
+            ):
+                if callback is not None:
+                    try:
+                        callback()
+                    except Exception:
+                        pass
 
     def notify_paused(self, target: PlaybackTargetKind) -> None:
         """A monitor has paused; clear active_target if it was this target."""
@@ -135,12 +165,19 @@ class PlaybackExclusionArbiter:
             except Exception:
                 pass
 
+        if self._audition_pause_callback is not None:
+            try:
+                self._audition_pause_callback()
+            except Exception:
+                pass
+
     def close(self) -> None:
         """Close the arbiter and unregister all callbacks."""
         self._is_closed = True
         self._active_target = None
         self._source_pause_callback = None
         self._program_pause_callback = None
+        self._audition_pause_callback = None
 
 
 __all__ = [

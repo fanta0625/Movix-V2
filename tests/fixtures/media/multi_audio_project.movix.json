@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "multi-audio-project",
   "name": "Movix Multi-audio Acceptance",
   "metadata": {},
@@ -219,5 +219,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

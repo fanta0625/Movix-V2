@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "display_transform_and_geometry_dependencies",
   "project": {
-    "schema": "movix.project.v0.15",
+    "schema": "movix.project.v0.16",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -163,7 +163,8 @@
         }
       ],
       "transitions": []
-    }
+    },
+    "animation_resources": []
   },
   "correlation": {
     "session_id": "session-vector",

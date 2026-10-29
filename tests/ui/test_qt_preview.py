@@ -60,6 +60,9 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
         if path.name
         not in {
             "audio_playback.py",
+            # Card audition decodes its own bounded window through the shared
+            # media entry; it never resolves Program Preview source time.
+            "media_audition.py",
             "command_actions.py",
             "_workspace_timeline_resource.py",
             "_workspace_source.py",

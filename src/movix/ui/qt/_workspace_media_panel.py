@@ -29,6 +29,7 @@ try:
         QLabel,
         QLineEdit,
         QSizePolicy,
+        QSlider,
         QToolButton,
         QVBoxLayout,
         QWidget,
@@ -241,6 +242,8 @@ class _WorkspaceMediaPanel(QWidget):
     # browse path loads and then runs the existing Source -> Timeline Append
     # command; browsing alone never writes Project state.
     add_to_timeline_requested = Signal(str)
+    audition_toggled = Signal(bool)
+    audition_seeked = Signal(float)
     search_changed = Signal(str)
     sort_changed = Signal(str, str)
     filters_changed = Signal(str, str, str)
@@ -518,6 +521,37 @@ class _WorkspaceMediaPanel(QWidget):
         favorites_row.addWidget(self._favorites_only)
         favorites_row.addStretch(1)
         toolbar_layout.addLayout(favorites_row)
+        audition_row = QHBoxLayout()
+        audition_row.setContentsMargins(0, 0, 0, 0)
+        audition_row.setSpacing(4)
+        self._audition_button = QToolButton(self._toolbar)
+        self._audition_button.setObjectName("movix-media-panel-audition")
+        self._audition_button.setCheckable(True)
+        self._audition_button.setText(self.tr("试听"))
+        self._audition_button.setToolTip(
+            self.tr("Audition the selected audio asset")
+        )
+        self._audition_button.setAccessibleName(
+            self.tr("Audition the selected audio asset")
+        )
+        self._audition_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._audition_button.setEnabled(False)
+        self._audition_button.toggled.connect(self.audition_toggled.emit)
+        audition_row.addWidget(self._audition_button)
+        self._audition_position = QSlider(
+            Qt.Orientation.Horizontal, self._toolbar
+        )
+        self._audition_position.setObjectName(
+            "movix-media-panel-audition-position"
+        )
+        self._audition_position.setAccessibleName(
+            self.tr("Audition position")
+        )
+        self._audition_position.setRange(0, 1000)
+        self._audition_position.setEnabled(False)
+        self._audition_position.sliderReleased.connect(self._emit_audition_seek)
+        audition_row.addWidget(self._audition_position, 1)
+        toolbar_layout.addLayout(audition_row)
         toolbar_layout.addLayout(action_row)
         self._feedback = _ElidedTextLabel(self._toolbar)
         self._feedback.setObjectName("movix-media-panel-feedback")
@@ -647,6 +681,44 @@ class _WorkspaceMediaPanel(QWidget):
         self._reselect_button.setEnabled(False)
         self._remove_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
+        self._audition_button.setEnabled(False)
+        self._audition_position.setEnabled(False)
+
+    def audition_enabled(self) -> bool:
+        """Whether the current selection can own an audition."""
+
+        return bool(self._selected_asset_id_for_actions())
+
+    def _selected_asset_id_for_actions(self) -> str:
+        projection = self._selected_projection()
+        return "" if projection is None else projection.asset_id
+
+    def set_audition_projection(
+        self,
+        *,
+        playing: bool,
+        position_fraction: float,
+        enabled: bool,
+        rejected: str = "",
+    ) -> None:
+        """Project the session-only audition state onto the toolbar."""
+
+        self._audition_button.setEnabled(enabled)
+        self._audition_button.blockSignals(True)
+        self._audition_button.setChecked(playing)
+        self._audition_button.blockSignals(False)
+        self._audition_position.setEnabled(enabled)
+        if not self._audition_position.isSliderDown():
+            self._audition_position.setValue(
+                int(round(min(1.0, max(0.0, position_fraction)) * 1000))
+            )
+        if rejected:
+            self.show_feedback(rejected)
+
+    def _emit_audition_seek(self) -> None:
+        self.audition_seeked.emit(
+            self._audition_position.value() / 1000.0
+        )
 
     def show_feedback(self, text: str) -> None:
         """Show one explicit, translated reason for a refused Add entry."""
@@ -665,6 +737,8 @@ class _WorkspaceMediaPanel(QWidget):
         # A refusal belongs to the Asset it was reported for.
         self.clear_feedback()
         self._update_action_states()
+        self._audition_button.setEnabled(bool(asset_id))
+        self._audition_position.setEnabled(bool(asset_id))
         self.selection_intended.emit(asset_id)
 
     def resizeEvent(self, event: object) -> None:
@@ -766,6 +840,10 @@ class _WorkspaceMediaPanel(QWidget):
         # Removal depends on the persistent reference set, not on any media
         # observation, so it stays reachable while a check is running.
         self._remove_button.setEnabled(True)
+        # Audition follows the selected Asset like the other card actions. A
+        # tab return or a re-projected selection must not leave it disabled.
+        self._audition_button.setEnabled(True)
+        self._audition_position.setEnabled(True)
 
     def _emit_recheck(self) -> None:
         projection = self._selected_projection()

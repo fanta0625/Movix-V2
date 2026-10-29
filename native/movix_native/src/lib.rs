@@ -13,6 +13,7 @@ mod executor;
 mod ffmpeg_error;
 mod ffmpeg_log;
 mod graphics;
+mod lottie;
 mod rational;
 mod scopes;
 mod session;
@@ -48,6 +49,15 @@ use session::{DecodeError, DecodedFrame, VideoSourceSession};
 
 pyo3::create_exception!(_native, NativeMediaError, PyException);
 pyo3::create_exception!(_native, NativeDecodeCancelled, PyException);
+pyo3::create_exception!(_native, NativeLottieError, PyException);
+
+fn lottie_pyerr(error: lottie::LottieError) -> PyErr {
+    NativeLottieError::new_err((
+        error.code,
+        error.message,
+        error.feature.unwrap_or_default(),
+    ))
+}
 
 fn to_pyerr(error: DecodeError) -> PyErr {
     if matches!(error, DecodeError::Cancelled) {
@@ -2489,6 +2499,64 @@ impl NativeGraphicsShape {
     }
 }
 
+/// One pre-rasterized straight-alpha RGBA animation sticker frame.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeGraphicsRaster {
+    spec: crate::graphics::GraphicsRasterSpec,
+}
+
+#[pymethods]
+impl NativeGraphicsRaster {
+    #[new]
+    #[pyo3(signature = (
+        x_num,
+        x_den,
+        y_num,
+        y_den,
+        width_num,
+        width_den,
+        height_num,
+        height_den,
+        raster_width,
+        raster_height,
+        rgba,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        x_num: i64,
+        x_den: i64,
+        y_num: i64,
+        y_den: i64,
+        width_num: i64,
+        width_den: i64,
+        height_num: i64,
+        height_den: i64,
+        raster_width: u32,
+        raster_height: u32,
+        rgba: Vec<u8>,
+    ) -> PyResult<Self> {
+        Ok(NativeGraphicsRaster {
+            spec: crate::graphics::GraphicsRasterSpec {
+                x_fraction: caption_rational(x_num, x_den, "x_fraction")?,
+                y_fraction: caption_rational(y_num, y_den, "y_fraction")?,
+                width_fraction: caption_rational(
+                    width_num,
+                    width_den,
+                    "width_fraction",
+                )?,
+                height_fraction: caption_rational(
+                    height_num,
+                    height_den,
+                    "height_fraction",
+                )?,
+                raster_width,
+                raster_height,
+                rgba,
+            },
+        })
+    }
+}
+
 /// One graphics object: Fade alpha, static shapes and text blocks.
 ///
 /// Text blocks reuse `NativeCaptionLayer` for the already-validated text and
@@ -2498,12 +2566,13 @@ struct NativeGraphicsObject {
     opacity: Rational,
     shapes: Vec<crate::graphics::GraphicsShapeSpec>,
     texts: Vec<caption::TextBlockSpec>,
+    rasters: Vec<crate::graphics::GraphicsRasterSpec>,
 }
 
 #[pymethods]
 impl NativeGraphicsObject {
     #[new]
-    #[pyo3(signature = (opacity_num, opacity_den, shapes, texts))]
+    #[pyo3(signature = (opacity_num, opacity_den, shapes, texts, rasters=None))]
     fn new(
         opacity_num: i64,
         opacity_den: i64,
@@ -2516,6 +2585,7 @@ impl NativeGraphicsObject {
             i64,
             Option<(String, i64, i64, i64, i64, String)>,
         )>,
+        rasters: Option<Vec<PyRef<'_, NativeGraphicsRaster>>>,
     ) -> PyResult<Self> {
         let mut resolved_texts = Vec::with_capacity(texts.len());
         for (layer, line_num, line_den, letter_num, letter_den, reveal) in texts {
@@ -2564,6 +2634,11 @@ impl NativeGraphicsObject {
             opacity: caption_rational(opacity_num, opacity_den, "opacity")?,
             shapes: shapes.iter().map(|shape| shape.spec).collect(),
             texts: resolved_texts,
+            rasters: rasters
+                .unwrap_or_default()
+                .iter()
+                .map(|raster| raster.spec.clone())
+                .collect(),
         })
     }
 }
@@ -2601,6 +2676,7 @@ impl NativeGraphicsLayer {
                         opacity: object.opacity,
                         shapes: object.shapes.clone(),
                         texts: object.texts.clone(),
+                        rasters: object.rasters.clone(),
                     })
                     .collect(),
             },
@@ -3015,6 +3091,46 @@ fn compose_canvas_layers(
     Ok(PyBytes::new(py, &output).unbind())
 }
 
+/// Validate one controlled Lottie document and return its exact metadata.
+///
+/// The returned tuple is `(width, height, frame_count, fr_numerator,
+/// fr_denominator)`. Unsupported features are reported as a typed
+/// `NativeLottieError` carrying `(code, message, feature)`.
+#[pyfunction]
+fn lottie_inspect(
+    py: Python<'_>,
+    document: Vec<u8>,
+) -> PyResult<(u32, u32, u32, i64, i64)> {
+    let info = py
+        .detach(|| lottie::inspect(&document))
+        .map_err(lottie_pyerr)?;
+    Ok((
+        info.width,
+        info.height,
+        info.frame_count,
+        info.frame_rate.num,
+        info.frame_rate.den,
+    ))
+}
+
+/// Render one absolute animation-local frame as straight-alpha RGBA bytes.
+///
+/// The caller owns all time mapping, looping and speed policy; this function
+/// only rasterises exactly the requested frame at the requested output size.
+#[pyfunction]
+fn lottie_render_frame(
+    py: Python<'_>,
+    document: Vec<u8>,
+    out_width: u32,
+    out_height: u32,
+    frame: u32,
+) -> PyResult<Py<PyBytes>> {
+    let rgba = py
+        .detach(|| lottie::render_frame(&document, out_width, out_height, frame))
+        .map_err(lottie_pyerr)?;
+    Ok(PyBytes::new(py, &rgba).unbind())
+}
+
 /// Paint one caption over one tightly packed RGB24 display canvas.
 #[pyfunction]
 fn paint_caption_rgb24(
@@ -3174,6 +3290,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeEffect>()?;
     module.add_class::<NativeCaptionLayer>()?;
     module.add_class::<NativeGraphicsShape>()?;
+    module.add_class::<NativeGraphicsRaster>()?;
     module.add_class::<NativeGraphicsObject>()?;
     module.add_class::<NativeGraphicsLayer>()?;
     module.add_class::<NativeGraphicsPaintReport>()?;
@@ -3183,6 +3300,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(caption_font_families, module)?)?;
     module.add_function(wrap_pyfunction!(caption_observe_font, module)?)?;
     module.add_function(wrap_pyfunction!(caption_missing_glyphs, module)?)?;
+    module.add_function(wrap_pyfunction!(lottie_inspect, module)?)?;
+    module.add_function(wrap_pyfunction!(lottie_render_frame, module)?)?;
     module.add_class::<NativeCompositorLayer>()?;
     module.add_function(wrap_pyfunction!(compose_canvas_layers, module)?)?;
     module.add(
@@ -3192,6 +3311,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
         "NativeDecodeCancelled",
         module.py().get_type::<NativeDecodeCancelled>(),
+    )?;
+    module.add(
+        "NativeLottieError",
+        module.py().get_type::<NativeLottieError>(),
     )?;
     Ok(())
 }

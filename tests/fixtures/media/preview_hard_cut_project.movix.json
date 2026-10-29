@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "project-preview-hard-cut",
   "name": "Movix dual-source hard-cut fixture",
   "metadata": {},
@@ -312,5 +312,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

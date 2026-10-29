@@ -22,6 +22,16 @@ ffmpeg-next = { version = "8.1", default-features = false, features = [
     "software-scaling",
     "software-resampling",
 ] }
+# Controlled Lottie (animation sticker) rasterizer: vendored ThorVG 1.1.2 with
+# only the Lottie loader.  Compiled as a static library by `cc`, so the
+# extension gains no runtime DLL.  See docs/titles/TITLES_GRAPHICS_CONTRACT_V0_1.md §12.
+thorvg-sys = { version = "=0.4.0", default-features = false, features = [
+    "vendored",
+    "lottie",
+] }
+# Structural validation of the controlled Lottie subset before any bytes reach
+# ThorVG.  Vanilla `serde_json` only: no float metadata is trusted (see lottie.rs).
+serde_json = "=1.0.154"
 
 [profile.dev]
 # Preview's canvas compositor runs for every video frame. Keep the development

@@ -14,7 +14,12 @@ through it, the sole Project reader/writer and the semantic snapshot.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 
+from ._animation_sticker import (
+    AnimationPlayback,
+    AnimationStickerObject,
+)
 from ._graphics import (
     GraphicObject,
     GraphicsAlignment,
@@ -75,6 +80,10 @@ OBJECT_DOCUMENT_FIELDS = frozenset(
         "background",
         "shape",
         "text_animation",
+        "resource_id",
+        "playback",
+        "rect",
+        "opacity",
     }
 )
 TEXT_BLOCK_DOCUMENT_FIELDS = frozenset({"text", "style"})
@@ -112,6 +121,12 @@ SHAPE_DOCUMENT_FIELDS = frozenset(
 )
 FADE_DOCUMENT_FIELDS = frozenset({"fade_in", "fade_out"})
 TEXT_ANIMATION_DOCUMENT_FIELDS = frozenset({"preset", "duration", "easing"})
+PLAYBACK_DOCUMENT_FIELDS = frozenset(
+    {"speed", "loop", "source_start_frame"}
+)
+STICKER_RECT_DOCUMENT_FIELDS = frozenset(
+    {"x_fraction", "y_fraction", "width_fraction"}
+)
 
 _TEXT_FIELDS = ("text", "primary", "secondary")
 _SHAPE_FIELDS = ("background", "shape")
@@ -148,6 +163,10 @@ def _object_document(item: object) -> dict[str, JSONValue]:
         "secondary": None,
         "background": None,
         "shape": None,
+        "resource_id": None,
+        "playback": None,
+        "rect": None,
+        "opacity": None,
     }
     if isinstance(item, TitleObject):
         document["text"] = _text_block_document(item.text)
@@ -161,12 +180,33 @@ def _object_document(item: object) -> dict[str, JSONValue]:
             document["background"] = _shape_document(item.background)
     elif isinstance(item, GraphicObject):
         document["shape"] = _shape_document(item.shape)
+    elif isinstance(item, AnimationStickerObject):
+        document["resource_id"] = item.resource_id
+        document["playback"] = _playback_document(item.playback)
+        document["rect"] = {
+            "x_fraction": _signed_rational_document(item.x_fraction),
+            "y_fraction": _signed_rational_document(item.y_fraction),
+            "width_fraction": _signed_rational_document(
+                item.width_fraction
+            ),
+        }
+        document["opacity"] = _signed_rational_document(item.opacity)
     else:  # pragma: no cover - GraphicsTrack rejects this earlier
         raise TypeError("graphics_document requires graphics object values")
     animation = getattr(item, "text_animation", None)
     if animation is not None:
         document["text_animation"] = _text_animation_document(animation)
     return document
+
+
+def _playback_document(
+    playback: AnimationPlayback,
+) -> dict[str, JSONValue]:
+    return {
+        "speed": _signed_rational_document(playback.speed),
+        "loop": playback.loop,
+        "source_start_frame": playback.source_start_frame,
+    }
 
 
 def _text_block_document(block: GraphicsTextBlock) -> dict[str, JSONValue]:
@@ -286,7 +326,63 @@ def _parse_object(
     background = _optional_shape(data, "background", path)
     shape = _optional_shape(data, "shape", path)
     text_animation = _optional_text_animation(data, path)
+    resource_id_value = data.get("resource_id")
+    resource_id = (
+        None
+        if resource_id_value is None
+        else _string(resource_id_value, f"{path}.resource_id")
+    )
+    playback = _optional_playback(data.get("playback"), path)
+    rect = _optional_sticker_rect(data.get("rect"), path)
+    opacity = _optional_rational(data.get("opacity"), path)
     try:
+        if kind is GraphicsKind.ANIMATION_STICKER:
+            _require_only(
+                path,
+                present=(
+                    ("text", text is not None),
+                    ("primary", primary is not None),
+                    ("secondary", secondary is not None),
+                    ("background", background is not None),
+                    ("shape", shape is not None),
+                    ("text_animation", text_animation is not None),
+                    ("resource_id", resource_id is not None),
+                    ("playback", playback is not None),
+                    ("rect", rect is not None),
+                    ("opacity", opacity is not None),
+                ),
+                required=(
+                    "resource_id",
+                    "playback",
+                    "rect",
+                    "opacity",
+                ),
+            )
+            if resource_id is None or playback is None or rect is None:
+                raise _missing_field(path, "resource_id")
+            if opacity is None:
+                raise _missing_field(path, "opacity")
+            return AnimationStickerObject(
+                object_id,
+                timeline_range,
+                fade,
+                resource_id,
+                playback,
+                rect[0],
+                rect[1],
+                rect[2],
+                opacity,
+            )
+        _require_only(
+            path,
+            present=(
+                ("resource_id", resource_id is not None),
+                ("playback", playback is not None),
+                ("rect", rect is not None),
+                ("opacity", opacity is not None),
+            ),
+            required=(),
+        )
         if kind is GraphicsKind.TITLE:
             _require_only(
                 path,
@@ -350,6 +446,61 @@ def _parse_object(
         return GraphicObject(object_id, timeline_range, fade, shape)
     except CoreError as error:
         raise _format_from_core(error) from error
+
+
+def _optional_playback(
+    value: object, path: str
+) -> AnimationPlayback | None:
+    if value is None:
+        return None
+    playback_path = f"{path}.playback"
+    data = _closed_mapping(value, playback_path, PLAYBACK_DOCUMENT_FIELDS)
+    _require_closed_fields(data, playback_path, PLAYBACK_DOCUMENT_FIELDS)
+    try:
+        return AnimationPlayback(
+            speed=_parse_signed_rational(
+                _required(data, "speed", f"{playback_path}.speed"),
+                f"{playback_path}.speed",
+            ),
+            loop=_boolean(
+                _required(data, "loop", f"{playback_path}.loop"),
+                f"{playback_path}.loop",
+            ),
+            source_start_frame=_integer(
+                _required(
+                    data,
+                    "source_start_frame",
+                    f"{playback_path}.source_start_frame",
+                ),
+                f"{playback_path}.source_start_frame",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
+
+
+def _optional_sticker_rect(
+    value: object, path: str
+) -> tuple[Fraction, Fraction, Fraction] | None:
+    if value is None:
+        return None
+    rect_path = f"{path}.rect"
+    data = _closed_mapping(value, rect_path, STICKER_RECT_DOCUMENT_FIELDS)
+    _require_closed_fields(data, rect_path, STICKER_RECT_DOCUMENT_FIELDS)
+    values = tuple(
+        _parse_signed_rational(
+            _required(data, name, f"{rect_path}.{name}"),
+            f"{rect_path}.{name}",
+        )
+        for name in ("x_fraction", "y_fraction", "width_fraction")
+    )
+    return values[0], values[1], values[2]
+
+
+def _optional_rational(value: object, path: str) -> Fraction | None:
+    if value is None:
+        return None
+    return _parse_signed_rational(value, f"{path}.opacity")
 
 
 def _missing_field(path: str, field: str) -> ProjectFormatError:

@@ -1187,20 +1187,58 @@ def _prepare_graphics_paint(
         resolve_graphics_fonts_for_preview,
     )
 
+    from movix.media.animation import AnimationRaster
+    from movix.media.graphics_rendering import AnimationStickerRaster
+
+    def _sticker(item: object) -> AnimationStickerRaster | None:
+        raster = getattr(item, "sticker", None)
+        if raster is None:
+            return None
+        return AnimationStickerRaster(
+            raster=AnimationRaster(
+                width=raster.width,
+                height=raster.height,
+                rgba=raster.rgba,
+            ),
+            source_width=raster.source_width,
+            source_height=raster.source_height,
+        )
+
+    failure = next(
+        (
+            item.sticker_failure
+            for item in objects
+            if getattr(item, "sticker_failure", "")
+        ),
+        "",
+    )
     paint = GraphicsPaint(
         objects=tuple(
             GraphicsObjectPaint(
                 graphic=item.graphic,
                 opacity=item.opacity,
                 reveal_elapsed=item.reveal_elapsed,
+                sticker=_sticker(item),
             )
             for item in objects
             if item.fallback_allowed
+            and not getattr(item, "sticker_failure", "")
         ),
         allow_fallback=True,
     )
     if not paint.objects:
-        return None
+        return (
+            None,
+            QtPreviewGraphicsPaint(
+                object_ids=tuple(item.object_id for item in objects),
+                requested_families=(),
+                painted_families=(),
+                missing_glyphs=(),
+                restricted=True,
+                painted=False,
+                reason=failure or GRAPHICS_REASON_PAINT_FAILED,
+            ),
+        )
     try:
         preview = resolve_graphics_fonts_for_preview(paint)
     except MediaError:
@@ -1229,10 +1267,12 @@ def _prepare_graphics_paint(
     missing: list[int] = []
     for resolution in preview.resolutions:
         missing.extend(resolution.missing_glyphs)
-    reason = ""
-    if any(resolution.substituted for resolution in preview.resolutions):
+    reason = failure
+    if not reason and any(
+        resolution.substituted for resolution in preview.resolutions
+    ):
         reason = GRAPHICS_REASON_FONT_UNAVAILABLE
-    elif missing:
+    elif not reason and missing:
         reason = GRAPHICS_REASON_MISSING_GLYPHS
     record = QtPreviewGraphicsPaint(
         object_ids=tuple(item.object_id for item in objects),

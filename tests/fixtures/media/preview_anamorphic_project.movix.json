@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.15",
+  "schema": "movix.project.v0.16",
   "id": "project-real-preview-anamorphic",
   "name": "Movix Anamorphic 2:1 Preview Fixture",
   "metadata": {},
@@ -396,5 +396,6 @@
       }
     ],
     "transitions": []
-  }
+  },
+  "animation_resources": []
 }

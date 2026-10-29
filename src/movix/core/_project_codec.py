@@ -28,6 +28,10 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+from ._animation_sticker import (
+    AnimationResource,
+    ANIMATION_FORMAT_LOTTIE_JSON,
+)
 from ._color import (
     ColorInterpretationOrigin,
     ColorMatrix,
@@ -41,7 +45,12 @@ from ._project import Project, Sequence
 from ._timeline_codec import parse_timeline, timeline_document
 from ._timeline import Timeline
 from ._transition import validate_timeline_transitions
-from ._media_locator_codec import ProjectDocumentContext
+from ._media_locator_codec import (
+    MediaLocatorCodecError,
+    ProjectDocumentContext,
+    decode_v04_locator,
+    encode_v04_locator,
+)
 from ._project_document_fields import (
     ProjectFormatError,
     ProjectFormatErrorCode,
@@ -58,6 +67,8 @@ from ._project_document_fields import (
     _positive_int,
     _parse_program_settings,
     _program_settings_document,
+    _rate_document,
+    _parse_rate,
     _required,
     _require_closed_fields,
     _string,
@@ -80,6 +91,8 @@ __all__ = (
     "PROJECT_JSON_V12_SCHEMA",
     "PROJECT_JSON_V13_SCHEMA",
     "PROJECT_JSON_V14_SCHEMA",
+    "PROJECT_JSON_V15_SCHEMA",
+    "PROJECT_JSON_V16_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
@@ -107,7 +120,10 @@ PROJECT_JSON_V14_SCHEMA = "movix.project.v0.14"
 
 # Current single writer/reader schema (Contract §4).
 PROJECT_JSON_V15_SCHEMA = "movix.project.v0.15"
-PROJECT_JSON_SCHEMA = PROJECT_JSON_V15_SCHEMA
+
+# Current single writer/reader schema (Titles / Graphics Contract §12).
+PROJECT_JSON_V16_SCHEMA = "movix.project.v0.16"
+PROJECT_JSON_SCHEMA = PROJECT_JSON_V16_SCHEMA
 
 _ROOT_FIELDS = {
     "schema",
@@ -117,6 +133,7 @@ _ROOT_FIELDS = {
     "assets",
     "sequence",
     "timeline",
+    "animation_resources",
 }
 _SEQUENCE_FIELDS = {
     "id",
@@ -142,7 +159,7 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V15_SCHEMA,
+        "schema": PROJECT_JSON_V16_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -171,6 +188,10 @@ def project_to_dict(
             ),
         },
         "timeline": timeline_document(project.timeline),
+        "animation_resources": [
+            _animation_resource_document(resource, index, context)
+            for index, resource in enumerate(project.animation_resources)
+        ],
     }
 
 
@@ -185,14 +206,14 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V15_SCHEMA:
+    if schema != PROJECT_JSON_V16_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V15_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V16_SCHEMA],
             },
         )
 
@@ -330,6 +351,19 @@ def project_from_dict(
                 expected_media_baseline=asset.expected_media_baseline,
                 confirmed_stream_ids=asset.confirmed_stream_ids,
                 metadata=asset.metadata,
+            )
+        for index, value in enumerate(
+            _array(
+                _required(
+                    root, "animation_resources", "animation_resources"
+                ),
+                "animation_resources",
+            )
+        ):
+            project.add_animation_resource(
+                _parse_animation_resource(
+                    value, f"animation_resources[{index}]", context
+                )
             )
         project._replace_timeline(timeline)
         project._replace_main_media_track(main_media_track_id)
@@ -495,6 +529,113 @@ def project_from_bytes(
             details={"message": str(error)},
         ) from error
     return project_from_dict(document, source_context=source_context)
+
+
+_ANIMATION_RESOURCE_FIELDS = {
+    "id",
+    "name",
+    "uri_kind",
+    "uri",
+    "content_sha256",
+    "width",
+    "height",
+    "frame_count",
+    "frame_rate",
+    "format",
+}
+
+
+def _animation_resource_document(
+    resource: AnimationResource,
+    index: int,
+    context: ProjectDocumentContext,
+) -> dict[str, JSONValue]:
+    """Encode one persistent animation resource (v0.16)."""
+
+    resource_path = f"animation_resources[{index}]"
+    try:
+        encoded = encode_v04_locator(
+            resource.semantic_media_target, context
+        )
+    except MediaLocatorCodecError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Animation resource target could not be encoded",
+            path=f"{resource_path}.{error.field}",
+            details={"message": str(error)},
+        ) from error
+    return {
+        "id": resource.id,
+        "name": resource.name,
+        "uri_kind": encoded.uri_kind.value,
+        "uri": encoded.uri,
+        "content_sha256": resource.content_sha256,
+        "width": resource.width,
+        "height": resource.height,
+        "frame_count": resource.frame_count,
+        "frame_rate": _rate_document(resource.frame_rate),
+        "format": resource.format,
+    }
+
+
+def _parse_animation_resource(
+    value: object,
+    path: str,
+    context: ProjectDocumentContext,
+) -> AnimationResource:
+    """Decode one closed animation resource fragment."""
+
+    data = _closed_mapping(value, path, _ANIMATION_RESOURCE_FIELDS)
+    _require_closed_fields(data, path, _ANIMATION_RESOURCE_FIELDS)
+    try:
+        target = decode_v04_locator(
+            _required(data, "uri_kind", f"{path}.uri_kind"),
+            _required(data, "uri", f"{path}.uri"),
+            context,
+        )
+    except MediaLocatorCodecError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Animation resource target could not be decoded",
+            path=f"{path}.{error.field}",
+            details={"message": str(error)},
+        ) from error
+    try:
+        return AnimationResource(
+            id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
+            name=_string(
+                _required(data, "name", f"{path}.name"), f"{path}.name"
+            ),
+            semantic_media_target=target,
+            content_sha256=_string(
+                _required(
+                    data, "content_sha256", f"{path}.content_sha256"
+                ),
+                f"{path}.content_sha256",
+            ),
+            width=_positive_int(
+                _required(data, "width", f"{path}.width"),
+                f"{path}.width",
+            ),
+            height=_positive_int(
+                _required(data, "height", f"{path}.height"),
+                f"{path}.height",
+            ),
+            frame_count=_positive_int(
+                _required(data, "frame_count", f"{path}.frame_count"),
+                f"{path}.frame_count",
+            ),
+            frame_rate=_parse_rate(
+                _required(data, "frame_rate", f"{path}.frame_rate"),
+                f"{path}.frame_rate",
+            ),
+            format=_string(
+                _required(data, "format", f"{path}.format"),
+                f"{path}.format",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 _COVER_FRAME_FIELDS = {
