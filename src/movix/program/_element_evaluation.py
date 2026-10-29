@@ -132,6 +132,7 @@ class ElementAudioContribution:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    effects: AudioElementEffects | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,6 +647,7 @@ def select_audio_contributions(
                         level_db=element.mix.level_db + track.audio_level_db,
                         channels=element.mix.channels,
                         fade=_program_audio_fade(item),
+                        effects=element.mix.active_effects,
                         timeline_range=timeline_range,
                         source_range=TimeRange(
                             start=(
@@ -750,7 +752,11 @@ def _merge(
             hold=left.hold,
         )
     assert isinstance(right, ElementAudioContribution)
-    if left.level_db != right.level_db or left.channels != right.channels:
+    if (
+        left.level_db != right.level_db
+        or left.channels != right.channels
+        or left.effects != right.effects
+    ):
         return None
     return ElementAudioContribution(
         key=left.key,
@@ -759,6 +765,7 @@ def _merge(
         level_db=left.level_db,
         channels=left.channels,
         speed=left.speed,
+        effects=left.effects,
     )
 
 

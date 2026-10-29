@@ -50,6 +50,10 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AddCaptionCueCommandPayload,
+    AudioAnalysisOwner,
+    AudioAnalysisRejection as _AudioAnalysisRejection,
+    analysis_cancellation,
+    plan_element_loudness_job,
     ApplyClipAnimationPresetCommandPayload,
     ClipAnimationPreset,
     ClipCopyCapture,
@@ -333,6 +337,7 @@ from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
+from .audio_analysis import QtAudioAnalysisPort
 from ._cover_frame_panel import CoverFramePanel
 from ._voiceover_panel import _VoiceoverPanel
 from .recording_capture import QtVoiceoverAudition, QtVoiceoverCapturePort
@@ -1079,6 +1084,12 @@ class _TabRuntime:
     sequential_append_main_track_id: str | None = None
     last_content_end: Time | None = None
     audio_mix_panel: _AudioMixPanel | None = None
+    # Per-tab loudness analysis: the session-only owner holds identity,
+    # staleness and the explicit normalization offer; the port owns the worker
+    # thread and never Project state.
+    audio_analysis_owner: AudioAnalysisOwner | None = None
+    audio_analysis_port: QtAudioAnalysisPort | None = None
+    audio_analysis_job: object | None = None
     cover_frame_panel: CoverFramePanel | None = None
     # One session-only cover capture candidate: never Project content until the
     # explicit Confirm commits it as one history transaction.
@@ -3685,6 +3696,13 @@ class WorkspaceWindow(QMainWindow):
         )
         audio_panel = _AudioMixPanel(panel._scroll_content)
         audio_panel.project(project, session.editing.version)
+        # Session-only loudness analysis surface: the app owner holds identity,
+        # staleness and the normalization offer, the Qt port owns the worker
+        # thread, and both are released with the tab.
+        analysis_owner = AudioAnalysisOwner(
+            tab_id=tab.tab_id, session_id=tab.session_id,
+        )
+        analysis_port = QtAudioAnalysisPort(audio_panel)
         transition_panel = _TransitionInspectionPanel(
             panel._scroll_content,
             observation_owner=self._workspace.media_observation_owner,
@@ -3854,6 +3872,8 @@ class WorkspaceWindow(QMainWindow):
             playback_arbiter=playback_arbiter,
             last_content_end=project.timeline.duration,
             audio_mix_panel=audio_panel,
+            audio_analysis_owner=analysis_owner,
+            audio_analysis_port=analysis_port,
             cover_frame_panel=cover_frame_panel,
             transition_inspection_panel=transition_panel,
             caption_panel=caption_panel,
@@ -3906,6 +3926,62 @@ class WorkspaceWindow(QMainWindow):
             lambda active: self._set_timeline_escape_shortcut_enabled(
                 not active
             )
+        )
+        # The loudness workflow's delivery bridge. It only forwards the port's
+        # result to the tab's owner, which decides staleness.
+        runtime_holder: dict[str, object] = {}
+        runtime_holder["runtime"] = runtime
+
+        def _deliver_measurement(request_id: int, measurement: object) -> None:
+            owned = runtime_holder.get("runtime")
+            if owned is None or self._tabs_by_id.get(owned.tab_id) is not owned:
+                return
+            owner = owned.audio_analysis_owner
+            if owner is None:
+                return
+            owner.deliver(request_id, measurement)
+            if owned.audio_mix_panel is not None:
+                owned.audio_mix_panel.observe_analysis(owner.state)
+
+        def _deliver_failure(
+            request_id: int, code: str, message: str
+        ) -> None:
+            owned = runtime_holder.get("runtime")
+            if owned is None or self._tabs_by_id.get(owned.tab_id) is not owned:
+                return
+            owner = owned.audio_analysis_owner
+            if owner is None:
+                return
+            owner.fail(request_id, code=code, message=message)
+            if owned.audio_mix_panel is not None:
+                owned.audio_mix_panel.observe_analysis(owner.state)
+
+        analysis_port.measured.connect(_deliver_measurement)
+        analysis_port.failed.connect(_deliver_failure)
+        audio_panel.effects_requested.connect(
+            lambda payload: self._dispatch_clip_compositing(
+                runtime, CommandId.EDIT_SET_AUDIO_EFFECTS, payload,
+            )
+        )
+        audio_panel.limiter_requested.connect(
+            lambda payload: self._dispatch_clip_compositing(
+                runtime, CommandId.EDIT_SET_PROGRAM_AUDIO_LIMITER, payload,
+            )
+        )
+        audio_panel.analysis_requested.connect(
+            lambda: self._analyze_audio_loudness(runtime)
+        )
+        audio_panel.analysis_cancelled.connect(
+            lambda: self._cancel_audio_loudness_analysis(runtime)
+        )
+        audio_panel.normalization_requested.connect(
+            lambda target: self._propose_audio_normalization(runtime, target)
+        )
+        audio_panel.normalization_accepted.connect(
+            lambda proposal: self._accept_audio_normalization(runtime, proposal)
+        )
+        audio_panel.normalization_cancelled.connect(
+            lambda: self._refresh_audio_analysis(runtime)
         )
         caption_panel.track_requested.connect(
             lambda payload, owned=runtime: self._dispatch_caption_track(
@@ -5252,6 +5328,20 @@ class WorkspaceWindow(QMainWindow):
                 tab_id=tab.tab_id, session_id=tab.session_id,
             ).observe()
             if session.project is not None:
+                # Every projection first withdraws an observation of another
+                # Project revision: a level, insert chain, Clip fade, trim, speed,
+                # Track level or Undo/Redo change makes an older measurement and
+                # its offer unusable, and a pending late delivery is withdrawn.
+                analysis_owner = runtime.audio_analysis_owner
+                if analysis_owner is not None and not analysis_owner.is_closed:
+                    if analysis_owner.revision != tab.project_revision:
+                        analysis_owner.apply_revision(tab.project_revision)
+                        if runtime.audio_analysis_port is not None:
+                            runtime.audio_analysis_port.cancel()
+                        runtime.audio_analysis_job = None
+                    runtime.audio_mix_panel.observe_analysis(
+                        analysis_owner.state
+                    )
                 runtime.audio_mix_panel.project(
                     session.project, session.editing.version, selected,
                 )
@@ -8327,6 +8417,216 @@ class WorkspaceWindow(QMainWindow):
                 "and the project revision."
             ))
         return result
+
+    # --------------------------------------------------------- audio loudness
+    def _audio_analysis_for(
+        self, runtime: _TabRuntime
+    ) -> AudioAnalysisOwner | None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        owner = runtime.audio_analysis_owner
+        if owner is None or owner.is_closed:
+            return None
+        return owner
+
+    def _refresh_audio_analysis(self, runtime: _TabRuntime) -> None:
+        owner = self._audio_analysis_for(runtime)
+        if owner is None or runtime.audio_mix_panel is None:
+            return
+        runtime.audio_mix_panel.observe_analysis(owner.state)
+
+    def _analyze_audio_loudness(self, runtime: _TabRuntime) -> None:
+        """Analyse the selected Audio Element's own Program window."""
+
+        owner = self._audio_analysis_for(runtime)
+        if owner is None or runtime.audio_analysis_port is None:
+            return
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None:
+            return
+        panel = runtime.audio_mix_panel
+        target_data = None if panel is None else panel.element.currentData()
+        if target_data is None:
+            owner.reject(
+                _AudioAnalysisRejection(
+                    "audio_analysis_target_missing",
+                    self.tr("Select an Audio Element before analyzing."),
+                )
+            )
+            self._refresh_audio_analysis(runtime)
+            return
+        coordinator = getattr(runtime.preview_runtime, "coordinator", None)
+        window = None
+        if coordinator is not None:
+            try:
+                window = coordinator.audio_analysis_window()
+            except (RuntimeError, ValueError):
+                window = None
+        job = None
+        if window is not None:
+            try:
+                project = self._project_for_tab(tab)
+            except RuntimeError:
+                project = None
+            if project is not None:
+                job = plan_element_loudness_job(
+                    project,
+                    window,
+                    clip_id=target_data[0],
+                    element_id=target_data[1],
+                )
+        if job is None:
+            owner.reject(
+                _AudioAnalysisRejection(
+                    "audio_analysis_unavailable",
+                    self.tr(
+                        "Loudness analysis needs a ready Program preview for "
+                        "this tab."
+                    ),
+                )
+            )
+            self._refresh_audio_analysis(runtime)
+            return
+        if isinstance(job, _AudioAnalysisRejection):
+            owner.reject(job)
+            self._refresh_audio_analysis(runtime)
+            return
+        request_id = owner.begin(job, revision=tab.project_revision)
+        runtime.audio_analysis_job = job
+        self._refresh_audio_analysis(runtime)
+        runtime.audio_analysis_port.submit(request_id, job)
+
+    def _cancel_audio_loudness_analysis(self, runtime: _TabRuntime) -> None:
+        owner = self._audio_analysis_for(runtime)
+        if owner is None:
+            return
+        owner.cancel()
+        if runtime.audio_analysis_port is not None:
+            runtime.audio_analysis_port.cancel()
+        runtime.audio_analysis_job = None
+        self._refresh_audio_analysis(runtime)
+
+    def _propose_audio_normalization(
+        self, runtime: _TabRuntime, target_lufs: object
+    ) -> None:
+        owner = self._audio_analysis_for(runtime)
+        if owner is None:
+            return
+        if not owner.is_current(runtime.project_revision):
+            self._refresh_audio_analysis(runtime)
+            if runtime.audio_mix_panel is not None:
+                runtime.audio_mix_panel.normalization_feedback.setText(
+                    self.tr(
+                        "The measurement belongs to an older Project state. "
+                        "Analyze the Element again before normalizing."
+                    )
+                )
+            return
+        try:
+            owner.propose(target_lufs)
+        except (ValueError, TypeError) as error:
+            if runtime.audio_mix_panel is not None:
+                runtime.audio_mix_panel.normalization_feedback.setText(
+                    str(error)
+                )
+            return
+        self._refresh_audio_analysis(runtime)
+
+    def _accept_audio_normalization(
+        self, runtime: _TabRuntime, proposal: object
+    ) -> None:
+        """Commit one explicit normalization as one Element-level transaction."""
+
+        owner = self._audio_analysis_for(runtime)
+        if owner is None:
+            return
+        state = owner.state
+        target = state.target
+        if (
+            target is None
+            or not getattr(proposal, "can_accept", False)
+            or not owner.is_current(runtime.project_revision)
+        ):
+            # A stale measurement (another revision, or a withdrawn request) is
+            # never applied: the user has to analyse the current Project again.
+            # The projection runs first so the explanation is not then cleared
+            # by the (empty) analysis state.
+            self._refresh_audio_analysis(runtime)
+            if runtime.audio_mix_panel is not None:
+                runtime.audio_mix_panel.normalization_feedback.setText(
+                    self.tr(
+                        "The measurement belongs to an older Project state. "
+                        "Analyze the Element again before normalizing."
+                    )
+                )
+            return
+        try:
+            project = self._project_for_tab(
+                next(
+                    item
+                    for item in self._workspace.observe().tabs
+                    if item.tab_id == runtime.tab_id
+                    and item.session_id == runtime.session_id
+                )
+            )
+            clip = project.timeline.get_clip(target.clip_id)
+            element = clip.element(target.element_id)
+        except (RuntimeError, StopIteration, AttributeError, KeyError):
+            self._refresh_audio_analysis(runtime)
+            return
+        track = project.timeline.get_track(
+            project.timeline.find_track_for_clip(clip.id).id
+        )
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        ).observe()
+        if session.editing is None:  # pragma: no cover - defensive
+            return
+        payload = SetAudioMixCommandPayload(
+            session.editing.version,
+            track.id,
+            track.audio_level_db,
+            clip.id,
+            element.id,
+            AudioElementMix(
+                proposal.resulting_level_db,
+                element.mix.channels,
+                element.mix.effects,
+            ),
+        )
+        result = self._dispatch_clip_compositing(
+            runtime, CommandId.EDIT_SET_AUDIO_MIX, payload,
+        )
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            # The accepted level is now the Project truth: the measurement it was
+            # derived from no longer describes the Element, so the measurement,
+            # its offer and any in-flight request are withdrawn together.
+            current = self._workspace.observe()
+            tab_state = next(
+                (
+                    item
+                    for item in current.tabs
+                    if item.tab_id == runtime.tab_id
+                    and item.session_id == runtime.session_id
+                ),
+                None,
+            )
+            owner.apply_revision(
+                tab_state.project_revision
+                if tab_state is not None
+                else runtime.project_revision + 1
+            )
+        self._refresh_audio_analysis(runtime)
 
     def _focus_transition_duration(
         self, runtime: _TabRuntime, kind: str, identity: str,

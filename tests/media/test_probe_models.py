@@ -183,11 +183,23 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "probe_animation_target",
         "render_animation_frame",
         "render_animation_sticker",
+        "LOUDNESS_BLOCK_TARGET",
+        "LOUDNESS_OUTPUT_SPEC",
+        "AudioLoudnessCancelled",
+        "AudioLoudnessJob",
+        "AudioLoudnessMeasurement",
+        "create_audio_mix_session",
+        "decode_audio_effects",
+        "decode_audio_limiter",
+        "encode_audio_effects",
+        "encode_audio_limiter",
+        "measure_audio_loudness",
+        "local_media_path",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 166
-    assert len(set(media.__all__)) == 166
+    assert len(media.__all__) == 178
+    assert len(set(media.__all__)) == 178
     for name in expected:
         assert getattr(media, name) is not None
 

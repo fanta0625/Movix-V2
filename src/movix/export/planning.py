@@ -216,6 +216,7 @@ def build_export_plan(
             else None
         ),
         source_revision_requests=_source_revision_requests(segments),
+        audio_limiter=program.semantics.header.audio_limiter,
         caption_layers=tuple(semantics.caption_layers),
         graphics_layers=tuple(semantics.graphics_layers),
         animation_resolutions=animation_resolutions,
@@ -341,6 +342,7 @@ def _program_render_segment(
                 level_db=audio_span.level_db,
                 channels=audio_span.channels,
                 fade=audio_span.fade,
+                effects=audio_span.effects,
                 track_id=audio_span.track_id,
                 clip_id=audio_span.clip_id,
                 asset_id=audio_span.source.asset_id,

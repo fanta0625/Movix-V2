@@ -17,7 +17,9 @@ from movix.app.cover_frame import (
 from movix.core import (
     AnimatableParameter,
     Asset,
+    AudioElementEffects,
     AudioElementMix,
+    AudioLimiter,
     BlurEffectParams,
     ChromaKeyEffectParams,
     ClipAudioFade,
@@ -80,7 +82,9 @@ from movix.editing import (
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
+    SetAudioElementEffectsEdit,
     SetAudioElementMixEdit,
+    SetProgramAudioLimiterEdit,
     SetClipAudioFadeEdit,
     SetClipBlendModeEdit,
     SetClipMirrorEdit,
@@ -337,6 +341,8 @@ class CommandId(str, Enum):
     EDIT_SET_TRACK_SOLO = "edit.set_track_solo"
     EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"
     EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
+    EDIT_SET_AUDIO_EFFECTS = "edit.set_audio_effects"
+    EDIT_SET_PROGRAM_AUDIO_LIMITER = "edit.set_program_audio_limiter"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIPS_TRANSFORM = "edit.set_clips_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
@@ -1025,6 +1031,36 @@ class SetAudioMixCommandPayload:
                 raise ValueError("element identity and mix require a Clip")
         else:
             SetAudioElementMixEdit(self.clip_id, self.element_id, self.mix)
+
+
+@dataclass(frozen=True, slots=True)
+class SetAudioElementEffectsCommandPayload:
+    """Replace one Audio Element's fixed insert chain in one transaction."""
+
+    expected: ProjectEditVersion
+    clip_id: EntityId
+    element_id: EntityId
+    effects: AudioElementEffects | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        _identity(self.clip_id, "clip_id")
+        _identity(self.element_id, "element_id")
+        SetAudioElementEffectsEdit(self.clip_id, self.element_id, self.effects)
+
+
+@dataclass(frozen=True, slots=True)
+class SetProgramAudioLimiterCommandPayload:
+    """Replace the Sequence-owned Program peak limiter in one transaction."""
+
+    expected: ProjectEditVersion
+    limiter: AudioLimiter
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        SetProgramAudioLimiterEdit(self.limiter)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2784,6 +2820,18 @@ _COMMAND_DEFINITIONS = (
     _definition(
         CommandId.EDIT_SET_AUDIO_MIX, _C, None, _LOCAL,
         (SetAudioMixCommandPayload,), _NO_RESUME, "editing.set_audio_mix",
+        (_T, _P), _PRODUCT, "audio_mix", "edit", "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_AUDIO_EFFECTS, _C, None, _LOCAL,
+        (SetAudioElementEffectsCommandPayload,), _NO_RESUME,
+        "editing.set_audio_effects",
+        (_T, _P), _PRODUCT, "audio_mix", "edit", "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_PROGRAM_AUDIO_LIMITER, _C, None, _LOCAL,
+        (SetProgramAudioLimiterCommandPayload,), _NO_RESUME,
+        "editing.set_program_audio_limiter",
         (_T, _P), _PRODUCT, "audio_mix", "edit", "project_edit",
     ),
     _definition(
@@ -5965,6 +6013,46 @@ class WorkspaceCommandRouter:
             return self._project_edit_result(origin, session.editing.execute(
                 ProjectEditRequest(
                     payload.expected, tuple(operations), "Set audio mix",
+                ),
+            ))
+        if invocation.command_id is CommandId.EDIT_SET_AUDIO_EFFECTS:
+            payload = invocation.payload
+            if not isinstance(payload, SetAudioElementEffectsCommandPayload):
+                raise AssertionError(
+                    "Audio effects payload gate accepted invalid data"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            return self._project_edit_result(origin, session.editing.execute(
+                ProjectEditRequest(
+                    payload.expected,
+                    (
+                        SetAudioElementEffectsEdit(
+                            payload.clip_id,
+                            payload.element_id,
+                            payload.effects,
+                        ),
+                    ),
+                    "Set audio effects",
+                ),
+            ))
+        if invocation.command_id is CommandId.EDIT_SET_PROGRAM_AUDIO_LIMITER:
+            payload = invocation.payload
+            if not isinstance(payload, SetProgramAudioLimiterCommandPayload):
+                raise AssertionError(
+                    "Program limiter payload gate accepted invalid data"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            return self._project_edit_result(origin, session.editing.execute(
+                ProjectEditRequest(
+                    payload.expected,
+                    (SetProgramAudioLimiterEdit(payload.limiter),),
+                    "Set program audio limiter",
                 ),
             ))
         if invocation.command_id in {
@@ -9851,7 +9939,9 @@ __all__ = [
     "CreateFreezeFrameCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetClipsTransformCommandPayload",
+    "SetAudioElementEffectsCommandPayload",
     "SetAudioMixCommandPayload",
+    "SetProgramAudioLimiterCommandPayload",
     "SetClipTransformCommandPayload",
     "SetMainMediaTrackCommandPayload",
     "SetTrackLockCommandPayload",

@@ -606,6 +606,29 @@ class TimelineEditor:
         self._replace_item(track, updated)
         return updated
 
+    def set_audio_element_effects(
+        self,
+        clip_id: EntityId,
+        element_id: EntityId,
+        effects: "AudioElementEffects | None",
+    ) -> Clip:
+        """Replace one Audio Element's insert chain, keeping its level/mapping."""
+
+        track, clip = self._locked_owner(clip_id)
+        element = clip.element(element_id)
+        if not isinstance(element, AudioElement):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Audio effects require an Audio Element",
+                entity_id=element_id,
+            )
+        mix = AudioElementMix(
+            level_db=element.mix.level_db,
+            channels=element.mix.channels,
+            effects=effects,
+        )
+        return self.set_audio_element_mix(clip_id, element_id, mix)
+
     def set_track_audio_level(
         self, track_id: EntityId, level_db: Fraction
     ) -> Track:

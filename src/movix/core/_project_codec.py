@@ -93,6 +93,7 @@ __all__ = (
     "PROJECT_JSON_V14_SCHEMA",
     "PROJECT_JSON_V15_SCHEMA",
     "PROJECT_JSON_V16_SCHEMA",
+    "PROJECT_JSON_V17_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
@@ -121,9 +122,15 @@ PROJECT_JSON_V14_SCHEMA = "movix.project.v0.14"
 # Current single writer/reader schema (Contract §4).
 PROJECT_JSON_V15_SCHEMA = "movix.project.v0.15"
 
-# Current single writer/reader schema (Titles / Graphics Contract §12).
+# Historical schema token: v0.16 documents (Trigram sticker / Lottie resources)
+# are rejected by the current reader and are kept only as the documented history
+# of the audio effects / loudness cutover.
 PROJECT_JSON_V16_SCHEMA = "movix.project.v0.16"
-PROJECT_JSON_SCHEMA = PROJECT_JSON_V16_SCHEMA
+
+# Current single writer/reader schema (Audio Mix Controls Contract §Audio
+# effects, equalizer, compressor and Program limiter).
+PROJECT_JSON_V17_SCHEMA = "movix.project.v0.17"
+PROJECT_JSON_SCHEMA = PROJECT_JSON_V17_SCHEMA
 
 _ROOT_FIELDS = {
     "schema",
@@ -159,7 +166,7 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V16_SCHEMA,
+        "schema": PROJECT_JSON_V17_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -206,14 +213,14 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V16_SCHEMA:
+    if schema != PROJECT_JSON_V17_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V16_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V17_SCHEMA],
             },
         )
 

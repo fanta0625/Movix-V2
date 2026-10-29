@@ -168,7 +168,7 @@ def test_cover_round_trips_through_the_v0_15_document() -> None:
     project = _project()
     project.set_cover_frame(_cover())
     document = project_to_dict(project, target_context=_context())
-    assert document["schema"] == "movix.project.v0.16"
+    assert document["schema"] == "movix.project.v0.17"
     assert document["sequence"]["cover_frame"] == {
         "frame": {"value": 12, "timescale": 25},
         "image_sha256": "a" * 64,

@@ -41,6 +41,7 @@ from movix.media import (
     MediaError,
     bytes_per_output_frame,
     compose_program_canvas_layers,
+    create_audio_mix_session,
     decode_and_mix_audio,
     select_bound_pyav_stream,
 )
@@ -841,24 +842,34 @@ def _iter_audio_blocks(
 ) -> Iterator[_BufferedAudio]:
     partition = _AudioBlockPartitionValidator(request.plan.audio_frame_count)
     block_size = request.execution_policy.audio_block_frames
-    for segment in request.plan.segments:
-        start = segment.audio_output_window.start_frame
-        end = segment.audio_output_window.end_frame
-        while start < end:
-            _check_cancelled(cancelled, ExportPhase.RENDER)
-            block_end = min(start + block_size, end)
-            descriptor = AudioBlockDescriptor(start, block_end - start)
-            partition.accept(descriptor)
-            payload = _mix_audio_chunk(
-                request,
-                segment,
-                descriptor,
-                observer,
-                baselines,
-                cancelled,
-            )
-            yield _BufferedAudio(descriptor, payload)
-            start = block_end
+    # One mixer session for the whole job: the stateful insert chain and the
+    # Program limiter of Export continue across audio blocks exactly like one
+    # continuous Preview playback, so both consumers execute one DSP stream.
+    mixer = create_audio_mix_session()
+    try:
+        for segment in request.plan.segments:
+            start = segment.audio_output_window.start_frame
+            end = segment.audio_output_window.end_frame
+            while start < end:
+                _check_cancelled(cancelled, ExportPhase.RENDER)
+                block_end = min(start + block_size, end)
+                descriptor = AudioBlockDescriptor(start, block_end - start)
+                partition.accept(descriptor)
+                payload = _mix_audio_chunk(
+                    request,
+                    segment,
+                    descriptor,
+                    observer,
+                    baselines,
+                    cancelled,
+                    mixer,
+                )
+                yield _BufferedAudio(descriptor, payload)
+                start = block_end
+    finally:
+        close = getattr(mixer, "close", None)
+        if callable(close):
+            close()
     padding = request.plan.audio_padding_window
     if padding is not None:
         start = padding.start_frame
@@ -1198,6 +1209,7 @@ def _mix_audio_chunk(
     observer: PyAVSourceRevisionObserver,
     baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
     cancelled: Callable[[], bool],
+    mixer: object,
 ) -> bytes:
     frame_bytes = bytes_per_output_frame(_AUDIO_OUTPUT_SPEC)
     start = Time(descriptor.start_sample, _AUDIO_OUTPUT_SPEC.sample_rate)
@@ -1224,6 +1236,8 @@ def _mix_audio_chunk(
                 channels=source.channels,
                 fade=source.fade,
                 speed=source.speed,
+                clip_id=source.clip_id,
+                effects=source.effects,
                 media_path=_local_media_path(source.media_target),
                 source_range=TimeRange(
                     source_start,
@@ -1243,9 +1257,14 @@ def _mix_audio_chunk(
         output_spec=_AUDIO_OUTPUT_SPEC,
         contributions=tuple(contributions),
         block_target=timeline_range.duration,
+        limiter=request.plan.audio_limiter,
     )
     try:
-        mixed = decode_and_mix_audio(mix_request, cancelled=cancelled)
+        mixed = decode_and_mix_audio(
+            mix_request,
+            cancelled=cancelled,
+            mixer=mixer,
+        )
     except AudioDecodeCancelled as error:
         raise _ExportCancelled(ExportPhase.RENDER) from error
     except MediaError as error:

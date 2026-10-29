@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from movix.core import (
+    AudioElementEffects,
+    AudioLimiter,
     ClipBlendMode,
     ClipColorAdjustments,
     ClipCreativeLut,
@@ -335,6 +337,7 @@ class ProgramExecutionWindowAudio:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    effects: AudioElementEffects | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -372,6 +375,10 @@ class ProgramExecutionWindowAudio:
             )
         if self.fade is not None and not isinstance(self.fade, AudioFadeEnvelope):
             raise TypeError("fade must be a AudioFadeEnvelope or None")
+        if self.effects is not None and not isinstance(
+            self.effects, AudioElementEffects
+        ):
+            raise TypeError("effects must be AudioElementEffects or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,12 +482,15 @@ class ProgramExecutionWindow:
     has_audio_after_range: bool
     captions: tuple[ProgramCaptionLayer, ...] = ()
     graphics: tuple[ProgramGraphicsLayer, ...] = ()
+    audio_limiter: AudioLimiter = AudioLimiter()
 
     def __post_init__(self) -> None:
         if not isinstance(self.correlation, ProgramInputCorrelation):
             raise TypeError("correlation must be a ProgramInputCorrelation")
         if not isinstance(self.edit_rate, FrameRate):
             raise TypeError("edit_rate must be a FrameRate")
+        if not isinstance(self.audio_limiter, AudioLimiter):
+            raise TypeError("audio_limiter must be an AudioLimiter")
         if not isinstance(self.canvas_intent, ProgramCanvasIntent):
             raise TypeError("canvas_intent must be a ProgramCanvasIntent")
         duration = _require_time(self.duration, field_name="duration")
@@ -779,6 +789,7 @@ def _audio_contribution(
     element_id: EntityId,
     source_range: TimeRange,
     speed: Fraction,
+    effects: AudioElementEffects | None,
     dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
     revisions: Mapping[str, int],
 ) -> ProgramExecutionWindowAudio:
@@ -787,6 +798,7 @@ def _audio_contribution(
         level_db=level_db,
         channels=channels,
         fade=fade,
+        effects=effects,
         track_id=track_id,
         clip_id=clip_id,
         element_id=element_id,
@@ -840,6 +852,7 @@ def compile_program_execution_window(
             video=(),
             audio=(),
             has_audio_after_range=False,
+            audio_limiter=header.audio_limiter,
             captions=(),
         )
 
@@ -907,6 +920,7 @@ def compile_program_execution_window(
                 level_db=contribution.level_db,
                 channels=contribution.channels,
                 fade=contribution.fade,
+                effects=contribution.effects,
                 track_id=contribution.track_id,
                 clip_id=contribution.clip_id,
                 element_id=contribution.element_id,
@@ -967,6 +981,7 @@ def compile_program_execution_window(
         video=tuple(video),
         audio=tuple(audio),
         has_audio_after_range=has_audio_after_range,
+        audio_limiter=header.audio_limiter,
         captions=tuple(captions),
         graphics=tuple(graphics),
     )

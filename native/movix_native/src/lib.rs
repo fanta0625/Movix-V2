@@ -6,7 +6,9 @@
 //! `movix.media.PreviewVideoDecodeCancelled`.
 
 mod audio;
+mod audio_effects;
 mod audio_executor;
+mod audio_loudness;
 mod caption;
 mod compositor;
 mod executor;
@@ -40,7 +42,9 @@ use compositor::{
     EFFECT_CHROMA_KEY, EFFECT_CROP, EFFECT_SHARPEN, MASK_ELLIPSE,
     MASK_RECTANGLE, NO_GROUP,
 };
+use audio_effects::{CompressorSpec, EffectStateStore, EqualizerSpec, EqBandSpec, LimiterSpec};
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
+use audio_loudness::LoudnessMeter;
 use executor::{
     Delivery, VideoDemand, VideoExecutor, VideoLayerDemand, WindowVideoContribution,
 };
@@ -1113,6 +1117,8 @@ impl NativeAudioContribution {
         channels=None,
         fade=None,
         speed=None,
+        element_id=None,
+        effects=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1136,6 +1142,8 @@ impl NativeAudioContribution {
         channels: Option<(i64, i64)>,
         fade: Option<(i64, i64, i64, i64, i64, i64, i64, i64)>,
         speed: Option<(i64, i64)>,
+        element_id: Option<String>,
+        effects: Option<String>,
     ) -> PyResult<Self> {
         if level_db_den == 0 || source_start_den == 0
             || source_duration_den == 0
@@ -1194,6 +1202,8 @@ impl NativeAudioContribution {
                 container_stream_index,
                 format_stream_id,
                 fade,
+                element_id: element_id.unwrap_or_default(),
+                effects,
                 speed: match speed {
                     None => Rational::new(1, 1),
                     Some((num, den)) => {
@@ -1240,6 +1250,16 @@ impl NativeAudioContribution {
     #[getter]
     fn clip_id(&self) -> &str {
         &self.inner.clip_id
+    }
+
+    #[getter]
+    fn element_id(&self) -> &str {
+        &self.inner.element_id
+    }
+
+    #[getter]
+    fn effects(&self) -> Option<&str> {
+        self.inner.effects.as_deref()
     }
 
     #[getter]
@@ -1336,6 +1356,7 @@ impl NativeAudioDemand {
         block_target_num,
         block_target_den,
         contributions,
+        limiter=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1354,6 +1375,7 @@ impl NativeAudioDemand {
         block_target_num: i64,
         block_target_den: i64,
         contributions: Vec<Py<NativeAudioContribution>>,
+        limiter: Option<String>,
     ) -> PyResult<Self> {
         if timeline_start_den == 0 || timeline_duration_den == 0 || block_target_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -1377,6 +1399,7 @@ impl NativeAudioDemand {
                 output_sample_format,
                 block_target: Rational::new(block_target_num, block_target_den),
                 contributions: values,
+                limiter,
             }),
         })
     }
@@ -1444,6 +1467,11 @@ impl NativeAudioDemand {
     #[getter]
     fn block_target_den(&self) -> i64 {
         self.inner.block_target.den
+    }
+
+    #[getter]
+    fn limiter(&self) -> Option<&str> {
+        self.inner.limiter.as_deref()
     }
 
     #[getter]
@@ -1763,6 +1791,10 @@ fn decode_request(
 #[pyclass(module = "movix._native")]
 struct NativeAudioMixer {
     sessions: Mutex<audio::SessionCache>,
+    /// Cross-window DSP state of the stateful insert chain and the Program
+    /// limiter, keyed by contribution identity. One session owner therefore
+    /// guarantees chunk-split equality for Preview and Export alike.
+    effects: Mutex<EffectStateStore>,
 }
 
 #[pymethods]
@@ -1771,6 +1803,7 @@ impl NativeAudioMixer {
     fn new() -> Self {
         NativeAudioMixer {
             sessions: Mutex::new(audio::SessionCache::new(2)),
+            effects: Mutex::new(EffectStateStore::default()),
         }
     }
 
@@ -1827,28 +1860,94 @@ impl NativeAudioMixer {
         Ok(PyBytes::new(py, &mixed).unbind())
     }
 
+    /// The single shared controlled mix kernel of Preview and Export.
+    #[pyo3(signature = (
+        payloads, controls, limiter, window_start_frame, frame_count,
+        output_sample_rate, output_channel_count, output_sample_format,
+        block_frames,
+    ))]
+    #[allow(clippy::too_many_arguments)]
     fn mix_controlled_pcm(
-        &self, py: Python<'_>, payloads: Vec<Vec<u8>>, controls: Vec<(String, f64)>,
-        envelopes: Vec<Option<(i64, i64, i64, i64)>>,
+        &self, py: Python<'_>, payloads: Vec<Vec<u8>>,
+        controls: Vec<(
+            String, String, f64, Option<(i64, i64, i64, i64)>,
+            Option<(f64, f64, f64, f64, f64, f64, f64, f64, f64, bool)>,
+            Option<(f64, f64, f64, f64, f64, f64, bool)>,
+        )>,
+        limiter: Option<(f64, f64)>,
+        window_start_frame: i64,
         frame_count: i64, output_sample_rate: i64, output_channel_count: i64,
         output_sample_format: String, block_frames: usize,
     ) -> PyResult<(Py<PyBytes>, Vec<audio::MeterPeaks>)> {
         let output = audio_spec(output_sample_rate, output_channel_count, &output_sample_format)?;
-        let envelopes: Vec<Option<audio::FadeEnvelope>> = envelopes
+        let controls: Vec<audio::ContributionControl> = controls
             .into_iter()
-            .map(|value| value.map(|(start, fade_in_end, fade_out_start, end)| audio::FadeEnvelope {
-                start, fade_in_end, fade_out_start, end,
-            }))
+            .map(|(track_id, state_key, gain_db, envelope, equalizer, compressor)| {
+                audio::ContributionControl {
+                    track_id,
+                    state_key,
+                    gain_db,
+                    envelope: envelope.map(
+                        |(start, fade_in_end, fade_out_start, end)| audio::FadeEnvelope {
+                            start, fade_in_end, fade_out_start, end,
+                        },
+                    ),
+                    equalizer: equalizer
+                        .filter(|value| value.9)
+                        .map(|(
+                            low_hz, low_gain, low_q, peak_hz, peak_gain, peak_q,
+                            high_hz, high_gain, high_q, _enabled,
+                        )| EqualizerSpec {
+                            low_shelf: EqBandSpec {
+                                frequency_hz: low_hz,
+                                gain_db: low_gain,
+                                q: low_q,
+                            },
+                            peaking: EqBandSpec {
+                                frequency_hz: peak_hz,
+                                gain_db: peak_gain,
+                                q: peak_q,
+                            },
+                            high_shelf: EqBandSpec {
+                                frequency_hz: high_hz,
+                                gain_db: high_gain,
+                                q: high_q,
+                            },
+                        }),
+                    compressor: compressor
+                        .filter(|value| value.6)
+                        .map(|(
+                            threshold_db, ratio, attack_ms, release_ms, knee_db,
+                            makeup_db, _enabled,
+                        )| CompressorSpec {
+                            threshold_db,
+                            ratio,
+                            attack_ms,
+                            release_ms,
+                            knee_db,
+                            makeup_db,
+                        }),
+                }
+            })
             .collect();
-        let (pcm, meters) = py.detach(|| audio::mix_controlled_pcm(
-            &payloads, &controls, &envelopes, frame_count, &output, block_frames,
-        )).map_err(to_audio_pyerr)?;
+        let limiter = limiter.map(|(ceiling_db, release_ms)| LimiterSpec {
+            ceiling_db,
+            release_ms,
+        });
+        let (pcm, meters) = py.detach(|| {
+            let mut state = self.effects.lock().unwrap();
+            audio::mix_controlled_pcm(
+                &payloads, &controls, limiter.as_ref(), &mut state,
+                window_start_frame, frame_count, &output, block_frames,
+            )
+        }).map_err(to_audio_pyerr)?;
         Ok((PyBytes::new(py, &pcm).unbind(), meters))
     }
 
     /// Release every cached open session (tab switch and close boundary).
     fn close(&self) {
         self.sessions.lock().unwrap().clear();
+        self.effects.lock().unwrap().clear();
     }
 
     #[getter]
@@ -1859,6 +1958,52 @@ impl NativeAudioMixer {
     #[getter]
     fn sessions_opened(&self) -> u64 {
         self.sessions.lock().unwrap().opened()
+    }
+}
+
+/// Incremental BS.1770 loudness / true-peak meter of the shared DSP.
+///
+/// The caller feeds exactly the PCM the shared Preview/Export mixer produced for
+/// one Audio Element window. Nothing here reads the Project, the Timeline or the
+/// media, so the measurement cannot drift from what the user hears.
+#[pyclass(module = "movix._native")]
+struct NativeLoudnessMeter {
+    meter: Mutex<LoudnessMeter>,
+}
+
+#[pymethods]
+impl NativeLoudnessMeter {
+    #[new]
+    fn new(sample_rate: i64, channel_count: i64) -> PyResult<Self> {
+        LoudnessMeter::new(sample_rate, channel_count)
+            .map(|meter| NativeLoudnessMeter {
+                meter: Mutex::new(meter),
+            })
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// Feed interleaved normalized ``float32`` PCM of one contiguous window.
+    fn feed(&self, py: Python<'_>, payload: Vec<u8>) -> PyResult<()> {
+        if payload.len() % 4 != 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "loudness payload must be interleaved float32 PCM",
+            ));
+        }
+        let samples: Vec<f32> = payload
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        py.detach(|| {
+            let mut meter = self.meter.lock().unwrap();
+            meter.feed(&samples)
+        })
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    /// Return ``(integrated_lufs, sample_peak_db, true_peak_db, blocks, gated)``.
+    fn finish(&self) -> (Option<f64>, f64, f64, i64, i64) {
+        let meter = self.meter.lock().unwrap();
+        meter.finish().into_tuple()
     }
 }
 
@@ -3286,6 +3431,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativePcmBlock>()?;
     module.add_class::<NativeAudioSegmentResult>()?;
     module.add_class::<NativeAudioMixer>()?;
+    module.add_class::<NativeLoudnessMeter>()?;
     module.add_class::<NativeEffectMask>()?;
     module.add_class::<NativeEffect>()?;
     module.add_class::<NativeCaptionLayer>()?;

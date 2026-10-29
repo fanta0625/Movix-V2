@@ -6,6 +6,8 @@ from fractions import Fraction
 from typing import TypeAlias
 
 from movix.core import (
+    AudioElementEffects,
+    AudioLimiter,
     AudioFadeEnvelope,
     ClipBlendMode,
     ClipColorAdjustments,
@@ -282,6 +284,7 @@ class AudioRenderSource:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    effects: AudioElementEffects | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -628,6 +631,7 @@ class ExportPlan:
     caption_layers: tuple[ProgramCaptionLayer, ...] = ()
     graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
     animation_resolutions: tuple[AnimationResourceResolution, ...] = ()
+    audio_limiter: AudioLimiter = AudioLimiter()
 
     def __post_init__(self) -> None:
         if self.plan_version != EXPORT_PLAN_VERSION:
@@ -649,6 +653,8 @@ class ExportPlan:
             raise TypeError(
                 "ExportPlan source_revision_requests must contain request values"
             )
+        if not isinstance(self.audio_limiter, AudioLimiter):
+            raise TypeError("ExportPlan audio_limiter must be an AudioLimiter")
         if not isinstance(self.caption_layers, tuple) or any(
             not isinstance(value, ProgramCaptionLayer)
             for value in self.caption_layers

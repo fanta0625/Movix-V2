@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.16",
+  "schema": "movix.project.v0.17",
   "id": "project-unbound",
   "name": "Movix Linked A/V Unbound Sample",
   "metadata": {},
@@ -76,6 +76,17 @@
         "transfer": "bt709",
         "matrix": "bt709",
         "output_range": "limited"
+      },
+      "audio_limiter": {
+        "enabled": false,
+        "ceiling_db": {
+          "numerator": -1,
+          "denominator": 1
+        },
+        "release_ms": {
+          "numerator": 50,
+          "denominator": 1
+        }
       }
     },
     "markers": [],

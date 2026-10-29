@@ -43,7 +43,9 @@ from movix.core import (
     CaptionStyle,
     CaptionTrack,
     AudioElement,
+    AudioElementEffects,
     AudioElementMix,
+    AudioLimiter,
     BlurEffectParams,
     ChromaKeyEffectParams,
     Clip,
@@ -229,7 +231,9 @@ __all__ = (
     "SetVideoColorInterpretationEdit",
     "SetSequenceCoverFrameEdit",
     "RemoveVideoColorInterpretationEdit",
+    "SetAudioElementEffectsEdit",
     "SetAudioElementMixEdit",
+    "SetProgramAudioLimiterEdit",
     "SetTrackAudioLevelEdit",
     "SetClipTransformEdit",
     "SetElementMuteEdit",
@@ -945,6 +949,46 @@ class SetAudioElementMixEdit:
         _require_entity_id(self.element_id, field_name="element_id")
         if not isinstance(self.mix, AudioElementMix):
             raise TypeError("mix must be an AudioElementMix")
+
+
+@dataclass(frozen=True, slots=True)
+class SetAudioElementEffectsEdit:
+    """Replace one Audio Element's fixed insert chain.
+
+    Only the chain is written: the Element's level and explicit source channels
+    are read from the accepted Project and carried through unchanged, so a chain
+    submit can never overwrite a pending or concurrent level intent. ``None``
+    removes both stages; a stage value keeps its own bypass flag.
+    """
+
+    clip_id: EntityId
+    element_id: EntityId
+    effects: AudioElementEffects | None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
+        if self.effects is not None and not isinstance(
+            self.effects, AudioElementEffects
+        ):
+            raise TypeError("effects must be AudioElementEffects or None")
+
+
+@dataclass(frozen=True, slots=True)
+class SetProgramAudioLimiterEdit:
+    """Replace the Sequence-owned Program peak limiter.
+
+    Edit rate, canvas and color intent are preserved: only the limiter value is
+    written, so a limiter submit never rewrites another Program setting.
+    ``AudioLimiter(enabled=False)`` is the documented unprocessed Program and is
+    the value a "Reset" restores.
+    """
+
+    limiter: AudioLimiter
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.limiter, AudioLimiter):
+            raise TypeError("limiter must be an AudioLimiter")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2199,6 +2243,8 @@ GraphEditOperation = (
     | RemoveClipEffectMaskEdit
     | RemoveClipEffectEdit
     | SetAudioElementMixEdit
+    | SetAudioElementEffectsEdit
+    | SetProgramAudioLimiterEdit
     | SetTrackAudioLevelEdit
     | SetMainMediaTrackEdit
     | AddTimelineTransitionEdit
@@ -2319,6 +2365,8 @@ _DEFAULT_NAMES = {
     DuplicateGraphicsObjectEdit: "Duplicate Graphics Object",
     RemoveGraphicsObjectsEdit: "Delete Graphics Object",
     ReplaceProgramSettingsEdit: "Replace Program Settings",
+    SetAudioElementEffectsEdit: "Set Audio Element Effects",
+    SetProgramAudioLimiterEdit: "Set Program Audio Limiter",
     AddSequenceMarkerEdit: "Add Sequence Marker",
     MoveSequenceMarkerEdit: "Move Sequence Marker",
     RenameSequenceMarkerEdit: "Rename Sequence Marker",
@@ -3483,6 +3531,24 @@ def _apply_operation(
                         moves.append((clip.id, track.id, at))
                     at += clip.timeline_range.duration
                 editor.move_clips(moves)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetAudioElementEffectsEdit):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        editor.set_audio_element_effects(
+            operation.clip_id, operation.element_id, operation.effects
+        )
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetProgramAudioLimiterEdit):
+        candidate = project._clone_for_edit()
+        candidate._replace_program_settings(
+            replace(
+                candidate.sequence.program_settings,
+                audio_limiter=operation.limiter,
+            )
+        )
         candidate.validate()
         return candidate
     if isinstance(operation, (SetAudioElementMixEdit, SetTrackAudioLevelEdit)):

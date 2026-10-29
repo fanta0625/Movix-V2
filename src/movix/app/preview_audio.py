@@ -6,6 +6,8 @@ from enum import Enum
 from typing import TypeAlias
 
 from movix.core import (
+    AudioElementEffects,
+    AudioLimiter,
     AudioFadeEnvelope,
     ContainerStreamBinding,
     EntityId,
@@ -38,6 +40,9 @@ class ResolvedPreviewAudioContent:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    element_id: EntityId = ""
+    effects: AudioElementEffects | None = None
+    limiter: AudioLimiter = AudioLimiter()
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +59,7 @@ class ResolvedPreviewAudioMix:
     timeline_id: EntityId
     timeline_range: TimeRange
     contributions: tuple[ResolvedPreviewAudioContent, ...]
+    limiter: AudioLimiter = AudioLimiter()
 
     def __post_init__(self) -> None:
         contributions = tuple(self.contributions)

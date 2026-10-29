@@ -47,6 +47,7 @@ from movix.media import (
     caption_display_raster_size,
     compose_program_canvas_layers,
     encode_native_color_grade,
+    local_media_path,
     encode_native_effect,
     encode_native_lut,
     paint_caption_on_canvas,
@@ -1510,20 +1511,12 @@ def media_dependency_available() -> bool:
 
 
 def local_media_path_from_target(target: LocalSemanticMediaTarget) -> Path:
-    if not isinstance(target, LocalSemanticMediaTarget):
-        raise _MediaDecodeError(
-            "unsupported_media_target",
-            "Media decoding requires a Core-issued local target",
-        )
-    host_flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    if target.path_flavor is not host_flavor:
-        raise _MediaDecodeError(
-            "media_target_not_addressable",
-            "The local media target belongs to another host path flavor",
-        )
-    return Path(target.normalized_absolute_path)
+    """Qt-facing alias of the one Media host-path conversion."""
+
+    try:
+        return local_media_path(target)
+    except MediaError as error:
+        raise _MediaDecodeError(error.code, error.message) from error
 
 
 def _video_frame_to_qimage(frame: DecodedVideoFrame) -> QImage:

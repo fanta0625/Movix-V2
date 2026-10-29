@@ -1,9 +1,42 @@
 from __future__ import annotations
 
-from movix.core import AssetStream, AudioStream, VideoStream
+from os import name as host_os_name
+from pathlib import Path
+
+from movix.core import (
+    AssetStream,
+    AudioStream,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    VideoStream,
+)
 
 from .errors import _media_error
 from .probe import MediaProbe, ProbedStream
+
+
+def local_media_path(target: LocalSemanticMediaTarget) -> Path:
+    """The host path of one Core-issued local media target.
+
+    Consumers that decode media (Preview's Qt adapter, Export's backend and the
+    loudness analysis job) all need this same conversion, so it lives once in
+    Media instead of in each consumer.
+    """
+
+    if not isinstance(target, LocalSemanticMediaTarget):
+        raise _media_error(
+            "unsupported_media_target",
+            "Media decoding requires a Core-issued local target",
+        )
+    host_flavor = (
+        MediaPathFlavor.WINDOWS if host_os_name == "nt" else MediaPathFlavor.POSIX
+    )
+    if target.path_flavor is not host_flavor:
+        raise _media_error(
+            "media_target_not_addressable",
+            "The local media target belongs to another host path flavor",
+        )
+    return Path(target.normalized_absolute_path)
 
 
 def select_bound_stream(probe: MediaProbe, stream: AssetStream) -> ProbedStream:

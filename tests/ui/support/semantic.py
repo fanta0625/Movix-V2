@@ -1609,6 +1609,60 @@ class WorkspaceDriver(QtSemanticDriver):
             description="Audio mix controls to become visible and focused",
         )
 
+    # ------------------------------------------------ audio processing intents
+    def set_audio_processing_field(self, name: str, text: str) -> None:
+        """Type one exact value into an audio processing/analysis field."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self._tabs.currentWidget().findChild(QLineEdit, name)
+        if editor is None:
+            raise AssertionError(f"missing audio processing field: {name}")
+        if not editor.isEnabled():
+            raise AssertionError(f"audio processing field is disabled: {name}")
+        self._click_widget(editor, description=name)
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(editor, text)
+
+    def click_audio_processing(self, name: str) -> None:
+        """Click one real audio processing/analysis button by object name."""
+
+        from PySide6.QtWidgets import QAbstractButton
+
+        button = self._tabs.currentWidget().findChild(QAbstractButton, name)
+        if button is None:
+            raise AssertionError(f"missing audio processing button: {name}")
+        if not button.isEnabled():
+            raise AssertionError(f"audio processing button is disabled: {name}")
+        self._click_widget(button, description=name)
+
+    def set_audio_limiter(
+        self,
+        *,
+        ceiling: str,
+        release: str,
+        enabled: bool = True,
+    ) -> None:
+        """Enable and configure the Program limiter through the real controls."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QCheckBox
+
+        page = self._tabs.currentWidget()
+        box = page.findChild(QCheckBox, "audioLimiterEnabled")
+        if box is None:
+            raise AssertionError("missing Program limiter enable control")
+        self.set_audio_processing_field("audioLimiterCeiling", ceiling)
+        self.set_audio_processing_field("audioLimiterRelease", release)
+        if box.isChecked() != enabled:
+            box.setFocus()
+            QTest.keyClick(box, Qt.Key.Key_Space)
+            self.process_events()
+        QTest.qWait(0)
+
     def set_audio_mix_level(self, *, track: bool, text: str) -> None:
         """Edit a persistent audio level using the real spinbox editor."""
         from PySide6.QtCore import Qt

@@ -11,7 +11,9 @@ from movix.core._project_snapshot import (
 from movix.core import (
     AnimationResource,
     AnimationStickerObject,
+    AudioElementEffects,
     AudioFadeEnvelope,
+    AudioLimiter,
     CaptionLanguage,
     CaptionStyle,
     ClipBlendMode,
@@ -315,6 +317,7 @@ class ProgramHeader:
     eos: Time
     edit_rate: FrameRate
     canvas_intent: ProgramCanvasIntent
+    audio_limiter: AudioLimiter = AudioLimiter()
 
     def __post_init__(self) -> None:
         if not isinstance(self.semantics_version, str):
@@ -339,6 +342,8 @@ class ProgramHeader:
             raise TypeError("edit_rate must be a FrameRate")
         if not isinstance(self.canvas_intent, ProgramCanvasIntent):
             raise TypeError("canvas_intent must be a ProgramCanvasIntent")
+        if not isinstance(self.audio_limiter, AudioLimiter):
+            raise TypeError("audio_limiter must be an AudioLimiter")
 
 
 @dataclass(frozen=True, slots=True)
@@ -665,6 +670,7 @@ class ProgramAudioSpan:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    effects: AudioElementEffects | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -695,6 +701,10 @@ class ProgramAudioSpan:
             self.fade, AudioFadeEnvelope
         ):
             raise TypeError("fade must be a AudioFadeEnvelope or None")
+        if self.effects is not None and not isinstance(
+            self.effects, AudioElementEffects
+        ):
+            raise TypeError("effects must be AudioElementEffects or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -840,6 +850,7 @@ class ProgramInstantAudio:
     level_db: Fraction = Fraction(0)
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
+    effects: AudioElementEffects | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -856,6 +867,10 @@ class ProgramInstantAudio:
             self.fade, AudioFadeEnvelope
         ):
             raise TypeError("fade must be a AudioFadeEnvelope or None")
+        if self.effects is not None and not isinstance(
+            self.effects, AudioElementEffects
+        ):
+            raise TypeError("effects must be AudioElementEffects or None")
 
     def fade_gain_at(self, at: Time) -> Fraction:
         """Return the exact linear fade gain of this contribution at ``at``."""

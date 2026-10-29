@@ -53,6 +53,15 @@ pub struct WindowAudioContribution {
     pub fade: Option<WindowAudioFade>,
     /// Exact positive constant speed of the owning Clip (``1/1`` = identity).
     pub speed: Rational,
+    /// Element identity inside the Clip. Together with ``clip_id`` it keys the
+    /// stateful insert-chain DSP so adjacent windows continue one chain.
+    pub element_id: String,
+    /// Opaque transport of the Core-validated insert chain of this Element.
+    ///
+    /// The executor never parses or interprets it: it only carries the value
+    /// through to the mixed request, where Python decodes it back into the Core
+    /// value that produced it. A second effect model therefore does not exist.
+    pub effects: Option<String>,
 }
 
 /// One exact audio execution demand derived from the Program execution window.
@@ -69,6 +78,8 @@ pub struct AudioDemand {
     pub output_sample_format: String,
     pub block_target: Rational,
     pub contributions: Vec<WindowAudioContribution>,
+    /// Opaque transport of the Sequence-owned Program limiter value.
+    pub limiter: Option<String>,
 }
 
 /// Delivery acceptance identity.  A result is accepted only while it matches
@@ -276,6 +287,7 @@ mod tests {
             output_sample_format: "int16".to_string(),
             block_target: Rational::new(1, 50),
             contributions: Vec::new(),
+            limiter: None,
         }
     }
 

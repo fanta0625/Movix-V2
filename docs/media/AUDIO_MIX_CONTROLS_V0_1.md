@@ -166,3 +166,130 @@ track mute/solo-filtered、无信号、不可用与 overload 必须可区分。
 shared DSP 数值、通道选择、headroom/同轨相消/峰值、stale 和正式 Qt 控件路径。
 完整 pytest、native 检查和格式删除扫描是 cutover 门；正式 `movix` 物理声音、设备、焦点、
 窗口/DPI 与音画体验仍需针对性人工验收，offscreen 不作为其替代证据。
+
+## 基础音频处理：EQ、压缩器、Program 限制器与响度归一化（2026-11-01 交付）
+
+`AUD-REQ-105`（频率平衡 + 动态控制）与 `AUD-REQ-112`（响度分析与显式归一化）的实现契约。
+本轮只交付**一个受控、固定顺序**的处理链，不建立插件宿主、任意路由或第二套 mixer。
+
+### 处理顺序（唯一）
+
+```text
+解码/重采样/保调变速 → 源声道映射（既有）
+  → Equalizer（低架 → 峰值 → 高架）
+  → Compressor
+  → Clip fade 包络 × Element dB × Track dB（既有合成）
+  → 全部贡献 float64 求和
+  → Program Limiter（Sequence 所有，单次作用于节目和）
+  → 一次最终格式转换（既有舍入/饱和）
+```
+
+Program 仍唯一拥有贡献选择、顺序与时间映射；`movix.media.decode_and_mix_audio`
+是 Preview 与 Export 共用的唯一执行入口，不存在导出专用效果链。
+
+### owner 与持久意图
+
+| 范围 | 持久 owner | 本增量新增内容 |
+| --- | --- | --- |
+| Audio Element | `AudioElement.mix`（`AudioElementMix`） | `effects: AudioElementEffects \| None`（固定 EQ → Compressor；`None` 表示无插入链） |
+| Track | `Track.audio_level_db` 等 | 不新增；Track 本代不承担插入处理 |
+| Sequence / Program 输出 | `ProgramSettings` | `audio_limiter: AudioLimiter`（默认 `enabled=False`，即不处理） |
+
+- `AudioElementEffects{ equalizer, compressor }` 只描述两条闭合阶段；每阶段自带
+  `enabled` 作为**持久旁通**，参数保留、可审计、可撤销。`None`、`enabled=False`
+  与“全 0 dB 的 EQ”都是文档化恒等，Preview/Export 不得差异化解释。
+- EQ 为固定三带参数均衡 `AudioEqualizer{ low_shelf, peaking, high_shelf, enabled }`，
+  每带 `AudioEqBand{ frequency_hz ∈ [20, 20000], gain_db ∈ [-24, +24], q ∈ [0.1, 18] }`
+  （均为精确 `Fraction`）。上限低于所有受支持输出采样率的 Nyquist，因此任何已存值都可渲染。
+- Compressor 为前馈、声道联动、峰值检测：`threshold_db ∈ [-60, 0]`、`ratio ∈ [1, 20]`、
+  `attack_ms ∈ [0.1, 200]`、`release_ms ∈ [5, 2000]`、`knee_db ∈ [0, 24]`、`makeup_db ∈ [-24, +24]`。
+  增益（`level_db`）在压缩器**之后**施加，用户推子与动态处理不争夺同一参数。
+- Limiter：`ceiling_db ∈ [-12, 0]`（dBFS 采样峰值）、`release_ms ∈ [5, 1000]`、`enabled`。
+- 全部值经 Core 构造校验；非法值在构造期拒绝，不做静默钳制。
+
+### 唯一处理语义
+
+- EQ 使用 RBJ biquad（Q 参数化），三带串联，逐声道状态。
+- Compressor 目标为静态软膝曲线，attack/release 为 dB 域一阶指数平滑；`makeup_db` 在动态之后。
+- Limiter 为**零延迟**、声道联动的采样峰值限制：每帧 `target = min(1, ceiling/peak)`，
+  瞬时压低、指数恢复，并且始终 `gain ≤ target`，因此天花板是**保证**而不是最终整数饱和的副作用。
+  本代**无 lookahead**，因此没有延迟补偿、没有节目时间位移；未来若引入 lookahead
+  必须由 Program 声明延迟并整体补偿，不得悄悄平移声音。
+- 限制器只保证采样峰值；真实峰值（inter-sample）由响度分析报告，默认 `-1 dBFS`
+  天花板为其留出余量，不宣称 dBTP 保证。
+
+### 跨块状态、seek 与延迟
+
+有状态阶段（biquad 延迟线、压缩器检测器、限制器增益）由共享 DSP 会话
+（`movix.media.create_audio_mix_session()` / Qt 预览会话 / 导出 job）持有，
+按**贡献身份**（`clip_id + element_id`）与一个节目 key 存储，并记录该 key 上次处理的输出帧。
+仅当下一窗口**恰好**从该帧继续时沿用状态；任何跳变（seek、scrub、切标签、EOS 重播、
+并行窗口、导出重新开始）都回到文档化零状态。因此：
+
+- 同一连续窗口拆成两个相邻请求与一次处理逐样本一致；
+- 同一连续区域从同一起点开始的 Preview 与 Export 结果一致；
+- seek 之后的短暂建立过程与从节目开头起播不同，这是状态型 DSP 的既定行为，不是错误；
+- 归一化接受只改 Element 电平（在插入链之后），响度变化与电平变化严格相等。
+
+### 响度分析与显式归一化
+
+- 分析范围是**一个显式 Audio Element 自身的节目区间**（含其插入链、Clip fade 包络与
+  Program 合成的 `element + track` 增益，变速时按 `speed` 精确映射源窗口），在节目交付
+  网格（48 kHz stereo）上解码并测量。不测量节目总和、不套用 Program 限制器：它描述的是
+  该元素在混音中的响度平衡。
+- 被测量的 PCM 必须与同范围 Program 贡献一致：分析复用 `decode_and_mix_audio` 与
+  `AudioMixContribution` 的同一组参数（源窗口、声道映射、fade、插入链、电平、speed），
+  不构造第二条解码/效果路径。分块测量会在变速素材的分块边界重新锚定保调颗粒，
+  因此与一次整窗处理的差异仅限该已文档化边界。
+- 测量定义：ITU-R BS.1770-4 / EBU R128 的 K 加权、400 ms 门限块（75% 重叠）、
+  绝对门限 `-70 LUFS` 与相对门限 `-10 LU`；同时报告 sample peak（dBFS）与
+  4× 过采样 true peak（dBTP）。不足一个门限块或全静音 ⇒ **无** integrated loudness，
+  不用极低数值冒充，也拒绝据此归一化。
+- 结果是只读观察：绑定 tab/session、工程 revision、Element 身份与精确区间。
+  **任何 Project revision 变化都使观察失效**——并不限于电平：EQ/压缩器/旁通、Clip fade、
+  trim、speed、Track 电平以及 Undo/Redo 都可能改变可听内容。失效同时撤销进行中请求的
+  身份，因此 pending 的迟到结果不能把投影重新变成可用结果；接受入口再次核对当前 revision，
+  不等即拒绝且零副作用（不写 Project/history/dirty）。取消、切标签、关闭同样失效。
+  分析本身不进入 Project、history、dirty、revision、Save、recovery 或导出请求。
+- 接受归一化只写**一个**持久意图：该 Element 的 `level_db`（经既有
+  `SetAudioMixCommandPayload` 一次事务）。目标值 `target_lufs ∈ [-40, -5]`；
+  所需增益 = 目标 − 实测。**归一化基准是该 Element 自己的电平，不是 Program 合成的
+  `element + track` 增益**：合成增益只用于测量 PCM，写回合成值会把 Track 电平重复计入
+  （并可能越界）。因此 Track 电平在归一化前后保持不变，所需增益与电平变化严格相等。
+  若结果电平超出 `[-60, +24] dB`，**拒绝**并显示所需增益与越界结果，不钳制、不静默削波、
+  不自动启用限制器。
+- 预测峰值随增益线性变化并显示给用户；用户自行决定是否启用限制器（显式可见意图）。
+- 不把 `-14 LUFS` 等平台数值设为交付标准：交付响度标准仍由 Export / Delivery 拥有。
+
+### 编辑原子性与 UI 边界
+
+- `SetAudioElementEffectsEdit`（`EDIT_SET_AUDIO_EFFECTS`）只改插入链；`level_db` 与
+  `channels` 来自已接受状态并原样保留。同值 no-op；locked/stale/非法目标整条拒绝且零副作用。
+- `SetProgramAudioLimiterEdit`（`EDIT_SET_PROGRAM_AUDIO_LIMITER`）只改 `audio_limiter`，
+  edit rate/canvas/color intent 不变；同值 no-op，Undo/Redo 与 Save/Reopen 逐值恢复。
+- 面板把 EQ/压缩器/限制器作为**组合表单**（显式 Apply）提交，单次提交一个事务；
+  Reset/移除用同一 payload 写入 `None` 或默认值；锁轨时控件禁用并显示原因。
+- 每次 Inspector 投影都先用当前 revision 核验分析状态：一旦 Project 已变化，测量与提案
+  一并撤回、`Accept normalization` 禁用，并提示重新分析；迟到的测量结果不会恢复可用状态。
+- 本代不为未提交的效果参数提供实时预听：面板表单在 Apply 前不进入共享 DSP，
+  Program 只播放已接受值；既有的电平/Fade 监控草稿路径保持不变。
+- 响度分析/归一化是 session-only 交互；已接受的电平写入仍走唯一 history。
+
+### 复用与依赖
+
+- 无新增第三方依赖。BS.1770 K 加权/门限/true peak、biquad EQ、压缩器与限制器在既有
+  Rust `movix._native` 边界实现（与既有 mixing/gain/fade 同处），因此 Preview 与 Export
+  在线性与有损导出后都执行同一算法。
+- 未采用 FFmpeg `loudnorm`/`ebur128` 滤镜：它会引入第二条解码/滤镜图，与“唯一共享
+  mixer”不变量冲突；`ebur128` crate 亦无法复用既有 PCM 网格与效果链状态。
+
+### 验收
+
+`tests/core/test_audio_effects_values.py`、`tests/editing/test_audio_effects_edits.py`、
+`tests/media/test_audio_effects_dsp.py`、`tests/media/test_audio_loudness.py`、
+`tests/app/test_audio_analysis.py`、`tests/export/test_audio_effects_export_backend.py`、
+`tests/ui/test_qt_audio_processing_semantic.py`，以及 Rust `audio_effects`/`audio_loudness`
+单测。返修（2026-11-01）之后另覆盖：非零 Track 电平下的归一化基准与一次 Undo 回滚、
+任一 revision 变化（EQ Apply、Undo/Redo、fade/trim/speed/电平）后的失效与迟到结果、
+2× 与 0.5× 素材的精确时长/分块映射、以及带 fade 的分析 PCM 与同范围 Program 贡献一致
+（`tests/media/test_audio_loudness.py`、`tests/ui/test_qt_audio_processing_semantic.py`）。正式物理 GUI/声音、设备、严格 present 与性能仍为 `DEFERRED`。

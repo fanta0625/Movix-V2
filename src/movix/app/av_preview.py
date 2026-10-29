@@ -335,6 +335,21 @@ class AVPreviewCoordinator:
         )
 
     @staticmethod
+    def audio_analysis_window(self) -> ProgramExecutionWindow:
+        """Compile the whole-Program window an analysis of this tab needs.
+
+        Preview itself evaluates only a bounded window around the playhead. A
+        loudness analysis measures one Element's *own* continuous program range,
+        so it compiles the full Program window from the same admitted Program and
+        the same source revisions instead of borrowing a partial window. The
+        returned value is pure and never becomes Preview state.
+        """
+
+        return compile_program_execution_window(
+            self._program,
+            source_revisions=self._source_revisions,
+        )
+
     def describe_program(
         program: ProgramEvaluationSuccess,
     ) -> tuple[FrameRate, Time, bool]:
@@ -1534,6 +1549,8 @@ class AVPreviewCoordinator:
                         channels=content.channels,
                         fade=content.fade,
                         speed=content.speed,
+                        element_id=content.element_id,
+                        effects=content.effects,
                         clip_id=content.clip_id,
                         asset_id=content.asset_id,
                         stream_id=content.stream_id,
@@ -1568,6 +1585,7 @@ class AVPreviewCoordinator:
                 timeline_range=segment_range,
                 output_spec=self._audio_device.output_spec,
                 contributions=tuple(decode_contributions),
+                limiter=resolution.limiter,
             )
             self._pending_audio_request = request
             self._state = replace(

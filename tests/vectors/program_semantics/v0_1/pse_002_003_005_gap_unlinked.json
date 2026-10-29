@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "gaps_unlinked_and_eos",
   "project": {
-    "schema": "movix.project.v0.16",
+    "schema": "movix.project.v0.17",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -306,6 +306,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "is_empty": false,
@@ -738,6 +749,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "at": {
@@ -824,6 +846,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "at": {
@@ -1093,6 +1126,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "at": {
@@ -1179,6 +1223,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "at": {
@@ -1448,6 +1503,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "at": {
@@ -1527,6 +1593,17 @@
               },
               "alignment": "center",
               "background": "black"
+            },
+            "audio_limiter": {
+              "ceiling_db": {
+                "numerator": -1,
+                "denominator": 1
+              },
+              "release_ms": {
+                "numerator": 50,
+                "denominator": 1
+              },
+              "enabled": false
             }
           },
           "at": {

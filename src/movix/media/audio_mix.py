@@ -17,9 +17,14 @@ Mixing policy:
   absolute output grid; the final output format conversion happens only after
   every contribution has been summed, so no contribution is quantized or clipped
   before mixing;
-* contributions apply the Program-decided dB gain and sum in an IEEE
-  ``float64`` accumulator (no
-  limiter, no normalization and no content-dependent gain);
+* a contribution then runs its **fixed insert chain** (equalizer, then
+  compressor) on that grid, followed by the Clip fade envelope and the
+  Program-composed ``element + track`` gain. Stateful chain state is carried by
+  the native mix session across *adjacent* windows of the same contribution, and
+  resets deterministically on any jump (seek, scrub, tab switch, EOS restart);
+* contributions are summed in an IEEE ``float64`` accumulator;
+* the Sequence-owned Program limiter runs once on the summed signal, before the
+  final conversion, so it bounds the peaks the Program actually delivers;
 * the final conversion to the requested ``AudioOutputSpec`` rounds to nearest
   (ties away from zero) and saturates integer formats to their representable
   range, so samples can never wrap; ``float32`` output is clamped to ``[-1, 1]``;
@@ -28,13 +33,19 @@ Mixing policy:
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from fractions import Fraction
 from dataclasses import dataclass
 from pathlib import Path
 
 from movix.core import (
+    AudioCompressor,
+    AudioElementEffects,
+    AudioEqualizer,
+    AudioEqBand,
     AudioFadeEnvelope,
+    AudioLimiter,
     ContainerStreamBinding,
     StreamKind,
     Time,
@@ -73,6 +84,17 @@ class AudioMixContribution:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    clip_id: str = ""
+    element_id: str = ""
+    effects: AudioElementEffects | None = None
+
+    @property
+    def state_key(self) -> str:
+        """Identity that carries stateful insert-chain DSP across windows."""
+
+        if not self.clip_id and not self.element_id:
+            return f"{self.track_id}|{self.media_path}"
+        return f"{self.clip_id}|{self.element_id}"
 
     def __post_init__(self) -> None:
         try:
@@ -104,6 +126,10 @@ class AudioMixContribution:
             )
         if self.fade is not None and not isinstance(self.fade, AudioFadeEnvelope):
             raise TypeError("fade must be an AudioFadeEnvelope or None")
+        if self.effects is not None and not isinstance(
+            self.effects, AudioElementEffects
+        ):
+            raise TypeError("effects must be AudioElementEffects or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +140,7 @@ class AudioMixRequest:
     output_spec: AudioOutputSpec
     contributions: tuple[AudioMixContribution, ...]
     block_target: Time = Time(1, 50)
+    limiter: AudioLimiter | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.timeline_range, TimeRange):
@@ -142,6 +169,8 @@ class AudioMixRequest:
         object.__setattr__(self, "contributions", contributions)
         if not isinstance(self.block_target, Time) or self.block_target <= Time.zero():
             raise ValueError("block_target must be a positive Time")
+        if self.limiter is not None and not isinstance(self.limiter, AudioLimiter):
+            raise TypeError("limiter must be an AudioLimiter or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,12 +324,19 @@ def decode_and_mix_audio(
     native_mixer = mixer or load_native_module().NativeAudioMixer()
     mixed, peaks = native_mixer.mix_controlled_pcm(
         payloads,
-        [(value.track_id, float(value.level_db))
-         for value in request.contributions],
         [
-            _fade_envelope_frames(value, request)
+            (
+                value.track_id,
+                value.state_key,
+                float(value.level_db),
+                _fade_envelope_frames(value, request),
+                _equalizer_parameters(value.effects),
+                _compressor_parameters(value.effects),
+            )
             for value in request.contributions
         ],
+        _limiter_parameters(request.limiter),
+        start_frame,
         frame_count,
         request.output_spec.sample_rate,
         request.output_spec.channel_count,
@@ -363,6 +399,56 @@ def _fade_envelope_frames(
         fade_out_start - window_start,
         end - window_start,
     )
+
+
+def _equalizer_parameters(
+    effects: AudioElementEffects | None,
+) -> tuple[float, ...] | None:
+    """Flatten one equalizer stage for the shared native kernel."""
+
+    if effects is None or effects.equalizer is None:
+        return None
+    equalizer = effects.equalizer
+    values: list[float] = []
+    for band in equalizer.bands:
+        values.extend(
+            (
+                float(band.frequency_hz),
+                float(band.gain_db),
+                float(band.q),
+            )
+        )
+    values.append(equalizer.enabled)
+    return tuple(values)
+
+
+def _compressor_parameters(
+    effects: AudioElementEffects | None,
+) -> tuple[float, ...] | None:
+    """Flatten one compressor stage for the shared native kernel."""
+
+    if effects is None or effects.compressor is None:
+        return None
+    compressor = effects.compressor
+    return (
+        float(compressor.threshold_db),
+        float(compressor.ratio),
+        float(compressor.attack_ms),
+        float(compressor.release_ms),
+        float(compressor.knee_db),
+        float(compressor.makeup_db),
+        compressor.enabled,
+    )
+
+
+def _limiter_parameters(
+    limiter: AudioLimiter | None,
+) -> tuple[float, float] | None:
+    """Flatten the Program limiter, or ``None`` when the Program is unprocessed."""
+
+    if limiter is None or limiter.is_identity:
+        return None
+    return (float(limiter.ceiling_db), float(limiter.release_ms))
 
 
 def _normalized_output_spec(output_spec: AudioOutputSpec) -> AudioOutputSpec:
@@ -444,8 +530,207 @@ def _split_payload(
     return tuple(blocks)
 
 
+def create_audio_mix_session() -> object:
+    """Create one shared DSP session that carries state across adjacent windows.
+
+    Preview keeps one session per playback session, Export keeps one per job and
+    loudness analysis keeps one per measurement. The session owns the decode
+    cache *and* the stateful insert-chain/limiter state, so consecutive windows of
+    the same contribution continue one stream instead of restarting it.
+    """
+
+    return load_native_module().NativeAudioMixer()
+
+
 def _never_cancelled() -> bool:
     return False
+
+
+def _rational(value: Fraction) -> list[int]:
+    return [value.numerator, value.denominator]
+
+
+def _decode_rational(value: object, *, field: str) -> Fraction:
+    if (
+        not isinstance(value, list)
+        or len(value) != 2
+        or any(isinstance(item, bool) or not isinstance(item, int) for item in value)
+        or value[1] == 0
+    ):
+        raise _media_error(
+            "media_audio_effect_invalid",
+            "Audio effect transport has an invalid exact rational",
+            details={"field": field},
+        )
+    return Fraction(value[0], value[1])
+
+
+def encode_audio_effects(effects: AudioElementEffects | None) -> str | None:
+    """Encode the Element insert chain for the native demand transport.
+
+    The native audio executor only *carries* this value: it never parses or
+    interprets it, and the same canonical transport is decoded back into the
+    Core value before any DSP runs. There is therefore exactly one effect model,
+    owned by Core, and no second audible definition.
+    """
+
+    if effects is None:
+        return None
+    document: dict[str, object] = {}
+    if effects.equalizer is not None:
+        equalizer = effects.equalizer
+        document["equalizer"] = {
+            "enabled": equalizer.enabled,
+            "bands": [
+                {
+                    "frequency_hz": _rational(band.frequency_hz),
+                    "gain_db": _rational(band.gain_db),
+                    "q": _rational(band.q),
+                }
+                for band in equalizer.bands
+            ],
+        }
+    if effects.compressor is not None:
+        compressor = effects.compressor
+        document["compressor"] = {
+            "enabled": compressor.enabled,
+            "threshold_db": _rational(compressor.threshold_db),
+            "ratio": _rational(compressor.ratio),
+            "attack_ms": _rational(compressor.attack_ms),
+            "release_ms": _rational(compressor.release_ms),
+            "knee_db": _rational(compressor.knee_db),
+            "makeup_db": _rational(compressor.makeup_db),
+        }
+    return json.dumps(document, sort_keys=True, separators=(",", ":"))
+
+
+def decode_audio_effects(text: str | None) -> AudioElementEffects | None:
+    """Decode the transported insert chain back into the Core value."""
+
+    if text is None:
+        return None
+    try:
+        document = json.loads(text)
+    except (TypeError, ValueError) as error:
+        raise _media_error(
+            "media_audio_effect_invalid",
+            "Audio effect transport is not canonical JSON",
+        ) from error
+    if not isinstance(document, dict):
+        raise _media_error(
+            "media_audio_effect_invalid",
+            "Audio effect transport must be a mapping",
+        )
+    equalizer = None
+    raw_equalizer = document.get("equalizer")
+    if raw_equalizer is not None:
+        if not isinstance(raw_equalizer, dict):
+            raise _media_error(
+                "media_audio_effect_invalid",
+                "Equalizer transport must be a mapping",
+            )
+        bands = raw_equalizer.get("bands")
+        if not isinstance(bands, list) or len(bands) != 3:
+            raise _media_error(
+                "media_audio_effect_invalid",
+                "Equalizer transport must carry three bands",
+            )
+        values = []
+        for band in bands:
+            if not isinstance(band, dict):
+                raise _media_error(
+                    "media_audio_effect_invalid",
+                    "Equalizer band transport must be a mapping",
+                )
+            values.append(
+                AudioEqBand(
+                    frequency_hz=_decode_rational(
+                        band.get("frequency_hz"), field="frequency_hz"
+                    ),
+                    gain_db=_decode_rational(
+                        band.get("gain_db"), field="gain_db"
+                    ),
+                    q=_decode_rational(band.get("q"), field="q"),
+                )
+            )
+        equalizer = AudioEqualizer(
+            low_shelf=values[0],
+            peaking=values[1],
+            high_shelf=values[2],
+            enabled=bool(raw_equalizer.get("enabled", True)),
+        )
+    compressor = None
+    raw_compressor = document.get("compressor")
+    if raw_compressor is not None:
+        if not isinstance(raw_compressor, dict):
+            raise _media_error(
+                "media_audio_effect_invalid",
+                "Compressor transport must be a mapping",
+            )
+        compressor = AudioCompressor(
+            threshold_db=_decode_rational(
+                raw_compressor.get("threshold_db"), field="threshold_db"
+            ),
+            ratio=_decode_rational(raw_compressor.get("ratio"), field="ratio"),
+            attack_ms=_decode_rational(
+                raw_compressor.get("attack_ms"), field="attack_ms"
+            ),
+            release_ms=_decode_rational(
+                raw_compressor.get("release_ms"), field="release_ms"
+            ),
+            knee_db=_decode_rational(
+                raw_compressor.get("knee_db"), field="knee_db"
+            ),
+            makeup_db=_decode_rational(
+                raw_compressor.get("makeup_db"), field="makeup_db"
+            ),
+            enabled=bool(raw_compressor.get("enabled", True)),
+        )
+    return AudioElementEffects(equalizer=equalizer, compressor=compressor)
+
+
+def encode_audio_limiter(limiter: AudioLimiter | None) -> str | None:
+    """Encode the Sequence-owned Program limiter for the demand transport."""
+
+    if limiter is None:
+        return None
+    return json.dumps(
+        {
+            "enabled": limiter.enabled,
+            "ceiling_db": _rational(limiter.ceiling_db),
+            "release_ms": _rational(limiter.release_ms),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def decode_audio_limiter(text: str | None) -> AudioLimiter | None:
+    """Decode the transported Program limiter back into the Core value."""
+
+    if text is None:
+        return None
+    try:
+        document = json.loads(text)
+    except (TypeError, ValueError) as error:
+        raise _media_error(
+            "media_audio_effect_invalid",
+            "Program limiter transport is not canonical JSON",
+        ) from error
+    if not isinstance(document, dict):
+        raise _media_error(
+            "media_audio_effect_invalid",
+            "Program limiter transport must be a mapping",
+        )
+    return AudioLimiter(
+        ceiling_db=_decode_rational(
+            document.get("ceiling_db"), field="ceiling_db"
+        ),
+        release_ms=_decode_rational(
+            document.get("release_ms"), field="release_ms"
+        ),
+        enabled=bool(document.get("enabled", False)),
+    )
 
 
 __all__ = [
@@ -453,6 +738,11 @@ __all__ = [
     "AudioMixRequest",
     "MixedAudioChunk",
     "bytes_per_output_frame",
+    "create_audio_mix_session",
     "decode_and_mix_audio",
+    "decode_audio_effects",
+    "decode_audio_limiter",
+    "encode_audio_effects",
+    "encode_audio_limiter",
     "mix_pcm_payloads",
 ]

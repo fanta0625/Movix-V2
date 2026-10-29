@@ -13,10 +13,23 @@ from .audio_mix import (
     AudioMixRequest,
     MixedAudioChunk,
     bytes_per_output_frame,
+    create_audio_mix_session,
     decode_and_mix_audio,
+    decode_audio_effects,
+    decode_audio_limiter,
+    encode_audio_effects,
+    encode_audio_limiter,
     mix_pcm_payloads,
 )
-from .binding import select_bound_stream
+from .audio_loudness import (
+    LOUDNESS_BLOCK_TARGET,
+    LOUDNESS_OUTPUT_SPEC,
+    AudioLoudnessCancelled,
+    AudioLoudnessJob,
+    AudioLoudnessMeasurement,
+    measure_audio_loudness,
+)
+from .binding import local_media_path, select_bound_stream
 from .errors import MediaError, MediaErrorDetails
 from .importing import import_probed_asset, local_media_target
 from .playback_audio import (
@@ -219,8 +232,19 @@ __all__ = [
     "render_animation_sticker",
     "AudioOutputSpec",
     "AudioDecodeCancelled",
+    "AudioLoudnessCancelled",
+    "AudioLoudnessJob",
+    "AudioLoudnessMeasurement",
     "AudioMixContribution",
     "AudioMixRequest",
+    "LOUDNESS_BLOCK_TARGET",
+    "LOUDNESS_OUTPUT_SPEC",
+    "create_audio_mix_session",
+    "decode_audio_effects",
+    "decode_audio_limiter",
+    "encode_audio_effects",
+    "encode_audio_limiter",
+    "measure_audio_loudness",
     "AudioSampleFormat",
     "AudioSampleWindow",
     "CadenceProbeMode",
@@ -248,6 +272,7 @@ __all__ = [
     "probe_local_media",
     "resolve_audio_sample_window",
     "select_bound_pyav_stream",
+    "local_media_path",
     "select_bound_stream",
     "MediaUriKind",
     "ExpectedMediaLocation",

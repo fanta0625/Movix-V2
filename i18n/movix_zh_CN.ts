@@ -2414,6 +2414,53 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Fade out seconds</source><translation>淡出秒数</translation></message>
     <message><source>Fade duration in seconds (fraction or decimal); 0 turns this side off.</source><translation>淡变时长（秒，可用分数或小数）；0 表示关闭该侧。</translation></message>
     <message><source>Enter a non-negative fade duration in seconds, for example 0.5 or 1/3.</source><translation>请输入非负的淡变时长（秒），例如 0.5 或 1/3。</translation></message>
+    <message><source>Audio processing</source><translation>音频处理</translation></message>
+    <message><source>Equalizer</source><translation>均衡器</translation></message>
+    <message><source>Compressor</source><translation>压缩器</translation></message>
+    <message><source>Program limiter</source><translation>节目限制器</translation></message>
+    <message><source>Low shelf</source><translation>低架</translation></message>
+    <message><source>Peaking</source><translation>峰值</translation></message>
+    <message><source>High shelf</source><translation>高架</translation></message>
+    <message><source>{band} frequency in Hz</source><translation>{band} 频率（Hz）</translation></message>
+    <message><source>{band} gain in dB</source><translation>{band} 增益（dB）</translation></message>
+    <message><source>{band} Q</source><translation>{band} Q 值</translation></message>
+    <message><source>Apply equalizer</source><translation>应用均衡器</translation></message>
+    <message><source>Remove equalizer</source><translation>移除均衡器</translation></message>
+    <message><source>Threshold</source><translation>阈值</translation></message>
+    <message><source>Ratio</source><translation>压缩比</translation></message>
+    <message><source>Attack</source><translation>启动</translation></message>
+    <message><source>Release</source><translation>释放</translation></message>
+    <message><source>Knee</source><translation>拐点</translation></message>
+    <message><source>Makeup gain</source><translation>补偿增益</translation></message>
+    <message><source>Apply compressor</source><translation>应用压缩器</translation></message>
+    <message><source>Remove compressor</source><translation>移除压缩器</translation></message>
+    <message><source>Limiter ceiling in dBFS</source><translation>限制器上限（dBFS）</translation></message>
+    <message><source>Limiter release in milliseconds</source><translation>限制器释放（毫秒）</translation></message>
+    <message><source>Ceiling</source><translation>上限</translation></message>
+    <message><source>Apply program limiter</source><translation>应用节目限制器</translation></message>
+    <message><source>Loudness</source><translation>响度</translation></message>
+    <message><source>No Audio Element selected</source><translation>未选择音频元素</translation></message>
+    <message><source>Analyze loudness</source><translation>分析响度</translation></message>
+    <message><source>Cancel analysis</source><translation>取消分析</translation></message>
+    <message><source>No measurement yet</source><translation>尚无测量结果</translation></message>
+    <message><source>Analyzed range</source><translation>分析区间</translation></message>
+    <message><source>Result</source><translation>结果</translation></message>
+    <message><source>Target loudness in LUFS</source><translation>目标响度（LUFS）</translation></message>
+    <message><source>Target LUFS</source><translation>目标 LUFS</translation></message>
+    <message><source>Propose normalization</source><translation>生成归一化提案</translation></message>
+    <message><source>Accept normalization</source><translation>接受归一化</translation></message>
+    <message><source>Select an Audio Element to edit its effects.</source><translation>请选择一个音频元素再编辑其效果。</translation></message>
+    <message><source>The track is locked; audio effects cannot change.</source><translation>轨道已锁定，无法修改音频效果。</translation></message>
+    <message><source>Equalizer values must be numbers.</source><translation>均衡器数值必须是数字。</translation></message>
+    <message><source>Compressor values must be numbers.</source><translation>压缩器数值必须是数字。</translation></message>
+    <message><source>Limiter values must be numbers.</source><translation>限制器数值必须是数字。</translation></message>
+    <message><source>The target loudness must be a number.</source><translation>目标响度必须是数字。</translation></message>
+    <message><source>{start} - {end} ({duration} s)</source><translation>{start} - {end}（{duration} 秒）</translation></message>
+    <message><source>Integrated {integrated} LUFS; sample peak {sample_peak} dBFS; true peak {true_peak} dBTP; {blocks} gating blocks</source><translation>整合响度 {integrated} LUFS；采样峰值 {sample_peak} dBFS；真实峰值 {true_peak} dBTP；{blocks} 个门限块</translation></message>
+    <message><source>no gated loudness</source><translation>无有效门限响度</translation></message>
+    <message><source>Analyzing the selected Audio Element...</source><translation>正在分析所选音频元素…</translation></message>
+    <message><source>Normalization is refused: the required {gain} dB would set the Element level to {level} dB, outside the supported range. Nothing was changed and the limiter stays as it is.</source><translation>归一化被拒绝：所需 {gain} dB 会把元素电平设为 {level} dB，超出受支持范围。工程未做任何修改，限制器保持原样。</translation></message>
+    <message><source>Required gain {gain} dB; Element level becomes {level} dB; predicted peaks {sample_peak} dBFS / {true_peak} dBTP.</source><translation>所需增益 {gain} dB；元素电平将变为 {level} dB；预测峰值 {sample_peak} dBFS / {true_peak} dBTP。</translation></message>
 </context>
   <context>
     <name>_ClipCompositingPanel</name>

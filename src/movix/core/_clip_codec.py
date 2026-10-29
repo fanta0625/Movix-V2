@@ -22,7 +22,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from fractions import Fraction
 
-from ._audio_mix import AudioElementMix, ClipAudioFade
+from ._audio_mix import (
+    AudioCompressor,
+    AudioElementEffects,
+    AudioElementMix,
+    AudioEqualizer,
+    AudioEqBand,
+    AudioLimiter,
+    ClipAudioFade,
+)
 from ._animation import (
     AnimatableParameter,
     ClipAnimation,
@@ -1084,12 +1092,188 @@ def _element_document(element: ClipElement) -> dict[str, JSONValue]:
     }
     if isinstance(element, AudioElement):
         document["muted"] = element.muted
-        document["mix"] = {
-            "level_db": _signed_rational_document(element.mix.level_db),
-            "channels": (None if element.mix.channels is None
-                         else list(element.mix.channels)),
-        }
+        document["mix"] = _audio_mix_document(element.mix)
     return document
+
+
+def _audio_mix_document(mix: AudioElementMix) -> dict[str, JSONValue]:
+    """Encode one Audio Element mix, including the optional insert chain.
+
+    ``effects`` is written only when the Element owns one, so a mix without an
+    insert chain stays the same three-key mapping it always was. The chain is a
+    closed, fixed-order pair of stages: no arbitrary effect list, no ordering
+    token and no plugin identity is persisted.
+    """
+
+    document: dict[str, JSONValue] = {
+        "level_db": _signed_rational_document(mix.level_db),
+        "channels": (
+            None if mix.channels is None else list(mix.channels)
+        ),
+    }
+    if mix.effects is not None:
+        effects: dict[str, JSONValue] = {}
+        if mix.effects.equalizer is not None:
+            effects["equalizer"] = _equalizer_document(mix.effects.equalizer)
+        if mix.effects.compressor is not None:
+            effects["compressor"] = _compressor_document(
+                mix.effects.compressor
+            )
+        document["effects"] = effects
+    return document
+
+
+def _eq_band_document(band: AudioEqBand) -> dict[str, JSONValue]:
+    return {
+        "frequency_hz": _signed_rational_document(band.frequency_hz),
+        "gain_db": _signed_rational_document(band.gain_db),
+        "q": _signed_rational_document(band.q),
+    }
+
+
+def _equalizer_document(equalizer: AudioEqualizer) -> dict[str, JSONValue]:
+    return {
+        "enabled": equalizer.enabled,
+        "low_shelf": _eq_band_document(equalizer.low_shelf),
+        "peaking": _eq_band_document(equalizer.peaking),
+        "high_shelf": _eq_band_document(equalizer.high_shelf),
+    }
+
+
+def _compressor_document(
+    compressor: AudioCompressor,
+) -> dict[str, JSONValue]:
+    return {
+        "enabled": compressor.enabled,
+        "threshold_db": _signed_rational_document(compressor.threshold_db),
+        "ratio": _signed_rational_document(compressor.ratio),
+        "attack_ms": _signed_rational_document(compressor.attack_ms),
+        "release_ms": _signed_rational_document(compressor.release_ms),
+        "knee_db": _signed_rational_document(compressor.knee_db),
+        "makeup_db": _signed_rational_document(compressor.makeup_db),
+    }
+
+
+def _parse_audio_effects(
+    value: object, path: str
+) -> AudioElementEffects:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, {"equalizer", "compressor"})
+    if not data:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Audio effects must declare at least one stage; omit the field "
+            "for no effects",
+            path=path,
+        )
+    return AudioElementEffects(
+        equalizer=(
+            None
+            if "equalizer" not in data
+            else _parse_equalizer(data["equalizer"], f"{path}.equalizer")
+        ),
+        compressor=(
+            None
+            if "compressor" not in data
+            else _parse_compressor(data["compressor"], f"{path}.compressor")
+        ),
+    )
+
+
+def _parse_eq_band(value: object, path: str) -> AudioEqBand:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, {"frequency_hz", "gain_db", "q"})
+    try:
+        return AudioEqBand(
+            frequency_hz=_parse_signed_rational(
+                _required(data, "frequency_hz", f"{path}.frequency_hz"),
+                f"{path}.frequency_hz",
+            ),
+            gain_db=_parse_signed_rational(
+                _required(data, "gain_db", f"{path}.gain_db"),
+                f"{path}.gain_db",
+            ),
+            q=_parse_signed_rational(
+                _required(data, "q", f"{path}.q"),
+                f"{path}.q",
+            ),
+        )
+    except CoreError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,
+        ) from error
+
+
+def _parse_equalizer(value: object, path: str) -> AudioEqualizer:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(
+        data,
+        path,
+        {"enabled", "low_shelf", "peaking", "high_shelf"},
+    )
+    try:
+        return AudioEqualizer(
+            low_shelf=_parse_eq_band(
+                _required(data, "low_shelf", f"{path}.low_shelf"),
+                f"{path}.low_shelf",
+            ),
+            peaking=_parse_eq_band(
+                _required(data, "peaking", f"{path}.peaking"),
+                f"{path}.peaking",
+            ),
+            high_shelf=_parse_eq_band(
+                _required(data, "high_shelf", f"{path}.high_shelf"),
+                f"{path}.high_shelf",
+            ),
+            enabled=_boolean(
+                _required(data, "enabled", f"{path}.enabled"),
+                f"{path}.enabled",
+            ),
+        )
+    except CoreError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,
+        ) from error
+
+
+def _parse_compressor(value: object, path: str) -> AudioCompressor:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(
+        data,
+        path,
+        {
+            "enabled",
+            "threshold_db",
+            "ratio",
+            "attack_ms",
+            "release_ms",
+            "knee_db",
+            "makeup_db",
+        },
+    )
+
+    def rational(name: str) -> Fraction:
+        return _parse_signed_rational(
+            _required(data, name, f"{path}.{name}"), f"{path}.{name}"
+        )
+
+    try:
+        return AudioCompressor(
+            threshold_db=rational("threshold_db"),
+            ratio=rational("ratio"),
+            attack_ms=rational("attack_ms"),
+            release_ms=rational("release_ms"),
+            knee_db=rational("knee_db"),
+            makeup_db=rational("makeup_db"),
+            enabled=_boolean(
+                _required(data, "enabled", f"{path}.enabled"),
+                f"{path}.enabled",
+            ),
+        )
+    except CoreError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,
+        ) from error
 
 
 def _parse_element(value: object, path: str) -> ClipElement:
@@ -1153,7 +1337,7 @@ def _parse_audio_element(
 
 def _parse_audio_mix(value: object, path: str) -> AudioElementMix:
     data = _closed_mapping(value, path, None)
-    _require_closed_fields(data, path, {"level_db", "channels"})
+    _require_closed_fields(data, path, {"level_db", "channels", "effects"})
     level = _parse_signed_rational(
         _required(data, "level_db", f"{path}.level_db"),
         f"{path}.level_db",
@@ -1161,8 +1345,13 @@ def _parse_audio_mix(value: object, path: str) -> AudioElementMix:
     channels = _required(data, "channels", f"{path}.channels")
     if channels is not None:
         channels = tuple(_array(channels, f"{path}.channels"))
+    effects = (
+        None
+        if "effects" not in data
+        else _parse_audio_effects(data["effects"], f"{path}.effects")
+    )
     try:
-        return AudioElementMix(level, channels)
+        return AudioElementMix(level, channels, effects)
     except CoreError as error:
         raise ProjectFormatError(
             ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,

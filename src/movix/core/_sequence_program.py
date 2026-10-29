@@ -4,6 +4,7 @@ from collections.abc import Sequence as SequenceCollection
 from dataclasses import dataclass
 from fractions import Fraction
 
+from ._audio_mix import AudioLimiter
 from ._color import ProgramColorIntent
 from ._sequence_marker import SequenceMarker
 from ._types import EntityId, JSONValue
@@ -72,6 +73,7 @@ class ProgramSettings:
     edit_rate: FrameRate
     canvas: ProgramCanvas
     color_intent: ProgramColorIntent = ProgramColorIntent()
+    audio_limiter: AudioLimiter = AudioLimiter()
 
     def __post_init__(self) -> None:
         if not isinstance(self.edit_rate, FrameRate):
@@ -97,6 +99,14 @@ class ProgramSettings:
                 "ProgramSettings color_intent must be a ProgramColorIntent",
                 path="program_settings.color_intent",
                 details={"color_intent": repr(self.color_intent)},
+            )
+        if not isinstance(self.audio_limiter, AudioLimiter):
+            raise _model_error(
+                ErrorCode.INVALID_PROJECT,
+                "invalid_program_audio_limiter",
+                "ProgramSettings audio_limiter must be an AudioLimiter",
+                path="program_settings.audio_limiter",
+                details={"audio_limiter": repr(self.audio_limiter)},
             )
 
 

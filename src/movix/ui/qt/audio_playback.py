@@ -51,6 +51,10 @@ from movix.media import (
     MediaError,
     audio_sample_index_at_or_after,
     decode_and_mix_audio,
+    decode_audio_effects,
+    decode_audio_limiter,
+    encode_audio_effects,
+    encode_audio_limiter,
 )
 from movix.media._native import load_native_module
 
@@ -908,6 +912,8 @@ def _encode_native_audio_demand(
                 level_db_den=contribution.level_db.denominator,
                 channels=contribution.channels,
                 fade=fade_values,
+                element_id=contribution.element_id,
+                effects=encode_audio_effects(contribution.effects),
                 clip_id=contribution.clip_id,
                 asset_id=contribution.asset_id,
                 stream_id=contribution.stream_id,
@@ -946,6 +952,7 @@ def _encode_native_audio_demand(
         block_target_num=block.numerator,
         block_target_den=block.denominator,
         contributions=contributions,
+        limiter=encode_audio_limiter(request.limiter),
     )
 
 
@@ -975,6 +982,9 @@ def _mix_request_from_demand(demand: object) -> AudioMixRequest:
                     contribution.level_db_num, contribution.level_db_den,
                 ),
                 channels=contribution.channels,
+                clip_id=contribution.clip_id,
+                element_id=contribution.element_id,
+                effects=decode_audio_effects(contribution.effects),
                 fade=(
                     None
                     if contribution.fade is None
@@ -1018,6 +1028,7 @@ def _mix_request_from_demand(demand: object) -> AudioMixRequest:
             demand.block_target_num,
             demand.block_target_den,
         ),
+        limiter=decode_audio_limiter(demand.limiter),
     )
 
 

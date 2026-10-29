@@ -5,6 +5,7 @@ from math import log10
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -25,14 +26,43 @@ from movix.app import (
     MonitorAudioFadeDraft,
     MonitorAudioLevelDraft,
     PlaybackStatus,
+    SetAudioElementEffectsCommandPayload,
     SetAudioMixCommandPayload,
     SetClipAudioFadeCommandPayload,
+    SetProgramAudioLimiterCommandPayload,
 )
 from movix.core import (
+    AUDIO_COMPRESSOR_MAX_ATTACK_MS,
+    AUDIO_COMPRESSOR_MAX_KNEE_DB,
+    AUDIO_COMPRESSOR_MAX_MAKEUP_DB,
+    AUDIO_COMPRESSOR_MAX_RATIO,
+    AUDIO_COMPRESSOR_MAX_RELEASE_MS,
+    AUDIO_COMPRESSOR_MAX_THRESHOLD_DB,
+    AUDIO_COMPRESSOR_MIN_ATTACK_MS,
+    AUDIO_COMPRESSOR_MIN_KNEE_DB,
+    AUDIO_COMPRESSOR_MIN_MAKEUP_DB,
+    AUDIO_COMPRESSOR_MIN_RATIO,
+    AUDIO_COMPRESSOR_MIN_RELEASE_MS,
+    AUDIO_COMPRESSOR_MIN_THRESHOLD_DB,
+    AUDIO_EQ_MAX_GAIN_DB,
+    AUDIO_EQ_MAX_HZ,
+    AUDIO_EQ_MAX_Q,
+    AUDIO_EQ_MIN_GAIN_DB,
+    AUDIO_EQ_MIN_HZ,
+    AUDIO_EQ_MIN_Q,
     AUDIO_LEVEL_MAX_DB,
     AUDIO_LEVEL_MIN_DB,
+    AUDIO_LIMITER_MAX_CEILING_DB,
+    AUDIO_LIMITER_MAX_RELEASE_MS,
+    AUDIO_LIMITER_MIN_CEILING_DB,
+    AUDIO_LIMITER_MIN_RELEASE_MS,
+    AudioCompressor,
     AudioElement,
+    AudioElementEffects,
     AudioElementMix,
+    AudioEqBand,
+    AudioEqualizer,
+    AudioLimiter,
     ClipAudioFade,
     CoreError,
     Project,
@@ -59,8 +89,20 @@ class _AudioMixPanel(QGroupBox):
     # One fade slider gesture publishes its candidate as the session-only
     # monitor draft so Preview already plays the drafted envelope.
     fade_draft_previewed = Signal(object)
+    # One finished Equalizer/compressor edit. The whole fixed chain is submitted
+    # as one transaction, so a grouped form never becomes several user steps.
+    effects_requested = Signal(object)
+    # One finished Program limiter edit.
+    limiter_requested = Signal(object)
     # True while one of this panel's level/fade slider operations owns Escape.
     gesture_active = Signal(bool)
+    # Loudness analysis intents. The owner, generation and staleness live in
+    # ``movix.app``; this panel only reports the user's explicit actions.
+    analysis_requested = Signal()
+    analysis_cancelled = Signal()
+    normalization_requested = Signal(object)
+    normalization_accepted = Signal(object)
+    normalization_cancelled = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -93,6 +135,8 @@ class _AudioMixPanel(QGroupBox):
         self._fade_draft_published = False
         self._committed_fade: tuple[str, ClipAudioFade | None] | None = None
         self._loading_fade = False
+        self._loading_processing = False
+        self._pending_proposal: object | None = None
         self._meter_labels: dict[str, QLabel] = {}
         self._meter_bars: dict[str, tuple[QProgressBar, ...]] = {}
         layout = QVBoxLayout(self)
@@ -202,6 +246,8 @@ class _AudioMixPanel(QGroupBox):
         form.addRow(self.tr("Left source channel"), self.left_channel)
         form.addRow(self.tr("Right source channel"), self.right_channel)
         layout.addLayout(form)
+        layout.addWidget(self._build_processing_section())
+        layout.addWidget(self._build_loudness_section())
         self.apply = QPushButton(self.tr("Apply audio mix"), self)
         self.apply.setObjectName("audioMixApply")
         layout.addWidget(self.apply)
@@ -304,6 +350,209 @@ class _AudioMixPanel(QGroupBox):
         )
         return editor
 
+    def _exact_field(self, name: str, accessible: str) -> QLineEdit:
+        """Build one exact numeric field of the audio processing sections.
+
+        Persistent values are exact ``Fraction`` values, so these fields are
+        plain line edits (fraction or decimal) exactly like the Clip fade
+        fields: no widget range rounds a legal value and no accepted value is
+        rewritten by merely focusing the field.
+        """
+
+        editor = QLineEdit(self)
+        editor.setObjectName(name)
+        editor.setAccessibleName(accessible)
+        editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+        editor.setMinimumWidth(36)
+        editor.setMaximumWidth(64)
+        editor.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        return editor
+
+    def _check_box(self, name: str, label: str) -> QCheckBox:
+        box = QCheckBox(label, self)
+        box.setObjectName(name)
+        return box
+
+    def _build_processing_section(self) -> QGroupBox:
+        """Build the equalizer, compressor and Program limiter sections."""
+
+        section = QGroupBox(self.tr("Audio processing"), self)
+        section.setObjectName("audioProcessingSection")
+        outer = QVBoxLayout(section)
+
+        eq_box = QGroupBox(self.tr("Equalizer"), section)
+        eq_box.setObjectName("audioEqualizerBox")
+        eq_form = QFormLayout(eq_box)
+        eq_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.eq_enabled = self._check_box(
+            "audioEqEnabled", self.tr("Enabled")
+        )
+        eq_form.addRow(self.eq_enabled)
+        self.eq_fields = {}
+        for key, label in (
+            ("low_shelf", self.tr("Low shelf")),
+            ("peaking", self.tr("Peaking")),
+            ("high_shelf", self.tr("High shelf")),
+        ):
+            row = QWidget(eq_box)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(2)
+            frequency = self._exact_field(
+                f"audioEq{key.title().replace('_', '')}Frequency",
+                self.tr("{band} frequency in Hz").format(band=label),
+            )
+            gain = self._exact_field(
+                f"audioEq{key.title().replace('_', '')}Gain",
+                self.tr("{band} gain in dB").format(band=label),
+            )
+            quality = self._exact_field(
+                f"audioEq{key.title().replace('_', '')}Q",
+                self.tr("{band} Q").format(band=label),
+            )
+            for editor in (frequency, gain, quality):
+                row_layout.addWidget(editor)
+            eq_form.addRow(label, row)
+            self.eq_fields[key] = (frequency, gain, quality)
+        self.eq_apply = QPushButton(self.tr("Apply equalizer"), eq_box)
+        self.eq_apply.setObjectName("audioEqApply")
+        eq_form.addRow(self.eq_apply)
+        self.eq_remove = QPushButton(self.tr("Remove equalizer"), eq_box)
+        self.eq_remove.setObjectName("audioEqRemove")
+        eq_form.addRow(self.eq_remove)
+        outer.addWidget(eq_box)
+
+        comp_box = QGroupBox(self.tr("Compressor"), section)
+        comp_box.setObjectName("audioCompressorBox")
+        comp_form = QFormLayout(comp_box)
+        comp_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.comp_enabled = self._check_box(
+            "audioCompressorEnabled", self.tr("Enabled")
+        )
+        comp_form.addRow(self.comp_enabled)
+        self.comp_fields = {}
+        for key, label in (
+            ("threshold_db", self.tr("Threshold")),
+            ("ratio", self.tr("Ratio")),
+            ("attack_ms", self.tr("Attack")),
+            ("release_ms", self.tr("Release")),
+            ("knee_db", self.tr("Knee")),
+            ("makeup_db", self.tr("Makeup gain")),
+        ):
+            field_name = "audioCompressor" + "".join(
+                part.title() for part in key.split("_")
+            )
+            editor = self._exact_field(field_name, label)
+            comp_form.addRow(label, editor)
+            self.comp_fields[key] = editor
+        self.comp_apply = QPushButton(self.tr("Apply compressor"), comp_box)
+        self.comp_apply.setObjectName("audioCompressorApply")
+        comp_form.addRow(self.comp_apply)
+        self.comp_remove = QPushButton(self.tr("Remove compressor"), comp_box)
+        self.comp_remove.setObjectName("audioCompressorRemove")
+        comp_form.addRow(self.comp_remove)
+        outer.addWidget(comp_box)
+
+        limit_box = QGroupBox(self.tr("Program limiter"), section)
+        limit_box.setObjectName("audioLimiterBox")
+        limit_form = QFormLayout(limit_box)
+        limit_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.limiter_enabled = self._check_box(
+            "audioLimiterEnabled", self.tr("Enabled")
+        )
+        limit_form.addRow(self.limiter_enabled)
+        self.limiter_ceiling = self._exact_field(
+            "audioLimiterCeiling", self.tr("Limiter ceiling in dBFS")
+        )
+        self.limiter_release = self._exact_field(
+            "audioLimiterRelease", self.tr("Limiter release in milliseconds")
+        )
+        limit_form.addRow(self.tr("Ceiling"), self.limiter_ceiling)
+        limit_form.addRow(self.tr("Release"), self.limiter_release)
+        self.limiter_apply = QPushButton(
+            self.tr("Apply program limiter"), limit_box
+        )
+        self.limiter_apply.setObjectName("audioLimiterApply")
+        limit_form.addRow(self.limiter_apply)
+        self.limiter_feedback = QLabel(limit_box)
+        self.limiter_feedback.setObjectName("audioLimiterFeedback")
+        self.limiter_feedback.setWordWrap(True)
+        limit_form.addRow(self.limiter_feedback)
+        outer.addWidget(limit_box)
+
+        self.effects_feedback = QLabel(section)
+        self.effects_feedback.setObjectName("audioEffectsFeedback")
+        self.effects_feedback.setWordWrap(True)
+        outer.addWidget(self.effects_feedback)
+        self.eq_apply.clicked.connect(
+            lambda: self._apply_processing(effects=True)
+        )
+        self.eq_remove.clicked.connect(
+            lambda: self._remove_processing(equalizer=True)
+        )
+        self.comp_apply.clicked.connect(
+            lambda: self._apply_processing(compressor=True)
+        )
+        self.comp_remove.clicked.connect(
+            lambda: self._remove_processing(compressor=True)
+        )
+        self.limiter_apply.clicked.connect(self._apply_limiter)
+        return section
+
+    def _build_loudness_section(self) -> QGroupBox:
+        """Build the loudness analysis and explicit normalization section."""
+
+        section = QGroupBox(self.tr("Loudness"), self)
+        section.setObjectName("audioLoudnessBox")
+        form = QFormLayout(section)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.analysis_target = QLabel(self.tr("No Audio Element selected"), section)
+        self.analysis_target.setObjectName("audioLoudnessTarget")
+        self.analysis_target.setWordWrap(True)
+        form.addRow(self.tr("Analyzed range"), self.analysis_target)
+        self.analysis_start = QPushButton(self.tr("Analyze loudness"), section)
+        self.analysis_start.setObjectName("audioLoudnessAnalyze")
+        self.analysis_stop = QPushButton(self.tr("Cancel analysis"), section)
+        self.analysis_stop.setObjectName("audioLoudnessCancel")
+        form.addRow(self.analysis_start)
+        form.addRow(self.analysis_stop)
+        self.analysis_result = QLabel(self.tr("No measurement yet"), section)
+        self.analysis_result.setObjectName("audioLoudnessResult")
+        self.analysis_result.setWordWrap(True)
+        form.addRow(self.tr("Result"), self.analysis_result)
+        self.normalization_target = self._exact_field(
+            "audioNormalizationTarget", self.tr("Target loudness in LUFS")
+        )
+        self.normalization_target.setObjectName("audioNormalizationTarget")
+        form.addRow(self.tr("Target LUFS"), self.normalization_target)
+        self.normalization_propose = QPushButton(
+            self.tr("Propose normalization"), section
+        )
+        self.normalization_propose.setObjectName("audioNormalizationPropose")
+        self.normalization_accept = QPushButton(
+            self.tr("Accept normalization"), section
+        )
+        self.normalization_accept.setObjectName("audioNormalizationAccept")
+        self.normalization_cancel = QPushButton(self.tr("Cancel"), section)
+        self.normalization_cancel.setObjectName("audioNormalizationCancel")
+        form.addRow(self.normalization_propose)
+        form.addRow(self.normalization_accept)
+        form.addRow(self.normalization_cancel)
+        self.normalization_feedback = QLabel(section)
+        self.normalization_feedback.setObjectName("audioNormalizationFeedback")
+        self.normalization_feedback.setWordWrap(True)
+        form.addRow(self.normalization_feedback)
+        self.analysis_start.clicked.connect(self.analysis_requested.emit)
+        self.analysis_stop.clicked.connect(self.analysis_cancelled.emit)
+        self.normalization_propose.clicked.connect(self._propose_normalization)
+        self.normalization_accept.clicked.connect(self._accept_normalization)
+        self.normalization_cancel.clicked.connect(self._cancel_normalization)
+        self.normalization_accept.setEnabled(False)
+        self.normalization_cancel.setEnabled(False)
+        return section
+
     def _level(self, name: str) -> QDoubleSpinBox:
         editor = QDoubleSpinBox(self)
         editor.setObjectName(name)
@@ -370,6 +619,337 @@ class _AudioMixPanel(QGroupBox):
             self._meter_labels[identity] = label
             self._meter_bars[identity] = tuple(channel_bars)
 
+    # ---------------------------------------------------------------- effects
+    def _processing_target(self) -> tuple[object, object] | None:
+        """Return the selected ``(clip, element)`` or ``None``."""
+
+        data = self.element.currentData()
+        if self._project is None or data is None:
+            return None
+        clip_id, element_id = data
+        try:
+            clip = self._project.timeline.get_clip(clip_id)
+            return clip, clip.element(element_id)
+        except (AttributeError, KeyError, CoreError):
+            return None
+
+    def _load_processing(self) -> None:
+        """Project the accepted Element chain and the Program limiter."""
+
+        self._loading_processing = True
+        try:
+            self.effects_feedback.clear()
+            target = self._processing_target()
+            element = None if target is None else target[1]
+            if not isinstance(element, AudioElement):
+                for box in (
+                    self.eq_enabled, self.comp_enabled, self.eq_apply,
+                    self.eq_remove, self.comp_apply, self.comp_remove,
+                ):
+                    box.setEnabled(False)
+                self.effects_feedback.setText(
+                    self.tr("Select an Audio Element to edit its effects.")
+                )
+                return
+            effects = element.mix.effects
+            equalizer = None if effects is None else effects.equalizer
+            compressor = None if effects is None else effects.compressor
+            self.eq_enabled.setChecked(
+                True if equalizer is None else equalizer.enabled
+            )
+            bands = (
+                AudioEqualizer().bands if equalizer is None else equalizer.bands
+            )
+            for key, band in zip(
+                ("low_shelf", "peaking", "high_shelf"), bands
+            ):
+                frequency, gain, quality = self.eq_fields[key]
+                frequency.setText(_fraction_text(band.frequency_hz))
+                gain.setText(_fraction_text(band.gain_db))
+                quality.setText(_fraction_text(band.q))
+            accepted = compressor or AudioCompressor()
+            self.comp_enabled.setChecked(
+                True if compressor is None else compressor.enabled
+            )
+            for key, editor in self.comp_fields.items():
+                editor.setText(_fraction_text(getattr(accepted, key)))
+            self.eq_remove.setEnabled(equalizer is not None)
+            self.comp_remove.setEnabled(compressor is not None)
+            locked = bool(self._project.timeline.find_track_for_clip(
+                target[0].id
+            ).locked)
+            for box in (
+                self.eq_enabled, self.comp_enabled, self.eq_apply,
+                self.eq_remove, self.comp_apply, self.comp_remove,
+            ):
+                box.setEnabled(not locked)
+            if locked:
+                self.effects_feedback.setText(
+                    self.tr("The track is locked; audio effects cannot change.")
+                )
+        finally:
+            self._loading_processing = False
+
+    def _load_limiter(self) -> None:
+        if self._project is None:
+            return
+        limiter = self._project.sequence.program_settings.audio_limiter
+        self.limiter_enabled.setChecked(limiter.enabled)
+        self.limiter_ceiling.setText(_fraction_text(limiter.ceiling_db))
+        self.limiter_release.setText(_fraction_text(limiter.release_ms))
+
+    def _equalizer_candidate(self) -> AudioEqualizer | None:
+        values: dict[str, AudioEqBand] = {}
+        names = {
+            "low_shelf": (AUDIO_EQ_MIN_HZ, AUDIO_EQ_MAX_HZ),
+            "peaking": (AUDIO_EQ_MIN_HZ, AUDIO_EQ_MAX_HZ),
+            "high_shelf": (AUDIO_EQ_MIN_HZ, AUDIO_EQ_MAX_HZ),
+        }
+        for key, (frequency, gain, quality) in self.eq_fields.items():
+            frequency_value = _parse_fraction(frequency.text())
+            gain_value = _parse_fraction(gain.text())
+            quality_value = _parse_fraction(quality.text())
+            if (
+                frequency_value is None
+                or gain_value is None
+                or quality_value is None
+            ):
+                raise ValueError(
+                    self.tr("Equalizer values must be numbers.")
+                )
+            values[key] = AudioEqBand(
+                frequency_hz=frequency_value,
+                gain_db=gain_value,
+                q=quality_value,
+            )
+        return AudioEqualizer(
+            low_shelf=values["low_shelf"],
+            peaking=values["peaking"],
+            high_shelf=values["high_shelf"],
+            enabled=bool(self.eq_enabled.isChecked()),
+        )
+
+    def _compressor_candidate(self) -> AudioCompressor:
+        parsed: dict[str, object] = {}
+        for key, editor in self.comp_fields.items():
+            value = _parse_fraction(editor.text())
+            if value is None:
+                raise ValueError(
+                    self.tr("Compressor values must be numbers.")
+                )
+            parsed[key] = value
+        return AudioCompressor(enabled=bool(self.comp_enabled.isChecked()), **parsed)
+
+    def _effects_candidate(
+        self,
+        *,
+        keep_equalizer: bool | None = None,
+        keep_compressor: bool | None = None,
+    ) -> AudioElementEffects | None:
+        target = self._processing_target()
+        if target is None:
+            return None
+        element = target[1]
+        existing = element.mix.effects
+        equalizer = (
+            None if existing is None else existing.equalizer
+        )
+        compressor = (
+            None if existing is None else existing.compressor
+        )
+        if keep_equalizer is False:
+            equalizer = None
+        elif keep_equalizer is None and equalizer is not None:
+            equalizer = self._equalizer_candidate()
+        if keep_compressor is False:
+            compressor = None
+        elif keep_compressor is None and compressor is not None:
+            compressor = self._compressor_candidate()
+        if equalizer is None and compressor is None:
+            return None
+        return AudioElementEffects(
+            equalizer=equalizer, compressor=compressor
+        )
+
+    def _apply_processing(
+        self, *, effects: bool = False, compressor: bool = False
+    ) -> None:
+        target = self._processing_target()
+        if target is None or self._version is None:
+            return
+        self.effects_feedback.clear()
+        try:
+            if compressor:
+                candidate_compressor = self._compressor_candidate()
+                existing = target[1].mix.effects
+                equalizer = None if existing is None else existing.equalizer
+                payload_effects = AudioElementEffects(
+                    equalizer=equalizer, compressor=candidate_compressor
+                )
+            else:
+                payload_effects = AudioElementEffects(
+                    equalizer=self._equalizer_candidate(),
+                    compressor=(
+                        None
+                        if target[1].mix.effects is None
+                        else target[1].mix.effects.compressor
+                    ),
+                )
+        except (ValueError, CoreError) as error:
+            self.effects_feedback.setText(str(error))
+            return
+        self.effects_requested.emit(SetAudioElementEffectsCommandPayload(
+            self._version, target[0].id, target[1].id, payload_effects,
+        ))
+
+    def _remove_processing(
+        self, *, equalizer: bool = False, compressor: bool = False
+    ) -> None:
+        target = self._processing_target()
+        if target is None or self._version is None:
+            return
+        existing = target[1].mix.effects
+        if existing is None:
+            return
+        remaining = AudioElementEffects(
+            equalizer=None if equalizer else existing.equalizer,
+            compressor=None if compressor else existing.compressor,
+        )
+        payload = (
+            None
+            if remaining.equalizer is None and remaining.compressor is None
+            else remaining
+        )
+        self.effects_requested.emit(SetAudioElementEffectsCommandPayload(
+            self._version, target[0].id, target[1].id, payload,
+        ))
+
+    def _apply_limiter(self) -> None:
+        if self._version is None:
+            return
+        ceiling = _parse_fraction(self.limiter_ceiling.text())
+        release = _parse_fraction(self.limiter_release.text())
+        if ceiling is None or release is None:
+            self.limiter_feedback.setText(
+                self.tr("Limiter values must be numbers.")
+            )
+            return
+        try:
+            limiter = AudioLimiter(
+                ceiling_db=ceiling,
+                release_ms=release,
+                enabled=bool(self.limiter_enabled.isChecked()),
+            )
+        except CoreError as error:
+            self.limiter_feedback.setText(str(error))
+            return
+        self.limiter_feedback.clear()
+        self.limiter_requested.emit(
+            SetProgramAudioLimiterCommandPayload(self._version, limiter)
+        )
+
+    # -------------------------------------------------------------- loudness
+    def _propose_normalization(self) -> None:
+        target = _parse_fraction(self.normalization_target.text())
+        if target is None:
+            self.normalization_feedback.setText(
+                self.tr("The target loudness must be a number.")
+            )
+            return
+        self.normalization_requested.emit(target)
+
+    def _accept_normalization(self) -> None:
+        proposal = self._pending_proposal
+        if proposal is None:
+            return
+        self.normalization_accepted.emit(proposal)
+
+    def _cancel_normalization(self) -> None:
+        self._pending_proposal = None
+        self.normalization_accept.setEnabled(False)
+        self.normalization_cancel.setEnabled(False)
+        self.normalization_feedback.clear()
+        self.normalization_cancelled.emit()
+
+    def observe_analysis(self, state: object) -> None:
+        """Project the app-owned analysis state into this panel."""
+
+        status = getattr(state, "status", None)
+        target = getattr(state, "target", None)
+        measurement = getattr(state, "measurement", None)
+        proposal = getattr(state, "proposal", None)
+        pending = getattr(status, "value", "") == "pending"
+        self.analysis_start.setEnabled(not pending)
+        self.analysis_stop.setEnabled(pending)
+        if target is None:
+            self.analysis_target.setText(
+                self.tr("No Audio Element selected")
+            )
+        else:
+            self.analysis_target.setText(
+                self.tr("{start} - {end} ({duration} s)").format(
+                    start=_fraction_text(target.timeline_range.start.to_fraction()),
+                    end=_fraction_text(target.timeline_range.end.to_fraction()),
+                    duration=_fraction_text(
+                        target.timeline_range.duration.to_fraction()
+                    ),
+                )
+            )
+        message = ""
+        if measurement is not None:
+            loudness = measurement.integrated_lufs
+            message = self.tr(
+                "Integrated {integrated} LUFS; sample peak {sample_peak} dBFS; "
+                "true peak {true_peak} dBTP; {blocks} gating blocks"
+            ).format(
+                integrated=(
+                    self.tr("no gated loudness")
+                    if loudness is None
+                    else f"{loudness:.1f}"
+                ),
+                sample_peak=f"{measurement.sample_peak_db:.1f}",
+                true_peak=f"{measurement.true_peak_db:.1f}",
+                blocks=measurement.gated_block_count,
+            )
+        elif pending:
+            message = self.tr("Analyzing the selected Audio Element...")
+        elif getattr(state, "failure_message", None):
+            message = str(state.failure_message)
+        elif getattr(status, "value", "") == "idle":
+            message = self.tr("No measurement yet")
+        self.analysis_result.setText(message)
+        self._pending_proposal = proposal
+        self.normalization_accept.setEnabled(
+            proposal is not None and bool(getattr(proposal, "can_accept", False))
+        )
+        self.normalization_cancel.setEnabled(proposal is not None)
+        if proposal is None:
+            self.normalization_feedback.clear()
+            return
+        if not getattr(proposal, "can_accept", False):
+            self.normalization_feedback.setText(
+                self.tr(
+                    "Normalization is refused: the required {gain} dB would set "
+                    "the Element level to {level} dB, outside the supported "
+                    "range. Nothing was changed and the limiter stays as it is."
+                ).format(
+                    gain=f"{float(proposal.required_gain_db):+.1f}",
+                    level=_fraction_text(proposal.resulting_level_db),
+                )
+            )
+            return
+        self.normalization_feedback.setText(
+            self.tr(
+                "Required gain {gain} dB; Element level becomes {level} dB; "
+                "predicted peaks {sample_peak} dBFS / {true_peak} dBTP."
+            ).format(
+                gain=f"{float(proposal.required_gain_db):+.1f}",
+                level=_fraction_text(proposal.resulting_level_db),
+                sample_peak=f"{proposal.predicted_sample_peak_db:.1f}",
+                true_peak=f"{proposal.predicted_true_peak_db:.1f}",
+            )
+        )
+
     def _load_track(self) -> None:
         # A republished accepted projection ends any pending gesture: a later
         # identical edit is a new intent (for example after Undo).
@@ -383,6 +963,7 @@ class _AudioMixPanel(QGroupBox):
         self._track_display_level = self.track_level.value()
         self.track_level_slider.sync_from_editor()
         self.apply.setEnabled(not track.locked)
+        self._load_limiter()
         previous = self.element.currentData()
         self.element.blockSignals(True)
         self.element.clear()
@@ -422,6 +1003,7 @@ class _AudioMixPanel(QGroupBox):
         if target is None:
             self.feedback.clear()
             self._load_fade()
+            self._load_processing()
             return
         clip_id, element_id = target
         mix = self._project.timeline.get_clip(clip_id).element(element_id).mix
@@ -441,6 +1023,7 @@ class _AudioMixPanel(QGroupBox):
         finally:
             self._loading_element = False
         self._load_fade()
+        self._load_processing()
         self.feedback.clear()
 
     def _channel_data(self, index: int) -> tuple[int, int] | str | None:

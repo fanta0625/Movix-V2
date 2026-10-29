@@ -1,4 +1,4 @@
-"""Shared pure field codecs for the sole Project JSON v0.9 format."""
+"""Shared pure field codecs for the sole Project JSON format."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from math import gcd, isfinite
 from types import MappingProxyType
 from typing import Any
 
+from ._audio_mix import AudioLimiter
 from ._color import (
     ColorMatrix,
     ColorPrimaries,
@@ -204,7 +205,42 @@ def _program_settings_document(
         "edit_rate": _rate_document(settings.edit_rate),
         "canvas": _canvas_document(settings.canvas),
         "color_intent": _color_intent_document(settings.color_intent),
+        "audio_limiter": _audio_limiter_document(settings.audio_limiter),
     }
+
+
+def _audio_limiter_document(limiter: AudioLimiter) -> dict[str, JSONValue]:
+    """Encode the Sequence-owned Program audio limiter (v0.17)."""
+
+    return {
+        "enabled": limiter.enabled,
+        "ceiling_db": _signed_rational_document(limiter.ceiling_db),
+        "release_ms": _signed_rational_document(limiter.release_ms),
+    }
+
+
+def _parse_audio_limiter(value: object, path: str) -> AudioLimiter:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, {"enabled", "ceiling_db", "release_ms"})
+    try:
+        return AudioLimiter(
+            ceiling_db=_parse_signed_rational(
+                _required(data, "ceiling_db", f"{path}.ceiling_db"),
+                f"{path}.ceiling_db",
+            ),
+            release_ms=_parse_signed_rational(
+                _required(data, "release_ms", f"{path}.release_ms"),
+                f"{path}.release_ms",
+            ),
+            enabled=_boolean(
+                _required(data, "enabled", f"{path}.enabled"),
+                f"{path}.enabled",
+            ),
+        )
+    except CoreError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,
+        ) from error
 
 
 _COLOR_INTENT_FIELDS = {"primaries", "transfer", "matrix", "output_range"}
@@ -270,7 +306,7 @@ def _parse_program_settings(value: object, path: str) -> ProgramSettings:
     _require_closed_fields(
         data,
         path,
-        {"edit_rate", "canvas", "color_intent"},
+        {"edit_rate", "canvas", "color_intent", "audio_limiter"},
     )
     canvas_path = f"{path}.canvas"
     canvas = _closed_mapping(
@@ -321,6 +357,13 @@ def _parse_program_settings(value: object, path: str) -> ProgramSettings:
             if "color_intent" not in data
             else _parse_color_intent(
                 data["color_intent"], f"{path}.color_intent"
+            )
+        ),
+        audio_limiter=(
+            AudioLimiter()
+            if "audio_limiter" not in data
+            else _parse_audio_limiter(
+                data["audio_limiter"], f"{path}.audio_limiter"
             )
         ),
     )

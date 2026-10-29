@@ -16,6 +16,7 @@ import av
 import pytest
 
 from movix.core import (
+    AudioLimiter,
     AudioStream,
     ConformPolicy,
     ContainerStreamBinding,
@@ -764,6 +765,7 @@ def test_long_timeline_audio_descriptor_validation_keeps_constant_state(
             ),
             audio_padding_window=None,
             audio_frame_count=block_count,
+            audio_limiter=AudioLimiter(),
         ),
     )
 
@@ -808,8 +810,8 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
 
     captured: list[AudioMixRequest] = []
 
-    def mix(mix_request, *, cancelled=None):
-        del cancelled
+    def mix(mix_request, *, cancelled=None, mixer=None):
+        del cancelled, mixer
         captured.append(mix_request)
         return real_mix(
             AudioMixRequest(
@@ -878,6 +880,7 @@ def test_zero_audio_contribution_emits_existing_silence() -> None:
             ),
             audio_padding_window=None,
             audio_frame_count=block_count,
+            audio_limiter=AudioLimiter(),
         ),
     )
 
@@ -902,8 +905,8 @@ def test_multiple_export_audio_contributions_share_one_ordered_mix_request(
 
     captured: list[AudioMixRequest] = []
 
-    def mix(mix_request, *, cancelled=None):
-        del cancelled
+    def mix(mix_request, *, cancelled=None, mixer=None):
+        del cancelled, mixer
         captured.append(mix_request)
         return real_mix(
             AudioMixRequest(
@@ -1122,8 +1125,8 @@ def test_multiple_export_audio_contributions_reach_capability_and_mix_shared_dsp
     recorded: list[tuple[bytes, bytes]] = []
     real_mix = implementation.decode_and_mix_audio
 
-    def recording(mix_request, *, cancelled=None):
-        chunk = real_mix(mix_request, cancelled=cancelled)
+    def recording(mix_request, *, cancelled=None, mixer=None):
+        chunk = real_mix(mix_request, cancelled=cancelled, mixer=mixer)
         assert len(mix_request.contributions) == 2
         contribution = mix_request.contributions[0]
         single = decode_audio_with_pyav(

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.16",
+  "schema": "movix.project.v0.17",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -402,6 +402,18 @@
         "height_pixels": 1080,
         "pixel_aspect_ratio": {
           "numerator": 1,
+          "denominator": 1
+        }
+      }
+,
+      "audio_limiter": {
+        "enabled": false,
+        "ceiling_db": {
+          "numerator": -1,
+          "denominator": 1
+        },
+        "release_ms": {
+          "numerator": 50,
           "denominator": 1
         }
       }

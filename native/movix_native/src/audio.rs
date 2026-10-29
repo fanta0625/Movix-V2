@@ -35,6 +35,7 @@ use ffmpeg::ChannelLayout;
 use ffmpeg_next as ffmpeg;
 use ffmpeg::ffi;
 
+use crate::audio_effects::{self as effects};
 use crate::ffmpeg_error::open_failure_code;
 use crate::rational::Rational;
 use crate::session::ensure_ffmpeg_initialized;
@@ -1596,44 +1597,100 @@ impl FadeEnvelope {
     }
 }
 
+/// One ordered contribution with its Program-decided controls.
+///
+/// ``state_key`` is the contribution identity (Clip plus Element) that carries
+/// stateful effect DSP across adjacent output windows. ``gain_db`` is the
+/// Program-composed Element plus Track gain, and ``envelope`` is the Clip-owned
+/// fade. The insert chain is the fixed equalizer then compressor order.
+pub struct ContributionControl {
+    pub track_id: String,
+    pub state_key: String,
+    pub gain_db: f64,
+    pub envelope: Option<FadeEnvelope>,
+    pub equalizer: Option<effects::EqualizerSpec>,
+    pub compressor: Option<effects::CompressorSpec>,
+}
+
 pub fn mix_controlled_pcm(
-    payloads: &[Vec<u8>], controls: &[(String, f64)],
-    envelopes: &[Option<FadeEnvelope>], frame_count: i64,
+    payloads: &[Vec<u8>], controls: &[ContributionControl],
+    limiter: Option<&effects::LimiterSpec>,
+    state: &mut effects::EffectStateStore,
+    window_start_frame: i64, frame_count: i64,
     output: &AudioSpec, block_frames: usize,
 ) -> Result<(Vec<u8>, Vec<MeterPeaks>), AudioError> {
-    if frame_count < 0 || block_frames == 0 || payloads.len() != controls.len()
-        || payloads.len() != envelopes.len()
-    {
-        return Err(AudioError::new("media_audio_mix_invalid", "Invalid controlled mix dimensions"));
+    if frame_count < 0 || block_frames == 0 || payloads.len() != controls.len() {
+        return Err(AudioError::new(
+            "media_audio_mix_invalid", "Invalid controlled mix dimensions",
+        ));
     }
     let channels = output.channel_count as usize;
     let items = frame_count as usize * channels;
     let mut totals = vec![0.0f64; items];
     let mut tracks: Vec<(String, Vec<f64>)> = Vec::new();
-    for ((payload, (track, db)), envelope) in payloads.iter().zip(controls).zip(envelopes) {
-        if payload.len() != items * 4 || !db.is_finite() || *db < -120.0 || *db > 48.0 {
-            return Err(AudioError::new("media_audio_mix_invalid", "Invalid controlled contribution"));
+    for (payload, control) in payloads.iter().zip(controls) {
+        if payload.len() != items * 4
+            || !control.gain_db.is_finite()
+            || control.gain_db < -120.0
+            || control.gain_db > 48.0
+        {
+            return Err(AudioError::new(
+                "media_audio_mix_invalid", "Invalid controlled contribution",
+            ));
         }
-        let envelope = match envelope {
+        let envelope = match control.envelope {
             Some(value) => Some(value.validate()?),
             None => None,
         };
-        let index = tracks.iter().position(|(id, _)| id == track).unwrap_or_else(|| {
-            tracks.push((track.clone(), vec![0.0; items])); tracks.len() - 1
-        });
-        let gain = 10.0f64.powf(db / 20.0);
-        for (i, bytes) in payload.chunks_exact(4).enumerate() {
+        let source: Vec<f32> = payload
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        let samples = if control.equalizer.is_some() || control.compressor.is_some() {
+            effects::apply_element_chain(
+                state, &control.state_key, window_start_frame,
+                output.sample_rate as f64, channels,
+                control.equalizer.as_ref(), control.compressor.as_ref(), &source,
+            )
+            .map_err(|message| {
+                AudioError::new("media_audio_effect_failed", message)
+            })?
+        } else {
+            effects::note_window(
+                state, &control.state_key, window_start_frame, frame_count,
+                output.sample_rate as f64, channels,
+            );
+            source.iter().map(|value| *value as f64).collect()
+        };
+        let index = tracks
+            .iter()
+            .position(|(id, _)| id == &control.track_id)
+            .unwrap_or_else(|| {
+                tracks.push((control.track_id.clone(), vec![0.0; items]));
+                tracks.len() - 1
+            });
+        let gain = 10.0f64.powf(control.gain_db / 20.0);
+        for (i, value) in samples.iter().enumerate() {
             // ``i`` is the interleaved sample index; the fade is a per-frame
             // envelope, so it uses the frame index on the output grid.
             let frame = (i / channels) as i64;
             let fade = envelope.map_or(1.0, |value| value.gain_at(frame));
-            let value = f32::from_le_bytes(bytes.try_into().unwrap()) as f64 * gain * fade;
+            let value = value * gain * fade;
             if !value.is_finite() {
-                return Err(AudioError::new("media_audio_mix_invalid", "Non-finite PCM sample"));
+                return Err(AudioError::new(
+                    "media_audio_mix_invalid", "Non-finite PCM sample",
+                ));
             }
             totals[i] += value;
             tracks[index].1[i] += value;
         }
+    }
+    if let Some(limiter) = limiter {
+        effects::apply_program_limiter(
+            state, limiter, window_start_frame, output.sample_rate as f64,
+            channels, &mut totals,
+        )
+        .map_err(|message| AudioError::new("media_audio_effect_failed", message))?;
     }
     let mut meters = Vec::new();
     for start in (0..frame_count as usize).step_by(block_frames) {

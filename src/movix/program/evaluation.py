@@ -308,6 +308,7 @@ def _build_program_header(
             alignment=ProgramAlignment.CENTER,
             background=ProgramBackground.BLACK,
         ),
+        audio_limiter=settings.audio_limiter,
     )
 
 
@@ -673,6 +674,7 @@ def _select_audio_contributions_for_interval(
                 channels=contribution.channels,
                 fade=contribution.fade,
                 speed=contribution.speed,
+                effects=contribution.effects,
             )
         )
     return tuple(contributions)
@@ -726,6 +728,7 @@ def _select_instant_audio(
                         level_db=element.mix.level_db + track.audio_level_db,
                         channels=element.mix.channels,
                         fade=_clip_audio_fade(item),
+                        effects=element.mix.active_effects,
                         program_time=at,
                         source_time=(
                             element.source_range.start + (at - absolute.start)
@@ -821,6 +824,7 @@ def _program_audio_contributions_can_merge(
         and left_item.element_id == right_item.element_id
         and left_item.level_db == right_item.level_db
         and left_item.channels == right_item.channels
+        and left_item.effects == right_item.effects
         and left_item.source == right_item.source
         and left_item.speed == right_item.speed
         and left_item.source_range.end == right_item.source_range.start

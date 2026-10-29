@@ -7,6 +7,8 @@ from time import monotonic_ns
 from typing import Protocol
 
 from movix.core import (
+    AudioElementEffects,
+    AudioLimiter,
     ContainerStreamBinding,
     EntityId,
     LocalSemanticMediaTarget,
@@ -169,6 +171,8 @@ class AudioDecodeContribution:
     channels: tuple[int, int] | None = None
     fade: AudioFadeEnvelope | None = None
     speed: Fraction = Fraction(1)
+    element_id: EntityId = ""
+    effects: AudioElementEffects | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_range, TimeRange):
@@ -204,6 +208,7 @@ class AudioDecodeRequest:
     timeline_range: TimeRange
     output_spec: AudioOutputSpec
     contributions: tuple[AudioDecodeContribution, ...]
+    limiter: AudioLimiter = AudioLimiter()
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")
@@ -213,6 +218,8 @@ class AudioDecodeRequest:
             raise TypeError("timeline_range must be a TimeRange")
         if not isinstance(self.output_spec, AudioOutputSpec):
             raise TypeError("output_spec must be an AudioOutputSpec")
+        if not isinstance(self.limiter, AudioLimiter):
+            raise TypeError("limiter must be an AudioLimiter")
         contributions = tuple(self.contributions)
         if any(
             not isinstance(value, AudioDecodeContribution)

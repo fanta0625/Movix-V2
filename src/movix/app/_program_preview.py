@@ -644,6 +644,7 @@ class _ProgramPreviewProjection:
             timeline_id=self.timeline_id,
             timeline_range=remaining,
             contributions=contents,
+            limiter=self._window.audio_limiter,
         )
 
     def _audio_content(
@@ -674,6 +675,9 @@ class _ProgramPreviewProjection:
             ),
             channels=contribution.channels,
             fade=self._audio_fade(contribution, remaining),
+            element_id=contribution.element_id,
+            effects=contribution.effects,
+            limiter=self._window.audio_limiter,
             timeline_id=self.timeline_id,
             timeline_range=remaining,
             track_id=contribution.track_id,

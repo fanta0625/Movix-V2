@@ -22,8 +22,13 @@ def test_native_gain_and_meter_after_same_track_cancellation() -> None:
     negative = array("f", [-0.75, 0.5, -0.25, 0.25]).tobytes()
     pcm, meters = mixer.mix_controlled_pcm(
         [positive, negative, positive],
-        [("A", 0.0), ("A", 0.0), ("B", 6.020599913279624)],
-        [None, None, None],
+        [
+            ("A", "a", 0.0, None, None, None),
+            ("A", "b", 0.0, None, None, None),
+            ("B", "c", 6.020599913279624, None, None, None),
+        ],
+        None,
+        0,
         2, 48_000, 2, "float32", 1,
     )
     samples = array("f")
