@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.17",
+  "schema": "movix.project.v0.18",
   "id": "audio-only-project",
   "name": "Movix Audio-only Acceptance",
   "metadata": {},
@@ -13,6 +13,8 @@
       "confirmed_stream_ids": [
         "audio-only-stream"
       ],
+      "media_bin_id": null,
+      "user_metadata": null,
       "metadata": {},
       "streams": [
         {
@@ -38,6 +40,7 @@
       ]
     }
   ],
+  "media_bins": [],
   "sequence": {
     "id": "audio-only-sequence",
     "name": "Program",

@@ -465,7 +465,7 @@ class _MediaThumbnailRegion(QWidget):
 class _MediaAssetCard(QWidget):
     """One reusable Asset card owning only its presentation and press intent."""
 
-    selection_requested = Signal(str)
+    selection_requested = Signal(str, object)
     activation_requested = Signal(str)
     favorite_toggled = Signal(str)
     press_started = Signal(str)
@@ -749,7 +749,9 @@ class _MediaAssetCard(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
-        self.selection_requested.emit(self.asset_id)
+        self.selection_requested.emit(
+            self.asset_id, event.modifiers()
+        )
         self.press_started.emit(self.asset_id)
         self._press_position = event.position().toPoint()
         self._pressed = True
@@ -806,6 +808,7 @@ class _MediaGridView(QAbstractScrollArea):
     """
 
     selection_intended = Signal(str)
+    selection_set_changed = Signal(object)
     asset_activated = Signal(str)
     favorite_toggled = Signal(str)
     remove_requested = Signal(str)
@@ -833,6 +836,8 @@ class _MediaGridView(QAbstractScrollArea):
         self._cards: dict[str, _MediaAssetCard] = {}
         self._order: tuple[str, ...] = ()
         self._selected_asset_id: str | None = None
+        self._selected_asset_ids: tuple[str, ...] = ()
+        self._selection_anchor_id: str | None = None
         self._placements: dict[str, QRect] = {}
         self._content_height = 0
         self._card_height = 0
@@ -854,6 +859,7 @@ class _MediaGridView(QAbstractScrollArea):
         contents: tuple[_MediaCardContent, ...],
         *,
         selected_asset_id: str | None,
+        selected_asset_ids: tuple[str, ...] | None = None,
     ) -> None:
         incoming = {content.asset_id: content for content in contents}
         for asset_id in tuple(self._cards):
@@ -894,12 +900,40 @@ class _MediaGridView(QAbstractScrollArea):
         self._selected_asset_id = (
             selected_asset_id if selected_asset_id in incoming else None
         )
+        requested = (
+            (selected_asset_id,)
+            if selected_asset_ids is None and selected_asset_id is not None
+            else tuple(selected_asset_ids or ())
+        )
+        # A batch action only ever addresses Assets that are still visible: a
+        # search, filter or bin-scope change must never leave an invisible
+        # Asset selected and silently included in the next organization move.
+        self._selected_asset_ids = tuple(
+            asset_id
+            for asset_id in dict.fromkeys(requested)
+            if asset_id in incoming
+        )
+        if self._selected_asset_id is not None and (
+            self._selected_asset_id not in self._selected_asset_ids
+        ):
+            if self._selected_asset_ids:
+                self._selected_asset_id = self._selected_asset_ids[-1]
+            else:
+                self._selected_asset_id = None
+        if self._selection_anchor_id not in incoming:
+            self._selection_anchor_id = self._selected_asset_id
         self._sync_selection()
         self._recompute_layout()
 
     @property
     def selected_asset_id(self) -> str | None:
         return self._selected_asset_id
+
+    @property
+    def selected_asset_ids(self) -> tuple[str, ...]:
+        """Every visible selected Asset, in click order (stable identity)."""
+
+        return self._selected_asset_ids
 
     def asset_ids(self) -> tuple[str, ...]:
         return self._order
@@ -1046,8 +1080,9 @@ class _MediaGridView(QAbstractScrollArea):
     def _sync_selection(self) -> None:
         focused = self.hasFocus()
         has_selection = self._selected_asset_id is not None
+        selected_ids = set(self._selected_asset_ids)
         for asset_id, card in self._cards.items():
-            selected = asset_id == self._selected_asset_id
+            selected = asset_id in selected_ids
             card.set_view_focused(focused)
             card.set_selected(selected)
             card.set_thumbnail_dimmed(has_selection and not selected)
@@ -1167,9 +1202,12 @@ class _MediaGridView(QAbstractScrollArea):
             super().keyPressEvent(event)
             return
         self._selected_asset_id = self._order[index]
+        self._selected_asset_ids = (self._selected_asset_id,)
+        self._selection_anchor_id = self._selected_asset_id
         self._sync_selection()
         self._ensure_selected_visible()
         self.selection_intended.emit(self._selected_asset_id)
+        self.selection_set_changed.emit(self._selected_asset_ids)
         event.accept()
 
     def _selected_index(self) -> int:
@@ -1195,13 +1233,59 @@ class _MediaGridView(QAbstractScrollArea):
 
     # -- card intent relay -------------------------------------------------
 
-    def _on_selection_requested(self, asset_id: str) -> None:
+    def _on_selection_requested(self, asset_id: str, modifiers: object) -> None:
         if asset_id not in self._cards:
             return
-        self._selected_asset_id = asset_id
         self.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._apply_card_selection(asset_id, modifiers)
         self._sync_selection()
         self.selection_intended.emit(asset_id)
+        self.selection_set_changed.emit(self._selected_asset_ids)
+
+    def _apply_card_selection(self, asset_id: str, modifiers: object) -> None:
+        """Resolve one card press into the ordered selection set.
+
+        A plain click replaces the selection, ``Ctrl`` toggles the pressed Asset
+        and ``Shift`` extends from the previous anchor inside the current
+        visible order. The pressed Asset is always the primary identity used by
+        single-Asset entries such as audition and metadata editing.
+        """
+
+        flags = getattr(modifiers, "value", modifiers)
+        values = int(flags or 0)
+        shift = values & Qt.KeyboardModifier.ShiftModifier.value
+        control = values & Qt.KeyboardModifier.ControlModifier.value
+        current = list(self._selected_asset_ids)
+        if shift and self._selection_anchor_id in self._order:
+            anchor_index = self._order.index(self._selection_anchor_id)
+            target_index = self._order.index(asset_id)
+            start, end = sorted((anchor_index, target_index))
+            extended = list(self._order[start : end + 1])
+            if control:
+                merged = list(current)
+                for value in extended:
+                    if value not in merged:
+                        merged.append(value)
+                current = merged
+            else:
+                current = extended
+        elif control:
+            if asset_id in current:
+                current = [value for value in current if value != asset_id]
+            else:
+                current.append(asset_id)
+            self._selection_anchor_id = asset_id
+        else:
+            current = [asset_id]
+            self._selection_anchor_id = asset_id
+        if asset_id in current:
+            self._selected_asset_id = asset_id
+        elif current:
+            self._selected_asset_id = current[-1]
+        else:
+            self._selected_asset_id = None
+            self._selection_anchor_id = None
+        self._selected_asset_ids = tuple(current)
 
     def _on_card_drag_started(self, asset_id: str) -> None:
         if asset_id not in self._cards:

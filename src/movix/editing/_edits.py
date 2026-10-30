@@ -98,6 +98,7 @@ from ._operations import (
 from ._project_history import (
     AnimationResourceCollectionChange,
     AssetCollectionChange,
+    MediaOrganizationChange,
     SequenceChange,
     TimelineChange,
     ProjectChangeSet,
@@ -3056,13 +3057,19 @@ def _apply_operation(
     operation: GraphEditOperation,
 ) -> Project:
     from .project_edits import (
+        CreateMediaBinEdit,
+        DeleteMediaBinEdit,
         ImportAnimationResourceEdit,
         ImportMediaAssetsEdit,
+        MoveMediaAssetsToBinEdit,
+        MoveMediaBinEdit,
         RelinkMediaAssetEdit,
         RemoveAnimationResourceEdit,
         RemoveMediaAssetEdit,
+        RenameMediaBinEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
+        SetAssetUserMetadataEdit,
     )
 
     if isinstance(operation, ImportAnimationResourceEdit):
@@ -3085,6 +3092,38 @@ def _apply_operation(
         candidate.remove_asset(operation.asset_id)
         candidate.validate()
         return candidate
+    if isinstance(operation, CreateMediaBinEdit):
+        candidate = project._clone_for_edit()
+        candidate.add_media_bin(operation.media_bin)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, RenameMediaBinEdit):
+        candidate = project._clone_for_edit()
+        candidate.rename_media_bin(operation.bin_id, operation.name)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, MoveMediaBinEdit):
+        candidate = project._clone_for_edit()
+        candidate.move_media_bin(operation.bin_id, operation.parent_id)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, DeleteMediaBinEdit):
+        candidate = project._clone_for_edit()
+        candidate.remove_media_bin(operation.bin_id)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, MoveMediaAssetsToBinEdit):
+        candidate = project._clone_for_edit()
+        candidate.move_assets_to_bin(operation.asset_ids, operation.bin_id)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetAssetUserMetadataEdit):
+        candidate = project._clone_for_edit()
+        candidate.set_asset_user_metadata(
+            operation.asset_id, operation.user_metadata
+        )
+        candidate.validate()
+        return candidate
     if isinstance(operation, RelinkMediaAssetEdit):
         candidate = project._clone_for_edit()
         current = candidate.get_asset(operation.asset_id)
@@ -3098,6 +3137,8 @@ def _apply_operation(
                 expected_media_baseline=current.expected_media_baseline,
                 confirmed_stream_ids=current.confirmed_stream_ids,
                 metadata=current.metadata,
+                media_bin_id=current.media_bin_id,
+                user_metadata=current.user_metadata,
             ),
         )
         candidate.validate()
@@ -3123,6 +3164,8 @@ def _apply_operation(
                 expected_media_baseline=operation.expected_media_baseline,
                 confirmed_stream_ids=current.confirmed_stream_ids,
                 metadata=current.metadata,
+                media_bin_id=current.media_bin_id,
+                user_metadata=current.user_metadata,
             ),
         )
         candidate.validate()
@@ -3146,6 +3189,8 @@ def _apply_operation(
                 expected_media_baseline=operation.expected_media_baseline,
                 confirmed_stream_ids=operation.confirmed_stream_ids,
                 metadata=current.metadata,
+                media_bin_id=current.media_bin_id,
+                user_metadata=current.user_metadata,
             ),
         )
         candidate.validate()
@@ -3967,13 +4012,19 @@ def _default_operation_name(operation: object) -> str:
     if name is not None:
         return name
     from .project_edits import (
+        CreateMediaBinEdit,
+        DeleteMediaBinEdit,
         ImportAnimationResourceEdit,
         ImportMediaAssetsEdit,
+        MoveMediaAssetsToBinEdit,
+        MoveMediaBinEdit,
         RelinkMediaAssetEdit,
         RemoveAnimationResourceEdit,
         RemoveMediaAssetEdit,
+        RenameMediaBinEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
+        SetAssetUserMetadataEdit,
     )
 
     return {
@@ -3984,6 +4035,12 @@ def _default_operation_name(operation: object) -> str:
         RelinkMediaAssetEdit: "Relink Media Asset",
         ReplaceMediaAssetEdit: "Replace Media Asset",
         ReselectMediaStreamsEdit: "Reselect Media Streams",
+        CreateMediaBinEdit: "Create Media Bin",
+        RenameMediaBinEdit: "Rename Media Bin",
+        MoveMediaBinEdit: "Move Media Bin",
+        DeleteMediaBinEdit: "Delete Media Bin",
+        MoveMediaAssetsToBinEdit: "Organize Media Assets",
+        SetAssetUserMetadataEdit: "Edit Asset Metadata",
     }.get(type(operation), "Edit Project")
 
 
@@ -3991,13 +4048,19 @@ def _is_supported_graph_operation(operation: object) -> bool:
     """Accept composite graph edits plus the model-independent Asset edits."""
 
     from .project_edits import (
+        CreateMediaBinEdit,
+        DeleteMediaBinEdit,
         ImportAnimationResourceEdit,
         ImportMediaAssetsEdit,
+        MoveMediaAssetsToBinEdit,
+        MoveMediaBinEdit,
         RelinkMediaAssetEdit,
         RemoveAnimationResourceEdit,
         RemoveMediaAssetEdit,
+        RenameMediaBinEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
+        SetAssetUserMetadataEdit,
     )
 
     return isinstance(
@@ -4011,6 +4074,12 @@ def _is_supported_graph_operation(operation: object) -> bool:
             RelinkMediaAssetEdit,
             ReplaceMediaAssetEdit,
             ReselectMediaStreamsEdit,
+            CreateMediaBinEdit,
+            RenameMediaBinEdit,
+            MoveMediaBinEdit,
+            DeleteMediaBinEdit,
+            MoveMediaAssetsToBinEdit,
+            SetAssetUserMetadataEdit,
         ),
     )
 
@@ -4221,6 +4290,7 @@ def _transaction_for_candidate(
     changes: list[
         AnimationResourceCollectionChange
         | AssetCollectionChange
+        | MediaOrganizationChange
         | TimelineChange
         | SequenceChange
     ] = []
@@ -4232,7 +4302,19 @@ def _transaction_for_candidate(
                 after=next_project.animation_resources,
             )
         )
-    if next_project.assets != project.assets:
+    if next_project.media_bins != project.media_bins:
+        # A bin change may also re-parent child bins and move Assets in the same
+        # commit, so both collections are carried by one atomic change.
+        changes.append(
+            MediaOrganizationChange(
+                project_id=project.id,
+                before_bins=project.media_bins,
+                after_bins=next_project.media_bins,
+                before_assets=project.assets,
+                after_assets=next_project.assets,
+            )
+        )
+    elif next_project.assets != project.assets:
         changes.append(
             AssetCollectionChange(
                 project_id=project.id,

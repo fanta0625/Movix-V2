@@ -28,6 +28,7 @@ try:
         QHBoxLayout,
         QLabel,
         QLineEdit,
+        QMenu,
         QSizePolicy,
         QSlider,
         QToolButton,
@@ -47,10 +48,14 @@ from movix.core import (
     AudioStream,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
+    MediaBin,
     PhysicalStreamSignature,
     Project,
     VideoStream,
     VideoElement,
+    media_bin_path,
+    media_bin_path_label,
+    media_bin_subtree_ids,
 )
 from movix.core._project import Project
 from movix.media import (
@@ -100,6 +105,68 @@ _SORT_FIELD_MINIMUM_WIDTH = 96
 _SORT_DIRECTION_MINIMUM_WIDTH = 88
 _MEDIA_TOOL_ICON_SIZE = QSize(18, 18)
 _THUMBNAIL_REQUEST_MAX_PIXELS = 256
+MEDIA_BIN_SCOPE_ALL = "all"
+MEDIA_BIN_SCOPE_UNCLASSIFIED = "unclassified"
+_BIN_SCOPE_INDENT = "\u2003"
+
+
+@dataclass(frozen=True, slots=True)
+class _MediaPanelBinScope:
+    """One browse scope: all assets, unclassified, or one persistent bin."""
+
+    key: str
+    label: str
+    bin_id: str | None
+    depth: int = 0
+    path: str = ""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.key, str) or not self.key:
+            raise ValueError("key must be a non-empty string")
+        if not isinstance(self.label, str) or not self.label:
+            raise ValueError("label must be a non-empty string")
+        if self.bin_id is not None and not isinstance(self.bin_id, str):
+            raise TypeError("bin_id must be a string or None")
+        if not isinstance(self.depth, int) or self.depth < 0:
+            raise ValueError("depth must be a non-negative integer")
+
+
+def _bin_scope_items(
+    bins: Sequence[MediaBin],
+    *,
+    unclassified_label: str,
+    all_label: str,
+) -> tuple[_MediaPanelBinScope, ...]:
+    """Order the persistent bins as a root-first, depth-indented browse list."""
+
+    by_parent: dict[str | None, list[MediaBin]] = {}
+    for value in bins:
+        by_parent.setdefault(value.parent_id, []).append(value)
+    ordered: list[_MediaPanelBinScope] = [
+        _MediaPanelBinScope(MEDIA_BIN_SCOPE_ALL, all_label, None),
+        _MediaPanelBinScope(
+            MEDIA_BIN_SCOPE_UNCLASSIFIED, unclassified_label, None
+        ),
+    ]
+
+    def _walk(parent_id: str | None, depth: int) -> None:
+        for value in by_parent.get(parent_id, ()):
+            label = " / ".join(
+                entry.name for entry in media_bin_path(bins, value.id)
+            )
+            ordered.append(
+                _MediaPanelBinScope(
+                    value.id,
+                    f"{_BIN_SCOPE_INDENT * depth}{label}",
+                    value.id,
+                    depth,
+                    label,
+                )
+            )
+            _walk(value.id, depth + 1)
+
+    _walk(None, 0)
+    return tuple(ordered)
 
 
 class _MediaPanelSortField(str, Enum):
@@ -147,15 +214,17 @@ def _card_tooltip(projection: _MediaPanelAssetProjection) -> str:
     escaped first and can never be interpreted as markup.
     """
 
-    rows = [
-        f"<b>{escape(projection.name)}</b>",
-        escape(projection.full_path),
-        escape(projection.stream_summary),
-        escape(projection.stream_identity_summary),
-        escape(projection.duration_summary),
-        escape(projection.status_text),
-    ]
-    for value in (projection.recovery_text, projection.thumbnail_text):
+    rows = [f"<b>{escape(projection.name)}</b>"]
+    for value in (
+        projection.bin_path,
+        projection.full_path,
+        projection.stream_summary,
+        projection.stream_identity_summary,
+        projection.duration_summary,
+        projection.status_text,
+        projection.recovery_text,
+        projection.thumbnail_text,
+    ):
         escaped = escape(value)
         if escaped and escaped not in rows:
             rows.append(escaped)
@@ -182,6 +251,8 @@ class _MediaPanelAssetProjection:
     thumbnail_artifact: RepresentativeThumbnailArtifact | None
     display_aspect_ratio: Fraction | None
     is_favorite: bool = False
+    bin_path: str = ""
+    show_bin_path: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +318,12 @@ class _WorkspaceMediaPanel(QWidget):
     search_changed = Signal(str)
     sort_changed = Signal(str, str)
     filters_changed = Signal(str, str, str)
+    bin_scope_changed = Signal(str)
+    bin_create_requested = Signal(str)
+    bin_rename_requested = Signal(str)
+    bin_delete_requested = Signal(str)
+    assets_move_requested = Signal(object, object)
+    asset_metadata_requested = Signal(str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -314,6 +391,13 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._summary.setFullText(self.tr("No media assets yet."))
         self._summary.setText(self.tr("No media assets yet."))
+        self._scope_summary = _ElidedTextLabel(self._toolbar)
+        self._scope_summary.setObjectName("movix-media-panel-scope-summary")
+        self._scope_summary.setFullText("")
+        self._scope_summary.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Preferred,
+        )
         self._recheck_button = QToolButton(self._toolbar)
         self._recheck_button.setObjectName("movix-media-panel-recheck")
         self._recheck_button.setIcon(
@@ -452,6 +536,7 @@ class _WorkspaceMediaPanel(QWidget):
         primary_row.setSpacing(4)
         primary_row.addWidget(import_button)
         primary_row.addStretch(1)
+        primary_row.addWidget(self._scope_summary)
         primary_row.addWidget(self._summary)
         self._filter_layout = QGridLayout()
         self._filter_layout.setContentsMargins(0, 0, 0, 0)
@@ -468,6 +553,7 @@ class _WorkspaceMediaPanel(QWidget):
         toolbar_layout.setSpacing(4)
         toolbar_layout.addLayout(primary_row)
         toolbar_layout.addLayout(self._filter_layout)
+        toolbar_layout.addWidget(self._build_bin_bar())
         self._filter_combos: list[QComboBox] = []
         filter_row = QHBoxLayout()
         for suffix, title, options in (
@@ -565,6 +651,7 @@ class _WorkspaceMediaPanel(QWidget):
         empty_title = QLabel(self.tr("No media assets yet."), self._empty_page)
         empty_title.setObjectName("movix-media-panel-empty-title")
         empty_title.setWordWrap(True)
+        self._empty_title = empty_title
         empty_action = QToolButton(self._empty_page)
         empty_action.setObjectName("movix-media-panel-empty-import")
         empty_action.setDefaultAction(import_action)
@@ -591,6 +678,7 @@ class _WorkspaceMediaPanel(QWidget):
         )
         no_results_title.setObjectName("movix-media-panel-no-results-title")
         no_results_title.setWordWrap(True)
+        self._no_results_title = no_results_title
         no_results_layout = QVBoxLayout(self._no_results_page)
         no_results_layout.setContentsMargins(12, 16, 12, 16)
         no_results_layout.setSpacing(8)
@@ -599,6 +687,9 @@ class _WorkspaceMediaPanel(QWidget):
 
         self._asset_view = _MediaGridView(self)
         self._asset_view.selection_intended.connect(self._selection_changed)
+        self._asset_view.selection_set_changed.connect(
+            self._selection_set_changed
+        )
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
         self._asset_view.favorite_toggled.connect(self.favorite_toggled.emit)
         self._asset_view.remove_requested.connect(self.remove_requested.emit)
@@ -624,6 +715,220 @@ class _WorkspaceMediaPanel(QWidget):
         root_layout.addWidget(self._content)
         self._show_empty()
 
+    def _build_bin_bar(self) -> QWidget:
+        """Build the controlled Media Bin navigation and organization row.
+
+        The row is the single discoverable entry for browsing a bin scope and
+        for creating, renaming and deleting bins plus moving the current
+        selection. It only emits intent: Project truth stays in Core and every
+        mutation still goes through the Workspace command Router.
+        """
+
+        bar = QWidget(self._toolbar)
+        bar.setObjectName("movix-media-panel-bin-bar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self._bin_scope_combo = QComboBox(bar)
+        self._bin_scope_combo.setObjectName("movix-media-panel-bin-scope")
+        self._bin_scope_combo.setAccessibleName(self.tr("Media bin scope"))
+        self._bin_scope_combo.setToolTip(
+            self.tr("Browse all assets, unclassified assets, or one media bin")
+        )
+        self._bin_scope_combo.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._bin_scope_combo.setMinimumContentsLength(8)
+        self._bin_scope_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._bin_scope_combo.currentIndexChanged.connect(
+            self._emit_bin_scope_changed
+        )
+        layout.addWidget(self._bin_scope_combo, 1)
+        self._bin_create_button = self._bin_tool_button(
+            bar,
+            "movix-media-panel-bin-create",
+            self.tr("New Bin…"),
+            self.tr("Create a media bin inside the current scope"),
+        )
+        self._bin_create_button.clicked.connect(self._emit_bin_create)
+        self._bin_rename_button = self._bin_tool_button(
+            bar,
+            "movix-media-panel-bin-rename",
+            self.tr("Rename Bin…"),
+            self.tr("Rename the media bin you are browsing"),
+        )
+        self._bin_rename_button.clicked.connect(self._emit_bin_rename)
+        self._bin_delete_button = self._bin_tool_button(
+            bar,
+            "movix-media-panel-bin-delete",
+            self.tr("Delete Bin…"),
+            self.tr(
+                "Delete the media bin you are browsing; its contents move up "
+                "one level"
+            ),
+        )
+        self._bin_delete_button.clicked.connect(self._emit_bin_delete)
+        self._move_button = self._bin_tool_button(
+            bar,
+            "movix-media-panel-move-to-bin",
+            self.tr("Move to Bin"),
+            self.tr("Move the selected assets into a media bin"),
+        )
+        self._move_menu = QMenu(self._move_button)
+        self._move_button.setMenu(self._move_menu)
+        self._move_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self._edit_metadata_button = self._bin_tool_button(
+            bar,
+            "movix-media-panel-edit-metadata",
+            self.tr("Asset Info…"),
+            self.tr(
+                "Edit the display name, notes and tags of the selected asset"
+            ),
+        )
+        self._edit_metadata_button.clicked.connect(
+            self._emit_asset_metadata
+        )
+        for widget in (
+            self._bin_create_button,
+            self._bin_rename_button,
+            self._bin_delete_button,
+            self._move_button,
+            self._edit_metadata_button,
+        ):
+            layout.addWidget(widget)
+        self._bin_scope_rows: tuple[_MediaPanelBinScope, ...] = ()
+        self._scope_asset_count = 0
+        self._bin_rename_button.setEnabled(False)
+        self._bin_delete_button.setEnabled(False)
+        self._move_button.setEnabled(False)
+        self._edit_metadata_button.setEnabled(False)
+        return bar
+
+    def _bin_tool_button(
+        self,
+        parent: QWidget,
+        object_name: str,
+        text: str,
+        hint: str,
+    ) -> QToolButton:
+        button = QToolButton(parent)
+        button.setObjectName(object_name)
+        button.setText(text)
+        button.setToolTip(hint)
+        button.setStatusTip(hint)
+        button.setAccessibleName(text)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        button.setMinimumWidth(_TOOLBAR_ACTION_MINIMUM_WIDTH)
+        return button
+
+    def bin_scopes(self) -> tuple[_MediaPanelBinScope, ...]:
+        return self._bin_scope_rows
+
+    def current_bin_scope(self) -> str:
+        data = self._bin_scope_combo.currentData()
+        return data if isinstance(data, str) else MEDIA_BIN_SCOPE_ALL
+
+    def set_bin_scopes(
+        self,
+        scopes: tuple[_MediaPanelBinScope, ...],
+        *,
+        current: str,
+    ) -> None:
+        """Publish the persistent bin hierarchy as browse scopes.
+
+        The current scope is a per-tab session value; this only rebuilds the
+        presented selector and keeps the current choice when the bin still
+        exists (otherwise the runtime already fell back to all assets).
+        """
+
+        self._bin_scope_rows = scopes
+        known = {scope.key for scope in scopes}
+        if current not in known:
+            current = MEDIA_BIN_SCOPE_ALL
+        self._bin_scope_combo.blockSignals(True)
+        try:
+            self._bin_scope_combo.clear()
+            for scope in scopes:
+                self._bin_scope_combo.addItem(scope.label, scope.key)
+            index = self._bin_scope_combo.findData(current)
+            self._bin_scope_combo.setCurrentIndex(max(0, index))
+        finally:
+            self._bin_scope_combo.blockSignals(False)
+        self._bin_scope_combo.setAccessibleDescription(
+            self._bin_scope_combo.currentText()
+        )
+        is_bin = current not in {
+            MEDIA_BIN_SCOPE_ALL,
+            MEDIA_BIN_SCOPE_UNCLASSIFIED,
+        }
+        self._bin_rename_button.setEnabled(is_bin)
+        self._bin_delete_button.setEnabled(is_bin)
+        self._rebuild_move_menu()
+        self._update_selection_actions()
+
+    def _rebuild_move_menu(self) -> None:
+        self._move_menu.clear()
+        for scope in self._bin_scope_rows:
+            if scope.key == MEDIA_BIN_SCOPE_ALL:
+                continue
+            action = self._move_menu.addAction(scope.path or scope.label)
+            action.setObjectName(f"movix-media-panel-move-to-{scope.key}")
+            action.triggered.connect(
+                lambda _checked=False, key=scope.key: (
+                    self._emit_assets_move(key)
+                )
+            )
+
+    def _emit_bin_scope_changed(self, _index: int) -> None:
+        self.bin_scope_changed.emit(self.current_bin_scope())
+
+    def _emit_bin_create(self) -> None:
+        current = self.current_bin_scope()
+        parent = (
+            ""
+            if current in {MEDIA_BIN_SCOPE_ALL, MEDIA_BIN_SCOPE_UNCLASSIFIED}
+            else current
+        )
+        self.bin_create_requested.emit(parent)
+
+    def _emit_bin_rename(self) -> None:
+        current = self.current_bin_scope()
+        if current in {MEDIA_BIN_SCOPE_ALL, MEDIA_BIN_SCOPE_UNCLASSIFIED}:
+            return
+        self.bin_rename_requested.emit(current)
+
+    def _emit_bin_delete(self) -> None:
+        current = self.current_bin_scope()
+        if current in {MEDIA_BIN_SCOPE_ALL, MEDIA_BIN_SCOPE_UNCLASSIFIED}:
+            return
+        self.bin_delete_requested.emit(current)
+
+    def _emit_assets_move(self, scope_key: str) -> None:
+        asset_ids = self._asset_view.selected_asset_ids
+        if not asset_ids:
+            return
+        target = (
+            None if scope_key == MEDIA_BIN_SCOPE_UNCLASSIFIED else scope_key
+        )
+        self.assets_move_requested.emit(tuple(asset_ids), target)
+
+    def _emit_asset_metadata(self) -> None:
+        asset_id = self._selected_asset_id_for_actions()
+        if not asset_id:
+            return
+        self.asset_metadata_requested.emit(asset_id)
+
+    def _selection_set_changed(self, _asset_ids: object) -> None:
+        self._update_selection_actions()
+
+    def _update_selection_actions(self) -> None:
+        selected = self._asset_view.selected_asset_ids
+        self._move_button.setEnabled(bool(selected))
+        self._edit_metadata_button.setEnabled(len(selected) == 1)
+
     @property
     def projections(self) -> tuple[_MediaPanelAssetProjection, ...]:
         return self._projections
@@ -640,12 +945,25 @@ class _WorkspaceMediaPanel(QWidget):
         *,
         selected_asset_id: str | None,
         total_asset_count: int,
+        selected_asset_ids: tuple[str, ...] = (),
+        scope_label: str = "",
+        scope_asset_count: int = 0,
     ) -> None:
         self._projections = projections
+        self._scope_asset_count = scope_asset_count
         self._asset_view.set_contents(
             tuple(_card_content(projection) for projection in projections),
             selected_asset_id=selected_asset_id,
+            selected_asset_ids=selected_asset_ids,
         )
+        if scope_label:
+            self._scope_summary.setFullText(
+                _scope_summary_text(
+                    scope_label,
+                    visible=len(projections),
+                    in_scope=scope_asset_count,
+                )
+            )
         if projections:
             self._list_page.show()
             self._empty_page.hide()
@@ -653,9 +971,11 @@ class _WorkspaceMediaPanel(QWidget):
             self._summary.setFullText(_panel_summary_text(projections))
             self._update_action_states()
             return
-        if total_asset_count:
+        if scope_asset_count:
+            # The scope owns assets that the current search/filter hides.
             self._show_no_results()
         else:
+            # The scope itself is empty, which is an empty state, not a miss.
             self._show_empty()
 
     def _show_empty(self) -> None:
@@ -663,7 +983,14 @@ class _WorkspaceMediaPanel(QWidget):
         self._no_results_page.hide()
         self._list_page.hide()
         self._asset_view.set_contents((), selected_asset_id=None)
-        self._summary.setFullText(self.tr("No media assets yet."))
+        scope = self.current_bin_scope()
+        message = (
+            self.tr("No media assets yet.")
+            if scope == MEDIA_BIN_SCOPE_ALL
+            else self.tr("This media bin has no assets yet.")
+        )
+        self._summary.setFullText(message)
+        self._empty_title.setText(message)
         self._disable_asset_actions()
 
     def _show_no_results(self) -> None:
@@ -671,7 +998,14 @@ class _WorkspaceMediaPanel(QWidget):
         self._no_results_page.show()
         self._list_page.hide()
         self._asset_view.set_contents((), selected_asset_id=None)
-        self._summary.setFullText(self.tr("No matching assets."))
+        message = self.tr("No matching assets.")
+        if (
+            self.current_bin_scope() != MEDIA_BIN_SCOPE_ALL
+            and not self._scope_asset_count
+        ):
+            message = self.tr("This media bin has no assets yet.")
+        self._summary.setFullText(message)
+        self._no_results_title.setText(message)
         self._disable_asset_actions()
 
     def _disable_asset_actions(self) -> None:
@@ -817,6 +1151,7 @@ class _WorkspaceMediaPanel(QWidget):
         only mirrors the selection into the toolbar entries.
         """
 
+        self._update_selection_actions()
         projection = self._selected_projection()
         if projection is None:
             self._disable_asset_actions()
@@ -968,6 +1303,8 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._observed_results: dict[str, _MediaPanelObservedResult] = {}
         self._cancelled_asset_ids: set[str] = set()
         self._selected_asset_id: str | None = None
+        self._selected_asset_ids: tuple[str, ...] = ()
+        self._bin_scope: str = MEDIA_BIN_SCOPE_ALL
         self._rows: dict[str, _MediaPanelAssetProjection] = {}
         self._search_text = ""
         self._type_filter = "all"
@@ -983,6 +1320,10 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self.panel.sort_changed.connect(self.set_sort)
         self.panel.filters_changed.connect(self.set_filters)
         self.panel.favorites_only_changed.connect(self.set_favorites_only)
+        self.panel.bin_scope_changed.connect(self.set_bin_scope)
+        self.panel.asset_view.selection_set_changed.connect(
+            self.set_selected_assets
+        )
         self._start(project, self._project_revision)
 
     @property
@@ -1004,6 +1345,32 @@ class _WorkspaceMediaPanelRuntime(QWidget):
     @property
     def selected_asset_id(self) -> str | None:
         return self._selected_asset_id
+
+    @property
+    def selected_asset_ids(self) -> tuple[str, ...]:
+        """The ordered tab selection, including the primary identity."""
+
+        return self._selected_asset_ids
+
+    @property
+    def selected_bin_id(self) -> str | None:
+        """The bin a new import started now should file new Assets into.
+
+        ``None`` means "unclassified": the panel is browsing all assets or the
+        unclassified scope, so a new import is not silently filed somewhere the
+        user cannot see.
+        """
+
+        if self._bin_scope in {
+            MEDIA_BIN_SCOPE_ALL,
+            MEDIA_BIN_SCOPE_UNCLASSIFIED,
+        }:
+            return None
+        return self._bin_scope
+
+    @property
+    def bin_scope(self) -> str:
+        return self._bin_scope
 
     @property
     def is_suspended(self) -> bool:
@@ -1086,6 +1453,50 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         if self._closed or asset_id not in self._rows:
             return
         self._selected_asset_id = asset_id
+        self._selected_asset_ids = (asset_id,)
+
+    @Slot(object)
+    def set_selected_assets(self, asset_ids: object) -> None:
+        """Store one ordered multi-selection and keep the primary identity."""
+
+        if self._closed:
+            return
+        values = tuple(
+            asset_id
+            for asset_id in dict.fromkeys(tuple(asset_ids or ()))
+            if asset_id in self._rows
+        )
+        if values == self._selected_asset_ids:
+            return
+        self._selected_asset_ids = values
+        if values:
+            if self._selected_asset_id not in values:
+                self._selected_asset_id = values[-1]
+        else:
+            self._selected_asset_id = None
+
+    @Slot(str)
+    def set_bin_scope(self, scope: str) -> None:
+        """Change the session-only browse scope and re-project the list.
+
+        Unknown or deleted bin identities fall back to all assets: a stale
+        scope must never hide every card or point an import at a missing bin.
+        """
+
+        if self._closed:
+            return
+        resolved = scope
+        if resolved not in {
+            MEDIA_BIN_SCOPE_ALL,
+            MEDIA_BIN_SCOPE_UNCLASSIFIED,
+        } and self._project.find_media_bin(resolved) is None:
+            resolved = MEDIA_BIN_SCOPE_ALL
+        if resolved == self._bin_scope:
+            self._publish_bin_scopes()
+            return
+        self._bin_scope = resolved
+        self._publish_bin_scopes()
+        self._publish_rows()
 
     @Slot(str)
     def set_search_text(self, text: str) -> None:
@@ -1597,11 +2008,23 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             for asset_id, artifact in self._thumbnail_artifacts.items()
             if asset_id in asset_ids
         }
+        self._publish_bin_scopes()
+        self._selected_asset_ids = tuple(
+            value for value in self._selected_asset_ids if value in asset_ids
+        )
         if self._selected_asset_id not in asset_ids:
             self._selected_asset_id = next(
                 (asset.id for asset in project.assets),
                 None,
             )
+        if (
+            self._selected_asset_id is not None
+            and self._selected_asset_id not in self._selected_asset_ids
+        ):
+            # Invariant: the primary identity is always part of the ordered
+            # selection, so a batch operand can never silently drop the Asset
+            # the user is currently acting on.
+            self._selected_asset_ids = (self._selected_asset_id,)
         self._rows = {
             asset.id: _projection_for_asset(
                 asset,
@@ -1620,6 +2043,13 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 thumbnail_state=self._thumbnail_states.get(asset.id),
                 thumbnail_artifact=self._thumbnail_artifacts.get(asset.id),
                 is_favorite=self._is_favorite_asset(asset),
+                bin_path=(
+                    media_bin_path_label(
+                        project.media_bins, asset.media_bin_id
+                    )
+                    if asset.media_bin_id is not None
+                    else ""
+                ),
             )
             for asset in project.assets
         }
@@ -1633,14 +2063,22 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             for element in clip.elements
             if isinstance(element, (VideoElement, AudioElement))
         }
+        scope_assets = self._scope_assets()
         visible = _visible_ordered_assets(
-            self._project.assets,
+            scope_assets,
             search_text=self._search_text,
             sort_field=self._sort_field,
             sort_direction=self._sort_direction,
         )
+        scoped_bin = self.selected_bin_id
         rows = tuple(
-            self._rows[asset.id]
+            replace(
+                self._rows[asset.id],
+                show_bin_path=(
+                    scoped_bin is not None
+                    and asset.media_bin_id != scoped_bin
+                ),
+            )
             for asset in visible
             if asset.id in self._rows
             and self._matches_filters(asset, used_asset_ids)
@@ -1649,11 +2087,61 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 or self._rows[asset.id].is_favorite
             )
         )
+        visible_ids = {projection.asset_id for projection in rows}
+        # The primary selection is retained even when a search hides it, so
+        # Recheck/Audition keep their identity. A batch organization operand,
+        # however, may only ever contain Assets the user can still see: a
+        # hidden row must never be moved by a later "move selection" action.
+        visible_selection = tuple(
+            value for value in self._selected_asset_ids if value in visible_ids
+        )
         self.panel.set_projections(
             rows,
             selected_asset_id=self._selected_asset_id,
             total_asset_count=len(self._project.assets),
+            selected_asset_ids=visible_selection,
+            scope_label=self._scope_label(),
+            scope_asset_count=len(scope_assets),
         )
+
+    def _scope_assets(self) -> tuple[Asset, ...]:
+        """Assets of the current browse scope, including descendant bins."""
+
+        if self._bin_scope == MEDIA_BIN_SCOPE_ALL:
+            return self._project.assets
+        if self._bin_scope == MEDIA_BIN_SCOPE_UNCLASSIFIED:
+            return tuple(
+                asset
+                for asset in self._project.assets
+                if asset.media_bin_id is None
+            )
+        subtree = media_bin_subtree_ids(
+            self._project.media_bins, self._bin_scope
+        )
+        return tuple(
+            asset
+            for asset in self._project.assets
+            if asset.media_bin_id in subtree
+        )
+
+    def _scope_label(self) -> str:
+        if self._bin_scope == MEDIA_BIN_SCOPE_ALL:
+            return _tr("All assets")
+        if self._bin_scope == MEDIA_BIN_SCOPE_UNCLASSIFIED:
+            return _tr("Unclassified")
+        return media_bin_path_label(self._project.media_bins, self._bin_scope)
+
+    def _publish_bin_scopes(self) -> None:
+        """Publish the persistent hierarchy plus the session-only scope."""
+
+        scopes = _bin_scope_items(
+            self._project.media_bins,
+            all_label=_tr("All assets"),
+            unclassified_label=_tr("Unclassified"),
+        )
+        if self._bin_scope not in {scope.key for scope in scopes}:
+            self._bin_scope = MEDIA_BIN_SCOPE_ALL
+        self.panel.set_bin_scopes(scopes, current=self._bin_scope)
 
     def set_favorites(self, resource_keys: frozenset[str]) -> None:
         """Apply one immutable favorite-key snapshot from the app owner.
@@ -1814,6 +2302,30 @@ def _asset_duration(asset: Asset) -> Fraction | None:
     return next(iter(durations)).to_fraction()
 
 
+def _asset_display_name(asset: Asset) -> str:
+    """The name presented for one Asset: the user override or the original."""
+
+    value = getattr(asset, "display_name", None)
+    if isinstance(value, str) and value.strip():
+        return value
+    return asset.name
+
+
+def _asset_search_haystack(asset: Asset) -> str:
+    """Case-insensitive haystack for the name search.
+
+    The imported name, the user display-name override and the user tags are
+    matched, so a renamed Asset stays findable by either name and a tag is a
+    usable lookup key without building a second tag index.
+    """
+
+    parts = [asset.name, _asset_display_name(asset)]
+    metadata = getattr(asset, "user_metadata", None)
+    tags = getattr(metadata, "tags", ())
+    parts.extend(str(tag) for tag in tags)
+    return "\n".join(parts).casefold()
+
+
 def _visible_ordered_assets(
     assets: Sequence[Asset],
     *,
@@ -1832,7 +2344,7 @@ def _visible_ordered_assets(
     candidates = [
         (asset, _asset_duration(asset))
         for asset in assets
-        if not query or query in asset.name.casefold()
+        if not query or query in _asset_search_haystack(asset)
     ]
     descending = sort_direction is _MediaPanelSortDirection.DESCENDING
     if sort_field is _MediaPanelSortField.IMPORT_ORDER:
@@ -1840,7 +2352,7 @@ def _visible_ordered_assets(
     elif sort_field is _MediaPanelSortField.NAME:
         ordered = sorted(
             candidates,
-            key=lambda item: item[0].name.casefold(),
+            key=lambda item: _asset_display_name(item[0]).casefold(),
             reverse=descending,
         )
     else:
@@ -1897,6 +2409,7 @@ def _projection_for_asset(
     thumbnail_state: MediaSampleState | None = None,
     thumbnail_artifact: RepresentativeThumbnailArtifact | None = None,
     is_favorite: bool = False,
+    bin_path: str = "",
 ) -> _MediaPanelAssetProjection:
     target = asset.semantic_media_target
     path = target.normalized_absolute_path
@@ -1924,7 +2437,7 @@ def _projection_for_asset(
     )
     return _MediaPanelAssetProjection(
         asset_id=asset.id,
-        name=asset.name,
+        name=_asset_display_name(asset),
         path_disambiguator=path_object.parent.name or path,
         full_path=path,
         stream_summary=_stream_summary(asset),
@@ -1939,6 +2452,7 @@ def _projection_for_asset(
         thumbnail_artifact=thumbnail_artifact,
         display_aspect_ratio=_display_aspect_ratio(asset, observation),
         is_favorite=is_favorite,
+        bin_path=bin_path,
     )
 
 
@@ -2251,6 +2765,12 @@ def _placeholder_for(
 
 
 def _row_secondary_text(projection: _MediaPanelAssetProjection) -> str:
+    if projection.show_bin_path and projection.bin_path:
+        return f"{projection.bin_path} · {_row_stream_text(projection)}"
+    return _row_stream_text(projection)
+
+
+def _row_stream_text(projection: _MediaPanelAssetProjection) -> str:
     return " - ".join(
         value
         for value in (
@@ -2436,6 +2956,23 @@ def _thumbnail_stream_matches_observation(
     )
 
 
+def _scope_summary_text(
+    scope_label: str,
+    *,
+    visible: int,
+    in_scope: int,
+) -> str:
+    """Stable browse-scope summary: where the user is and how many assets."""
+
+    if visible == in_scope:
+        return _tr("{scope} · {count} assets").format(
+            scope=scope_label, count=visible
+        )
+    return _tr("{scope} · {visible} of {total} assets").format(
+        scope=scope_label, visible=visible, total=in_scope
+    )
+
+
 def _panel_summary_text(
     projections: tuple[_MediaPanelAssetProjection, ...],
 ) -> str:
@@ -2466,6 +3003,7 @@ def _accessible_row_text(projection: _MediaPanelAssetProjection) -> str:
     return "; ".join(
         (
             projection.name,
+            projection.bin_path,
             projection.full_path,
             projection.stream_summary,
             projection.stream_identity_summary,

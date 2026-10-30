@@ -14,6 +14,7 @@ class ErrorCode(str, Enum):
     INVALID_TIME_RANGE = "invalid_time_range"
     INVALID_PROJECT = "invalid_project"
     INVALID_ASSET = "invalid_asset"
+    INVALID_MEDIA_BIN = "invalid_media_bin"
     INVALID_TIMELINE = "invalid_timeline"
     INVALID_TRACK = "invalid_track"
     INVALID_CLIP = "invalid_clip"

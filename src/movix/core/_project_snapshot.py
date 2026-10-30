@@ -43,7 +43,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.17"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.18"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +56,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.17")
+            raise ValueError("schema must be movix.project.v0.18")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):
@@ -99,7 +99,16 @@ def create_cover_content_digest(project: Project) -> str:
         raise TypeError("project must be a Project")
     project.validate()
     return hashlib.sha256(
-        _normalized_bytes(_semantic_document(project, include_cover=False))
+        _normalized_bytes(
+            _semantic_document(
+                project,
+                include_cover=False,
+                # Organization and display-only overrides cannot change a
+                # Program picture, so renaming a bin or editing notes must not
+                # report an already captured cover as stale.
+                include_organization=False,
+            )
+        )
     ).hexdigest()
 
 
@@ -117,6 +126,7 @@ def _semantic_document(
     project: Project,
     *,
     include_cover: bool,
+    include_organization: bool = True,
 ) -> dict[str, JSONValue]:
     sequence = project.sequence
     return {
@@ -124,7 +134,21 @@ def _semantic_document(
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
-        "assets": [_semantic_asset_document(asset) for asset in project.assets],
+        "assets": [
+            _semantic_asset_document(
+                asset,
+                include_organization=include_organization,
+            )
+            for asset in project.assets
+        ],
+        "media_bins": (
+            [
+                _semantic_media_bin_document(value)
+                for value in project.media_bins
+            ]
+            if include_organization
+            else []
+        ),
         "sequence": {
             "id": sequence.id,
             "name": sequence.name,
@@ -222,11 +246,15 @@ def _semantic_color_interpretation(value) -> dict[str, JSONValue]:
     }
 
 
-def _semantic_asset_document(asset: Asset) -> dict[str, JSONValue]:
+def _semantic_asset_document(
+    asset: Asset,
+    *,
+    include_organization: bool = True,
+) -> dict[str, JSONValue]:
     target = asset.semantic_media_target
     if not isinstance(target, LocalSemanticMediaTarget):
         raise TypeError("Asset contains an unsupported semantic media target")
-    return {
+    document: dict[str, JSONValue] = {
         "id": asset.id,
         "name": asset.name,
         "semantic_media_target": {
@@ -242,4 +270,24 @@ def _semantic_asset_document(asset: Asset) -> dict[str, JSONValue]:
         "confirmed_stream_ids": list(asset.confirmed_stream_ids),
         "metadata": _metadata_document(asset.metadata),
         "streams": [_stream_document(stream) for stream in asset.streams],
+    }
+    if include_organization:
+        document["media_bin_id"] = asset.media_bin_id
+        document["user_metadata"] = {
+            "display_name": asset.user_metadata.display_name,
+            "notes": asset.user_metadata.notes,
+            "tags": list(asset.user_metadata.tags),
+        }
+    return document
+
+
+def _semantic_media_bin_document(value) -> dict[str, JSONValue]:
+    from ._media_organization import MediaBin
+
+    if not isinstance(value, MediaBin):
+        raise TypeError("Project media_bins contains an unsupported value")
+    return {
+        "id": value.id,
+        "name": value.name,
+        "parent_id": value.parent_id,
     }

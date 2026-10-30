@@ -43,6 +43,12 @@ from ._caption import validate_caption_cues_against_program
 from ._clip import validate_clip_media_bindings
 from ._color import VideoColorInterpretation
 from ._cover_frame import SequenceCoverFrame
+from ._media_organization import (
+    AssetUserMetadata,
+    MediaBin,
+    media_bin_subtree_ids,
+    validate_media_bins,
+)
 from ._timeline import Timeline
 from ._sequence_marker import SequenceMarker
 from ._sequence_program import (
@@ -158,6 +164,7 @@ class Project:
         timeline: Timeline,
         metadata: Metadata | None = None,
         animation_resources: Sequence[AnimationResource] = (),
+        media_bins: Sequence[MediaBin] = (),
     ) -> None:
         project_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -187,6 +194,9 @@ class Project:
         self._animation_resources: tuple[AnimationResource, ...] = tuple(
             animation_resources
         )
+        self._media_bins: tuple[MediaBin, ...] = validate_media_bins(
+            tuple(media_bins)
+        )
         self._metadata = validate_metadata(metadata)
         self.validate()
 
@@ -211,6 +221,12 @@ class Project:
         """The persistent controlled animation resources of this Project."""
 
         return self._animation_resources
+
+    @property
+    def media_bins(self) -> tuple[MediaBin, ...]:
+        """The persistent controlled media-bin hierarchy of this Project."""
+
+        return self._media_bins
 
     @property
     def color_interpretations(self) -> tuple[VideoColorInterpretation, ...]:
@@ -269,6 +285,8 @@ class Project:
         expected_media_baseline: object | None = None,
         confirmed_stream_ids: Sequence[EntityId] | None = None,
         metadata: Metadata | None = None,
+        media_bin_id: EntityId | None = None,
+        user_metadata: AssetUserMetadata | None = None,
     ) -> Asset:
         asset = Asset(
             id=asset_id,
@@ -278,6 +296,8 @@ class Project:
             expected_media_baseline=expected_media_baseline,
             confirmed_stream_ids=confirmed_stream_ids,
             metadata=metadata,
+            media_bin_id=media_bin_id,
+            user_metadata=user_metadata,
         )
         if any(existing.id == asset.id for existing in self._assets):
             raise CoreError(
@@ -285,6 +305,16 @@ class Project:
                 "Asset ID already exists in this Project",
                 entity_id=asset.id,
                 path=f"assets.{asset.id}",
+            )
+        if asset.media_bin_id is not None and self.find_media_bin(
+            asset.media_bin_id
+        ) is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Asset media bin was not found in the Project",
+                entity_id=asset.media_bin_id,
+                path=f"assets.{asset.id}.media_bin_id",
+                details={"entity_type": "media_bin"},
             )
         self._replace_assets((*self._assets, asset))
         return asset
@@ -383,6 +413,285 @@ class Project:
             self.validate()
         except CoreError:
             self._animation_resources = previous
+            raise
+
+    def find_media_bin(self, bin_id: EntityId) -> MediaBin | None:
+        """Return the media bin with this identity, or ``None``."""
+
+        requested_id = validate_entity_id(bin_id)
+        for value in self._media_bins:
+            if value.id == requested_id:
+                return value
+        return None
+
+    def get_media_bin(self, bin_id: EntityId) -> MediaBin:
+        """Return one media bin or raise a typed ``ENTITY_NOT_FOUND``."""
+
+        requested_id = validate_entity_id(bin_id)
+        value = self.find_media_bin(requested_id)
+        if value is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Project media bin was not found",
+                entity_id=requested_id,
+                path=f"media_bins.{requested_id}",
+                details={"entity_type": "media_bin"},
+            )
+        return value
+
+    def add_media_bin(self, media_bin: MediaBin) -> MediaBin:
+        """Append one validated media bin to the controlled hierarchy."""
+
+        if not isinstance(media_bin, MediaBin):
+            raise CoreError(
+                ErrorCode.INVALID_MEDIA_BIN,
+                "add_media_bin requires a MediaBin",
+                path="media_bins",
+                details={"reason": "media_bins_invalid"},
+            )
+        if self.find_media_bin(media_bin.id) is not None:
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Media bin ID already exists in this Project",
+                entity_id=media_bin.id,
+                path=f"media_bins.{media_bin.id}",
+            )
+        self._replace_media_bins((*self._media_bins, media_bin))
+        return media_bin
+
+    def rename_media_bin(self, bin_id: EntityId, name: str) -> MediaBin:
+        """Rename one media bin; sibling-name and shape rules stay enforced."""
+
+        current = self.get_media_bin(bin_id)
+        candidate = MediaBin(current.id, name, current.parent_id)
+        if candidate == current:
+            return current
+        self._replace_media_bins(
+            tuple(
+                candidate if value.id == current.id else value
+                for value in self._media_bins
+            )
+        )
+        return candidate
+
+    def move_media_bin(
+        self,
+        bin_id: EntityId,
+        parent_id: EntityId | None,
+    ) -> MediaBin:
+        """Re-parent one media bin, rejecting self/descendant targets."""
+
+        current = self.get_media_bin(bin_id)
+        resolved_parent: EntityId | None = None
+        if parent_id is not None:
+            resolved_parent = validate_entity_id(parent_id)
+            if resolved_parent == current.id:
+                raise CoreError(
+                    ErrorCode.INVALID_MEDIA_BIN,
+                    "A media bin cannot be moved into itself",
+                    entity_id=current.id,
+                    path=f"media_bins.{current.id}.parent_id",
+                    details={"reason": "media_bin_cycle"},
+                )
+            self.get_media_bin(resolved_parent)
+            subtree = media_bin_subtree_ids(self._media_bins, current.id)
+            if resolved_parent in subtree:
+                raise CoreError(
+                    ErrorCode.INVALID_MEDIA_BIN,
+                    "A media bin cannot be moved into its own descendant",
+                    entity_id=current.id,
+                    path=f"media_bins.{current.id}.parent_id",
+                    details={
+                        "reason": "media_bin_cycle",
+                        "parent_id": resolved_parent,
+                    },
+                )
+        candidate = MediaBin(current.id, current.name, resolved_parent)
+        if candidate == current:
+            return current
+        self._replace_media_bins(
+            tuple(
+                candidate if value.id == current.id else value
+                for value in self._media_bins
+            )
+        )
+        return candidate
+
+    def remove_media_bin(self, bin_id: EntityId) -> MediaBin:
+        """Delete one media bin, promoting its children and Assets.
+
+        Nothing is lost silently: the direct child bins are re-parented to the
+        removed bin's parent and every Asset directly in the bin moves to that
+        same destination (``None`` means unclassified at the root). No disk file,
+        Clip, Element or Timeline reference is touched. Both collections are
+        replaced in **one** candidate and validated together, so a rejected
+        candidate leaves the whole Project untouched.
+        """
+
+        removed = self.get_media_bin(bin_id)
+        destination = removed.parent_id
+        promoted_bins = tuple(
+            (
+                value
+                if value.parent_id != removed.id
+                else MediaBin(value.id, value.name, destination)
+            )
+            for value in self._media_bins
+            if value.id != removed.id
+        )
+        moved_assets = tuple(
+            (
+                value
+                if value.media_bin_id != removed.id
+                else Asset(
+                    id=value.id,
+                    name=value.name,
+                    semantic_media_target=value.semantic_media_target,
+                    streams=value.streams,
+                    expected_media_baseline=value.expected_media_baseline,
+                    confirmed_stream_ids=value.confirmed_stream_ids,
+                    metadata=value.metadata,
+                    media_bin_id=destination,
+                    user_metadata=value.user_metadata,
+                )
+            )
+            for value in self._assets
+        )
+        self._replace_media_bins_and_assets(promoted_bins, moved_assets)
+        return removed
+
+    def move_assets_to_bin(
+        self,
+        asset_ids: Sequence[EntityId],
+        bin_id: EntityId | None,
+    ) -> tuple[Asset, ...]:
+        """Move every requested Asset into one bin (``None`` = unclassified).
+
+        The whole batch is assigned in one candidate and validated once, so an
+        unknown Asset or bin identity rejects every move instead of leaving a
+        partially organized selection.
+        """
+
+        requested_ids = tuple(
+            validate_entity_id(value) for value in tuple(asset_ids)
+        )
+        if not requested_ids:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "move_assets_to_bin requires at least one Asset",
+                path="assets",
+                details={"reason": "asset_selection_empty"},
+            )
+        if len(set(requested_ids)) != len(requested_ids):
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "move_assets_to_bin requires unique Asset identities",
+                path="assets",
+                details={"reason": "asset_selection_duplicate"},
+            )
+        if bin_id is not None:
+            self.get_media_bin(bin_id)
+        targets: dict[EntityId, Asset] = {}
+        for asset_id in requested_ids:
+            current = self.get_asset(asset_id)
+            targets[asset_id] = current
+        if all(value.media_bin_id == bin_id for value in targets.values()):
+            return tuple(targets[asset_id] for asset_id in requested_ids)
+        moved = tuple(
+            (
+                Asset(
+                    id=value.id,
+                    name=value.name,
+                    semantic_media_target=value.semantic_media_target,
+                    streams=value.streams,
+                    expected_media_baseline=value.expected_media_baseline,
+                    confirmed_stream_ids=value.confirmed_stream_ids,
+                    metadata=value.metadata,
+                    media_bin_id=bin_id,
+                    user_metadata=value.user_metadata,
+                )
+                if value.id in targets
+                else value
+            )
+            for value in self._assets
+        )
+        self._replace_assets(moved)
+        return tuple(
+            next(value for value in moved if value.id == asset_id)
+            for asset_id in requested_ids
+        )
+
+    def set_asset_user_metadata(
+        self,
+        asset_id: EntityId,
+        user_metadata: AssetUserMetadata | None,
+    ) -> Asset:
+        """Replace one Asset's low-risk user overrides.
+
+        ``None`` clears every override, so the panel falls back to the imported
+        name and shows no notes/tags. Media facts (target, baseline, Streams,
+        confirmed set, binding) are copied verbatim and never derived from user
+        text.
+        """
+
+        current = self.get_asset(asset_id)
+        resolved = (
+            AssetUserMetadata() if user_metadata is None else user_metadata
+        )
+        if not isinstance(resolved, AssetUserMetadata):
+            raise CoreError(
+                ErrorCode.INVALID_ASSET,
+                "user_metadata must be an AssetUserMetadata or None",
+                entity_id=current.id,
+                path=f"assets.{current.id}.user_metadata",
+                details={"reason": "asset_user_metadata_invalid"},
+            )
+        if resolved == current.user_metadata:
+            return current
+        replacement = Asset(
+            id=current.id,
+            name=current.name,
+            semantic_media_target=current.semantic_media_target,
+            streams=current.streams,
+            expected_media_baseline=current.expected_media_baseline,
+            confirmed_stream_ids=current.confirmed_stream_ids,
+            metadata=current.metadata,
+            media_bin_id=current.media_bin_id,
+            user_metadata=resolved,
+        )
+        self._replace_asset(asset_id=current.id, replacement=replacement)
+        return replacement
+
+    def _replace_media_bins(self, bins: Sequence[MediaBin]) -> None:
+        previous = self._media_bins
+        self._media_bins = validate_media_bins(tuple(bins))
+        try:
+            self.validate()
+        except CoreError:
+            self._media_bins = previous
+            raise
+
+    def _replace_media_bins_and_assets(
+        self,
+        bins: Sequence[MediaBin],
+        assets: Sequence[Asset],
+    ) -> None:
+        """Publish a bin change and its Asset moves as one validated candidate.
+
+        Deleting a non-empty bin changes both collections at once; assigning
+        them separately would expose an intermediate state whose Asset
+        references an already-removed bin.
+        """
+
+        previous_bins = self._media_bins
+        previous_assets = self._assets
+        self._media_bins = validate_media_bins(tuple(bins))
+        self._assets = tuple(assets)
+        try:
+            self.validate()
+        except CoreError:
+            self._media_bins = previous_bins
+            self._assets = previous_assets
             raise
 
     def get_color_interpretation(
@@ -609,6 +918,22 @@ class Project:
             )
         for interpretation in self.color_interpretations:
             self._validate_color_target(interpretation)
+        validate_media_bins(self._media_bins)
+        bin_ids = {value.id for value in self._media_bins}
+        for asset in self._assets:
+            if asset.media_bin_id is None:
+                continue
+            if asset.media_bin_id not in bin_ids:
+                raise CoreError(
+                    ErrorCode.INVALID_MEDIA_BIN,
+                    "An Asset media bin must exist in the Project",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.media_bin_id",
+                    details={
+                        "reason": "asset_media_bin_missing",
+                        "media_bin_id": asset.media_bin_id,
+                    },
+                )
         resource_ids = {resource.id for resource in self._animation_resources}
         if len(resource_ids) != len(self._animation_resources):
             seen: set[EntityId] = set()
@@ -665,6 +990,7 @@ class Project:
         clone._sequence = self._sequence
         clone._timeline = self._timeline
         clone._animation_resources = self._animation_resources
+        clone._media_bins = self._media_bins
         clone._metadata = self._metadata
         return clone
 

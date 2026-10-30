@@ -16,10 +16,12 @@ from movix.core import (
     AnimationResource,
     Asset,
     AssetStream,
+    AssetUserMetadata,
     AudioStream,
     EntityId,
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
+    MediaBin,
     VideoStream,
 )
 
@@ -293,6 +295,104 @@ class ReselectMediaStreamsEdit:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class CreateMediaBinEdit:
+    """Append one user-named node to the controlled media-bin hierarchy."""
+
+    media_bin: MediaBin
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.media_bin, MediaBin):
+            raise TypeError("media_bin must be a MediaBin")
+
+
+@dataclass(frozen=True, slots=True)
+class RenameMediaBinEdit:
+    """Rename one media bin; sibling-name rules stay enforced by Core."""
+
+    bin_id: EntityId
+    name: str
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.bin_id, field_name="bin_id")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveMediaBinEdit:
+    """Re-parent one media bin; self/descendant targets are rejected by Core."""
+
+    bin_id: EntityId
+    parent_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.bin_id, field_name="bin_id")
+        if self.parent_id is not None:
+            _require_entity_id(self.parent_id, field_name="parent_id")
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteMediaBinEdit:
+    """Delete one media bin, promoting its child bins and Assets.
+
+    The promotion policy is Core-owned: nothing is lost silently and no Asset,
+    Clip or disk file is deleted. The whole promotion is one transaction.
+    """
+
+    bin_id: EntityId
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.bin_id, field_name="bin_id")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveMediaAssetsToBinEdit:
+    """Move a batch of Assets into one bin (``None`` = unclassified).
+
+    The batch is one atomic assignment: an unknown target bin or Asset rejects
+    the whole move instead of leaving a partially organized selection, and a
+    batch that is already wholly in the target bin is a formal no-op.
+    """
+
+    asset_ids: tuple[EntityId, ...]
+    bin_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        asset_ids = tuple(
+            _require_entity_id(value, field_name="asset_ids")
+            for value in self.asset_ids
+        )
+        if not asset_ids:
+            raise ValueError("asset_ids must be a non-empty tuple")
+        if len(set(asset_ids)) != len(asset_ids):
+            raise ValueError("asset_ids must be unique")
+        object.__setattr__(self, "asset_ids", asset_ids)
+        if self.bin_id is not None:
+            object.__setattr__(
+                self,
+                "bin_id",
+                _require_entity_id(self.bin_id, field_name="bin_id"),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SetAssetUserMetadataEdit:
+    """Replace one Asset's low-risk user overrides (``None`` clears them)."""
+
+    asset_id: EntityId
+    user_metadata: AssetUserMetadata | None = None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.asset_id, field_name="asset_id")
+        if self.user_metadata is not None and not isinstance(
+            self.user_metadata, AssetUserMetadata
+        ):
+            raise TypeError(
+                "user_metadata must be an AssetUserMetadata or None"
+            )
+
+
 AssetEditOperation: TypeAlias = (
     ImportAnimationResourceEdit
     | RemoveAnimationResourceEdit
@@ -301,6 +401,12 @@ AssetEditOperation: TypeAlias = (
     | RelinkMediaAssetEdit
     | ReplaceMediaAssetEdit
     | ReselectMediaStreamsEdit
+    | CreateMediaBinEdit
+    | RenameMediaBinEdit
+    | MoveMediaBinEdit
+    | DeleteMediaBinEdit
+    | MoveMediaAssetsToBinEdit
+    | SetAssetUserMetadataEdit
 )
 
 ProjectEditOperation: TypeAlias = GraphEditOperation | AssetEditOperation
@@ -385,7 +491,9 @@ __all__ = [
     "AddTrackEdit",
     "AppendClipsEdit",
     "AssetEditOperation",
+    "CreateMediaBinEdit",
     "DeleteClipEdit",
+    "DeleteMediaBinEdit",
     "DeleteSequenceMarkerEdit",
     "DetachClipEdit",
     "GraphEditOperation",
@@ -395,6 +503,8 @@ __all__ = [
     "MergeCaptionCuesEdit",
     "MoveClipEdit",
     "MoveClipsEdit",
+    "MoveMediaAssetsToBinEdit",
+    "MoveMediaBinEdit",
     "MoveSequenceMarkerEdit",
     "OverwriteClipsEdit",
     "PasteClipPlacement",
@@ -410,6 +520,7 @@ __all__ = [
     "RemoveCaptionTrackEdit",
     "RemoveTimelineTransitionEdit",
     "RemoveTrackEdit",
+    "RenameMediaBinEdit",
     "ReplaceCaptionFontEdit",
     "RenameSequenceMarkerEdit",
     "RenameTrackEdit",
@@ -436,6 +547,7 @@ __all__ = [
     "SetClipBlendModeEdit",
     "SetClipAudioFadeEdit",
     "SetClipSpeedEdit",
+    "SetAssetUserMetadataEdit",
     "CreateFreezeFrameEdit",
     "SetClipMirrorEdit",
     "SetClipColorEdit",

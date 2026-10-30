@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.17",
+  "schema": "movix.project.v0.18",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -13,6 +13,8 @@
       "confirmed_stream_ids": [
         "video-preview"
       ],
+      "media_bin_id": null,
+      "user_metadata": null,
       "metadata": {},
       "streams": [
         {
@@ -46,6 +48,7 @@
       ]
     }
   ],
+  "media_bins": [],
   "sequence": {
     "id": "sequence-main",
     "name": "Program",

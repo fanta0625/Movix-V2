@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.export_plan.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.17",
+    "schema": "movix.project.v0.18",
     "id": "export-vector-project",
     "name": "Export vector",
     "metadata": {},
@@ -63,9 +63,12 @@
             },
             "metadata": {}
           }
-        ]
+        ],
+        "media_bin_id": null,
+        "user_metadata": null
       }
     ],
+    "media_bins": [],
     "sequence": {
       "id": "sequence-main",
       "name": "Program",

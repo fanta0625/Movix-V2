@@ -66,7 +66,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [CLIP_TIME_MAPPING_CONTRACT_V0_1.md](core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) | Clip 恒定正向变速与定格帧的唯一时间映射：持久值、Core 不变量、编辑事务、Program/Preview/Export/采样一致性与音频保调政策 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_17.md](formats/PROJECT_JSON_V0_17.md) | 当前唯一 Project JSON：v0.17 = v0.16 + Audio Element 固定插入链（`mix.effects`）与 Sequence 拥有的 Program 限制器（`program_settings.audio_limiter`）；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_18.md](formats/PROJECT_JSON_V0_18.md) | 当前唯一 Project JSON：v0.18 = v0.17 + 根级 `media_bins` 与 Asset 的 `media_bin_id` / `user_metadata`；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_17.md](formats/PROJECT_JSON_V0_17.md) | Historical / Superseded：v0.17 = v0.16 + Audio Element 固定插入链（`mix.effects`）与 Sequence 拥有的 Program 限制器；由 v0.18 取代 |
 | [PROJECT_JSON_V0_16.md](formats/PROJECT_JSON_V0_16.md) | 历史：v0.16 = v0.15 + Project-owned `animation_resources` 与 Graphics `animation_sticker` 对象；不再被读取 |
 | [PROJECT_JSON_V0_15.md](formats/PROJECT_JSON_V0_15.md) | Historical / Superseded：v0.15 = v0.14 + Sequence-owned `cover_frame`；由 v0.16 取代 |
 | [PROJECT_JSON_V0_14.md](formats/PROJECT_JSON_V0_14.md) | Historical / Superseded：v0.14 = v0.13 + Clip-owned `lut`（受控创意 3D LUT）；由 v0.15 取代 |
@@ -101,6 +102,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [AUDIO_MIX_CONTROLS_V0_1.md](media/AUDIO_MIX_CONTROLS_V0_1.md) | Audio Element 电平/声道、Track 总电平、Clip 头尾淡入淡出、共享 DSP、消费进度 meter 与正式编辑入口 |
 | [VOICEOVER_RECORDING_V0_1.md](media/VOICEOVER_RECORDING_V0_1.md) | 麦克风旁白录音：设备适配、候选 WAV 的 owner/位置/发布与清理、Media admission、显式时间线放置与失败语义 |
 | [MEDIA_FAVORITES_V0_1.md](media/MEDIA_FAVORITES_V0_1.md) | 用户级收藏身份/持久格式/失败边界、Media Panel 星标与过滤；§6 记录未交付的卡片试听边界 |
+| [MEDIA_BINS_AND_ASSET_METADATA_V0_1.md](media/MEDIA_BINS_AND_ASSET_METADATA_V0_1.md) | 受控层级素材箱的 owner/层级/顺序/命名、Asset 单一归属、浏览范围语义、删除提升政策、display name/notes/tags 覆盖、导入归属、命令与验收 |
 | [PROGRAM_CANVAS_COMPOSITOR_V0_1.md](media/PROGRAM_CANVAS_COMPOSITOR_V0_1.md) | `movix.media` 唯一共享 Program Canvas compositor 公共纯值边界；像素语义由 Effects Contract §6 拥有 |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | ExportPlan、preset、segment、CFR/audio grid与source revision |
 | [EXPORT_BACKEND_V0_1.md](export/EXPORT_BACKEND_V0_1.md) | profile/spec/capability、颜色、PyAV backend、MP4验证与原子发布 |

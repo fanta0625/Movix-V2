@@ -8609,6 +8609,182 @@ class MediaPanelDriver(QtSemanticDriver):
         )
         self._click_widget(button, description="Media Panel Recheck button")
 
+    # -- controlled media bins --------------------------------------------
+
+    def _bin_scope_combo(self) -> Any:
+        from PySide6.QtWidgets import QComboBox
+
+        return self.find_child(
+            QComboBox,
+            "movix-media-panel-bin-scope",
+            semantic="Media Panel bin scope selector",
+        )
+
+    def bin_scope_labels(self) -> tuple[str, ...]:
+        combo = self._bin_scope_combo()
+        return tuple(combo.itemText(index) for index in range(combo.count()))
+
+    def current_bin_scope_key(self) -> str:
+        value = self._bin_scope_combo().currentData()
+        return value if isinstance(value, str) else ""
+
+    def current_bin_scope_label(self) -> str:
+        return self._bin_scope_combo().currentText()
+
+    def select_bin_scope(self, label: str) -> None:
+        """Choose one browse scope through real combo keyboard interaction."""
+
+        combo = self._bin_scope_combo()
+        self._select_combo_label(combo, label)
+
+    def select_bin_scope_key(self, key: str) -> None:
+        combo = self._bin_scope_combo()
+        index = combo.findData(key)
+        if index < 0:
+            raise AssertionError(f"Media Panel has no bin scope {key!r}")
+        self._select_combo_label(combo, combo.itemText(index))
+
+    def bin_scope_summary(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(
+            QLabel,
+            "movix-media-panel-scope-summary",
+            semantic="Media Panel scope summary",
+        )
+        return label.text()
+
+    def _bin_button(self, object_name: str, semantic: str) -> Any:
+        from PySide6.QtWidgets import QToolButton
+
+        return self.find_child(QToolButton, object_name, semantic=semantic)
+
+    def click_create_bin(self) -> None:
+        self._click_widget(
+            self._bin_button(
+                "movix-media-panel-bin-create", "Media Panel New Bin entry"
+            ),
+            description="Media Panel New Bin entry",
+        )
+
+    def click_rename_bin(self) -> None:
+        self._click_widget(
+            self._bin_button(
+                "movix-media-panel-bin-rename", "Media Panel Rename Bin entry"
+            ),
+            description="Media Panel Rename Bin entry",
+        )
+
+    def click_delete_bin(self) -> None:
+        self._click_widget(
+            self._bin_button(
+                "movix-media-panel-bin-delete", "Media Panel Delete Bin entry"
+            ),
+            description="Media Panel Delete Bin entry",
+        )
+
+    def rename_bin_enabled(self) -> bool:
+        return bool(
+            self._bin_button(
+                "movix-media-panel-bin-rename", "Media Panel Rename Bin entry"
+            ).isEnabled()
+        )
+
+    def delete_bin_enabled(self) -> bool:
+        return bool(
+            self._bin_button(
+                "movix-media-panel-bin-delete", "Media Panel Delete Bin entry"
+            ).isEnabled()
+        )
+
+    def move_to_bin_labels(self) -> tuple[str, ...]:
+        """The explicit move targets offered by the toolbar menu."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._bin_button(
+            "movix-media-panel-move-to-bin", "Media Panel Move to Bin entry"
+        )
+        menu = button.menu()
+        if menu is None:
+            raise AssertionError("Media Panel Move to Bin has no menu")
+        return tuple(action.text() for action in menu.actions())
+
+    def click_move_to_bin(self, label: str) -> None:
+        """Trigger one move target from the real menu."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._bin_button(
+            "movix-media-panel-move-to-bin", "Media Panel Move to Bin entry"
+        )
+        menu = button.menu()
+        if menu is None:
+            raise AssertionError("Media Panel Move to Bin has no menu")
+        action = next(
+            (value for value in menu.actions() if value.text() == label),
+            None,
+        )
+        if action is None:
+            raise AssertionError(f"Move to Bin has no target {label!r}")
+        if not button.isEnabled():
+            raise AssertionError("Media Panel Move to Bin entry is disabled")
+        action.trigger()
+        self.process_events()
+
+    def move_to_bin_enabled(self) -> bool:
+        return bool(
+            self._bin_button(
+                "movix-media-panel-move-to-bin", "Media Panel Move to Bin entry"
+            ).isEnabled()
+        )
+
+    def click_edit_asset_info(self) -> None:
+        self._click_widget(
+            self._bin_button(
+                "movix-media-panel-edit-metadata", "Media Panel Asset Info entry"
+            ),
+            description="Media Panel Asset Info entry",
+        )
+
+    def edit_asset_info_enabled(self) -> bool:
+        return bool(
+            self._bin_button(
+                "movix-media-panel-edit-metadata", "Media Panel Asset Info entry"
+            ).isEnabled()
+        )
+
+    def selected_asset_ids(self) -> tuple[str, ...]:
+        """The ordered multi-selection the toolbar batch actions address."""
+
+        return tuple(self._asset_grid().selected_asset_ids)
+
+    def ctrl_click_asset(self, asset_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        card = self.card(asset_id)
+        QTest.mouseClick(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ControlModifier,
+            card.rect().center(),
+        )
+        self.process_events()
+
+    def shift_click_asset(self, asset_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        card = self.card(asset_id)
+        QTest.mouseClick(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ShiftModifier,
+            card.rect().center(),
+        )
+        self.process_events()
+
     def click_remove_from_project(self) -> None:
         from PySide6.QtWidgets import QToolButton
 

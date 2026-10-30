@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "preview_export_same_program",
   "project": {
-    "schema": "movix.project.v0.17",
+    "schema": "movix.project.v0.18",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -57,9 +57,12 @@
         "confirmed_stream_ids": [
           "video",
           "audio"
-        ]
+        ],
+        "media_bin_id": null,
+        "user_metadata": null
       }
     ],
+    "media_bins": [],
     "sequence": {
       "id": "sequence-1",
       "name": "Program",

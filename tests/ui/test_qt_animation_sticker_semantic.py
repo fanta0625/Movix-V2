@@ -25,7 +25,7 @@ def _project(tmp_path: Path) -> Path:
     data = json.loads(
         (_FIXTURES / "preview_project.movix.json").read_text(encoding="utf-8")
     )
-    data["schema"] = "movix.project.v0.17"
+    data["schema"] = "movix.project.v0.18"
     data["animation_resources"] = []
     target = tmp_path / "sticker_project.movix.json"
     target.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

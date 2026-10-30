@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Sequence, TypeAlias
 from uuid import uuid4
 
 from ._types import EntityId, JSONValue, Metadata
+from ._media_organization import AssetUserMetadata
 from ._media_target import (
     LocalSemanticMediaTarget,
     SemanticMediaTarget,
@@ -293,6 +294,8 @@ class Asset:
     expected_media_baseline: ExpectedMediaBaseline | None
     streams: tuple[AssetStream, ...]
     confirmed_stream_ids: tuple[EntityId, ...]
+    media_bin_id: EntityId | None
+    user_metadata: AssetUserMetadata
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -304,6 +307,8 @@ class Asset:
         expected_media_baseline: ExpectedMediaBaseline | None = None,
         confirmed_stream_ids: Sequence[EntityId] | None = None,
         metadata: Metadata | None = None,
+        media_bin_id: EntityId | None = None,
+        user_metadata: AssetUserMetadata | None = None,
     ) -> None:
         asset_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -428,13 +433,39 @@ class Asset:
                 stream.id for stream in stream_values if stream.id in requested_ids
             )
 
+        resolved_bin_id: EntityId | None = None
+        if media_bin_id is not None:
+            resolved_bin_id = validate_entity_id(media_bin_id)
+        if user_metadata is None:
+            resolved_user_metadata = AssetUserMetadata()
+        elif isinstance(user_metadata, AssetUserMetadata):
+            resolved_user_metadata = user_metadata
+        else:
+            raise CoreError(
+                ErrorCode.INVALID_ASSET,
+                "Asset user_metadata must be an AssetUserMetadata or None",
+                entity_id=asset_id,
+                path="user_metadata",
+                details={
+                    "value_type": type(user_metadata).__name__,
+                },
+            )
+
         object.__setattr__(self, "id", asset_id)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "semantic_media_target", semantic_media_target)
         object.__setattr__(self, "expected_media_baseline", expected_media_baseline)
         object.__setattr__(self, "streams", stream_values)
         object.__setattr__(self, "confirmed_stream_ids", confirmed_values)
+        object.__setattr__(self, "media_bin_id", resolved_bin_id)
+        object.__setattr__(self, "user_metadata", resolved_user_metadata)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
+
+    @property
+    def display_name(self) -> str:
+        """The name consumers must show: the user override or the original."""
+
+        return self.user_metadata.display_name_for(self.name)
 
     @property
     def metadata(self) -> Metadata:

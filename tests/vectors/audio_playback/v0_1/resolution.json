@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.17",
+    "schema": "movix.project.v0.18",
     "id": "project-audio-resolution",
     "name": "Audio resolution vectors",
     "metadata": {},
@@ -63,7 +63,9 @@
         "confirmed_stream_ids": [
           "video-bound",
           "audio-bound"
-        ]
+        ],
+        "media_bin_id": null,
+        "user_metadata": null
       },
       {
         "id": "asset-unbound",
@@ -112,7 +114,9 @@
         "confirmed_stream_ids": [
           "video-unbound",
           "audio-unbound"
-        ]
+        ],
+        "media_bin_id": null,
+        "user_metadata": null
       },
       {
         "id": "asset-video-only",
@@ -145,9 +149,12 @@
         ],
         "confirmed_stream_ids": [
           "video-only"
-        ]
+        ],
+        "media_bin_id": null,
+        "user_metadata": null
       }
     ],
+    "media_bins": [],
     "sequence": {
       "id": "sequence-1",
       "name": "Program",

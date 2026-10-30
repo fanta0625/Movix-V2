@@ -2,11 +2,12 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "empty_sequence",
   "project": {
-    "schema": "movix.project.v0.17",
+    "schema": "movix.project.v0.18",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
     "assets": [],
+    "media_bins": [],
     "sequence": {
       "id": "sequence-1",
       "name": "Program",

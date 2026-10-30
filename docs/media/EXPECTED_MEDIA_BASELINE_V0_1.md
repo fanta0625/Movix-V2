@@ -565,6 +565,8 @@ Open由调用方提供source document context，Core reader按对应schema gramm
 | Relink（无baseline或opaque） | local candidate严格结构合法 | 只更新local semantic target，baseline仍`None`并保持unverified；一个Project transaction | 规范target与current相同 | 不借candidate建立baseline |
 | Recheck | exact scope/correlation | 只发布fresh observation/comparison | fresh policy可返回等值observation结果，但仍无Project mutation | cancel/stale/failure均不改Project/history/dirty |
 
+Import、Relink、Replace、Stream Reselect 与移除都**逐值保留** Asset 的工程内组织与用户覆盖（`media_bin_id`、`user_metadata`）：它们只改媒体位置/流/baseline 或 Asset 集合，不会重新分类、改名或清空备注/标签；成功导入的新 Asset 按发起导入的 Media Panel 浏览范围获得默认箱。组织与展示覆盖的持久语义由 [素材箱与素材元数据 Contract](MEDIA_BINS_AND_ASSET_METADATA_V0_1.md) 拥有。
+
 Accept Current Media不是changed媒体的Replace捷径；baseline已经存在时，即使当前signature恰好相等也返回typed rejected，而不是新增history或刷新mtime。
 opaque target上的Accept Current Media与Recheck不得调用媒体backend：Accept以`unsupported_locator`拒绝；Recheck返回同一typed unresolved结果。用户只能通过明确Relink/Replace选择可解析local target，成功时仍遵守各自动作的原子/history规则。
 

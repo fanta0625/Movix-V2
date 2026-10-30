@@ -1,9 +1,9 @@
 # Project JSON v0.17
 
-状态：**current 唯一持久格式**。writer 只写 `movix.project.v0.17`，reader 只接受该 schema；
-v0.16 及更早文档被结构化拒绝（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`）。
-历史形状见 [v0.16](PROJECT_JSON_V0_16.md)，不再被读取
-（[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+状态：**Historical / Superseded**。v0.17 由 [v0.18](PROJECT_JSON_V0_18.md)（素材箱与
+Asset 用户 metadata）取代，当前 reader 拒绝该 schema
+（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`，[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+本文只保留该批次的历史形状。
 
 v0.17 = v0.16 + Audio Element 的固定插入链（`mix.effects`）+ Sequence 拥有的 Program 限制器
 （`sequence.program_settings.audio_limiter`）。**除下述增量外，字段、顺序、闭合规则与语义与

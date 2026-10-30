@@ -12,6 +12,7 @@ from movix.core._validation import validate_entity_id
 from ._project_history import (
     AnimationResourceCollectionChange,
     AssetCollectionChange,
+    MediaOrganizationChange,
     SequenceChange,
     TimelineChange,
     PreparedProjectCommit,
@@ -392,6 +393,45 @@ def _apply_change(
                 },
             )
         candidate._replace_animation_resources(target)
+        return candidate
+    if isinstance(change, MediaOrganizationChange):
+        expected_bins = change.before_bins if forward else change.after_bins
+        expected_assets = (
+            change.before_assets if forward else change.after_assets
+        )
+        target_bins = change.after_bins if forward else change.before_bins
+        target_assets = (
+            change.after_assets if forward else change.before_assets
+        )
+        if not isinstance(candidate, Project):
+            raise _EngineRejection(
+                invalid_code,
+                "Media organization change requires a composite Project",
+                {"reason": "project_backend_mismatch"},
+            )
+        if change.project_id != candidate.id:
+            raise _EngineRejection(
+                conflict_code,
+                "Current Project does not match the declared media "
+                "organization change",
+                {
+                    "reason": "project_identity_mismatch",
+                    "project_id": change.project_id,
+                },
+            )
+        if (
+            candidate.media_bins != expected_bins
+            or candidate.assets != expected_assets
+        ):
+            raise _EngineRejection(
+                conflict_code,
+                "Current media organization does not match the declared state",
+                {
+                    "reason": "media_organization_state_mismatch",
+                    "project_id": change.project_id,
+                },
+            )
+        candidate._replace_media_bins_and_assets(target_bins, target_assets)
         return candidate
     if isinstance(change, AssetCollectionChange):
         expected = change.before if forward else change.after

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.17",
+  "schema": "movix.project.v0.18",
   "id": "project-preview-hard-cut",
   "name": "Movix dual-source hard-cut fixture",
   "metadata": {},
@@ -43,7 +43,9 @@
           },
           "metadata": {}
         }
-      ]
+      ],
+      "media_bin_id": null,
+      "user_metadata": null
     },
     {
       "id": "asset-hard-cut-b",
@@ -84,9 +86,12 @@
           },
           "metadata": {}
         }
-      ]
+      ],
+      "media_bin_id": null,
+      "user_metadata": null
     }
   ],
+  "media_bins": [],
   "sequence": {
     "id": "sequence-main",
     "name": "Program",

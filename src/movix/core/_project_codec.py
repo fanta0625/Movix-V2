@@ -76,7 +76,9 @@ from ._project_document_fields import (
 )
 from ._project_document import (
     _asset_document,
+    _media_bin_document,
     _parse_asset,
+    _parse_media_bin,
     _raise_invalid_constant,
     _reject_duplicate_json_keys,
     _require_context,
@@ -94,6 +96,7 @@ __all__ = (
     "PROJECT_JSON_V15_SCHEMA",
     "PROJECT_JSON_V16_SCHEMA",
     "PROJECT_JSON_V17_SCHEMA",
+    "PROJECT_JSON_V18_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
@@ -127,10 +130,14 @@ PROJECT_JSON_V15_SCHEMA = "movix.project.v0.15"
 # of the audio effects / loudness cutover.
 PROJECT_JSON_V16_SCHEMA = "movix.project.v0.16"
 
-# Current single writer/reader schema (Audio Mix Controls Contract §Audio
-# effects, equalizer, compressor and Program limiter).
+# Historical schema token: v0.17 documents (audio element effect chains and the
+# Program limiter) are rejected by the current reader and are kept only as the
+# documented history of the media organization cutover.
 PROJECT_JSON_V17_SCHEMA = "movix.project.v0.17"
-PROJECT_JSON_SCHEMA = PROJECT_JSON_V17_SCHEMA
+
+# Current single writer/reader schema (Media Bins and Asset Metadata Contract).
+PROJECT_JSON_V18_SCHEMA = "movix.project.v0.18"
+PROJECT_JSON_SCHEMA = PROJECT_JSON_V18_SCHEMA
 
 _ROOT_FIELDS = {
     "schema",
@@ -138,6 +145,7 @@ _ROOT_FIELDS = {
     "name",
     "metadata",
     "assets",
+    "media_bins",
     "sequence",
     "timeline",
     "animation_resources",
@@ -166,13 +174,16 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V17_SCHEMA,
+        "schema": PROJECT_JSON_V18_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
         "assets": [
             _asset_document(asset, index, context)
             for index, asset in enumerate(project.assets)
+        ],
+        "media_bins": [
+            _media_bin_document(value) for value in project.media_bins
         ],
         "sequence": {
             "id": project.sequence.id,
@@ -213,16 +224,26 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V17_SCHEMA:
+    if schema != PROJECT_JSON_V18_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V17_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V18_SCHEMA],
             },
         )
+
+    media_bins = tuple(
+        _parse_media_bin(value, f"media_bins[{index}]")
+        for index, value in enumerate(
+            _array(
+                _required(root, "media_bins", "media_bins"),
+                "media_bins",
+            )
+        )
+    )
 
     sequence_data = _closed_mapping(
         _required(root, "sequence", "sequence"), "sequence", None
@@ -334,6 +355,7 @@ def project_from_dict(
             metadata=_parse_metadata(
                 _required(root, "metadata", "metadata"), "metadata"
             ),
+            media_bins=media_bins,
         )
         parsed_interpretations = tuple(
             _parse_color_interpretation(
@@ -358,6 +380,8 @@ def project_from_dict(
                 expected_media_baseline=asset.expected_media_baseline,
                 confirmed_stream_ids=asset.confirmed_stream_ids,
                 metadata=asset.metadata,
+                media_bin_id=asset.media_bin_id,
+                user_metadata=asset.user_metadata,
             )
         for index, value in enumerate(
             _array(

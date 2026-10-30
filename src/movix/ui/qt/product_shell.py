@@ -95,16 +95,22 @@ from movix.app import (
     ExitWorkspaceRequest,
     ExportStartCommandPayload,
     FocusScope,
-    MediaImportConfirmation,
+    MediaCreateBinCommandPayload,
+    MediaDeleteBinCommandPayload,
     MediaDragIdentity,
     MediaDropEvaluation,
+    MediaDropNewTrack,
+    MediaImportConfirmation,
+    MediaMoveAssetsCommandPayload,
     MediaRelinkConfirmation,
     MediaRemoveAssetConfirmation,
+    MediaRenameBinCommandPayload,
     MediaReplaceConfirmation,
+    MediaSetAssetMetadataCommandPayload,
     MediaStreamReselectConfirmation,
     MergeCaptionCuesCommandPayload,
     MonitorGraphicsDraft,
-    MediaDropNewTrack,
+    evaluate_media_bin_deletion,
     PlaceCommandPayload,
     MoveMarkerCommandPayload,
     NewWorkspaceProjectRequest,
@@ -323,10 +329,15 @@ from ._workspace_source import (
     _WorkspaceSourceRuntime,
 )
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
+from ._media_bin_dialogs import (
+    MediaAssetInfoDialog,
+    MediaBinDeletionDialog,
+    MediaBinNameDialog,
+)
+from ._media_drag_preview import _MediaDragPreview
+from ._media_panel_grid import _MediaCardContent
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
-from ._media_panel_grid import _MediaCardContent
-from ._media_drag_preview import _MediaDragPreview
 from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_removal import MediaAssetRemovalDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
@@ -793,6 +804,21 @@ def _caption_cue_rejection_code(result: WorkspaceCommandResult) -> str | None:
         if isinstance(core_code, str) and core_code:
             return core_code
     return _timeline_command_rejection_code(result)
+
+
+def _import_target_bin_id(runtime: object) -> str | None:
+    """The bin an import started from this tab must file new Assets into.
+
+    The Media Panel's browse scope is per-tab session state, so the composition
+    root reads it exactly once when the review starts. Imported Assets carry
+    that identity, and the single Project transaction rejects the whole batch if
+    the bin was deleted in the meantime.
+    """
+
+    panel_runtime = getattr(runtime, "media_panel_runtime", None)
+    if panel_runtime is None:
+        return None
+    return panel_runtime.selected_bin_id
 
 
 def _same_import_target_revision(
@@ -1812,6 +1838,7 @@ class WorkspaceWindow(QMainWindow):
             )
             return None
 
+        runtime_for_import = self._tabs_by_id.get(target.tab_id)
         selected_paths: list[str] = []
         confirmation: MediaImportConfirmation | None = None
         reused_asset_ids: tuple[str, ...] = ()
@@ -1833,6 +1860,7 @@ class WorkspaceWindow(QMainWindow):
                     project,
                     self,
                     diagnostics_observer=self._diagnostics_observer,
+                    media_bin_id=_import_target_bin_id(runtime_for_import),
                 )
                 try:
                     if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -2765,6 +2793,423 @@ class WorkspaceWindow(QMainWindow):
                     8_000,
                 )
         return result
+
+    # -- Media Bin organization and Asset metadata -------------------------
+
+    def _organization_target(
+        self,
+        runtime: _TabRuntime,
+    ) -> WorkspaceCommandTarget | None:
+        """Return the exact Router target for one live tab runtime."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        target = self._command_router.snapshot().current_target
+        if target is None or not self._runtime_matches_target(runtime, target):
+            return None
+        return target
+
+    def _current_organization_project(self, runtime: _TabRuntime):
+        try:
+            observation = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            ).observe()
+        except (RuntimeError, ValueError, WorkspaceOperationError):
+            return None
+        return observation.project
+
+    def _organization_form_baseline(
+        self,
+        runtime: _TabRuntime,
+    ) -> tuple[WorkspaceCommandStateSnapshot, WorkspaceCommandTarget] | None:
+        """Capture the exact form baseline **before** a modal form opens.
+
+        A form (bin name, deletion review, Asset info) is only ever applied to
+        the Project state it was shown for. The captured pair binds the exact
+        workspace revision and tab/session/runtime/project revision; the
+        accepted form is re-checked against it instead of being wrapped onto a
+        newer Project version.
+        """
+
+        initial = self._command_router.snapshot()
+        target = self._organization_target(runtime)
+        if target is None:
+            return None
+        return initial, target
+
+    def _organization_form_still_current(
+        self,
+        initial: WorkspaceCommandStateSnapshot,
+        target: WorkspaceCommandTarget,
+    ) -> bool:
+        """Whether an accepted form still describes the exact same Project."""
+
+        current = self._command_router.snapshot()
+        current_target = current.current_target
+        return (
+            current.workspace_revision == initial.workspace_revision
+            and current_target is not None
+            and _same_import_target_revision(target, current_target)
+        )
+
+    def _discard_stale_organization_form(self, text: str) -> None:
+        """Report one discarded form without dispatching any command."""
+
+        self.statusBar().showMessage(text, 5_000)
+
+    def _dispatch_organization(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+        payload: object,
+        *,
+        stale_text: str,
+        success_text: str,
+        no_op_text: str,
+    ) -> WorkspaceCommandResult | None:
+        """Dispatch one Media organization command through the unique Router."""
+
+        initial = self._command_router.snapshot()
+        target = initial.current_target
+        if target is None or not self._runtime_matches_target(runtime, target):
+            self.statusBar().showMessage(stale_text, 5_000)
+            return None
+        target_snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if target_snapshot is None:
+            return None
+        if not target_snapshot.state_for(command_id).enabled:
+            self.statusBar().showMessage(
+                self.tr("The Project is not ready for this media change."),
+                5_000,
+            )
+            return None
+        invocation = WorkspaceCommandInvocation(
+            f"media-organization-invocation-{uuid4().hex}",
+            command_id,
+            initial.workspace_revision,
+            target=target,
+            payload=payload,
+        )
+        result = self._command_router.dispatch(invocation)
+        accepted = self._accept_command_result(result)
+        edit_result = result.project_edit_result
+        if accepted and edit_result is not None:
+            status = getattr(edit_result.status, "value", None)
+            if status == "committed":
+                self.statusBar().showMessage(success_text, 8_000)
+            elif status == "no_op":
+                self.statusBar().showMessage(no_op_text, 8_000)
+            elif status == "rejected":
+                self.statusBar().showMessage(
+                    self.tr(
+                        "The media change was refused; nothing was modified."
+                    ),
+                    8_000,
+                )
+        return result
+
+    def _create_media_bin(
+        self,
+        runtime: _TabRuntime,
+        parent_id: str,
+    ) -> WorkspaceCommandResult | None:
+        """Create one media bin under the current (or explicitly chosen) bin."""
+
+        baseline = self._organization_form_baseline(runtime)
+        if baseline is None:
+            self.statusBar().showMessage(
+                self.tr("The Media Panel target is no longer current."),
+                5_000,
+            )
+            return None
+        initial, target = baseline
+        project = self._current_organization_project(runtime)
+        if project is None:
+            return None
+        parent = None if not parent_id else parent_id
+        parent_bin = (
+            None if parent is None else project.find_media_bin(parent)
+        )
+        if parent is not None and parent_bin is None:
+            self.statusBar().showMessage(
+                self.tr("The selected media bin no longer exists."),
+                5_000,
+            )
+            return None
+        heading = (
+            self.tr("Create a media bin at the top level.")
+            if parent_bin is None
+            else self.tr("Create a media bin inside \"{parent}\".").format(
+                parent=parent_bin.name
+            )
+        )
+        dialog = MediaBinNameDialog(
+            title=self.tr("New Media Bin"),
+            heading=heading,
+            parent=self,
+        )
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            name = dialog.name
+        finally:
+            dialog.deleteLater()
+        if not name:
+            return None
+        if not self._organization_form_still_current(initial, target):
+            self._discard_stale_organization_form(
+                self.tr(
+                    "The media bin creation form is stale and was discarded."
+                )
+            )
+            return None
+        payload = MediaCreateBinCommandPayload(
+            bin_id=f"bin-{uuid4().hex}",
+            name=name,
+            parent_id=parent,
+        )
+        result = self._dispatch_organization(
+            runtime,
+            CommandId.MEDIA_CREATE_BIN,
+            payload,
+            stale_text=self.tr(
+                "The media bin change target is no longer current."
+            ),
+            success_text=self.tr("Created the media bin \"{name}\".").format(
+                name=name
+            ),
+            no_op_text=self.tr("The media bin already exists."),
+        )
+        if result is not None and result.status is CommandResultStatus.OWNER_ERROR:
+            self.statusBar().showMessage(
+                self.tr(
+                    "The media bin was refused. Bin names must be unique among "
+                    "siblings."
+                ),
+                8_000,
+            )
+        elif result is not None and (
+            result.status is CommandResultStatus.EXECUTED
+        ):
+            runtime.media_panel_runtime.set_bin_scope(payload.bin_id)
+        return result
+
+    def _rename_media_bin(
+        self,
+        runtime: _TabRuntime,
+        bin_id: str,
+    ) -> WorkspaceCommandResult | None:
+        baseline = self._organization_form_baseline(runtime)
+        if baseline is None:
+            return None
+        initial, target = baseline
+        project = self._current_organization_project(runtime)
+        if project is None:
+            return None
+        current = project.find_media_bin(bin_id)
+        if current is None:
+            self.statusBar().showMessage(
+                self.tr("The selected media bin no longer exists."),
+                5_000,
+            )
+            return None
+        dialog = MediaBinNameDialog(
+            title=self.tr("Rename Media Bin"),
+            heading=self.tr("Rename \"{name}\"").format(name=current.name),
+            initial_name=current.name,
+            parent=self,
+        )
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            name = dialog.name
+        finally:
+            dialog.deleteLater()
+        if not name:
+            return None
+        if not self._organization_form_still_current(initial, target):
+            self._discard_stale_organization_form(
+                self.tr(
+                    "The media bin rename form is stale and was discarded."
+                )
+            )
+            return None
+        if name == current.name:
+            return None
+        return self._dispatch_organization(
+            runtime,
+            CommandId.MEDIA_RENAME_BIN,
+            MediaRenameBinCommandPayload(bin_id=bin_id, name=name),
+            stale_text=self.tr(
+                "The media bin change target is no longer current."
+            ),
+            success_text=self.tr("Renamed the media bin to \"{name}\".").format(
+                name=name
+            ),
+            no_op_text=self.tr("The media bin keeps its name."),
+        )
+
+    def _delete_media_bin(
+        self,
+        runtime: _TabRuntime,
+        bin_id: str,
+    ) -> WorkspaceCommandResult | None:
+        """Confirm the exact promotion impact, then delete one media bin."""
+
+        baseline = self._organization_form_baseline(runtime)
+        if baseline is None:
+            self.statusBar().showMessage(
+                self.tr("The Media Panel target is no longer current."),
+                5_000,
+            )
+            return None
+        initial, target = baseline
+        project = self._current_organization_project(runtime)
+        if project is None:
+            return None
+        check = evaluate_media_bin_deletion(project, bin_id=bin_id)
+        destination_scope = (
+            "all"
+            if check.impact is None or check.impact.parent_id is None
+            else check.impact.parent_id
+        )
+        confirmation: MediaDeleteBinCommandPayload | None = None
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            dialog = MediaBinDeletionDialog(check=check, parent=self)
+            try:
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    confirmation = dialog.confirmation
+            finally:
+                dialog.deleteLater()
+        finally:
+            self._command_router.update_application_interaction(
+                modal_active=False
+            )
+            self._project_actions(self._command_router.snapshot())
+            self._publish_qt_interaction()
+        if confirmation is None:
+            return None
+        if not self._organization_form_still_current(initial, target):
+            self._discard_stale_organization_form(
+                self.tr(
+                    "The media bin deletion review is stale and was discarded."
+                )
+            )
+            return None
+        result = self._dispatch_organization(
+            runtime,
+            CommandId.MEDIA_DELETE_BIN,
+            confirmation,
+            stale_text=self.tr(
+                "The media bin deletion target is no longer current."
+            ),
+            success_text=self.tr(
+                "Deleted the media bin. Its contents moved up one level and no "
+                "media file was changed."
+            ),
+            no_op_text=self.tr("The media bin was already deleted."),
+        )
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            # Browse the destination instead of an identity that no longer
+            # exists; the panel would otherwise fall back to all assets.
+            runtime.media_panel_runtime.set_bin_scope(destination_scope)
+        return result
+
+    def _move_media_assets(
+        self,
+        runtime: _TabRuntime,
+        asset_ids: object,
+        bin_id: str | None,
+    ) -> WorkspaceCommandResult | None:
+        """Move the current visible selection into one bin atomically."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        values = tuple(dict.fromkeys(tuple(asset_ids or ())))
+        if not values:
+            return None
+        payload = MediaMoveAssetsCommandPayload(
+            asset_ids=values,
+            bin_id=bin_id,
+        )
+        return self._dispatch_organization(
+            runtime,
+            CommandId.MEDIA_MOVE_ASSETS,
+            payload,
+            stale_text=self.tr(
+                "The media organization target is no longer current."
+            ),
+            success_text=self.tr("Moved {count} asset(s).").format(
+                count=len(values)
+            ),
+            no_op_text=self.tr("Those assets are already in that bin."),
+        )
+
+    def _edit_asset_metadata(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> WorkspaceCommandResult | None:
+        """Edit the display name, notes and tags of one Asset."""
+
+        baseline = self._organization_form_baseline(runtime)
+        if baseline is None:
+            self.statusBar().showMessage(
+                self.tr("The Media Panel target is no longer current."),
+                5_000,
+            )
+            return None
+        initial, target = baseline
+        project = self._current_organization_project(runtime)
+        if project is None:
+            return None
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            self.statusBar().showMessage(
+                self.tr("The selected media Asset is no longer available."),
+                5_000,
+            )
+            return None
+        dialog = MediaAssetInfoDialog(asset=asset, parent=self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            metadata = dialog.user_metadata
+        finally:
+            dialog.deleteLater()
+        if not self._organization_form_still_current(initial, target):
+            self._discard_stale_organization_form(
+                self.tr("The asset info form is stale and was discarded.")
+            )
+            return None
+        return self._dispatch_organization(
+            runtime,
+            CommandId.MEDIA_SET_ASSET_METADATA,
+            MediaSetAssetMetadataCommandPayload(
+                asset_id=asset_id,
+                user_metadata=metadata,
+            ),
+            stale_text=self.tr(
+                "The media metadata target is no longer current."
+            ),
+            success_text=(
+                self.tr("Cleared the asset overrides.")
+                if metadata is None
+                else self.tr("Updated the asset info.")
+            ),
+            no_op_text=self.tr("The asset info is unchanged."),
+        )
 
     def _locate_timeline_clips(
         self,
@@ -4187,6 +4632,31 @@ class WorkspaceWindow(QMainWindow):
             lambda asset_id, owned_runtime=runtime: self._remove_media_asset(
                 owned_runtime,
                 asset_id,
+            )
+        )
+        media_panel_runtime.panel.bin_create_requested.connect(
+            lambda parent_id, owned_runtime=runtime: (
+                self._create_media_bin(owned_runtime, parent_id)
+            )
+        )
+        media_panel_runtime.panel.bin_rename_requested.connect(
+            lambda bin_id, owned_runtime=runtime: (
+                self._rename_media_bin(owned_runtime, bin_id)
+            )
+        )
+        media_panel_runtime.panel.bin_delete_requested.connect(
+            lambda bin_id, owned_runtime=runtime: (
+                self._delete_media_bin(owned_runtime, bin_id)
+            )
+        )
+        media_panel_runtime.panel.assets_move_requested.connect(
+            lambda asset_ids, bin_id, owned_runtime=runtime: (
+                self._move_media_assets(owned_runtime, asset_ids, bin_id)
+            )
+        )
+        media_panel_runtime.panel.asset_metadata_requested.connect(
+            lambda asset_id, owned_runtime=runtime: (
+                self._edit_asset_metadata(owned_runtime, asset_id)
             )
         )
         media_panel_runtime.panel.add_to_timeline_requested.connect(

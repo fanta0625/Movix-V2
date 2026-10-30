@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.17",
+  "schema": "movix.project.v0.18",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -14,6 +14,8 @@
         "video-stream-0",
         "audio-stream-1"
       ],
+      "media_bin_id": null,
+      "user_metadata": null,
       "metadata": {},
       "streams": [
         {
@@ -67,6 +69,7 @@
       ]
     }
   ],
+  "media_bins": [],
   "sequence": {
     "id": "sync-sequence",
     "name": "Program",

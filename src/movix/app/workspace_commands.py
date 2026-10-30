@@ -17,6 +17,7 @@ from movix.app.cover_frame import (
 from movix.core import (
     AnimatableParameter,
     Asset,
+    AssetUserMetadata,
     AudioElementEffects,
     AudioElementMix,
     AudioLimiter,
@@ -37,6 +38,7 @@ from movix.core import (
     ClipCreativeLut,
     LocalFileObservation,
     MarkerColor,
+    MediaBin,
     PositionKeyframe,
     PositionValue,
     ProgramSettings,
@@ -58,9 +60,12 @@ from movix.editing import (
     AddClipKeyframeEdit,
     AddClipKeyframesEdit,
     AddTimelineTransitionEdit,
+    CreateMediaBinEdit,
     DeleteClipEdit,
+    DeleteMediaBinEdit,
     MoveClipEffectEdit,
     MoveClipKeyframeEdit,
+    MoveMediaAssetsToBinEdit,
     RemoveClipEffectEdit,
     RemoveClipEffectMaskEdit,
     RemoveClipKeyframeEdit,
@@ -79,9 +84,11 @@ from movix.editing import (
     RelinkMediaAssetEdit,
     RemoveMediaAssetEdit,
     RemoveTimelineTransitionEdit,
+    RenameMediaBinEdit,
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
+    SetAssetUserMetadataEdit,
     SetAudioElementEffectsEdit,
     SetAudioElementMixEdit,
     SetProgramAudioLimiterEdit,
@@ -124,6 +131,7 @@ from .media_relink import (
     MediaRelinkCheck,
     evaluate_media_relink_candidate,
 )
+from .media_bins import evaluate_media_bin_deletion
 from .media_removal import (
     MediaAssetRemovalCheck,
     evaluate_media_asset_removal,
@@ -325,6 +333,11 @@ class CommandId(str, Enum):
     MEDIA_REPLACE = "media.replace"
     MEDIA_RESELECT_STREAMS = "media.reselect_streams"
     MEDIA_REMOVE_ASSET = "media.remove_asset"
+    MEDIA_CREATE_BIN = "media.create_bin"
+    MEDIA_RENAME_BIN = "media.rename_bin"
+    MEDIA_DELETE_BIN = "media.delete_bin"
+    MEDIA_MOVE_ASSETS = "media.move_assets"
+    MEDIA_SET_ASSET_METADATA = "media.set_asset_metadata"
     APPLICATION_EXIT = "application.exit"
     EDIT_UNDO = "edit.undo"
     EDIT_REDO = "edit.redo"
@@ -2119,6 +2132,95 @@ class MediaRemoveAssetConfirmation:
 
 
 @dataclass(frozen=True, slots=True)
+class MediaCreateBinCommandPayload:
+    """One explicit Media Bin creation under an optional parent bin."""
+
+    bin_id: EntityId
+    name: str
+    parent_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        _identity(self.bin_id, "bin_id")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if self.parent_id is not None:
+            _identity(self.parent_id, "parent_id")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaRenameBinCommandPayload:
+    """One explicit Media Bin rename."""
+
+    bin_id: EntityId
+    name: str
+
+    def __post_init__(self) -> None:
+        _identity(self.bin_id, "bin_id")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaDeleteBinCommandPayload:
+    """Confirmation that the user accepted one bin deletion with its impact.
+
+    The impact shown to the user is re-evaluated against the complete current
+    Project at dispatch, so the payload only carries the exact bin identity and
+    one single-use transaction identity.
+    """
+
+    bin_id: EntityId
+    transaction_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.bin_id, "bin_id")
+        _identity(self.transaction_id, "transaction_id")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaMoveAssetsCommandPayload:
+    """One atomic batch move of selected Assets into a bin (``None`` = none)."""
+
+    asset_ids: tuple[EntityId, ...]
+    bin_id: EntityId | None = None
+    transaction_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        asset_ids = tuple(self.asset_ids)
+        if not asset_ids:
+            raise ValueError("asset_ids must be a non-empty tuple")
+        for value in asset_ids:
+            _identity(value, "asset_ids")
+        if len(set(asset_ids)) != len(asset_ids):
+            raise ValueError("asset_ids must be unique")
+        object.__setattr__(self, "asset_ids", asset_ids)
+        if self.bin_id is not None:
+            _identity(self.bin_id, "bin_id")
+        if self.transaction_id is not None:
+            _identity(self.transaction_id, "transaction_id")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaSetAssetMetadataCommandPayload:
+    """Replace one Asset's low-risk user overrides (``None`` clears them)."""
+
+    asset_id: EntityId
+    user_metadata: AssetUserMetadata | None = None
+    transaction_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        _identity(self.asset_id, "asset_id")
+        if self.user_metadata is not None and not isinstance(
+            self.user_metadata, AssetUserMetadata
+        ):
+            raise TypeError(
+                "user_metadata must be an AssetUserMetadata or None"
+            )
+        if self.transaction_id is not None:
+            _identity(self.transaction_id, "transaction_id")
+
+
+@dataclass(frozen=True, slots=True)
 class CommandDialogCancelledPayload:
     dialog_id: EntityId
     dialog_kind: CommandDialogKind
@@ -2682,6 +2784,76 @@ _COMMAND_DEFINITIONS = (
         (_T, _P),
         _PRODUCT,
         "media_remove_asset",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.MEDIA_CREATE_BIN,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaCreateBinCommandPayload,),
+        _NO_RESUME,
+        "editing.create_media_bin",
+        (_T, _P),
+        _PRODUCT,
+        "media_bins",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.MEDIA_RENAME_BIN,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaRenameBinCommandPayload,),
+        _NO_RESUME,
+        "editing.rename_media_bin",
+        (_T, _P),
+        _PRODUCT,
+        "media_bins",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.MEDIA_DELETE_BIN,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaDeleteBinCommandPayload,),
+        _NO_RESUME,
+        "editing.delete_media_bin",
+        (_T, _P),
+        _PRODUCT,
+        "media_bins",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.MEDIA_MOVE_ASSETS,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaMoveAssetsCommandPayload,),
+        _NO_RESUME,
+        "editing.move_media_assets",
+        (_T, _P),
+        _PRODUCT,
+        "media_bins",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.MEDIA_SET_ASSET_METADATA,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaSetAssetMetadataCommandPayload,),
+        _NO_RESUME,
+        "editing.set_asset_metadata",
+        (_T, _P),
+        _PRODUCT,
+        "media_metadata",
         "edit",
         "project_edit",
     ),
@@ -5663,6 +5835,63 @@ class WorkspaceCommandRouter:
                     impact_summary=(check.asset_id,),
                     origin=ProjectMutationOrigin.MEDIA,
                     transaction_id=payload.transaction_id,
+                )
+            )
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.MEDIA_CREATE_BIN,
+            CommandId.MEDIA_RENAME_BIN,
+            CommandId.MEDIA_DELETE_BIN,
+            CommandId.MEDIA_MOVE_ASSETS,
+            CommandId.MEDIA_SET_ASSET_METADATA,
+        }:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Media organization command requires an exact target "
+                    "projection"
+                )
+            payload = invocation.payload
+            if invocation.command_id is CommandId.MEDIA_DELETE_BIN:
+                if not isinstance(payload, MediaDeleteBinCommandPayload):
+                    raise AssertionError(
+                        "Media Bin deletion payload gate accepted an invalid "
+                        "value"
+                    )
+                # The impact shown before confirmation is never trusted: the
+                # complete current Project is re-evaluated at dispatch.
+                check = evaluate_media_bin_deletion(
+                    b_projection.session.project,
+                    bin_id=payload.bin_id,
+                )
+                if not check.accepted:
+                    return self._command_rejected(
+                        origin,
+                        WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                        workspace_snapshot=a,
+                        target_snapshot=b,
+                        details=tuple(
+                            ("reason_code", code.value)
+                            for code in check.reason_codes
+                        ),
+                    )
+            operations, name, summary, transaction_id = (
+                _media_organization_operation(
+                    payload,
+                    command_id=invocation.command_id,
+                )
+            )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            result = session.editing.execute(
+                ProjectEditRequest(
+                    expected=b_projection.session.editing.version,
+                    operations=operations,
+                    name=name,
+                    impact_summary=summary,
+                    origin=ProjectMutationOrigin.MEDIA,
+                    transaction_id=transaction_id,
                 )
             )
             return self._project_edit_result(origin, result)
@@ -9867,6 +10096,77 @@ def _nearest_frame_count(frame_position: Fraction) -> int:
     return quotient + (1 if remainder * 2 >= frame_position.denominator else 0)
 
 
+def _media_organization_operation(
+    payload: object,
+    *,
+    command_id: CommandId,
+) -> tuple[tuple[object, ...], str, tuple[str, ...], EntityId | None]:
+    """Map one Media organization payload onto its single Project operation."""
+
+    if command_id is CommandId.MEDIA_CREATE_BIN:
+        if not isinstance(payload, MediaCreateBinCommandPayload):
+            raise AssertionError(
+                "Media Bin creation payload gate accepted an invalid value"
+            )
+        media_bin = MediaBin(payload.bin_id, payload.name, payload.parent_id)
+        return (
+            (CreateMediaBinEdit(media_bin),),
+            "Create Media Bin",
+            (media_bin.id,),
+            None,
+        )
+    if command_id is CommandId.MEDIA_RENAME_BIN:
+        if not isinstance(payload, MediaRenameBinCommandPayload):
+            raise AssertionError(
+                "Media Bin rename payload gate accepted an invalid value"
+            )
+        return (
+            (RenameMediaBinEdit(payload.bin_id, payload.name),),
+            "Rename Media Bin",
+            (payload.bin_id,),
+            None,
+        )
+    if command_id is CommandId.MEDIA_DELETE_BIN:
+        if not isinstance(payload, MediaDeleteBinCommandPayload):
+            raise AssertionError(
+                "Media Bin deletion payload gate accepted an invalid value"
+            )
+        return (
+            (DeleteMediaBinEdit(payload.bin_id),),
+            "Delete Media Bin",
+            (payload.bin_id,),
+            payload.transaction_id,
+        )
+    if command_id is CommandId.MEDIA_MOVE_ASSETS:
+        if not isinstance(payload, MediaMoveAssetsCommandPayload):
+            raise AssertionError(
+                "Media Asset organization payload gate accepted an invalid "
+                "value"
+            )
+        return (
+            (MoveMediaAssetsToBinEdit(payload.asset_ids, payload.bin_id),),
+            "Organize Media Assets",
+            payload.asset_ids,
+            payload.transaction_id,
+        )
+    if command_id is CommandId.MEDIA_SET_ASSET_METADATA:
+        if not isinstance(payload, MediaSetAssetMetadataCommandPayload):
+            raise AssertionError(
+                "Media Asset metadata payload gate accepted an invalid value"
+            )
+        return (
+            (
+                SetAssetUserMetadataEdit(
+                    payload.asset_id, payload.user_metadata
+                ),
+            ),
+            "Edit Asset Metadata",
+            (payload.asset_id,),
+            payload.transaction_id,
+        )
+    raise AssertionError("Unsupported Media organization command")
+
+
 def _media_removal_rejection_details(
     check: MediaAssetRemovalCheck,
 ) -> tuple[tuple[str, str], ...]:
@@ -9905,6 +10205,11 @@ __all__ = [
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
     "MediaRemoveAssetConfirmation",
+    "MediaCreateBinCommandPayload",
+    "MediaDeleteBinCommandPayload",
+    "MediaMoveAssetsCommandPayload",
+    "MediaRenameBinCommandPayload",
+    "MediaSetAssetMetadataCommandPayload",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
     "AddTimelineTransitionCommandPayload",

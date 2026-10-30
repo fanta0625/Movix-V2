@@ -58,8 +58,15 @@ def import_probed_asset(
     expected_media_baseline: ExpectedMediaBaseline | None = None,
     confirmed_stream_ids: Sequence[EntityId] | None = None,
     metadata: Metadata | None = None,
+    media_bin_id: EntityId | None = None,
 ) -> Asset:
-    """Construct every Core stream, then atomically add exactly one Asset."""
+    """Construct every Core stream, then atomically add exactly one Asset.
+
+    ``media_bin_id`` is the Media Panel browse target the user had selected when
+    the import review started. It is only an organization default: Core rejects
+    an unknown bin, so a bin deleted during the review rejects the import
+    instead of filing the Asset somewhere unintended.
+    """
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
     if not isinstance(probe, MediaProbe):
@@ -109,6 +116,7 @@ def import_probed_asset(
         expected_media_baseline=expected_media_baseline,
         confirmed_stream_ids=confirmed_stream_ids,
         metadata=metadata,
+        media_bin_id=media_bin_id,
     )
 
 

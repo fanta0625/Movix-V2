@@ -26,7 +26,7 @@ from movix.core import (
 from movix.core._media_locator_codec import ProjectDocumentContext
 from movix.core._media_target import MediaPathFlavor
 from movix.core._project_codec import (
-    PROJECT_JSON_V17_SCHEMA,
+    PROJECT_JSON_V18_SCHEMA,
     project_from_dict,
     project_to_dict,
 )
@@ -256,7 +256,7 @@ def test_codec_round_trip_with_sticker() -> None:
     project._replace_timeline(Timeline(timeline.id, timeline.name, (track,)))
 
     document = project_to_dict(project, target_context=_CONTEXT)
-    assert document["schema"] == PROJECT_JSON_V17_SCHEMA
+    assert document["schema"] == PROJECT_JSON_V18_SCHEMA
     assert document["animation_resources"][0]["content_sha256"] == _SHA
     restored = project_from_dict(document, source_context=_CONTEXT)
     restored_sticker = restored.timeline.tracks[0].graphics_objects[0]

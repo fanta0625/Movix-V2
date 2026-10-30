@@ -38,11 +38,18 @@ from ._project_document_fields import (
 )
 from ._types import JSONValue
 from .errors import CoreError
+from ._media_organization import (
+    AssetUserMetadata,
+    MediaBin,
+    normalize_asset_tags,
+)
 from .models import Asset
 
 __all__ = (
     "_asset_document",
+    "_media_bin_document",
     "_parse_asset",
+    "_parse_media_bin",
     "_raise_invalid_constant",
     "_reject_duplicate_json_keys",
     "_require_context",
@@ -77,9 +84,52 @@ def _asset_document(
         "uri": encoded.uri,
         "expected_media_baseline": baseline,
         "confirmed_stream_ids": list(asset.confirmed_stream_ids),
+        "media_bin_id": asset.media_bin_id,
+        "user_metadata": _user_metadata_document(asset.user_metadata),
         "metadata": _metadata_document(asset.metadata),
         "streams": [_stream_document(stream) for stream in asset.streams],
     }
+
+
+def _user_metadata_document(
+    value: AssetUserMetadata,
+) -> dict[str, JSONValue] | None:
+    """Encode the low-risk user overrides, or ``None`` when there are none."""
+
+    if value.is_empty:
+        return None
+    return {
+        "display_name": value.display_name,
+        "notes": value.notes,
+        "tags": list(value.tags),
+    }
+
+
+def _media_bin_document(value: MediaBin) -> dict[str, JSONValue]:
+    return {
+        "id": value.id,
+        "name": value.name,
+        "parent_id": value.parent_id,
+    }
+
+
+def _parse_media_bin(value: object, path: str) -> MediaBin:
+    data = _closed_mapping(value, path, None)
+    _require_fields(data, path, {"id", "name", "parent_id"})
+    parent = _required(data, "parent_id", f"{path}.parent_id")
+    if parent is not None:
+        parent = _string(parent, f"{path}.parent_id")
+    try:
+        return MediaBin(
+            _string(_required(data, "id", f"{path}.id"), f"{path}.id"),
+            _string(
+                _required(data, "name", f"{path}.name"),
+                f"{path}.name",
+            ),
+            parent,
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _parse_asset(
@@ -100,6 +150,8 @@ def _parse_asset(
             "uri",
             "expected_media_baseline",
             "confirmed_stream_ids",
+            "media_bin_id",
+            "user_metadata",
             "metadata",
             "streams",
         },
@@ -158,6 +210,16 @@ def _parse_asset(
                 _required(data, "metadata", f"{path}.metadata"),
                 f"{path}.metadata",
             ),
+            media_bin_id=_parse_optional_string(
+                _required(data, "media_bin_id", f"{path}.media_bin_id"),
+                f"{path}.media_bin_id",
+            ),
+            user_metadata=_parse_user_metadata(
+                _required(
+                    data, "user_metadata", f"{path}.user_metadata"
+                ),
+                f"{path}.user_metadata",
+            ),
         )
     except ProjectFormatError:
         raise
@@ -169,6 +231,45 @@ def _require_fields(
     data: Mapping[str, object], path: str, allowed: set[str]
 ) -> None:
     _require_closed_fields(data, path, allowed)
+
+
+def _parse_optional_string(value: object, path: str) -> str | None:
+    if value is None:
+        return None
+    return _string(value, path)
+
+
+def _parse_user_metadata(
+    value: object,
+    path: str,
+) -> AssetUserMetadata:
+    """Decode the closed user-override fragment (``null`` = no override)."""
+
+    if value is None:
+        return AssetUserMetadata()
+    data = _closed_mapping(value, path, None)
+    _require_fields(data, path, {"display_name", "notes", "tags"})
+    display_name = _parse_optional_string(
+        _required(data, "display_name", f"{path}.display_name"),
+        f"{path}.display_name",
+    )
+    notes = _parse_optional_string(
+        _required(data, "notes", f"{path}.notes"), f"{path}.notes"
+    )
+    tags = tuple(
+        _string(item, f"{path}.tags[{index}]")
+        for index, item in enumerate(
+            _array(_required(data, "tags", f"{path}.tags"), f"{path}.tags")
+        )
+    )
+    try:
+        return AssetUserMetadata(
+            display_name=display_name,
+            notes=notes,
+            tags=normalize_asset_tags(tags),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _require_context(

@@ -181,16 +181,23 @@ class MediaImportReviewDialog(QDialog):
         parent=None,
         *,
         diagnostics_observer: object | None = None,
+        media_bin_id: str | None = None,
     ) -> None:
         super().__init__(parent)
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
+        if media_bin_id is not None and not isinstance(media_bin_id, str):
+            raise TypeError("media_bin_id must be a string or None")
         normalized_paths = tuple(Path(path).resolve() for path in paths)
         if not normalized_paths:
             raise ValueError("paths must be non-empty")
         if len(normalized_paths) != len(set(normalized_paths)):
             raise ValueError("paths must not contain duplicates")
         self._diagnostics_observer = diagnostics_observer
+        # The browse-scope default captured when the review started. Core
+        # rejects an unknown bin, so a bin deleted during the review rejects the
+        # whole import instead of filing the Asset somewhere else.
+        self._media_bin_id = media_bin_id
         self._review_id = f"media-import-review-{uuid4().hex}"
         self._source_project = deepcopy(project)
         self._items = [
@@ -790,6 +797,7 @@ class MediaImportReviewDialog(QDialog):
             stream_ids=stream_ids,
             expected_media_baseline=item.baseline,
             confirmed_stream_ids=tuple(selected_stream_ids),
+            media_bin_id=self._media_bin_id,
         )
 
     def _existing_assets_for_path(self, path: Path) -> tuple[Asset, ...]:

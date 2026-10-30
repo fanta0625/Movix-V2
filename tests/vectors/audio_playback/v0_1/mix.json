@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.17",
+    "schema": "movix.project.v0.18",
     "id": "multi-audio-project",
     "name": "Movix Multi-audio Acceptance",
     "metadata": {},
@@ -37,9 +37,12 @@
             },
             "metadata": {}
           }
-        ]
+        ],
+        "media_bin_id": null,
+        "user_metadata": null
       }
     ],
+    "media_bins": [],
     "sequence": {
       "id": "multi-audio-sequence",
       "name": "Program",

@@ -249,9 +249,95 @@ class AnimationResourceCollectionChange:
         return ("animation_resources", self.project_id)
 
 
+class MediaOrganizationChange:
+    """The Project-owned media bins and the Asset set before/after one edit.
+
+    Creating, renaming, re-parenting or deleting a bin changes the bin
+    collection; deleting a non-empty bin also re-parents its child bins and
+    moves its Assets in the same commit. Both collections therefore live in one
+    change so undo/redo restores a valid Project in a single step instead of
+    exposing an Asset that references a bin which does not exist yet.
+    """
+
+    project_id: EntityId
+    before_bins: tuple[object, ...]
+    after_bins: tuple[object, ...]
+    before_assets: tuple[Asset, ...]
+    after_assets: tuple[Asset, ...]
+
+    def __init__(
+        self,
+        *,
+        project_id: EntityId,
+        before_bins: Sequence[object],
+        after_bins: Sequence[object],
+        before_assets: Sequence[Asset],
+        after_assets: Sequence[Asset],
+    ) -> None:
+        from movix.core import MediaBin
+
+        resolved_project_id = validate_entity_id(project_id)
+        bin_sides = (
+            ("before_bins", before_bins),
+            ("after_bins", after_bins),
+        )
+        for side_name, bins in bin_sides:
+            values = _require_ordered_sequence(bins, field_name=side_name)
+            if any(not isinstance(value, MediaBin) for value in values):
+                raise TypeError(f"{side_name} must contain MediaBin values")
+            bin_ids = [value.id for value in values]
+            if len(bin_ids) != len(set(bin_ids)):
+                raise ValueError(f"{side_name} bin IDs must be unique")
+        for side_name, assets in (
+            ("before_assets", before_assets),
+            ("after_assets", after_assets),
+        ):
+            values = _require_ordered_sequence(assets, field_name=side_name)
+            if any(type(asset) is not Asset for asset in values):
+                raise TypeError(
+                    f"{side_name} must contain exact Asset values"
+                )
+            asset_ids = [asset.id for asset in values]
+            if len(asset_ids) != len(set(asset_ids)):
+                raise ValueError(f"{side_name} Asset IDs must be unique")
+        object.__setattr__(self, "project_id", resolved_project_id)
+        object.__setattr__(
+            self, "before_bins", _require_ordered_sequence(
+                before_bins, field_name="before_bins"
+            )
+        )
+        object.__setattr__(
+            self, "after_bins", _require_ordered_sequence(
+                after_bins, field_name="after_bins"
+            )
+        )
+        object.__setattr__(
+            self, "before_assets", _require_ordered_sequence(
+                before_assets, field_name="before_assets"
+            )
+        )
+        object.__setattr__(
+            self, "after_assets", _require_ordered_sequence(
+                after_assets, field_name="after_assets"
+            )
+        )
+
+    @property
+    def is_no_op(self) -> bool:
+        return (
+            self.before_bins == self.after_bins
+            and self.before_assets == self.after_assets
+        )
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("media_organization", self.project_id)
+
+
 ProjectChange: TypeAlias = (
     AssetCollectionChange
     | AnimationResourceCollectionChange
+    | MediaOrganizationChange
     | SequenceChange
     | TimelineChange
 )
@@ -298,8 +384,7 @@ def _merge_changes(
     if isinstance(previous, AnimationResourceCollectionChange) and isinstance(
         current, AnimationResourceCollectionChange
     ):
-        if previous.project_id != current.project_id:
-            raise ValueError(
+        if previous.project_id != current.project_id:            raise ValueError(
                 "Consecutive animation resource changes must keep Project "
                 "identity"
             )
@@ -311,6 +396,28 @@ def _merge_changes(
             project_id=previous.project_id,
             before=previous.before,
             after=current.after,
+        )
+    if isinstance(previous, MediaOrganizationChange) and isinstance(
+        current, MediaOrganizationChange
+    ):
+        if previous.project_id != current.project_id:
+            raise ValueError(
+                "Consecutive media organization changes must keep Project "
+                "identity"
+            )
+        if (
+            previous.after_bins != current.before_bins
+            or previous.after_assets != current.before_assets
+        ):
+            raise ValueError(
+                "Consecutive media organization changes must be continuous"
+            )
+        return MediaOrganizationChange(
+            project_id=previous.project_id,
+            before_bins=previous.before_bins,
+            after_bins=current.after_bins,
+            before_assets=previous.before_assets,
+            after_assets=current.after_assets,
         )
     if isinstance(previous, AssetCollectionChange) and isinstance(
         current, AssetCollectionChange
@@ -352,6 +459,7 @@ class ProjectChangeSet:
                     TimelineChange,
                     AssetCollectionChange,
                     AnimationResourceCollectionChange,
+                    MediaOrganizationChange,
                 ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
@@ -402,6 +510,11 @@ def _validate_change_correlation(
         for change in changes.application_order
         if isinstance(change, AssetCollectionChange)
     )
+    organization_changes = tuple(
+        change
+        for change in changes.application_order
+        if isinstance(change, MediaOrganizationChange)
+    )
     timeline_changes = tuple(
         change
         for change in changes.application_order
@@ -421,6 +534,12 @@ def _validate_change_correlation(
         )
     if any(change.project_id != project_id for change in asset_changes):
         raise ValueError("Asset changes must match the correlated Project")
+    if any(
+        change.project_id != project_id for change in organization_changes
+    ):
+        raise ValueError(
+            "Media organization changes must match the correlated Project"
+        )
 
     if timeline_changes:
         if graph_id is None:

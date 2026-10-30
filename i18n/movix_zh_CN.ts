@@ -5114,4 +5114,105 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>贴纸：{0}</translation>
     </message>
     </context>
+<context>
+    <name>_WorkspaceMediaPanel</name>
+    <message><source>Media bin scope</source><translation>素材箱范围</translation></message>
+    <message><source>Browse all assets, unclassified assets, or one media bin</source><translation>浏览全部素材、未分类素材或指定素材箱</translation></message>
+    <message><source>New Bin…</source><translation>新建素材箱…</translation></message>
+    <message><source>Create a media bin inside the current scope</source><translation>在当前范围内新建素材箱</translation></message>
+    <message><source>Rename Bin…</source><translation>重命名素材箱…</translation></message>
+    <message><source>Rename the media bin you are browsing</source><translation>重命名当前浏览的素材箱</translation></message>
+    <message><source>Delete Bin…</source><translation>删除素材箱…</translation></message>
+    <message><source>Delete the media bin you are browsing; its contents move up one level</source><translation>删除当前浏览的素材箱；其内容上移一层</translation></message>
+    <message><source>Move to Bin</source><translation>移入素材箱</translation></message>
+    <message><source>Move the selected assets into a media bin</source><translation>将所选素材移入素材箱</translation></message>
+    <message><source>Asset Info…</source><translation>素材信息…</translation></message>
+    <message><source>Edit the display name, notes and tags of the selected asset</source><translation>编辑所选素材的显示名称、备注与标签</translation></message>
+    <message><source>This media bin has no assets yet.</source><translation>该素材箱暂无素材。</translation></message>
+    <message><source>Unclassified</source><translation>未分类</translation></message>
+    <message><source>{scope} · {count} assets</source><translation>{scope} · {count} 个素材</translation></message>
+    <message><source>{scope} · {visible} of {total} assets</source><translation>{scope} · {visible}/{total} 个素材</translation></message>
+</context>
+<context>
+    <name>_MediaBinNameDialog</name>
+    <message><source>Bin name</source><translation>素材箱名称</translation></message>
+    <message><source>Name</source><translation>名称</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Save</source><translation>保存</translation></message>
+    <message><source>Enter a name for the media bin.</source><translation>请输入素材箱名称。</translation></message>
+</context>
+<context>
+    <name>_MediaBinDeletionDialog</name>
+    <message><source>Delete Media Bin</source><translation>删除素材箱</translation></message>
+    <message><source>Delete this media bin?</source><translation>要删除该素材箱吗？</translation></message>
+    <message><source>Bin</source><translation>素材箱</translation></message>
+    <message><source>Contents</source><translation>内容</translation></message>
+    <message><source>Destination</source><translation>去向</translation></message>
+    <message><source>No media file is deleted, moved, or modified, and no Timeline Clip is removed. Only the bin and where its contents are listed change.</source><translation>不会删除、移动或修改任何媒体文件，也不会移除任何时间线 Clip；变化的只是该素材箱，以及其内容的列出位置。</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>This media bin is no longer part of the Project.</source><translation>该素材箱已不属于当前项目。</translation></message>
+    <message><source>{bins} child bin(s) and {assets} asset(s).</source><translation>{bins} 个子素材箱、{assets} 个素材。</translation></message>
+    <message><source>Unclassified (the bin's contents move to the root)</source><translation>未分类（该素材箱的内容移到根层）</translation></message>
+    <message><source>"{parent}" (child bins keep their assets; this bin's own assets are listed there instead)</source><translation>“{parent}”（子素材箱保留各自素材；该箱自身的素材改在此列出）</translation></message>
+    <message><source>Delete Empty Bin</source><translation>删除空素材箱</translation></message>
+    <message><source>Move Contents Up and Delete</source><translation>上移内容并删除</translation></message>
+</context>
+<context>
+    <name>_MediaAssetInfoDialog</name>
+    <message><source>Asset Info</source><translation>素材信息</translation></message>
+    <message><source>Only the display name, notes and tags below are user overrides. Imported media facts stay unchanged.</source><translation>只有下面的显示名称、备注与标签属于用户覆盖；导入的媒体事实保持不变。</translation></message>
+    <message><source>Original name</source><translation>原始名称</translation></message>
+    <message><source>Display name</source><translation>显示名称</translation></message>
+    <message><source>Notes</source><translation>备注</translation></message>
+    <message><source>Tags</source><translation>标签</translation></message>
+    <message><source>Comma separated, e.g. drone, b-roll</source><translation>以逗号分隔，例如 drone, b-roll</translation></message>
+    <message><source>Clear Overrides</source><translation>清除覆盖</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Save</source><translation>保存</translation></message>
+    <message><source>The display name must not be empty.</source><translation>显示名称不能为空。</translation></message>
+    <message><source>The display name is too long.</source><translation>显示名称过长。</translation></message>
+    <message><source>The display name must not contain control characters.</source><translation>显示名称不能包含控制字符。</translation></message>
+    <message><source>The notes are too long.</source><translation>备注过长。</translation></message>
+    <message><source>The notes must not contain control characters.</source><translation>备注不能包含控制字符。</translation></message>
+    <message><source>A tag must not be empty.</source><translation>标签不能为空。</translation></message>
+    <message><source>Separate tags with commas instead of including a comma.</source><translation>请用逗号分隔标签，不要在标签内包含逗号。</translation></message>
+    <message><source>A tag is too long.</source><translation>标签过长。</translation></message>
+    <message><source>Too many tags.</source><translation>标签数量过多。</translation></message>
+    <message><source>These values were refused.</source><translation>这些输入未被接受。</translation></message>
+</context>
+<context>
+    <name>WorkspaceWindow</name>
+    <message><source>The Project is not ready for this media change.</source><translation>项目当前无法执行该素材变更。</translation></message>
+    <message><source>The media change was refused; nothing was modified.</source><translation>该素材变更已被拒绝；没有任何内容被修改。</translation></message>
+    <message><source>The Media Panel target is no longer current.</source><translation>素材面板目标已不是当前目标。</translation></message>
+    <message><source>The selected media bin no longer exists.</source><translation>所选素材箱已不存在。</translation></message>
+    <message><source>Create a media bin at the top level.</source><translation>在顶层新建一个素材箱。</translation></message>
+    <message><source>Create a media bin inside "{parent}".</source><translation>在“{parent}”内新建素材箱。</translation></message>
+    <message><source>New Media Bin</source><translation>新建素材箱</translation></message>
+    <message><source>The media bin change target is no longer current.</source><translation>素材箱变更目标已不是当前目标。</translation></message>
+    <message><source>Created the media bin "{name}".</source><translation>已创建素材箱“{name}”。</translation></message>
+    <message><source>The media bin already exists.</source><translation>该素材箱已存在。</translation></message>
+    <message><source>The media bin was refused. Bin names must be unique among siblings.</source><translation>素材箱创建被拒绝：同级素材箱名称必须唯一。</translation></message>
+    <message><source>Rename Media Bin</source><translation>重命名素材箱</translation></message>
+    <message><source>Rename "{name}"</source><translation>重命名“{name}”</translation></message>
+    <message><source>Renamed the media bin to "{name}".</source><translation>已将素材箱重命名为“{name}”。</translation></message>
+    <message><source>The media bin keeps its name.</source><translation>素材箱名称未变化。</translation></message>
+    <message><source>The media bin deletion review is stale and was discarded.</source><translation>素材箱删除确认已过期并被丢弃。</translation></message>
+    <message><source>The media bin deletion target is no longer current.</source><translation>素材箱删除目标已不是当前目标。</translation></message>
+    <message><source>Deleted the media bin. Its contents moved up one level and no media file was changed.</source><translation>已删除素材箱；其内容上移一层，媒体文件未被修改。</translation></message>
+    <message><source>The media bin was already deleted.</source><translation>该素材箱已被删除。</translation></message>
+    <message><source>The media organization target is no longer current.</source><translation>素材整理目标已不是当前目标。</translation></message>
+    <message><source>Moved {count} asset(s).</source><translation>已移动 {count} 个素材。</translation></message>
+    <message><source>Those assets are already in that bin.</source><translation>这些素材已在该素材箱中。</translation></message>
+    <message><source>The media metadata target is no longer current.</source><translation>素材信息目标已不是当前目标。</translation></message>
+    <message><source>Cleared the asset overrides.</source><translation>已清除素材覆盖。</translation></message>
+    <message><source>Updated the asset info.</source><translation>已更新素材信息。</translation></message>
+    <message><source>The asset info is unchanged.</source><translation>素材信息未变化。</translation></message>
+</context>
+<context>
+    <name>WorkspaceWindow</name>
+    <message><source>The media bin creation form is stale and was discarded.</source><translation>素材箱创建表单已过期并被丢弃。</translation></message>
+    <message><source>The media bin rename form is stale and was discarded.</source><translation>素材箱重命名表单已过期并被丢弃。</translation></message>
+    <message><source>The asset info form is stale and was discarded.</source><translation>素材信息表单已过期并被丢弃。</translation></message>
+</context>
 </TS>

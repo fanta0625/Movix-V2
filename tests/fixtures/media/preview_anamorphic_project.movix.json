@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.17",
+  "schema": "movix.project.v0.18",
   "id": "project-real-preview-anamorphic",
   "name": "Movix Anamorphic 2:1 Preview Fixture",
   "metadata": {},
@@ -43,9 +43,12 @@
           },
           "metadata": {}
         }
-      ]
+      ],
+      "media_bin_id": null,
+      "user_metadata": null
     }
   ],
+  "media_bins": [],
   "sequence": {
     "id": "sequence-main",
     "name": "Program",
