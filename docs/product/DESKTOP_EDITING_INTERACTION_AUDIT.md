@@ -321,3 +321,243 @@ kind/enabled/active_range/顺序边界）、
 `tokens.json` / QSS owner 投影；未复制 UniCut 蓝色品牌、引入主题切换或改变
 ADR-0005 的视觉 authority。验证沿用主题、窗口布局、功能库和图文真实控件测试；
 offscreen 截图只检查 Widgets 表面，不代表嵌入式 QQuickView 的最终窗口合成或物理 DPI。
+
+## 9. FilmCraft 全流程对齐调查与开发计划（2026-10-30）
+
+### 9.1 目标、状态与证据边界
+
+用户要求对照本地 `E:\projects\filmcraft`，检查创建工程、导入、剪辑、
+保存恢复和导出全流程，以及 UI 样式和交互；本节持久化调查和完整任务计划。
+**本节为调查与待实施计划，不是 Accepted 设计、已完成声明或新的领域契约。**
+实施状态：未开始。本轮只读调查，随后仅编写本文与索引。
+
+调查时 Movix 为 `main`、HEAD `33f02ec`；这是历史定位，不是后续任务门禁。
+工作树已有 animation fixture 与 audio_playback vector JSON 改动，非本轮产物，
+后续必须重新核实归属，不得覆盖、格式化或夹带。
+
+证据包括双方源码、Movix 当前 Context/Product/Contract、FilmCraft 仓库截图，
+以及 Movix 既有 offscreen Timeline 截图。未启动两款软件完成同题剪辑，
+未运行测试、计时、真实窗口/DPI、设备声音或导出质量比较。
+FilmCraft 的 UI/命令接线只能证明入口与组织方式，不能证明全部 codec、
+队列、渲染质量或性能可靠。截图也不能代表本地当前版本运行结果。
+
+结论：优先补流程发现性、交付能力和跨面板交互一致性；沿用 Movix 的
+Core、统一 history、媒体 admission、恢复及安全发布边界，不复制另一套引擎。
+本轮未确认新的数据损坏或发布阻塞；下列高优先级是开发顺序建议。
+
+### 9.2 证据导航
+
+FilmCraft 路径相对 `E:\projects\filmcraft`；实施时重新确认文件与实际接线：
+
+| 对象 | 本轮读取的入口 | 可支持的判断 |
+| --- | --- | --- |
+| 首页/导入 | `crates/ui-egui/src/panels/import_mode.rs` | Import 入口、导入来源卡片、最近工程列表及打开路径 |
+| 工作区 | `crates/ui-egui/src/panels/workspaces.rs` | 命名工作区切换、保存、重置、重命名与删除入口 |
+| 素材视图 | `crates/ui-egui/src/panels/project_dialogs.rs` | 元数据列、视图预设和排列配置入口 |
+| 时间线 | `crates/ui-egui/src/panels/timeline.rs` | 导航、缩放与取消手势实现参考；不据此宣称手感更好 |
+| 交付 | `crates/ui-egui/src/panels/export_mode.rs` | 独立导出布局、用途预设管理、范围、估算、队列和 Quick Export 接线 |
+| 样式 | `crates/ui-egui/src/theme.rs`、`docs/images/filmcraft-hero.png`、`filmcraft-export.png` | 中性色面板、紧凑密度、任务分区和状态层级参考 |
+
+Movix 入口相对仓库根目录：
+
+| 对象 | 入口 |
+| --- | --- |
+| 首页/创建 | `src/movix/ui/qt/_welcome_page.py`、`product_shell.py::new_project`、`_workspace_program_settings.py` |
+| Recent | `src/movix/app/workspace_commands.py` 的 `DOCUMENT_OPEN_RECENT`（调查时隐藏）、`workspace.py::open_recent` |
+| 素材 | `src/movix/ui/qt/_workspace_media_import.py`、`_workspace_media_panel.py`、`_media_bin_dialogs.py` |
+| 布局 | `src/movix/ui/qt/_workspace_layout.py`、`_workspace_layout_preferences.py` |
+| 属性与库 | `src/movix/ui/qt/_workspace_inspector.py`、`_workspace_library.py` 及各领域面板 |
+| 交付 | `src/movix/ui/qt/export_panel.py`、`_workspace_export.py`、`movix.export`；必须沿正式绑定追踪，不能把独立 Widget 的隐藏选项当成产品可见能力 |
+| 样式 | `src/movix/ui/qt/resources/theme/tokens.json`、`movix.qss`、`semantic_theme.py` 与 Timeline QML |
+| 像素证据 | [Timeline 改造截图与生成条件](../../tests/manual_smoke/2026-10-31-timeline-clip-interaction/README.md) |
+
+Product 优先读取 [Workspace](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、
+[Media](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、
+[Timeline](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、
+[Export](EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)，其余从索引定向进入。
+实现不得把本节作为 schema、状态机或错误语义 owner。
+
+### 9.3 全流程开发范围
+
+下列 FC 编号仅用于本节追踪，不是 PRD 编号。已存在的能力先验证复用，
+只补真实缺口；“检查并统一”不要求无差别重写每个面板。
+
+| 编号/优先级 | 已核实事实或证据限制 | 目标与交付验收 |
+| --- | --- | --- |
+| FC-01 高：首页与最近工程 | FilmCraft 首页列最近路径；Movix Welcome 主要为 New/Open/恢复，Recent 命令隐藏 | 增加最近工程列表，显示名称、路径消歧与可获得的最近使用信息；点击走唯一 Open lifecycle，缺失/损坏可解释，不能产生空标签；最近列表与恢复候选分区。排序、保留和移除由应用偏好 owner 管理，不能写入 Project |
+| FC-02 高：新建工程 | Movix 先选路径、再画布确认；Create 受额外 Confirm Canvas 门控；New 固定 30/1；设置直接暴露 PAR/帧率分子分母 | 在同一清晰表单组织名称/位置、横竖画幅、常用帧率和高级精确设置；建议 23.976、24、25、29.97、30、50、59.94、60，以精确有理数存储。字段有效且用户执行 Create 即明确确认，取消零副作用。固定 30/1、独立 Confirm Canvas 是当前契约，须先更新受影响产品/Contract/测试，不能当 bug 静默删掉；保留 exact path、覆盖确认、事务与合法图验证 |
+| FC-03 中：导入反馈 | 已有探测、流选择、异常审阅和素材箱 | 正常项突出可导入及目标素材箱，异常项展开原因/可行动作；显示批量完成、失败、取消结果。UI 简化不得跳过 admission、隐式接受媒体变化或猜流；完成后能定位本次素材 |
+| FC-04 中：素材整理 | 已有层级箱、搜索/筛选/收藏/排序、批量归属；拖放整理未交付 | 增加素材箱树与素材拖放归属，明确落点/拒绝反馈；支持多选整批移动、Undo/Redo/Save-Reopen；防循环/锁定或非法目标沿 owner 校验；提供紧凑列表与卡片视图，视图偏好不污染 Project，组合筛选与箱范围语义保持一致 |
+| FC-05 高：剪辑发现性与手势 | Move/Trim/Split/Delete、Ripple/Roll/Slip/Slide、磁性、Source placement 已有；本文件 §7/§8 也已有入口改造 | 核查菜单/工具/快捷键语义和焦点一致；选中 Clip、转场、字幕、轨道后 Inspector 明确当前对象与范围；多选明确共同参数和混合值；不重写既有磁性算法。拖动预演、吸附、落点与实际 commit 同源，拒绝有原因，Escape 零事务恢复 |
+| FC-06 高：参数编辑 | 已有实时草稿、关键帧、音量线、转场拖动、音频处理和标题预设；不同字段有不同提交规则 | 沿 §7.3 的现有提交规则核查各面板；连续拖动实时预览/预听、结束一次提交、取消恢复；单值与多字段/文本分别遵守领域提交边界，不全局删除 Apply；切对象/切标签/stale 回收旧草稿，Export 只读已接受值；统一标签/数值/滑块/重置/关键帧位置 |
+| FC-07 中：保存与恢复呈现 | 已有多标签隔离与恢复保护，不是待重建能力 | 清楚显示工程路径、dirty、保存结果、恢复保护异常与可执行恢复动作；恢复和 Recent 不混同；Save/Open 失败不清 dirty、不关闭标签，不新建第二 recovery owner |
+| FC-08 最高：完整交付 | Movix 有基础 MP4 冻结导出、安全覆盖、取消/重试和打开输出；专业 preset/队列/完整 report 未完成；FilmCraft 有集中交付入口 | 按 Export PRD 做本地审阅/分享、受控高质量母版与字幕用途预设、合法参数、显式 Sequence In/Out、预检、预览/摘要、估算、可见等待队列、Quick Export、近期终态摘要与完整报告保存；只承诺真实 backend 支持的组合，不做假 codec 或上传入口。详情见 §9.5 |
+| FC-09 中：工作区与密度 | Movix 有 splitter 与应用级布局记忆；FilmCraft 有命名工作区 | 提供剪辑/调色/音频/交付任务布局与保存、恢复默认/已保存布局；恢复隐藏面板后焦点可达；切布局不改 Project/history/dirty，不清任务。导入/编辑/导出入口须复用同一 Workspace/任务，不另建产品路线 |
+| FC-10 高：样式与文字质量 | 已有语义 token；Welcome/设置存在硬编码混合文案；现有 offscreen 截图有方框字形 | 沿现有视觉 authority 统一颜色/边框/间距/控件/字体角色，静态文案收进 Qt i18n；核查字体加载与字形覆盖，使用独立文字/字形与像素证据。截图缺陷不能直接认定正式窗口有同样故障；查明根因后修复对应路径并重拍 |
+
+### 9.4 UI 样式和交互统一标准
+
+- 保留 Movix 深色/紫色及现有 ADR-0005 视觉 authority；普通面板降低边框
+  噪声，让视频与时间线成为中心。强调色用于焦点、选中与合法投放等状态。
+  素材、音频、效果颜色保持语义区分；拒绝同时给文字/图形，不只变红。
+- 复用唯一 token、QSS 和既有 Timeline 投影；不增加平行主题/translator。
+  普通参数用紧凑一致的标签、数值、滑块、重置与关键帧行；高级技术项折叠。
+  不机械套用营销网页字号或把所有 NLE 控件改成大按钮。
+- 保持既有最小窗口约束；检查 1200×720 与 1600×900、文字扩展与滚动，
+  高频操作不能被挤出且无入口恢复。命名工作区不强制引入任意浮动 Dock 重构。
+- 选中即说明当前对象；拖动显示最终落点/范围和吸附依据；锁定、离线、
+  不适用、无选择或 stale 显示具体原因及下一步。
+- 参数预演与接受分离，鼠标/键盘遵守同一提交规则；Escape、丢失目标和
+  切标签均结束手势，迟到 release 不提交。保留文本输入快捷键与模态门控。
+- 导入成功定位素材，添加效果后找到属性，导出成功定位输出；打开输出失败
+  单独反馈，不能反转导出成功。完成、取消、拒绝、失败均提供诚实状态。
+- 本轮只覆盖所改控件的可达性、焦点与状态辨识，不自动重开 Context 中
+  延期的完整无障碍项目、Light 主题或全局运行时语言切换。
+
+### 9.5 导出交付的具体边界
+
+Export 产品需求是范围和语义 owner；先核实已有实现，避免重复新增。
+本轮对齐应形成可实际操作的交付页：
+
+1. 启动前呈现用途预设、目标、尺寸/精确帧率、音频、字幕方式、范围与
+   时长摘要；支持时给估算大小并标为估算，无法可靠估算时说明不可用。
+   Quick Export 复用同一预检、冻结请求和协调器。
+2. 全节目与显式 Sequence In/Out 使用领域精确区间；不能把选择、播放头、
+   工作区或导航范围隐式当作输出范围。字幕 burn-in/SRT sidecar 按 PRD
+   和实际 backend 能力交付，不复制 FilmCraft 的未经接受范围。
+3. 用途预设有清楚名称及受控参数，修改后能识别自定义设置；实现复用预设
+   保存/管理。新增 codec/provider/依赖前按仓库规则评估；无法支持的格式
+   明确拒绝，不能保留可点击的假入口或静默换 codec。
+4. 队列显示等待、运行、取消中与终态，支持合法的取消/移除/重试和顺序
+   管理；按 PRD 区分原冻结任务重试、当前工程新任务及旧版本新目标。
+   后续编辑和 preset 变化不改已冻结任务；跨标签关闭/退出继续走唯一
+   Workspace 协调。队列 owner、持久化、资源生命周期有未决项时先在
+   现有 Contract/Architecture 内解决，不能先造第二任务系统。
+5. 近期终态摘要跨重启，完整报告由用户显式保存；记录真实输出、参数、
+   输入版本和失败/清理信息。摘要不承诺跨重启恢复执行，除非有效 PRD
+   明确要求；报告不是 Project truth，不清 dirty。
+6. 保留新目标 no-clobber、常规覆盖确认/复查/同目录原子替换及已接受竞争
+   窗口；多文件逐文件原子交付与部分结果按 PRD 报告，取消不冒充完成。
+   至少用真实 backend 导出并探测/解码验证时长、画面、声音和字幕结果。
+
+不包含云上传、平台账号、FTP、远程渲染、全格式编码器集合或复制 FilmCraft
+品牌资产。FilmCraft 截图上的平台列表不能扩大 Movix 的本地交付边界。
+
+### 9.6 同一任务的实施顺序与停止线
+
+这是一个完整目标，可在同一任务内连续完成调查补证、具体决策、契约更新、
+实现、验证、复审与交付，不因步骤标签或长度机械拆对话。
+
+1. 重核基线与已有能力，读取本节及对应 owner；把每项标为已满足、需修改
+   或具体阻塞。已满足项保留有效证据，不为“对齐”重写。
+2. 首先处理会改变后续实现的具体决定：新建帧率/确认规则、Recent/布局
+   偏好、Export 队列与预设 owner。边界已有答案直接用；确有新公共边界、
+   持久 schema 或跨 owner 事务时使用 repo-local movix-strategy，同任务
+   完成必要记录。本文不替代接受门，不授权绕过有效来源实质冲突。
+3. 完成首页/新建与导出交付，再完成素材整理、选择与参数一致性，最后
+   统一任务布局、视觉和字体；各步可穿插依赖准备，但不能留下假 UI。
+4. 所有 owner/schema/writer 切换与真实 consumer 原子接线；不制造双 owner、
+   fallback、兼容字段或测试专用生产入口。普通改动在现有 main 工作区进行。
+5. 聚焦回归后完成跨域和全量门，逐项复审，原位更新实施状态和实际规则，
+   交付真实 diff 与剩余环境证据。
+
+停止线：范围外新 diff、暂存异常、受保护文件变化、明确文件归属冲突、
+有效 Product/Architecture/Contract 实质冲突，或必须由用户选择的产品结果。
+仅停止受影响路径，其余独立工作继续；不能因耗时长自行降为只写计划。
+不自动委派 agent、创建分支/worktree、安装无关依赖、提交或 push。
+
+### 9.7 验证、完成条件与证据清单
+
+复用 `tests/ui/support/semantic.py` 的真实 Workspace/Timeline/Media/Preview/
+Source Driver；纯 owner 测试与真实 UI 意图测试分层，不直接调用私有 handler
+冒充用户操作。任务文件及 TMP/TEMP/TMPDIR、pytest basetemp、bytecode cache
+全部按 AGENTS.md 放在本任务 `tests/.tmp/` 下。
+
+| 场景 | 必须观察的结果 |
+| --- | --- |
+| 创建与重开 | 常用精确帧率/横竖画幅可创建，非法值/取消/覆盖取消无副作用；Save-Reopen 保留值；Recent 打开/缺失/坏文件不产生假标签 |
+| 素材导入与整理 | 视频、音频、图片及失败项；当前箱归属；多选拖箱、非法层级拒绝；筛选组合；Undo/Redo/保存重开 |
+| 实际剪辑 | Source In/Out 放置、多轨素材、Split/Delete/Move/Trim/吸附/磁性、转场、字幕、效果、关键帧、音量；工具/快捷键与焦点一致 |
+| 草稿与隔离 | 连续预览到一次提交、Escape/锁轨/目标变化取消、切标签与迟到事件无副作用；导出不消费草稿 |
+| 保存与恢复 | dirty 与路径正确；保存失败保留编辑；现有恢复回归不退化；Recent/恢复各走原 owner |
+| 导出 | 各实际支持用途/范围/字幕组合；真实文件探测与解码；队列冻结后编辑不改变任务；取消、原任务 Retry、当前版本新建、目标冲突、部分失败、输出打开失败及报告保存 |
+| UI | 两种窗口尺寸的真实 Qt 渲染；焦点、禁用原因、文本扩展、字形、选中/hover/拒绝；布局切换/保存/重置不改工程；中英文静态文案 |
+
+局部实现跑受影响域/Contract/dependency；consumer 接线跑跨域集成与旧路线
+删除扫描；owner/schema/公共 API 变化跑完整 pytest、round-trip 与公共导入。
+检查 `__all__`/API Map 是否需要更新，执行 `git diff --check` 和最终归属审计。
+不要为纯样式细节添加只复述实现的测试，也不要为测试绿色保留第二路线。
+
+完成条件：FC-01～FC-10 均有已满足证据或实际实现与验证；核心“新建→导入→
+整理→剪辑→保存重开→导出→定位结果”跨域用例通过；没有占位、假格式或
+已知 consumer 缺线；必要 Contract 与真实实施状态同步。尚有必需代码或
+自动测试缺口时不能声称全部完成，也不能把环境延期当作功能失败。
+
+用户已授权可自动断言的产品场景以真实控件/Qt 渲染/真实 backend 自动验收，
+不重复等待人工确认。未覆盖的物理声音、native dialog、DPI、设备和严格性能
+单独列出，不虚报通过。若用户说明 SSH，正式可见窗口相关证据标 DEFERRED。
+
+累计正式入口复验单（仅未被自动证据覆盖的部分需要补验）：
+
+| 能力 | 正式命令/fixture/环境 | 精确步骤与预期 | 检查与证据边界 |
+| --- | --- | --- | --- |
+| 首页/创建/素材 | 本地 Windows console，`movix`；任务 `tests/` 内视频/音频/图片 | 新建不同帧率/画幅，导入，拖放归箱，关开工程并从 Recent 重开；路径/内容/设置一致 | native dialog 取消/覆盖、字体/DPI；控制台无 traceback |
+| 剪辑/布局 | `movix PATH_TO_PROJECT`；保存的多轨验收工程 | 选中、拖动、裁剪、转场、音量、参数 Escape；切工作区、调整窗口及重置；反馈与提交一致 | 真实鼠标 hover/焦点、多显示器/DPI；声音须真实设备另验 |
+| 导出交付 | 同上；真实 backend 可用 | 范围与字幕输出、入队后继续编辑、取消/重试、打开文件与目录；输出属于冻结版本 | native 路径窗口、实际播放器与声音；检查文件/report 和控制台，不由 offscreen 冒充物理证据 |
+
+### 9.8 一次性完整任务提示词
+
+以下可直接复制到后续实施任务。文档是上下文入口，实际 authority 顺序仍遵守
+AGENTS.md；执行者需读取 §9 全文，不能只根据提示词摘要实施。
+
+```text
+请在当前 Movix-V2 工作区完成 FilmCraft 全流程对齐的完整实施任务。
+
+先完整读取 AGENTS.md、docs/PROJECT_CONTEXT.md，再读取
+docs/product/DESKTOP_EDITING_INTERACTION_AUDIT.md 的 §9 全文及 §7/§8
+已有交互规则，从 docs/DOCUMENTATION_INDEX.md 定向进入受影响 Product、
+Accepted Architecture 和 Contract。FilmCraft 参考仓库是 E:\projects\filmcraft，
+只读使用其源码与截图；不复制品牌资产，不修改该仓库。
+
+授权本任务修改 Movix 的相关 Product/Contract/Architecture、生产实现、
+调用方、Qt i18n、测试与必要导航文档，在一个任务内完成具体决策、实现、
+验证和复审。默认现有 main 工作区串行开发；不创建分支/worktree，不委派
+agent，不暂存、commit、merge、rebase 或 push。不触碰未核实归属的既有改动。
+
+完整目标是 §9 的 FC-01～FC-10：最近工程与首页；清楚的新建表单、常用
+精确帧率/画幅和高级设置；导入批量反馈；素材箱树/拖放归属与紧凑列表；
+剪辑入口、对象选择与 Inspector 一致性；各面板参数草稿/提交/取消一致性；
+保存恢复状态清晰；完整本地交付页、用途预设/管理、显式范围、预检/摘要/
+可靠估算、等待队列、Quick Export、近期终态与完整报告保存；命名任务
+工作区保存/重置；沿现有主题统一密度、状态、Qt i18n 和字体质量。
+已实现项先核实并复用，只补真实差距，不重复实现或回退现有交互。
+
+固定 30/1 和 Confirm Canvas 是现有契约，改变前须同任务解决具体设计并
+同步受影响真实来源与测试；新公共边界/schema/跨 owner 事务按 repo-local
+movix-strategy 处理，已有 Accepted 答案直接执行。不要把调查建议直接当
+Accepted；有实质来源冲突或必须用户决定的问题才精确提问，同时继续独立
+工作。不要为常规实现、补文件清单或重复设计标签要求再次授权。
+
+必须保持唯一 Core/Project/history、媒体 admission、Qt translator 与主题
+owner、Workspace lifecycle、冻结任务和安全发布边界。导出严格遵守 Export
+PRD：不静默换 codec，不消费未提交草稿，不把选择/播放头隐式当范围，
+不改变已冻结任务；Retry 与当前工程新建分开。不做上传、远程渲染、AI、
+引擎重写、Light 主题或完整无障碍重开；不以假入口/fallback/双 writer
+制造完成。新增依赖先按仓库规则评估，不盲抄 FilmCraft 格式集合。
+
+按 §9.6 的依赖顺序持续实施，不停在计划、调查或第一小批。复用语义 Driver，
+覆盖 §9.7 的完整新建→导入→整理→剪辑→保存重开→真实 backend 导出→
+定位结果，以及拒绝/取消/stale/跨标签/失败/重试。完成聚焦、跨域、所需
+全量 pytest/round-trip/公共导入、真实 Qt 渲染、diff 与归属审计。临时
+文件及测试环境严格使用 AGENTS.md 指定的任务 tests/.tmp/ 路径。
+
+用户已授权以可自动断言的真实控件、Qt 渲染和真实 backend 结果替代其
+人工观察，不重复等待确认。物理声音、native dialog、DPI、设备与严格性能
+未覆盖部分如实列出；SSH 下按累计复验单 DEFERRED，不虚报也不暂停可执行
+自动验证。若有真正阻塞，交付已完成 diff、证据及具体剩余条件。
+
+结束前原位更新 §9 的实际实施状态/规则与证据入口，必要时更新 Context
+的一条能力/缺口摘要。最终按 FC-01～FC-10 逐项给出完成证据、修改文件、
+测试结果、未覆盖风险和下一安全动作；保持全部任务改动未暂存供复审。
+只有全部必需实现与自动验证完成，才称“本次对齐完成”。
+```

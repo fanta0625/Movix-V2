@@ -35,7 +35,7 @@
 | [EXPORT_DELIVERY_REQUIREMENTS_V0_1.md](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) | Delivery、preset、队列、retry与报告 |
 | [PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md](product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) | 性能观察、proxy/cache与analysis |
 | [COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md](product/COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md) | 命令、快捷键、焦点、键盘与辅助技术 |
-| [DESKTOP_EDITING_INTERACTION_AUDIT.md](product/DESKTOP_EDITING_INTERACTION_AUDIT.md) | 基础剪辑交互调查：剪映资料边界、Movix 入口差异、工具栏/功能库/属性编辑改造建议与验收脚本；§7 记录该批改造的实施状态与属性提交规则表，未列入 §7 的建议仍非已实现声明 |
+| [DESKTOP_EDITING_INTERACTION_AUDIT.md](product/DESKTOP_EDITING_INTERACTION_AUDIT.md) | 基础剪辑交互调查与实施规则：§7/§8 记录已有改造；§9 为 FilmCraft 创建到导出全流程、UI 样式/交互对齐调查、待实施计划、验收与一次性完整任务提示词，不代表已实现或 Accepted |
 | [RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md](product/RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md) | Recovery、Debug、Diagnostics与隐私 |
 | [INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md](product/INTERCHANGE_EXTENSIBILITY_REQUIREMENTS_V0_1.md) | 未来P2可评审稿，非正式基线 |
 
