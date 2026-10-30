@@ -35,6 +35,7 @@ try:
         QMainWindow,
         QMenu,
         QPushButton,
+        QSizePolicy,
         QStackedWidget,
         QStatusBar,
         QTabWidget,
@@ -361,9 +362,12 @@ from ._transition_inspection_panel import (
     _TransitionInspectionPanel,
 )
 from movix.app._transition_inspection import _inspect_transition
-from ._workspace_program_settings import (
-    _ProgramSettingsDialog,
-    _ProgramSettingsPanel,
+from ._workspace_program_settings import _ProgramSettingsPanel
+from ._workspace_new_project import _NewProjectDialog
+from ._recent_projects import (
+    _RecentProjectEntryState,
+    _entry_state,
+    _recent_projects_for_current_application,
 )
 from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
@@ -1060,6 +1064,62 @@ def _timeline_tool_projection(
     )
 
 
+class _ProjectPathStatusLabel(QLabel):
+    """Show the exact project path, elided from the left when space is short.
+
+    The full path stays in the tooltip and in the selectable path text, so a
+    narrow window never hides which file the current tab belongs to.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Preferred,
+        )
+        self.setMinimumWidth(0)
+        self.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._path_text = ""
+
+    @property
+    def path_text(self) -> str:
+        return self._path_text
+
+    def set_path(self, path: str) -> None:
+        self._path_text = path
+        self.setToolTip(path)
+        self._apply_elided_text()
+
+    def resizeEvent(self, event: QEvent) -> None:
+        super().resizeEvent(event)
+        self._apply_elided_text()
+
+    def _apply_elided_text(self) -> None:
+        if not self._path_text:
+            self.setText("")
+            return
+        metrics = self.fontMetrics()
+        available = max(0, self.width() - 8)
+        elided = metrics.elidedText(
+            self._path_text,
+            Qt.TextElideMode.ElideLeft,
+            available,
+        )
+        file_name = self._path_text.replace("\\", "/").rsplit("/", 1)[-1]
+        if file_name and not elided.endswith(file_name):
+            # Keep the file name readable: the directory prefix is what the
+            # user can drop first.
+            elided = metrics.elidedText(
+                file_name,
+                Qt.TextElideMode.ElideRight,
+                available,
+            )
+        self.setText(elided)
+
+
 @dataclass(frozen=True, slots=True)
 class _LibraryDropTarget:
     """One resolved functional-library drop target.
@@ -1381,7 +1441,7 @@ class WorkspaceWindow(QMainWindow):
             error_callback=self._accept_lifecycle_worker_error,
             idle_callback=self._lifecycle_workers_idle,
         )
-        self._program_settings_dialog_factory = _ProgramSettingsDialog
+        self._new_project_dialog_factory = _NewProjectDialog
         self._track_rename_dialog_factory = QInputDialog
         self._export_runtime_factory = _WorkspaceExportRuntime
         self.setWindowTitle("Movix")
@@ -1416,6 +1476,13 @@ class WorkspaceWindow(QMainWindow):
         self.setCentralWidget(self._page_host)
         status_bar = QStatusBar(self)
         status_bar.setObjectName("movix-status-bar")
+        self._project_path_label = _ProjectPathStatusLabel(status_bar)
+        self._project_path_label.setObjectName("movix-project-path-status")
+        self._project_path_label.setAccessibleName(
+            self.tr("Current project file")
+        )
+        self._project_path_label.setVisible(False)
+        status_bar.addWidget(self._project_path_label, 1)
         self._recovery_status_label = QLabel("", status_bar)
         self._recovery_status_label.setObjectName("movix-recovery-protection-status")
         self._recovery_status_label.setAccessibleName(
@@ -1477,11 +1544,19 @@ class WorkspaceWindow(QMainWindow):
             close_callback=self._consume_terminal_close_effect,
             viewport_callback=self._execute_timeline_viewport_effect,
         )
+        self._recent_projects = _recent_projects_for_current_application()
+        self._recent_projection_key: tuple[tuple[str, str, str], ...] | None = None
         self._welcome_page.recovery_recover_requested.connect(
             self._recover_candidate
         )
         self._welcome_page.recovery_manage_requested.connect(
             self._show_recovery_command
+        )
+        self._welcome_page.recent_open_requested.connect(
+            self._open_recent_project_path
+        )
+        self._welcome_page.recent_remove_requested.connect(
+            self._remove_recent_project_path
         )
         self._sync_from_workspace()
         self.start_project_recovery()
@@ -1494,6 +1569,15 @@ class WorkspaceWindow(QMainWindow):
             QEvent.Type.ActivationChange,
         }:
             self._window_chrome.sync_window_state()
+        if (
+            event_type is QEvent.Type.ActivationChange
+            and self.isActiveWindow()
+            and hasattr(self, "_recent_projects")
+        ):
+            # A file may have moved while Movix was inactive; the list is
+            # re-resolved on the user's real return to the window.
+            self._recent_projection_key = None
+            self._refresh_recent_projection()
         if (
             event_type is QEvent.Type.ActivationChange
             and not self.isActiveWindow()
@@ -1541,15 +1625,19 @@ class WorkspaceWindow(QMainWindow):
         initial = self._begin_target_dialog(CommandId.DOCUMENT_NEW, None)
         if initial is None:
             return None
-        target = path
-        if target is None:
-            target = self._choose_lifecycle_path(
-                (CommandId.DOCUMENT_NEW.value, None),
-                self._choose_new_path,
-            )
-        if target is None:
-            self._cancel_target_dialog(initial)
-            return None
+        dialog = self._new_project_dialog_factory(self, initial_path=path)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                self._cancel_target_dialog(initial)
+                return None
+            try:
+                target = dialog.project_path()
+                program_settings = dialog.program_settings()
+            except (ValueError, TypeError):
+                self._cancel_target_dialog(initial)
+                raise
+        finally:
+            dialog.deleteLater()
         target = target.resolve()
         project_name = target.stem
         if not project_name or project_name != project_name.strip():
@@ -1559,28 +1647,6 @@ class WorkspaceWindow(QMainWindow):
         if replace_existing and not self._confirm_exact_overwrite(target):
             self._cancel_target_dialog(initial)
             return None
-        dialog = self._program_settings_dialog_factory(
-            self,
-            fixed_edit_rate=FrameRate(30, 1),
-            title=self.tr("New Project Program Settings"),
-        )
-        try:
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                self._cancel_target_dialog(initial)
-                return None
-            try:
-                program_settings = dialog.program_settings()
-            except (ValueError, TypeError):
-                self._cancel_target_dialog(initial)
-                raise
-        finally:
-            dialog.deleteLater()
-        if (
-            program_settings.edit_rate.numerator != 30
-            or program_settings.edit_rate.denominator != 1
-        ):
-            self._cancel_target_dialog(initial)
-            raise ValueError("New Project edit rate must be exactly 30/1")
         request = NewWorkspaceProjectRequest(
             project_name,
             "Program",
@@ -1591,6 +1657,13 @@ class WorkspaceWindow(QMainWindow):
             initial.origin.captured_workspace_revision,
         )
         result = self._run_target_dialog_resume(initial, request)
+        if (
+            result is not None
+            and result.lifecycle_result is not None
+            and result.lifecycle_result.status
+            is WorkspaceLifecycleResultStatus.COMMITTED
+        ):
+            self._remember_recent_project(target)
         return None if result is None else result.lifecycle_result
 
     def open_project(
@@ -1615,6 +1688,13 @@ class WorkspaceWindow(QMainWindow):
             source.resolve(), initial.origin.captured_workspace_revision
         )
         result = self._run_target_dialog_resume(initial, request)
+        if (
+            result is not None
+            and result.lifecycle_result is not None
+            and result.lifecycle_result.status
+            is WorkspaceLifecycleResultStatus.COMMITTED
+        ):
+            self._remember_recent_project(source.resolve())
         return None if result is None else result.lifecycle_result
 
     def _open_source_monitor(
@@ -3318,7 +3398,15 @@ class WorkspaceWindow(QMainWindow):
                 origin.expected_session_revision,
                 origin.expected_project_revision,
             )
-        return self._run_target_dialog_resume(initial, request)
+        result = self._run_target_dialog_resume(initial, request)
+        if (
+            result is not None
+            and result.lifecycle_result is not None
+            and result.lifecycle_result.status
+            is WorkspaceLifecycleResultStatus.COMMITTED
+        ):
+            self._remember_recent_project(target.resolve())
+        return result
 
     def undo_current(self) -> WorkspaceCommandResult:
         return self._dispatch_edit_invocation(
@@ -4050,6 +4138,9 @@ class WorkspaceWindow(QMainWindow):
             if dirty:
                 title += " *"
         self.setWindowTitle(title)
+        project_path = "" if current_tab is None else str(current_tab.path)
+        self._project_path_label.set_path(project_path)
+        self._project_path_label.setVisible(bool(project_path))
         self._window_chrome.set_project_projection(
             title,
             dirty=dirty,
@@ -4066,6 +4157,8 @@ class WorkspaceWindow(QMainWindow):
                     self._welcome_page.focus_primary_action()
         if hasattr(self, "_recovery_timer"):
             self._refresh_recovery_projection()
+        if hasattr(self, "_recent_projects"):
+            self._refresh_recent_projection()
 
     def _sync_timeline_resource_runtimes(
         self,
@@ -14179,6 +14272,68 @@ class WorkspaceWindow(QMainWindow):
             self._welcome_page.project_recovery(entries, summary=summary)
         self._project_recovery_status(state)
 
+    def _refresh_recent_projection(self) -> None:
+        """Project the application-private list; it owns no Project truth."""
+
+        rows: list[tuple[str, str, str]] = []
+        for entry in self._recent_projects.entries():
+            state = _entry_state(entry)
+            parent = str(entry.local_path.parent)
+            if state == _RecentProjectEntryState.AVAILABLE:
+                label = f"{entry.name} · {parent}"
+                tooltip = entry.path
+            elif state == _RecentProjectEntryState.MISSING:
+                label = self.tr("%1 (missing) · %2").replace(
+                    "%1", entry.name
+                ).replace("%2", parent)
+                tooltip = self.tr("%1 was moved, renamed or deleted.").replace(
+                    "%1", entry.path
+                )
+            else:
+                label = self.tr("%1 (unreadable) · %2").replace(
+                    "%1", entry.name
+                ).replace("%2", parent)
+                tooltip = self.tr("%1 cannot be inspected.").replace(
+                    "%1", entry.path
+                )
+            rows.append((entry.path, label, tooltip))
+        key = tuple(rows)
+        if key == self._recent_projection_key:
+            return
+        self._recent_projection_key = key
+        summary = (
+            self.tr("Recent projects (%1):").replace("%1", str(len(rows)))
+            if rows
+            else ""
+        )
+        self._welcome_page.project_recent(tuple(rows), summary=summary)
+
+    def _remember_recent_project(self, path: Path) -> None:
+        try:
+            self._recent_projects.record(path)
+        except Exception:
+            pass
+        self._refresh_recent_projection()
+
+    def _remove_recent_project_path(self, path: str) -> None:
+        self._welcome_page.clear_feedback()
+        try:
+            self._recent_projects.remove(Path(path))
+        except Exception:
+            pass
+        self._refresh_recent_projection()
+
+    def _open_recent_project_path(self, path: str) -> None:
+        """Open one remembered path through the single Open lifecycle.
+
+        The remembered path is the exact target, so the Open flow does not ask
+        for it again; the command, admission and tab publication stay the ones
+        owned by ``DOCUMENT_OPEN``.
+        """
+
+        self.open_project(Path(path))
+        self._refresh_recent_projection()
+
     def _recovery_entry_detail(self, candidate: object) -> str:
         snapshot_time = getattr(candidate, "snapshot_time", None)
         if snapshot_time is None:
@@ -15886,19 +16041,6 @@ class WorkspaceWindow(QMainWindow):
     def _choose_save_path(self, title: str) -> Path | None:
         value, _ = QFileDialog.getSaveFileName(
             self, title, "", "Movix Project (*.movix)"
-        )
-        if not value:
-            return None
-        path = Path(value)
-        return path if path.suffix == ".movix" else path.with_suffix(".movix")
-
-    def _choose_new_path(self) -> Path | None:
-        value, _ = QFileDialog.getSaveFileName(
-            self,
-            "New Movix Project",
-            "",
-            "Movix Project (*.movix)",
-            options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if not value:
             return None

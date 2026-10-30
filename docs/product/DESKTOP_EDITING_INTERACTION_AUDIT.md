@@ -329,7 +329,9 @@ offscreen 截图只检查 Widgets 表面，不代表嵌入式 QQuickView 的最�
 用户要求对照本地 `E:\projects\filmcraft`，检查创建工程、导入、剪辑、
 保存恢复和导出全流程，以及 UI 样式和交互；本节持久化调查和完整任务计划。
 **本节为调查与待实施计划，不是 Accepted 设计、已完成声明或新的领域契约。**
-实施状态：未开始。本轮只读调查，随后仅编写本文与索引。
+实施状态：**部分实施**。2026-11-01 已完成 FC-01、FC-02 与 FC-07 的路径投影，
+并补正 FC-10 的对应静态文案与 Qt i18n；FC-03–FC-06、FC-08、FC-09 仍未实施。
+逐项状态、证据与剩余条件见 §9.9。
 
 调查时 Movix 为 `main`、HEAD `33f02ec`；这是历史定位，不是后续任务门禁。
 工作树已有 animation fixture 与 audio_playback vector JSON 改动，非本轮产物，
@@ -561,3 +563,48 @@ PRD：不静默换 codec，不消费未提交草稿，不把选择/播放头隐�
 测试结果、未覆盖风险和下一安全动作；保持全部任务改动未暂存供复审。
 只有全部必需实现与自动验证完成，才称“本次对齐完成”。
 ```
+
+### 9.9 实施状态（2026-11-01）
+
+本节记录 FC-01～FC-10 的真实状态、证据入口与剩余条件；未完成项不得按“已对齐”阅读。
+本轮只改 Qt/应用偏好与相应 Contract/Product 文本，没有新 Project schema、没有第二
+owner、没有为测试新增生产入口。
+
+| 编号 | 状态 | 本轮实际交付 | 证据 | 剩余条件 |
+| --- | --- | --- | --- | --- |
+| FC-01 首页与最近工程 | 已交付 | 唯一 application-private `_RecentProjectsOwner`（`src/movix/ui/qt/_recent_projects.py`）拥有排序/去重/12 条上限/移除与严格 JSON codec；QSettings 适配器与 per-application 绑定，未绑定（测试/直接构造窗口）时为 null owner，不写任何磁盘状态。Welcome 新增独立 `Recent projects` 分区（名称 + 父目录消歧、缺失/不可读标记与原因 tooltip、`从列表移除`），与恢复候选分区并列。点击条目走既有 `DOCUMENT_OPEN` 唯一 lifecycle（记忆路径即 exact target，不再弹路径选择），打开失败给出结构化原因且不产生假标签。New/Open/Save As 成功才记录；记录不进入 Project/history/dirty/revision。 | `tests/ui/test_qt_workspace_recent_projects.py`（owner 排序/上限/去重/移除/编码拒绝/缺失状态/写入失败，真实 Welcome 列表的键盘激活打开、缺失条目失败解释与移除、路径状态栏） | 真实鼠标 hover/DPI 与原生目录选择仍未在物理窗口验证（`DEFERRED`）；列表尚未显示"最近使用时间"文本（排序已按时间），也不支持列表内直接打开到指定标签位置 |
+| FC-02 新建工程 | 已交付 | 单一 `_NewProjectDialog`（`src/movix/ui/qt/_workspace_new_project.py`）同屏组织名称、位置（含目录选择）、横/竖/自定义画幅、常用精确帧率（23.976=24000/1001、24、25、29.97=30000/1001、30、50、59.94=60000/1001、60 与自定义精确有理数）和高级精确设置；表单有效即确认，`Create` 直接提交，不再有独立 `Confirm Canvas`，也不再固定 30/1。无效字段禁用 `Create` 并给出 typed 原因；取消、无效、覆盖拒绝均零副作用。名称校验与 exact target 共用唯一 `_project_stem()` 归一：最多去掉一个大小写不敏感的 `.movix` 后缀（`plain`、`name.with.dots`、`with.movix`、`with.MOVIX` 均有效），后缀之后为空（`.movix`/`.MOVIX`）在表单内以可翻译字段错误拒绝，`Create` 禁用且不关闭 dialog、不 dispatch、不产生文件或标签；dialog 默认标题走 Qt i18n（zh_CN 为“新建工程”）。`.movix` exact path、覆盖确认、stale token、单事务与合法图校验全部保留。旧 `_ProgramSettingsDialog` 与 `_choose_new_path` 已删除，不存在第二路由。 | `tests/ui/test_qt_workspace_commands.py`（对话框有效/无效矩阵、精确帧率、连续 dialog 隔离、单一 continuation、覆盖拒绝、取消零副作用）、`tests/ui/test_qt_workspace_welcome.py`、`tests/ui/test_qt_workspace_window.py`、`tests/ui/test_qt_timeline_playhead_transport_semantic.py`、`tests/ui/test_program_monitor_refresh.py` | Product/Contract 已同批更新：[DOC-001](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、Workspace §6.3、[Workspace Lifecycle §13.2.10](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 的 2026-11-01 修订。物理窗口下的原生目录选择与 DPI 仍 `DEFERRED` |
+| FC-03 导入反馈 | 未实施 | 既有探测/流选择/审阅未改 | 既有 `tests/ui/test_qt_media_import_review.py` | 批量完成/失败/取消摘要与"完成后定位本次素材"未实现 |
+| FC-04 素材整理 | 未实施 | 既有素材箱树/搜索/筛选/批量归属未改 | 既有 `tests/ui/test_qt_media_bins_semantic.py` | 素材箱拖放归属、紧凑列表视图仍缺 |
+| FC-05 剪辑发现性与手势 | 未实施（核查未做） | — | 既有 §7/§8 证据 | 菜单/工具/快捷键与焦点一致性核查、多选 Inspector 共同/混合值仍未做 |
+| FC-06 参数编辑 | 未实施（核查未做） | — | 既有 §7.3 规则表与 `tests/ui/test_property_commit_boundaries_semantic.py` | 各面板提交规则的一致性复核与标签/数值统一未做 |
+| FC-07 保存与恢复呈现 | 部分交付 | 状态栏新增 `_ProjectPathStatusLabel`（`movix-project-path-status`）：显示当前标签工程的 exact 路径，空间不足时从左侧省略并始终保留文件名，完整路径在 tooltip 与 `path_text`；无标签时隐藏。与既有标题 dirty 标记、`Saved`/`Unsaved changes` 与恢复保护状态/Retry 并存；保存失败不清 dirty、不关标签的既有语义未改 | `tests/ui/test_qt_workspace_recent_projects.py::test_status_bar_shows_the_exact_current_project_path`、`tests/ui/test_qt_workspace_layout_geometry.py`、`tests/ui/test_qt_context_inspector.py` | Recent 与恢复的进一步分区文案、Save/Open 失败后的可执行动作细化未做 |
+| FC-08 完整交付 | 未实施 | — | 既有 Export 契约与测试 | 用途预设/管理、显式 Sequence In/Out、预检/摘要/估算、等待队列、Quick Export、近期终态与完整报告仍未交付；这是本计划最大剩余项，需先解决队列 owner 与持久化边界 |
+| FC-09 工作区与密度 | 未实施 | 既有 splitter 与应用级布局记忆未改 | `tests/ui/test_qt_workspace_layout_geometry.py` | 命名任务布局（剪辑/调色/音频/交付）与保存/恢复默认未做 |
+| FC-10 样式与文字质量 | 部分交付 | Welcome 页与新建表单的全部用户可见静态文案改走既有 Qt i18n（新增 `_WelcomePage`/`_WelcomeRecentSection`/`_NewProjectDialog`/`WorkspaceWindow` 上下文，`lrelease` 重建 `movix_zh_CN.qm`，1895 条 0 unfinished）；状态栏路径标签复用唯一 token/QSS owner。字段错误逐项显示而不是只变红 | `tests/ui/test_qt_translation.py::test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue` | 既有 offscreen 截图方框字形的根因是当前环境 `QFontDatabase.families()` 为空（无字体后端），测试用 `qt_render_font` 注册系统字体后才可读；正式窗口使用系统字体，结论仍待物理窗口重拍确认。全仓其余面板的硬编码文案与密度统一未做 |
+
+本轮验证：`tests/ui/test_qt_workspace_commands.py`、
+`tests/ui/test_qt_workspace_welcome.py`、`tests/ui/test_qt_application_entry.py`、
+`tests/ui/test_qt_translation.py`、`tests/ui/test_qt_workspace_recent_projects.py`、
+`tests/ui/test_qt_timeline_playhead_transport_semantic.py`、
+`tests/ui/test_program_monitor_refresh.py`、`tests/ui/test_qt_workspace_layout_geometry.py`、
+`tests/ui/test_qt_context_inspector.py`、`tests/ui/test_qt_window_chrome.py`、
+`tests/ui/test_qt_semantic_ui.py`、`tests/ui/test_qt_semantic_theme.py`、
+`tests/ui/test_property_commit_boundaries_semantic.py`、`tests/ui/test_project_recovery_semantic.py`、
+`tests/ui/test_qt_media_bins_semantic.py` 与 `tests/app`（1546 项）全绿，证明状态栏路径标签
+在 1024×680 / 1280×720 / 1920×1080 与 1.25 文字缩放下不越界（自实现左侧省略、文件名保留、
+完整路径在 tooltip 与 `path_text`）。期间发现并修复了两个自引入缺陷：未知 QSS token
+（`text_muted`，由主题校验门拒绝）以及路径标签误继承 `_LibraryDropTarget` 的
+`@dataclass(frozen=True, slots=True)`。物理 DPI、原生目录选择、真实鼠标 hover 与整条
+`新建→导入→整理→剪辑→保存重开→导出` 用例仍未完成，因此**不得**宣称“本次对齐完成”。
+
+复审返修（2026-11-01）：①`_NewProjectDialog` 的名称校验与 `project_path()` 现共用
+`_project_stem()`，覆盖 `.movix`、`.MOVIX`、普通名称与带扩展名名称；后缀之外为空的
+名称在表单内显示可翻译错误（`The project name must be more than the .movix
+extension.`），`Create` 禁用、dialog 不结束、不 dispatch、不产生文件或标签。
+②dialog 默认窗口标题“New Project”接入既有 Qt i18n，`i18n/movix_zh_CN.ts` 新增
+`_NewProjectDialog`/“New Project”→“新建工程”与后缀错误两条文案，`lrelease` 重建
+`movix_zh_CN.qm`（1895 条 0 unfinished）；`tests/ui/test_qt_translation.py` 断言经正式
+调用方类属性创建的真实 dialog `windowTitle()=="新建工程"`，并断言无 catalogue 时回落原文。
+针对性回归：`tests/ui/test_qt_workspace_commands.py`+`test_qt_workspace_recent_projects.py`
++`test_qt_workspace_welcome.py` 共 121 passed，`tests/ui/test_qt_translation.py` 31 passed。

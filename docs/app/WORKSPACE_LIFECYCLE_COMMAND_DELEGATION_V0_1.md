@@ -2574,6 +2574,11 @@ native modal必须在打开前以immutable origin记录发起tab、发起对象�
 
 #### 13.2.10 Canvas / ProgramSettings产品纵切（AUTH-NPE-CUT-CAN-D1-001；REPAIR-NPE-CUT-CAN-D1-002）
 
+**2026-11-01 修订（FilmCraft 对齐 FC-02）**：New 的单表单同时承载名称/位置、
+横竖画幅、常用精确帧率与高级精确设置；`Create` 直接消费有效表单，不再要求独立
+`Confirm Canvas`，New 的 edit rate 不再固定 `30/1`。下面第 4–7 条、表单状态矩阵
+与末尾零副作用段落按本修订阅读；第 1–3 条（path/overwrite/publication 边界）不变。
+
 本节只冻结后继实现输入、命令与Qt边界，不建立Canvas session、Preview/Export preset或第二owner。Core `Project.sequence.program_settings`仍是唯一可写事实，准确shape为完整`ProgramSettings(edit_rate: FrameRate, canvas: ProgramCanvas)`；`ProgramCanvas`完整包含positive integer `width_pixels/height_pixels`与positive exact `pixel_aspect_ratio: Fraction`。合法v0.3 Project没有Canvas缺失状态，§13.2.2继续不含`CANVAS_UNSELECTED`。backend/profile不支持某个合法Canvas只在后继Export preflight返回其领域typed result，不改变这里的Project合法性。
 
 ##### New：path -> overwrite -> Canvas -> publication
@@ -2581,26 +2586,25 @@ native modal必须在打开前以immutable origin记录发起tab、发起对象�
 `DOCUMENT_NEW`仍使用§13.2.1已有`NEW_PROJECT_TARGET` dialog和唯一Router continuation，不新增dialog kind或resume DTO。Qt把整个New向导视为该dialog的一次origin-bound completion，步骤固定为：
 
 1. initial `dispatch(payload=None)`只登记command continuation并返回`DIALOG_REQUIRED`；此时不创建Workspace operation、path reservation、temp/file、ProjectSession、runtime或tab。
-2. 先选择规范absolute `.movix` target；取消path picker立即以matching `CommandDialogCancelledPayload`结束同一continuation。path改变会使此前全部overwrite与Canvas确认失效。
+2. 先确定规范absolute `.movix` target（2026-11-01起由同一表单的名称+位置字段给出，目录选择只是位置字段的一个辅助入口）；取消表单立即以matching `CommandDialogCancelledPayload`结束同一continuation。target改变会使此前全部overwrite结果失效。
 3. 若选择时观察到target已存在，必须对该exact canonical path显示独立overwrite确认；拒绝/取消结束整个New。该UI观察不替代Workspace的fresh path identity/replace validation；确认只令最终request显式携带`replace_existing=True`。
-4. 随后进入独立Canvas步骤。每次New必须创建全新的dialog-local草稿与未确认状态，不复用、缓存或恢复任何先前dialog的preset、raw signature或确认。New的edit rate只读显示为exact `FrameRate(30, 1)`，无可编辑rate控件。初始产品提供Landscape `1920 x 1080, PAR 1/1`、Portrait `1080 x 1920, PAR 1/1`与Custom三种选择；允许可见地预选Landscape作为建议，但预选展示和主动点击任一preset都只选择/投影本次草稿，不构成确认。Landscape、Portrait与Custom统一要求用户在本次dialog显式点击“Confirm Canvas”；只有完整`ProgramSettings`以exact integer/Fraction成功解析后，`canvas_confirmed`才绑定到exact raw signature并启用Create。
-5. 任何preset选择、width/height、PAR numerator/denominator或允许编辑的rate字段变化都立即清除`canvas_confirmed`并禁用Create；即使用户改回此前确认过的值或preset也不得自动恢复，必须再次点击“Confirm Canvas”。New的rate固定只读，因此rate失效分支适用于复用同一完整确认控件的legacy migration。确认、失效和草稿编辑均不创建Project/history，不推进dirty或任何revision。
-6. Qt在exact target已经选定后，以`project_name = target.stem`、`sequence_name = "Program"`、`timeline_name = "Timeline"`及解析通过的Canvas、固定30/1 rate构造完整`ProgramSettings`和`NewWorkspaceProjectRequest`；非法或不满足非空trimmed约束的stem在request构造前拒绝。只有已确认状态下的最终Create才调用一次`continue_pending()`。request的expected Workspace revision必须等于dialog origin捕获值；positive request本身仍不增加dialog ID，correlation只来自continuation。
+4. 随后进入**同一个** `_NewProjectDialog` 表单：名称、位置（含目录选择）、横/竖画幅、常用精确帧率与高级精确设置同屏组织。每次New必须创建全新的dialog-local草稿，不复用、缓存或恢复任何先前dialog的preset或字段值。画幅提供 Landscape `1920 x 1080, PAR 1/1`、Portrait `1080 x 1920, PAR 1/1` 与 Custom；帧率提供常用精确有理数 `24000/1001`（显示 `23.976`）、`24/1`、`25/1`、`30000/1001`（`29.97`）、`30/1`、`50/1`、`60000/1001`（`59.94`）、`60/1`，以及 Custom exact rate；默认建议为 Landscape + `30/1`。常用项与Custom都只把exact integer/Fraction写入本次草稿，不存float、不四舍五入。
+5. 该表单**自身就是确认**：`Create` 由字段有效性驱动，不再存在独立的“Confirm Canvas”步骤或`canvas_confirmed` raw-signature绑定。名称必须非空、两端无空白、不以句点结尾且不含`\ / : * ? " < > |`；位置必须是可检查的已存在目录；完整`ProgramSettings`必须能以exact integer/Fraction解析。任一字段、preset或帧率选择变化都立即重算有效性；无效时`Create`禁用并在同一表单显示typed字段原因，有效时立即启用。即使改回此前有效值也按当前字段重算，不保留任何确认状态。草稿编辑、无效、切换preset均不创建Project/history，不推进dirty或任何revision。
+6. Qt在用户点击`Create`时，以表单名称生成`target = location / f"{name}.movix"`，并以`project_name = target.stem`、`sequence_name = "Program"`、`timeline_name = "Timeline"`及表单解析出的完整`ProgramSettings`构造`NewWorkspaceProjectRequest`；非法或未通过表单有效性的草稿、非空trimmed约束不满足的stem在request构造前拒绝。只有有效表单的一次`Create`才调用一次`continue_pending()`。request的expected Workspace revision必须等于dialog origin捕获值；positive request本身仍不增加dialog ID，correlation只来自continuation。若表单给出的exact target已存在，仍按第3条在同一向导内显示exact-path覆盖确认。
 7. Workspace resume先重验token/origin/revision、完整request、path identity及overwrite事实，再按§6.2建立operation/reservation/staged owners；publication前再次复核。只有verified atomic publication成功后才以单一Workspace commit注册path并发布以持久Project name为display name的clean tab。外部文件publication是不可回退提交点；调用前必须已把内存commit准备成不可失败。
 
-Canvas确认状态矩阵固定如下：
+表单状态矩阵固定如下（2026-11-01 supersedes旧的`Confirm Canvas`矩阵）：
 
-| 事件 | 本次草稿 | `canvas_confirmed` | Create | Project/history/revision/publication |
-| --- | --- | --- | --- | --- |
-| 打开fresh New dialog | 可见预选Landscape及固定只读30/1 | `False` | disabled | 全部无变化 |
-| 点击Landscape或Portrait | 投影exact preset字段 | 清除为`False` | disabled | 全部无变化 |
-| 点击Custom | 进入exact字段编辑 | 清除为`False` | disabled | 全部无变化 |
-| 编辑任一允许字段，或改回此前值/preset | 保留本次raw草稿 | 清除为`False`且不自动恢复 | disabled | 全部无变化 |
-| 点击Confirm Canvas且完整解析成功 | 草稿不变 | 绑定当前exact raw signature | enabled | 全部无变化 |
-| 点击Confirm Canvas但解析失败 | 保留可修正草稿与typed字段反馈 | `False` | disabled | 全部无变化 |
-| 点击Create | 只允许消费仍匹配当前raw signature的确认 | 在dialog完成前保持匹配 | 仅此时调用一次continuation | 只有后续verified publication成功才创建clean tab |
+| 事件 | 本次草稿 | Create | Project/history/revision/publication |
+| --- | --- | --- | --- |
+| 打开fresh New dialog | 建议Landscape + `30/1`，名称/位置取自exact target或空 | 仅当字段全部有效时enabled | 全部无变化 |
+| 点击Landscape或Portrait | 投影exact preset字段并保持可编辑性区分 | 按当前有效性立即重算 | 全部无变化 |
+| 选择常用帧率 | 写入该exact有理数，rate字段只读 | 按当前有效性立即重算 | 全部无变化 |
+| 选择Custom frame或Custom exact rate | 开放对应exact字段并展开高级区 | 按当前有效性立即重算 | 全部无变化 |
+| 编辑任一名/位置/精确字段，或改回此前值 | 保留本次raw草稿 | 无效时disabled并显示typed原因；有效时enabled | 全部无变化 |
+| 点击Create | 只允许消费当前有效草稿 | enabled | 仅在有效时调用一次continuation；后续verified publication成功才创建clean tab |
 
-path/overwrite/Canvas/name raw非法在Qt内保持dialog并且不调用Router；Core typed construction失败同样只形成字段错误。Workspace origin stale消费/retire旧token并要求重新发起New；target observation或overwrite条件在owner admission前改变时释放任何已取得reservation/staged candidate，并以可修正typed dialog结果要求重新确认exact path。用户Cancel、未确认Create、overwrite拒绝、所有publication前typed拒绝/`NOT_PUBLISHED`都保证零新文件、零tab、零published Project、零reservation/staged owner泄漏；不得先创建空白30/1工程再补Canvas，不得从媒体、窗口形状或最后一次选择猜Canvas，也不得建立跨dialog confirmation owner、registry、cache或持久状态。legacy migration仍必须显式确认完整ProgramSettings，不因New固定rate或preset存在而削弱。
+path/overwrite/name/Canvas/rate raw非法在Qt内保持dialog并且不调用Router；Core typed construction失败同样只形成字段错误。Workspace origin stale消费/retire旧token并要求重新发起New；target observation或overwrite条件在owner admission前改变时释放任何已取得reservation/staged candidate，并以可修正typed dialog结果要求重新确认exact path。用户Cancel、无效Create、overwrite拒绝、所有publication前typed拒绝/`NOT_PUBLISHED`都保证零新文件、零tab、零published Project、零reservation/staged owner泄漏；不得先创建空白工程再补Canvas，不得从媒体、窗口形状或最后一次选择猜Canvas或rate，也不得建立跨dialog confirmation owner、registry、cache或持久状态。legacy migration仍必须显式提供并确认完整ProgramSettings；New不再固定rate，但也没有隐式默认覆盖用户未确认的显式输入。
 
 ##### Existing Project Apply的唯一事务
 

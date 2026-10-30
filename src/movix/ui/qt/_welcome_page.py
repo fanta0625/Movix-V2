@@ -309,38 +309,123 @@ class _WelcomeRecoverySection(QWidget):
             self.recover_requested.emit(value)
 
 
+class _WelcomeRecentSection(QWidget):
+    """Recent projects, kept separate from the recovery candidates."""
+
+    open_requested = Signal(str)
+    remove_requested = Signal(str)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-welcome-recent-section")
+        heading = QLabel(self.tr("Recent projects"), self)
+        heading.setObjectName("movix-welcome-recent-heading")
+        self.summary = QLabel("", self)
+        self.summary.setObjectName("movix-welcome-recent-summary")
+        self.summary.setWordWrap(True)
+        self.list = QListWidget(self)
+        self.list.setObjectName("movix-welcome-recent-list")
+        self.list.setAccessibleName(self.tr("Recent projects"))
+        self.list.setMaximumHeight(168)
+        self.list.itemActivated.connect(self._activate_item)
+        self.list.itemDoubleClicked.connect(self._activate_item)
+        self.list.currentItemChanged.connect(self._sync_remove_state)
+        self.remove_button = QPushButton(self.tr("Remove from list"), self)
+        self.remove_button.setObjectName("movix-welcome-recent-remove")
+        self.remove_button.setAutoDefault(False)
+        self.remove_button.setEnabled(False)
+        self.remove_button.clicked.connect(self._remove_current)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(heading)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.list)
+        layout.addWidget(self.remove_button)
+        self.setVisible(False)
+
+    def project(self, rows: Sequence[tuple[str, str, str]], *, summary: str) -> None:
+        """Project ``(path, label, tooltip)`` rows without owning them."""
+
+        current = self.list.currentItem()
+        selected = (
+            None
+            if current is None
+            else current.data(Qt.ItemDataRole.UserRole)
+        )
+        self.list.clear()
+        for path, label, tooltip in rows:
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setToolTip(tooltip)
+            self.list.addItem(item)
+            if selected is not None and path == selected:
+                self.list.setCurrentItem(item)
+        self.summary.setText(summary)
+        self.setVisible(bool(rows))
+        self._sync_remove_state()
+
+    def _sync_remove_state(self, *_args: object) -> None:
+        self.remove_button.setEnabled(self.list.currentItem() is not None)
+
+    def _activate_item(self, item: QListWidgetItem) -> None:
+        value = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(value, str) and value:
+            self.open_requested.emit(value)
+
+    def _remove_current(self) -> None:
+        item = self.list.currentItem()
+        if item is None:
+            return
+        value = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(value, str) and value:
+            self.remove_requested.emit(value)
+
+
 class _WelcomePage(QWidget):
     """A presentation-only page backed by the shell's existing actions."""
 
     recovery_recover_requested = Signal(str)
     recovery_manage_requested = Signal()
+    recent_open_requested = Signal(str)
+    recent_remove_requested = Signal(str)
 
     def __init__(self, new_action: QAction, open_action: QAction, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("movix-welcome-page")
-        self.setAccessibleName("Movix Welcome")
+        self.setAccessibleName(self.tr("Movix Welcome"))
 
         self._new_action = new_action
         self._open_action = open_action
 
         title = QLabel("Movix", self)
         title.setObjectName("movix-welcome-title")
-        description = QLabel("创建新工程或打开已有工程", self)
+        description = QLabel(
+            self.tr("Create a new project or open an existing one"), self
+        )
         description.setWordWrap(True)
 
-        self._new_visual = _WelcomeActionVisual("New Project", "movix-welcome-new", self)
+        self._new_visual = _WelcomeActionVisual(
+            self.tr("New Project"), "movix-welcome-new", self
+        )
         self.new_button = self._new_visual.button
-        self.new_button.setAccessibleName("New Project")
+        self.new_button.setAccessibleName(self.tr("New Project"))
         self.new_button.clicked.connect(self._new_action.trigger)
 
         self._open_visual = _WelcomeActionVisual(
-            "Open Project",
+            self.tr("Open Project"),
             "movix-welcome-open",
             self,
         )
         self.open_button = self._open_visual.button
-        self.open_button.setAccessibleName("Open Project")
+        self.open_button.setAccessibleName(self.tr("Open Project"))
         self.open_button.clicked.connect(self._open_action.trigger)
+
+        self.recent_section = _WelcomeRecentSection(self)
+        self.recent_section.open_requested.connect(self.recent_open_requested.emit)
+        self.recent_section.remove_requested.connect(
+            self.recent_remove_requested.emit
+        )
 
         self.recovery_section = _WelcomeRecoverySection(self)
         self.recovery_section.recover_requested.connect(
@@ -352,7 +437,7 @@ class _WelcomePage(QWidget):
 
         self.feedback = QLabel("", self)
         self.feedback.setObjectName("movix-welcome-feedback")
-        self.feedback.setAccessibleName("Welcome feedback")
+        self.feedback.setAccessibleName(self.tr("Welcome feedback"))
         self.feedback.setWordWrap(True)
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
 
@@ -364,12 +449,18 @@ class _WelcomePage(QWidget):
         layout.addWidget(title)
         layout.addWidget(description)
         layout.addLayout(buttons)
+        layout.addWidget(self.recent_section)
         layout.addWidget(self.recovery_section)
         layout.addWidget(self.feedback)
         layout.addStretch(1)
 
         self.setTabOrder(self.new_button, self.open_button)
-        self.setTabOrder(self.open_button, self.recovery_section.list)
+        self.setTabOrder(self.open_button, self.recent_section.list)
+        self.setTabOrder(self.recent_section.list, self.recent_section.remove_button)
+        self.setTabOrder(
+            self.recent_section.remove_button,
+            self.recovery_section.list,
+        )
         self.setTabOrder(
             self.recovery_section.list,
             self.recovery_section.manage_button,
@@ -386,6 +477,15 @@ class _WelcomePage(QWidget):
     ) -> None:
         """Publish the recovery projection owned by the recovery owner."""
         self.recovery_section.project(entries, summary=summary)
+
+    def project_recent(
+        self,
+        rows: Sequence[tuple[str, str, str]],
+        *,
+        summary: str,
+    ) -> None:
+        """Publish the recent-list projection owned by UI preferences."""
+        self.recent_section.project(rows, summary=summary)
 
     def _sync_action_state(self) -> None:
         for visual, action in (

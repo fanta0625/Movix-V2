@@ -205,7 +205,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 - 多Sequence是P1。第一代目标Project内部也只能有一个Sequence和一个排他Timeline graph，不得把额外graph作为隐藏库存；未来多Sequence必须另行版本化设计。
 - `DEC-PJM-TARGET-001`与v0.3 Contract已经冻结第一代Sequence/Core graph映射：exactly one Sequence + exactly one排他graph；legacy单Timeline只接受显式exact迁移，legacy多Timelinetyped阻塞且源文件不变。
 - ProgramSettings已经冻结为edit rate和完整Canvas的持久唯一owner。当前Canvas foundation仍是session-only且不进入Project JSON，当前Core仍plural/main，writer仍为v0.2；这些是未实现差距，不是仍待设计的目标政策。
-- New必须让用户显式选择并保存第一代唯一Sequence的ProgramSettings，唯一Sequence自动成为当前节目；新工程edit rate继续遵循`DOC-001`固定30/1，完整Canvas必须显式提供，不得由媒体、窗口或session-only Canvas猜测。当前New尚未接入目标模型。
+- New必须让用户在同一表单显式提供并保存第一代唯一Sequence的ProgramSettings（名称/位置、横竖画幅、常用精确帧率或自定义精确有理数、高级精确设置），唯一Sequence自动成为当前节目；表单有效时执行Create即确认，不再有独立确认步骤，edit rate也不再固定30/1。完整ProgramSettings必须来自用户输入，不得由媒体、窗口、session-only Canvas或上一次选择猜测。
 
 ## 7. 切换、关闭与 Exit 的产品行为
 

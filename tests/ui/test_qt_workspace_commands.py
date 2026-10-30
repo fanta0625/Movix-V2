@@ -166,18 +166,16 @@ def _wait_for_preview_admission(runtime) -> None:
 def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
     from PySide6.QtWidgets import QDialog
     from movix.ui.qt import product_shell
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _ConfirmedLandscapeDialog(_ProgramSettingsDialog):
+    class _AcceptedNewProjectDialog(_NewProjectDialog):
         def exec(self):
-            self.landscape.click()
-            self.confirm()
             return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(
         product_shell,
-        "_ProgramSettingsDialog",
-        _ConfirmedLandscapeDialog,
+        "_NewProjectDialog",
+        _AcceptedNewProjectDialog,
     )
 
 
@@ -459,20 +457,40 @@ def _assert_program_settings_panel_layout(panel) -> None:
     )
 
 
-def _assert_program_settings_dialog_layout(dialog) -> None:
-    _assert_program_settings_fields_layout(dialog.fields)
-    fields = dialog.fields
-    content_rows = [row.translated(fields.pos()) for row in _field_rows(fields)]
-    assert all(
-        not row.intersects(control.geometry())
-        for row in content_rows
-        for control in (
-            dialog.suggestion,
-            dialog.confirm_button,
+def _assert_new_project_dialog_layout(dialog) -> None:
+    app = _app()
+    app.processEvents()
+    content = dialog._scroll_area.widget()
+    assert content is not None
+    for editor in (dialog.name, dialog.location):
+        assert (
+            editor.fontMetrics().boundingRect(editor.text()).height()
+            <= editor.height()
+        )
+    blocks = tuple(
+        block
+        for block in (
+            dialog.aspect_group,
+            dialog.frame_rate,
+            dialog.advanced_toggle,
+            dialog.advanced_group,
+            dialog.summary,
             dialog.feedback,
             dialog.buttons,
         )
+        if block.isVisible()
     )
+    rects = [
+        block.rect().translated(block.mapTo(content, QPoint(0, 0)))
+        for block in blocks
+    ]
+    assert all(rect.width() <= content.width() for rect in rects)
+    assert all(
+        previous.bottom() <= current.top()
+        for previous, current in zip(rects, rects[1:])
+    )
+    if dialog.advanced_group.isVisible():
+        _assert_program_settings_fields_layout(dialog.fields)
 
 
 def _assert_program_settings_scroll_reaches(scroll_area, widgets) -> None:
@@ -624,59 +642,342 @@ def test_program_settings_panel_layout_survives_editor_size_and_font_growth(
     _dispose(window)
 
 
-def test_program_settings_dialog_layout_survives_font_growth() -> None:
+def test_new_project_dialog_layout_survives_font_growth(tmp_path: Path) -> None:
     app = _app()
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    dialog = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
-    dialog.resize(480, 240)
+    dialog = _NewProjectDialog(initial_path=tmp_path / "layout-form.movix")
+    dialog.resize(520, 420)
     dialog.show()
     app.processEvents()
-    _assert_program_settings_dialog_layout(dialog)
+    _assert_new_project_dialog_layout(dialog)
 
     enlarged = dialog.font()
     enlarged.setPointSize(enlarged.pointSize() + 8)
     dialog.setFont(enlarged)
     app.processEvents()
-    _assert_program_settings_dialog_layout(dialog)
+    _assert_new_project_dialog_layout(dialog)
+
+    dialog.custom.click()
+    dialog.advanced_toggle.setChecked(True)
+    app.processEvents()
+    _assert_new_project_dialog_layout(dialog)
+
     scroll_area = dialog.findChild(
         QScrollArea,
-        "program-settings-dialog-scroll-area",
+        "new-project-dialog-scroll-area",
     )
     assert scroll_area is not None
-    dialog_widgets = (
-        dialog.landscape,
-        dialog.fields.width,
-        dialog.fields.height,
-        dialog.fields.par_numerator,
-        dialog.fields.par_denominator,
-        dialog.fields.rate_numerator,
-        dialog.fields.rate_denominator,
-        dialog.confirm_button,
-        dialog.create_button,
-        dialog.buttons.button(dialog.buttons.StandardButton.Cancel),
-    )
     _assert_program_settings_scroll_reaches(
         scroll_area,
         (
+            dialog.name,
+            dialog.location,
             dialog.landscape,
             dialog.portrait,
             dialog.custom,
+            dialog.frame_rate,
             *dialog.fields.editors,
-            dialog.confirm_button,
+            dialog.summary,
             dialog.feedback,
             dialog.create_button,
-            dialog.buttons.button(dialog.buttons.StandardButton.Cancel),
+            dialog.cancel_button,
         ),
     )
-    dialog.landscape.click()
-    dialog.confirm()
-    _assert_tab_sequence(dialog_widgets)
-    _assert_tab_sequence(dialog_widgets, backward=True)
-    dialog.feedback.setText("Program Settings dialog feedback " * 20)
+    # Radios inside one QGroupBox form a single tab stop (arrow keys move
+    # within the group), so the linear Tab sequence is asserted per segment.
+    _assert_tab_sequence((dialog.name, dialog.location, dialog.location_browse))
+    dialog.location_browse.setFocus(Qt.FocusReason.OtherFocusReason)
+    app.processEvents()
+    QTest.keyClick(dialog.location_browse, Qt.Key.Key_Tab)
+    app.processEvents()
+    assert app.focusWidget() in (dialog.landscape, dialog.portrait, dialog.custom)
+    trailing_widgets = (
+        dialog.frame_rate,
+        dialog.advanced_toggle,
+        *dialog.fields.editors,
+        dialog.create_button,
+        dialog.cancel_button,
+    )
+    _assert_tab_sequence(trailing_widgets)
+    _assert_tab_sequence(trailing_widgets, backward=True)
+    dialog.frame_rate.setFocus(Qt.FocusReason.OtherFocusReason)
+    app.processEvents()
+    QTest.keyClick(
+        dialog.frame_rate,
+        Qt.Key.Key_Tab,
+        Qt.KeyboardModifier.ShiftModifier,
+    )
+    app.processEvents()
+    assert app.focusWidget() in (dialog.landscape, dialog.portrait, dialog.custom)
+    dialog.feedback.setText("New project dialog feedback " * 20)
     _assert_program_settings_scroll_reaches(scroll_area, (dialog.feedback,))
     dialog.deleteLater()
     app.processEvents()
+
+
+def test_new_project_dialog_defaults_to_a_valid_landscape_30_rate_form(
+    tmp_path: Path,
+) -> None:
+    _app()
+    from movix.ui.qt._workspace_new_project import COMMON_FRAME_RATES
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    dialog = _NewProjectDialog(initial_path=tmp_path / "default-form.movix")
+    assert dialog.landscape.isChecked()
+    assert dialog.name.text() == "default-form"
+    assert dialog.location.text() == str(tmp_path)
+    assert dialog.create_button.isEnabled()
+    assert dialog.feedback.text() == ""
+    assert dialog.fields.rate_numerator.isReadOnly()
+    assert dialog.fields.width.isReadOnly()
+    assert dialog.program_settings() == _new_settings()
+    assert dialog.project_path() == tmp_path / "default-form.movix"
+    assert dialog.summary.text().startswith("1920 × 1080")
+    labels = tuple(label for label, _rate in COMMON_FRAME_RATES)
+    assert labels == ("23.976", "24", "25", "29.97", "30", "50", "59.94", "60")
+    assert dialog.frame_rate.currentData() == (30, 1)
+    dialog.deleteLater()
+
+
+def test_new_project_dialog_offers_exact_common_rates_and_vertical_frame(
+    tmp_path: Path,
+) -> None:
+    _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    dialog = _NewProjectDialog(initial_path=tmp_path / "rates.movix")
+    for row in range(dialog.frame_rate.count() - 1):
+        dialog.frame_rate.setCurrentIndex(row)
+        dialog.frame_rate.activated.emit(row)
+        numerator, denominator = dialog.frame_rate.itemData(row)
+        assert dialog.program_settings().edit_rate == FrameRate(
+            numerator, denominator
+        )
+    dialog.frame_rate.setCurrentIndex(0)
+    dialog.frame_rate.activated.emit(0)
+    assert dialog.program_settings().edit_rate == FrameRate(24_000, 1_001)
+    assert dialog.fields.rate_numerator.text() == "24000"
+    assert dialog.fields.rate_denominator.text() == "1001"
+    assert dialog.fields.rate_numerator.isReadOnly()
+
+    dialog.portrait.click()
+    assert dialog.program_settings() == ProgramSettings(
+        FrameRate(24_000, 1_001),
+        ProgramCanvas(1_080, 1_920, Fraction(1, 1)),
+    )
+    assert dialog.fields.height.isReadOnly()
+
+    dialog.custom.click()
+    assert not dialog.fields.width.isReadOnly()
+    dialog.fields.width.setText("2048")
+    dialog.fields.height.setText("858")
+    dialog.fields.par_numerator.setText("4")
+    dialog.fields.par_denominator.setText("3")
+    assert dialog.create_button.isEnabled()
+    assert dialog.program_settings() == ProgramSettings(
+        FrameRate(24_000, 1_001),
+        ProgramCanvas(2_048, 858, Fraction(4, 3)),
+    )
+
+    custom_row = dialog.frame_rate.count() - 1
+    dialog.frame_rate.setCurrentIndex(custom_row)
+    dialog.frame_rate.activated.emit(custom_row)
+    assert not dialog.fields.rate_numerator.isReadOnly()
+    dialog.fields.rate_numerator.setText("48000")
+    dialog.fields.rate_denominator.setText("1001")
+    assert dialog.create_button.isEnabled()
+    assert dialog.program_settings().edit_rate == FrameRate(48_000, 1_001)
+    dialog.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected_fragment"),
+    (
+        (lambda dialog: dialog.name.setText(""), "project name"),
+        (lambda dialog: dialog.name.setText("   "), "project name"),
+        (lambda dialog: dialog.name.setText(" padded "), "space"),
+        (lambda dialog: dialog.name.setText("trailing."), "period"),
+        (lambda dialog: dialog.name.setText("bad:name"), "cannot contain"),
+        (lambda dialog: dialog.location.setText(""), "folder"),
+        (
+            lambda dialog: dialog.location.setText("/does/not/exist/movix"),
+            "does not exist",
+        ),
+        (
+            lambda dialog: dialog.custom.click()
+            or dialog.fields.width.setText("not-an-integer"),
+            "width",
+        ),
+        (
+            lambda dialog: dialog.custom.click()
+            or dialog.fields.height.setText("0"),
+            "greater than zero",
+        ),
+        (
+            lambda dialog: dialog.custom.click()
+            or dialog.fields.par_denominator.setText("0"),
+            "greater than zero",
+        ),
+        (
+            lambda dialog: dialog.frame_rate.setCurrentIndex(
+                dialog.frame_rate.count() - 1
+            )
+            or dialog.fields.rate_numerator.setText("0"),
+            "greater than zero",
+        ),
+    ),
+)
+def test_new_project_dialog_disables_create_with_a_typed_reason(
+    tmp_path: Path,
+    mutate,
+    expected_fragment: str,
+) -> None:
+    _app()
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    dialog = _NewProjectDialog(initial_path=tmp_path / "invalid.movix")
+    assert dialog.create_button.isEnabled()
+    mutate(dialog)
+    assert not dialog.create_button.isEnabled()
+    assert expected_fragment in dialog.feedback.text()
+    with pytest.raises(ValueError):
+        dialog.program_settings()
+    dialog.deleteLater()
+
+
+def test_new_project_dialogs_are_isolated_drafts(tmp_path: Path) -> None:
+    _app()
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    first = _NewProjectDialog(initial_path=tmp_path / "first.movix")
+    first.portrait.click()
+    first.custom.click()
+    first.fields.width.setText("2048")
+    first.fields.height.setText("858")
+
+    second = _NewProjectDialog(initial_path=tmp_path / "second.movix")
+    assert second.landscape.isChecked()
+    assert second.fields.width.text() == "1920"
+    assert second.fields.height.text() == "1080"
+    assert second.name.text() == "second"
+    assert second.create_button.isEnabled()
+
+    third = _NewProjectDialog()
+    assert third.name.text() == ""
+    assert not third.create_button.isEnabled()
+    assert third.location.text() != ""
+    for dialog in (first, second, third):
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("name", "expected_file_name"),
+    (
+        ("plain-name", "plain-name.movix"),
+        ("name.with.dots", "name.with.dots.movix"),
+        ("with.movix", "with.movix"),
+        ("with.MOVIX", "with.movix"),
+        ("name.with.dots.movix", "name.with.dots.movix"),
+        ("UPPER", "UPPER.movix"),
+    ),
+)
+def test_new_project_dialog_accepts_one_optional_movix_suffix(
+    tmp_path: Path,
+    name: str,
+    expected_file_name: str,
+) -> None:
+    _app()
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    dialog = _NewProjectDialog(initial_path=tmp_path / "seed.movix")
+    dialog.name.setText(name)
+    assert dialog.create_button.isEnabled()
+    assert dialog.feedback.text() == ""
+    assert dialog.project_path() == tmp_path / expected_file_name
+    assert dialog.project_path().name == expected_file_name
+    dialog.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("name", "expected_fragment"),
+    (
+        (".movix", "more than the .movix extension"),
+        (".MOVIX", "more than the .movix extension"),
+        ("   ", "project name"),
+        ("", "project name"),
+        (" spaced.movix", "space"),
+        ("spaced .movix", "space"),
+        ("trailing..movix", "period"),
+        ("bad:name.movix", "cannot contain"),
+        ("bad/name", "cannot contain"),
+    ),
+)
+def test_new_project_dialog_rejects_names_without_a_project_stem(
+    tmp_path: Path,
+    name: str,
+    expected_fragment: str,
+) -> None:
+    _app()
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    dialog = _NewProjectDialog(initial_path=tmp_path / "seed.movix")
+    dialog.name.setText(name)
+    assert not dialog.create_button.isEnabled()
+    assert expected_fragment in dialog.feedback.text()
+    # The form stays open: an explicit Create with invalid input never accepts.
+    dialog.show()
+    dialog.create_button.click()
+    dialog.accept()
+    _app().processEvents()
+    assert dialog.result() == QDialog.DialogCode.Rejected.value
+    assert dialog.isVisible()
+    assert expected_fragment in dialog.feedback.text()
+    with pytest.raises(ValueError):
+        dialog.program_settings()
+    dialog.close()
+    dialog.deleteLater()
+
+
+def test_new_project_dialog_extension_only_name_dispatches_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _app()
+    from PySide6.QtWidgets import QDialog
+    from movix.app import CommandResultStatus
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    class _ExtensionOnlyDialog(_NewProjectDialog):
+        def exec(self):
+            self.name.setText(".movix")
+            assert not self.create_button.isEnabled()
+            self.create_button.click()
+            self.accept()
+            assert self.result() == QDialog.DialogCode.Rejected.value
+            assert self.feedback.text()
+            return QDialog.DialogCode.Rejected
+
+    window = WorkspaceWindow()
+    window._new_project_dialog_factory = _ExtensionOnlyDialog
+    resumed = []
+    monkeypatch.setattr(
+        window,
+        "_run_target_dialog_resume",
+        lambda initial, payload: resumed.append(payload),
+    )
+    target = (tmp_path / ".movix").resolve()
+
+    assert window.new_project(target) is None
+    assert resumed == []
+    assert not target.exists()
+    assert window.workspace.observe().tabs == ()
+    assert (
+        window._last_lifecycle_result.status
+        is CommandResultStatus.DIALOG_CANCELLED
+    )
+    _dispose(window)
 
 
 def _begin_exact_drag(window: WorkspaceWindow, runtime, clip_id: str) -> None:
@@ -2202,127 +2503,6 @@ def test_visual_drag_project_revision_publication_cancels_before_old_release(
     _dispose(window)
 
 
-def test_program_settings_dialog_requires_active_confirmation_and_exact_custom() -> None:
-    _app()
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
-
-    dialog = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
-    assert dialog.landscape.isChecked()
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    assert dialog.fields.rate_numerator.text() == "30"
-    assert dialog.fields.rate_denominator.text() == "1"
-    assert dialog.fields.rate_numerator.isReadOnly()
-
-    dialog.landscape.click()
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    with pytest.raises(ValueError, match="explicitly confirmed"):
-        dialog.program_settings()
-    dialog.confirm()
-    assert dialog.canvas_confirmed
-    assert dialog.create_button.isEnabled()
-    dialog.landscape.click()
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    dialog.confirm()
-
-    dialog.portrait.click()
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    dialog.confirm()
-    assert dialog.program_settings() == _new_settings(width=1_080, height=1_920)
-
-    dialog.landscape.click()
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-
-    dialog.custom.click()
-    dialog.fields.width.setText("2048")
-    dialog.fields.height.setText("858")
-    dialog.fields.par_numerator.setText("4")
-    dialog.fields.par_denominator.setText("3")
-    assert not dialog.canvas_confirmed
-    dialog.confirm()
-    assert dialog.canvas_confirmed
-    assert dialog.program_settings() == ProgramSettings(
-        FrameRate(30, 1),
-        ProgramCanvas(2_048, 858, Fraction(4, 3)),
-    )
-    dialog.fields.width.setText("2049")
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    dialog.fields.width.setText("2048")
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    dialog.confirm()
-    assert dialog.canvas_confirmed
-    assert dialog.create_button.isEnabled()
-    dialog.deleteLater()
-
-
-def test_program_settings_dialog_confirmation_is_isolated_across_consecutive_new_dialogs() -> None:
-    _app()
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
-
-    first = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
-    first.landscape.click()
-    first.confirm()
-    assert first.canvas_confirmed
-    assert first.create_button.isEnabled()
-
-    second = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
-    second.portrait.click()
-    assert not second.canvas_confirmed
-    assert not second.create_button.isEnabled()
-
-    third = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
-    third.custom.click()
-    third.fields.width.setText("2048")
-    third.fields.height.setText("858")
-    third.fields.par_numerator.setText("4")
-    third.fields.par_denominator.setText("3")
-    assert not third.canvas_confirmed
-    assert not third.create_button.isEnabled()
-
-    for dialog in (first, second, third):
-        dialog.deleteLater()
-
-
-@pytest.mark.parametrize(
-    ("field_name", "changed", "restored"),
-    (
-        ("width", "2049", "1920"),
-        ("height", "1081", "1080"),
-        ("par_numerator", "2", "1"),
-        ("par_denominator", "2", "1"),
-    ),
-)
-def test_program_settings_dialog_any_canvas_field_change_requires_reconfirmation(
-    field_name: str,
-    changed: str,
-    restored: str,
-) -> None:
-    _app()
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
-
-    dialog = _ProgramSettingsDialog(fixed_edit_rate=FrameRate(30, 1))
-    dialog.confirm()
-    assert dialog.canvas_confirmed
-
-    editor = getattr(dialog.fields, field_name)
-    editor.setText(changed)
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    editor.setText(restored)
-    assert not dialog.canvas_confirmed
-    assert not dialog.create_button.isEnabled()
-    dialog.confirm()
-    assert dialog.canvas_confirmed
-    assert dialog.create_button.isEnabled()
-    dialog.deleteLater()
-
-
 @pytest.mark.parametrize(
     ("selection", "expected"),
     (
@@ -2335,9 +2515,16 @@ def test_program_settings_dialog_any_canvas_field_change_requires_reconfirmation
                 ProgramCanvas(2_048, 858, Fraction(4, 3)),
             ),
         ),
+        (
+            "rate",
+            ProgramSettings(
+                FrameRate(48_000, 1_001),
+                ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+            ),
+        ),
     ),
 )
-def test_new_uses_one_router_continuation_and_exact_confirmed_canvas(
+def test_new_uses_one_router_continuation_and_the_form_exact_rate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     selection: str,
@@ -2345,29 +2532,29 @@ def test_new_uses_one_router_continuation_and_exact_confirmed_canvas(
 ) -> None:
     _app()
     from PySide6.QtWidgets import QDialog
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _ScriptedDialog(_ProgramSettingsDialog):
+    class _ScriptedDialog(_NewProjectDialog):
         def exec(self):
-            if selection == "landscape":
-                self.landscape.click()
-            elif selection == "portrait":
+            if selection == "portrait":
                 self.portrait.click()
-            else:
+            elif selection == "custom":
                 self.custom.click()
                 self.fields.width.setText("2048")
                 self.fields.height.setText("858")
                 self.fields.par_numerator.setText("4")
                 self.fields.par_denominator.setText("3")
-            assert not self.canvas_confirmed
-            assert not self.create_button.isEnabled()
-            self.confirm()
-            assert self.canvas_confirmed
+            elif selection == "rate":
+                row = self.frame_rate.count() - 1
+                self.frame_rate.setCurrentIndex(row)
+                self.frame_rate.activated.emit(row)
+                self.fields.rate_numerator.setText("48000")
+                self.fields.rate_denominator.setText("1001")
             assert self.create_button.isEnabled()
             return QDialog.DialogCode.Accepted
 
     window = WorkspaceWindow()
-    window._program_settings_dialog_factory = _ScriptedDialog
+    window._new_project_dialog_factory = _ScriptedDialog
     calls = []
     continue_pending = window._command_router.continue_pending
 
@@ -2398,38 +2585,32 @@ def test_new_uses_one_router_continuation_and_exact_confirmed_canvas(
     _dispose(window)
 
 
-def test_consecutive_new_dialogs_never_inherit_canvas_confirmation(
+def test_consecutive_new_project_dialogs_never_inherit_draft_state(
     tmp_path: Path,
 ) -> None:
     _app()
     from PySide6.QtWidgets import QDialog
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    steps = iter(("confirmed-landscape", "portrait", "custom"))
+    steps = iter(("landscape", "portrait", "invalid"))
 
-    class _ConsecutiveDialog(_ProgramSettingsDialog):
+    class _ConsecutiveDialog(_NewProjectDialog):
         def exec(self):
             step = next(steps)
-            if step == "confirmed-landscape":
-                self.landscape.click()
-                assert not self.canvas_confirmed
-                self.confirm()
-                assert self.create_button.isEnabled()
-                return QDialog.DialogCode.Accepted
             if step == "portrait":
                 self.portrait.click()
-            else:
+            elif step == "invalid":
                 self.custom.click()
-                self.fields.width.setText("2048")
-                self.fields.height.setText("858")
-                self.fields.par_numerator.setText("4")
-                self.fields.par_denominator.setText("3")
-            assert not self.canvas_confirmed
-            assert not self.create_button.isEnabled()
-            return QDialog.DialogCode.Rejected
+                self.fields.width.setText("not-an-integer")
+            assert self.name.text()
+            if step == "invalid":
+                assert not self.create_button.isEnabled()
+                return QDialog.DialogCode.Rejected
+            assert self.create_button.isEnabled()
+            return QDialog.DialogCode.Accepted
 
     window = WorkspaceWindow()
-    window._program_settings_dialog_factory = _ConsecutiveDialog
+    window._new_project_dialog_factory = _ConsecutiveDialog
     targets = tuple(
         (tmp_path / name).resolve()
         for name in ("first.movix", "second.movix", "third.movix")
@@ -2437,42 +2618,36 @@ def test_consecutive_new_dialogs_never_inherit_canvas_confirmation(
 
     first = window.new_project(targets[0])
     assert first is not None and first.status.value == "committed"
-    assert window.new_project(targets[1]) is None
+    assert window.new_project(targets[1]) is not None
     assert window.new_project(targets[2]) is None
 
     assert targets[0].is_file()
-    assert not targets[1].exists()
+    assert targets[1].is_file()
     assert not targets[2].exists()
-    assert len(window.workspace.observe().tabs) == 1
+    assert len(window.workspace.observe().tabs) == 2
     _dispose(window)
 
 
-@pytest.mark.parametrize("mode", ("unconfirmed", "invalid"))
-def test_new_rejects_invalid_or_unconfirmed_dialog_without_product_side_effects(
+def test_new_rejects_an_invalid_form_without_product_side_effects(
     tmp_path: Path,
-    mode: str,
 ) -> None:
     _app()
     from PySide6.QtWidgets import QDialog
     from movix.app import CommandResultStatus
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _UnconfirmedDialog(_ProgramSettingsDialog):
+    class _UnvalidatedDialog(_NewProjectDialog):
         def exec(self):
-            if mode == "unconfirmed":
-                self.portrait.click()
-            else:
-                self.custom.click()
-                self.fields.width.setText("not-an-integer")
-                self.confirm()
-            assert not self.canvas_confirmed
+            self.custom.click()
+            self.fields.width.setText("not-an-integer")
+            assert not self.create_button.isEnabled()
             return QDialog.DialogCode.Accepted
 
     window = WorkspaceWindow()
-    window._program_settings_dialog_factory = _UnconfirmedDialog
-    target = (tmp_path / f"{mode}.movix").resolve()
+    window._new_project_dialog_factory = _UnvalidatedDialog
+    target = (tmp_path / "invalid.movix").resolve()
 
-    with pytest.raises(ValueError, match="explicitly confirmed"):
+    with pytest.raises(ValueError, match="positive decimal integer"):
         window.new_project(target)
 
     assert not target.exists()
@@ -2481,7 +2656,7 @@ def test_new_rejects_invalid_or_unconfirmed_dialog_without_product_side_effects(
     _dispose(window)
 
 
-def test_new_rejects_untrimmed_target_stem_before_dialog_or_publication(
+def test_new_rejects_untrimmed_target_stem_before_publication(
     tmp_path: Path,
 ) -> None:
     _app()
@@ -2490,7 +2665,7 @@ def test_new_rejects_untrimmed_target_stem_before_dialog_or_publication(
     window = WorkspaceWindow()
     target = (tmp_path / " untrimmed.movix").resolve()
 
-    with pytest.raises(ValueError, match="stem must be non-empty and trimmed"):
+    with pytest.raises(ValueError, match="cannot start or end with a space"):
         window.new_project(target)
 
     assert not target.exists()
@@ -2523,33 +2698,27 @@ def test_new_overwrite_rejection_consumes_dialog_without_file_or_tab(
     _dispose(window)
 
 
-def test_new_path_and_canvas_cancel_publish_nothing(
+def test_new_form_cancel_publishes_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _app()
     from PySide6.QtWidgets import QDialog
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.app import CommandResultStatus
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    path_window = WorkspaceWindow()
-    monkeypatch.setattr(path_window, "_choose_new_path", lambda: None)
-    assert path_window.new_project() is None
-    assert path_window.workspace.observe().tabs == ()
-    assert path_window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
-    _dispose(path_window)
-
-    class _CancelledCanvasDialog(_ProgramSettingsDialog):
+    class _CancelledForm(_NewProjectDialog):
         def exec(self):
             return QDialog.DialogCode.Rejected
 
-    canvas_window = WorkspaceWindow()
-    canvas_window._program_settings_dialog_factory = _CancelledCanvasDialog
-    target = (tmp_path / "canvas-cancel.movix").resolve()
-    assert canvas_window.new_project(target) is None
+    window = WorkspaceWindow()
+    window._new_project_dialog_factory = _CancelledForm
+    target = (tmp_path / "form-cancel.movix").resolve()
+    assert window.new_project(target) is None
     assert not target.exists()
-    assert canvas_window.workspace.observe().tabs == ()
-    assert canvas_window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
-    _dispose(canvas_window)
+    assert window.workspace.observe().tabs == ()
+    assert window._last_lifecycle_result.status is CommandResultStatus.DIALOG_CANCELLED
+    _dispose(window)
 
 
 def test_new_exact_overwrite_acceptance_reaches_one_positive_resume(

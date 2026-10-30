@@ -1077,6 +1077,10 @@ def test_close_removes_installed_catalogue_and_restores_source_text(
     owner.close()
     assert owner._translator is None
     assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == "Zoom In"
+    assert (
+        QCoreApplication.translate("_NewProjectDialog", "New Project")
+        == "New Project"
+    )
 
 
 def test_media_import_review_strings_use_zh_catalogue(
@@ -1536,5 +1540,73 @@ def test_zh_cn_timeline_volume_and_transition_candidate_strings(
         assert owner._translator is not None
         for context, source, translation in sources:
             assert QCoreApplication.translate(context, source) == translation
+    finally:
+        owner.close()
+
+
+def test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_WelcomePage", "Create a new project or open an existing one"
+        ) == "创建新工程或打开已有工程"
+        assert (
+            QCoreApplication.translate("_WelcomePage", "New Project") == "新建工程"
+        )
+        assert (
+            QCoreApplication.translate("_WelcomePage", "Open Project") == "打开工程"
+        )
+        assert QCoreApplication.translate(
+            "_WelcomeRecentSection", "Recent projects"
+        ) == "最近工程"
+        assert QCoreApplication.translate(
+            "_WelcomeRecentSection", "Remove from list"
+        ) == "从列表移除"
+        assert QCoreApplication.translate(
+            "_NewProjectDialog", "Landscape (1920 × 1080)"
+        ) == "横屏（1920 × 1080）"
+        assert (
+            QCoreApplication.translate("_NewProjectDialog", "Portrait (1080 × 1920)")
+            == "竖屏（1080 × 1920）"
+        )
+        assert (
+            QCoreApplication.translate("_NewProjectDialog", "Advanced exact settings")
+            == "高级精确设置"
+        )
+        assert QCoreApplication.translate("_NewProjectDialog", "Create") == "创建"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow", "Recent projects (%1):"
+        ) == "最近工程（%1）："
+        assert QCoreApplication.translate(
+            "WorkspaceWindow", "%1 (missing) · %2"
+        ) == "%1（缺失）· %2"
+        assert (
+            QCoreApplication.translate("_NewProjectDialog", "New Project")
+            == "新建工程"
+        )
+        assert QCoreApplication.translate(
+            "_NewProjectDialog",
+            "The project name must be more than the .movix extension.",
+        ) == "工程名称不能只有 .movix 扩展名。"
+        # The shell constructs the dialog through this exact class attribute, so
+        # this is the window title a user actually sees.
+        from movix.ui.qt import product_shell
+
+        dialog = product_shell._NewProjectDialog()
+        assert dialog.windowTitle() == "新建工程"
+        assert dialog.create_button.text() == "创建"
+        assert dialog.aspect_group.title() == "画幅"
+        assert dialog.feedback.text() == "请输入工程名称。"
+        dialog.name.setText(".movix")
+        assert dialog.feedback.text() == "工程名称不能只有 .movix 扩展名。"
+        dialog.name.setText("my-film")
+        assert dialog.windowTitle() == "新建工程"
+        dialog.deleteLater()
     finally:
         owner.close()

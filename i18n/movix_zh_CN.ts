@@ -5215,4 +5215,57 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>The media bin rename form is stale and was discarded.</source><translation>素材箱重命名表单已过期并被丢弃。</translation></message>
     <message><source>The asset info form is stale and was discarded.</source><translation>素材信息表单已过期并被丢弃。</translation></message>
 </context>
+<context>
+    <name>_WelcomePage</name>
+    <message><source>Create a new project or open an existing one</source><translation>创建新工程或打开已有工程</translation></message>
+    <message><source>New Project</source><translation>新建工程</translation></message>
+    <message><source>Open Project</source><translation>打开工程</translation></message>
+    <message><source>Movix Welcome</source><translation>Movix 欢迎页</translation></message>
+    <message><source>Welcome feedback</source><translation>欢迎页提示</translation></message>
+</context>
+<context>
+    <name>_WelcomeRecentSection</name>
+    <message><source>Recent projects</source><translation>最近工程</translation></message>
+    <message><source>Remove from list</source><translation>从列表移除</translation></message>
+</context>
+<context>
+    <name>_NewProjectDialog</name>
+    <message><source>Project name</source><translation>工程名称</translation></message>
+    <message><source>Name</source><translation>名称</translation></message>
+    <message><source>Project location</source><translation>工程位置</translation></message>
+    <message><source>Browse…</source><translation>浏览…</translation></message>
+    <message><source>Location</source><translation>位置</translation></message>
+    <message><source>Frame</source><translation>画幅</translation></message>
+    <message><source>Landscape (1920 × 1080)</source><translation>横屏（1920 × 1080）</translation></message>
+    <message><source>Portrait (1080 × 1920)</source><translation>竖屏（1080 × 1920）</translation></message>
+    <message><source>Custom frame</source><translation>自定义画幅</translation></message>
+    <message><source>Edit rate</source><translation>帧率</translation></message>
+    <message><source>Custom exact rate…</source><translation>自定义精确帧率…</translation></message>
+    <message><source>Advanced exact settings</source><translation>高级精确设置</translation></message>
+    <message><source>Create</source><translation>创建</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Choose Project Folder</source><translation>选择工程文件夹</translation></message>
+    <message><source>Enter a project name.</source><translation>请输入工程名称。</translation></message>
+    <message><source>The project name cannot start or end with a space.</source><translation>工程名称前后不能有空格。</translation></message>
+    <message><source>The project name cannot end with a period.</source><translation>工程名称不能以句点结尾。</translation></message>
+    <message><source>The project name cannot contain \ / : * ? " &lt; &gt; |.</source><translation>工程名称不能包含 \ / : * ? " &lt; &gt; | 这些字符。</translation></message>
+    <message><source>Choose a folder for the project.</source><translation>请选择工程保存文件夹。</translation></message>
+    <message><source>The chosen folder does not exist.</source><translation>所选文件夹不存在。</translation></message>
+    <message><source>The chosen folder cannot be inspected.</source><translation>无法检查所选文件夹。</translation></message>
+    <message><source>Create the project with these settings.</source><translation>按这些设置创建工程。</translation></message>
+    <message><source>New Project</source><translation>新建工程</translation></message>
+    <message><source>The project name must be more than the .movix extension.</source><translation>工程名称不能只有 .movix 扩展名。</translation></message>
+</context>
+<context>
+    <name>WorkspaceWindow</name>
+    <message><source>%1 (missing) · %2</source><translation>%1（缺失）· %2</translation></message>
+    <message><source>%1 was moved, renamed or deleted.</source><translation>%1 已被移动、重命名或删除。</translation></message>
+    <message><source>%1 (unreadable) · %2</source><translation>%1（无法读取）· %2</translation></message>
+    <message><source>%1 cannot be inspected.</source><translation>无法检查 %1。</translation></message>
+    <message><source>Recent projects (%1):</source><translation>最近工程（%1）：</translation></message>
+</context>
+<context>
+    <name>WorkspaceWindow</name>
+    <message><source>Current project file</source><translation>当前工程文件</translation></message>
+</context>
 </TS>

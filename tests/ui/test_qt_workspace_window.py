@@ -402,22 +402,16 @@ def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
     _app()
     from PySide6.QtWidgets import QDialog
     from movix.ui.qt import product_shell
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _ConfirmedLandscapeDialog(_ProgramSettingsDialog):
+    class _AcceptedNewProjectDialog(_NewProjectDialog):
         def exec(self):
-            if not self.fields.rate_numerator.text():
-                self.fields.rate_numerator.setText("30")
-                self.fields.rate_denominator.setText("1")
-            self.landscape.click()
-            if not self.canvas_confirmed:
-                self.confirm()
             return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(
         product_shell,
-        "_ProgramSettingsDialog",
-        _ConfirmedLandscapeDialog,
+        "_NewProjectDialog",
+        _AcceptedNewProjectDialog,
     )
     import movix.media.observation_owner as observation_owner
     from movix.media import AssetObservedMedia, ObservedVideoStreamColor
@@ -7147,15 +7141,25 @@ def test_lifecycle_qactions_dispatch_each_exact_command_once(
     from movix.app import CommandId
     from movix.ui.qt import WorkspaceWindow
 
+    from PySide6.QtWidgets import QDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
+
     window = WorkspaceWindow()
-    paths = iter(
-        (
-            (tmp_path / "action-new.movix").resolve(),
-            (tmp_path / "action-as.movix").resolve(),
-        )
+    new_target = (tmp_path / "action-new.movix").resolve()
+    save_target = (tmp_path / "action-as.movix").resolve()
+
+    class _NamedNewProjectDialog(_NewProjectDialog):
+        def exec(self):
+            self.location.setText(str(new_target.parent))
+            self.name.setText(new_target.stem)
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(
+        window,
+        "_new_project_dialog_factory",
+        _NamedNewProjectDialog,
     )
-    monkeypatch.setattr(window, "_choose_new_path", lambda: next(paths))
-    monkeypatch.setattr(window, "_choose_save_path", lambda _title: next(paths))
+    monkeypatch.setattr(window, "_choose_save_path", lambda _title: save_target)
     dispatched = []
     dispatch = window._command_router.dispatch
 

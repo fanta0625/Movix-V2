@@ -1554,6 +1554,12 @@ QStatusBar#movix-status-bar QLabel {
     color: {{text_secondary}};
 }
 
+QLabel#movix-project-path-status {
+    color: {{text_secondary}};
+    font-size: 11px;
+    padding: 0 4px;
+}
+
 QSizeGrip {
     background: transparent;
 }

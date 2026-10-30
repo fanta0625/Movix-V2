@@ -8,15 +8,12 @@ from typing import Callable
 try:
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import (
-        QDialog,
-        QDialogButtonBox,
         QFormLayout,
         QGroupBox,
         QHBoxLayout,
         QLabel,
         QLineEdit,
         QPushButton,
-        QRadioButton,
         QScrollArea,
         QSizePolicy,
         QVBoxLayout,
@@ -282,174 +279,6 @@ class _ProgramSettingsPanel(QGroupBox):
 
     def _draft_changed(self, _text: str) -> None:
         self.feedback.clear()
-
-
-class _ProgramSettingsDialog(QDialog):
-    """Exact ProgramSettings confirmation used by New project creation."""
-
-    LANDSCAPE = (1_920, 1_080, Fraction(1, 1))
-    PORTRAIT = (1_080, 1_920, Fraction(1, 1))
-
-    def __init__(
-        self,
-        parent: QWidget | None = None,
-        *,
-        fixed_edit_rate: FrameRate | None = None,
-        title: str = "Program Settings",
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setModal(True)
-        self._confirmed_signature: tuple[str, ...] | None = None
-        layout = QVBoxLayout(self)
-        self._scroll_area = _ProgramSettingsScrollArea(self)
-        self._scroll_area.setObjectName("program-settings-dialog-scroll-area")
-        self._scroll_area.setWidgetResizable(True)
-        self._scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._scroll_area.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        content = QWidget(self._scroll_area)
-        content.setObjectName("program-settings-dialog-scroll-content")
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        preset_layout = QVBoxLayout()
-        self.landscape = QRadioButton("Landscape (1920 × 1080)", content)
-        self.portrait = QRadioButton("Portrait (1080 × 1920)", content)
-        self.custom = QRadioButton("Custom", content)
-        self.landscape.setObjectName("program-settings-landscape")
-        self.portrait.setObjectName("program-settings-portrait")
-        self.custom.setObjectName("program-settings-custom")
-        for button in (self.landscape, self.portrait, self.custom):
-            preset_layout.addWidget(button)
-        content_layout.addLayout(preset_layout)
-        self.fields = _ProgramSettingsFields(content)
-        content_layout.addWidget(self.fields)
-        self.suggestion = QLabel(content)
-        self.suggestion.setObjectName("program-settings-rate-suggestion")
-        self.suggestion.setWordWrap(True)
-        content_layout.addWidget(self.suggestion)
-        self.confirm_button = QPushButton(
-            "Confirm Canvas",
-            content,
-        )
-        self.confirm_button.setObjectName("program-settings-confirm")
-        content_layout.addWidget(self.confirm_button)
-        self.feedback = QLabel(content)
-        self.feedback.setObjectName("program-settings-dialog-feedback")
-        self.feedback.setWordWrap(True)
-        content_layout.addWidget(self.feedback)
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel,
-            parent=content,
-        )
-        self.create_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.create_button.setText("Create" if fixed_edit_rate is not None else "Continue")
-        self.create_button.setEnabled(False)
-        content_layout.addWidget(self.buttons)
-        content_layout.addStretch(1)
-        self._scroll_area.setWidget(content)
-        layout.addWidget(self._scroll_area)
-        cancel_button = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        self._scroll_area.watch_focus(
-            self.landscape,
-            self.portrait,
-            self.custom,
-            *self.fields.editors,
-            self.confirm_button,
-            self.create_button,
-            cancel_button,
-        )
-        QWidget.setTabOrder(self.landscape, self.portrait)
-        QWidget.setTabOrder(self.portrait, self.custom)
-        QWidget.setTabOrder(self.custom, self.fields.width)
-        QWidget.setTabOrder(self.fields.rate_denominator, self.confirm_button)
-        QWidget.setTabOrder(self.confirm_button, self.create_button)
-        QWidget.setTabOrder(self.create_button, cancel_button)
-
-        self.landscape.clicked.connect(
-            lambda: self._select_preset(self.LANDSCAPE)
-        )
-        self.portrait.clicked.connect(lambda: self._select_preset(self.PORTRAIT))
-        self.custom.clicked.connect(self._select_custom)
-        self.confirm_button.clicked.connect(self.confirm)
-        self.buttons.accepted.connect(self._accept_if_confirmed)
-        self.buttons.rejected.connect(self.reject)
-        for editor in self.fields.editors:
-            editor.textChanged.connect(self._invalidate_confirmation)
-
-        self.landscape.setChecked(True)
-        self.fields.set_canvas(*self.LANDSCAPE)
-        if fixed_edit_rate is not None:
-            self.fields.rate_numerator.setText(str(fixed_edit_rate.numerator))
-            self.fields.rate_denominator.setText(str(fixed_edit_rate.denominator))
-            self.fields.rate_numerator.setReadOnly(True)
-            self.fields.rate_denominator.setReadOnly(True)
-            self.suggestion.setText(
-                f"Edit rate is fixed at {fixed_edit_rate.numerator}/{fixed_edit_rate.denominator}."
-            )
-        else:
-            self.fields.rate_numerator.clear()
-            self.fields.rate_denominator.clear()
-            self.suggestion.setText(
-                "No source Timeline edit rate exists. Enter and confirm an exact edit rate."
-            )
-        self._set_canvas_read_only(True)
-        self._invalidate_confirmation()
-
-    @property
-    def canvas_confirmed(self) -> bool:
-        return self._confirmed_signature == self.fields.raw_signature()
-
-    def program_settings(self) -> ProgramSettings:
-        if not self.canvas_confirmed:
-            raise _ProgramSettingsParseError(
-                "width", "Program settings must be explicitly confirmed"
-            )
-        return self.fields.parse()
-
-    def confirm(self) -> None:
-        try:
-            self.fields.parse()
-        except (ValueError, TypeError) as error:
-            self._invalidate_confirmation()
-            self.feedback.setText(str(error))
-            self._scroll_area.ensureWidgetVisible(self.feedback)
-            return
-        self._confirmed_signature = self.fields.raw_signature()
-        self.feedback.clear()
-        self.create_button.setEnabled(True)
-
-    def _select_preset(self, preset: tuple[int, int, Fraction]) -> None:
-        self._set_canvas_read_only(True)
-        self.fields.set_canvas(*preset)
-        self._invalidate_confirmation()
-
-    def _select_custom(self) -> None:
-        self._set_canvas_read_only(False)
-        self._invalidate_confirmation()
-        self.fields.width.setFocus(Qt.FocusReason.OtherFocusReason)
-
-    def _set_canvas_read_only(self, read_only: bool) -> None:
-        for editor in self.fields.canvas_editors:
-            editor.setReadOnly(read_only)
-
-    def _invalidate_confirmation(self, _text: str | None = None) -> None:
-        self._confirmed_signature = None
-        self.create_button.setEnabled(False)
-
-    def _accept_if_confirmed(self) -> None:
-        if not self.canvas_confirmed:
-            return
-        try:
-            self.fields.parse()
-        except (ValueError, TypeError) as error:
-            self._invalidate_confirmation()
-            self.feedback.setText(str(error))
-            self._scroll_area.ensureWidgetVisible(self.feedback)
-            return
-        self.accept()
 
 
 def _field(object_name: str, form: QFormLayout, label: str) -> QLineEdit:

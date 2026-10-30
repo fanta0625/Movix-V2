@@ -14,6 +14,12 @@ from ._fatal_diagnostics import (
     _install_fatal_diagnostics_bridge,
 )
 from ._translation import _QtTranslationOwner
+from ._recent_projects import (
+    _RecentProjectsOwner,
+    _bind_recent_projects,
+    _create_recent_projects,
+    _unbind_recent_projects,
+)
 from ._workspace_layout_preferences import (
     _WorkspaceLayoutPreferences,
     _bind_workspace_layout_preferences,
@@ -57,6 +63,10 @@ def _create_workspace_layout_preferences() -> _WorkspaceLayoutPreferences:
     return _WorkspaceLayoutPreferences()
 
 
+def _remember_recent_projects() -> _RecentProjectsOwner:
+    return _create_recent_projects()
+
+
 def _configure_application_identity(application: object) -> None:
     """Set the identity used by the private application settings adapter."""
 
@@ -84,6 +94,8 @@ def _run_application(
     try:
         layout_preferences = _create_workspace_layout_preferences()
         _bind_workspace_layout_preferences(application, layout_preferences)
+        recent_projects = _remember_recent_projects()
+        _bind_recent_projects(application, recent_projects)
         if application_version is None:
             diagnostics_runtime = create_local_diagnostics_runtime(
                 _terminal_capability=terminal_capability,
@@ -108,6 +120,7 @@ def _run_application(
             pass
         translation_owner.close()
         _unbind_workspace_layout_preferences(application, layout_preferences)
+        _unbind_recent_projects(application, recent_projects)
         return 1
     try:
         try:
@@ -126,6 +139,10 @@ def _run_application(
                 _unbind_workspace_layout_preferences(
                     application,
                     layout_preferences,
+                )
+                _unbind_recent_projects(
+                    application,
+                    recent_projects,
                 )
             return 1
         try:
@@ -154,6 +171,10 @@ def _run_application(
                 application,
                 layout_preferences,
             )
+            _unbind_recent_projects(
+                application,
+                recent_projects,
+            )
         return 1
     else:
         try:
@@ -164,6 +185,10 @@ def _run_application(
             _unbind_workspace_layout_preferences(
                 application,
                 layout_preferences,
+            )
+            _unbind_recent_projects(
+                application,
+                recent_projects,
             )
         if window.workspace.observe().status.value != "closed":
             return 1

@@ -75,22 +75,16 @@ def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
     """Keep lifecycle tests non-interactive like the existing window contract tests."""
     from PySide6.QtWidgets import QDialog
     from movix.ui.qt import product_shell
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _ConfirmedLandscapeDialog(_ProgramSettingsDialog):
+    class _AcceptedNewProjectDialog(_NewProjectDialog):
         def exec(self):
-            if not self.fields.rate_numerator.text():
-                self.fields.rate_numerator.setText("30")
-                self.fields.rate_denominator.setText("1")
-            self.landscape.click()
-            if not self.canvas_confirmed:
-                self.confirm()
             return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(
         product_shell,
-        "_ProgramSettingsDialog",
-        _ConfirmedLandscapeDialog,
+        "_NewProjectDialog",
+        _AcceptedNewProjectDialog,
     )
 
 
@@ -607,14 +601,14 @@ def test_welcome_new_cancel_keeps_empty_projection_and_reports_feedback(
     tmp_path,
 ):
     from PySide6.QtWidgets import QDialog
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _CancelledDialog(_ProgramSettingsDialog):
+    class _CancelledDialog(_NewProjectDialog):
         def exec(self):
             return QDialog.DialogCode.Rejected
 
     window = _window()
-    monkeypatch.setattr(window, "_program_settings_dialog_factory", _CancelledDialog)
+    monkeypatch.setattr(window, "_new_project_dialog_factory", _CancelledDialog)
 
     assert window.new_project((tmp_path / "cancelled.movix").resolve()) is None
 
@@ -851,7 +845,7 @@ def test_editor_new_and_open_cancel_preserve_tabs_and_current(
     tmp_path,
 ):
     from PySide6.QtWidgets import QDialog
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
     window = _window()
     assert window.new_project((tmp_path / "editor-origin.movix").resolve()) is not None
@@ -859,11 +853,11 @@ def test_editor_new_and_open_cancel_preserve_tabs_and_current(
     tab_ids = tuple(tab.tab_id for tab in before.tabs)
     current_tab_id = before.current_tab_id
 
-    class _CancelledDialog(_ProgramSettingsDialog):
+    class _CancelledDialog(_NewProjectDialog):
         def exec(self):
             return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(window, "_program_settings_dialog_factory", _CancelledDialog)
+    monkeypatch.setattr(window, "_new_project_dialog_factory", _CancelledDialog)
     assert window.new_project((tmp_path / "editor-new-cancel.movix").resolve()) is None
     _assert_editor_tabs(window, tab_ids, current_tab_id)
 

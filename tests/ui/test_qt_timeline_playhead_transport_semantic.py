@@ -33,22 +33,16 @@ def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
     from PySide6.QtWidgets import QDialog
 
     from movix.ui.qt import product_shell
-    from movix.ui.qt._workspace_program_settings import _ProgramSettingsDialog
+    from movix.ui.qt._workspace_new_project import _NewProjectDialog
 
-    class _ConfirmedLandscapeDialog(_ProgramSettingsDialog):
+    class _AcceptedNewProjectDialog(_NewProjectDialog):
         def exec(self):
-            if not self.fields.rate_numerator.text():
-                self.fields.rate_numerator.setText("30")
-                self.fields.rate_denominator.setText("1")
-            self.landscape.click()
-            if not self.canvas_confirmed:
-                self.confirm()
             return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(
         product_shell,
-        "_ProgramSettingsDialog",
-        _ConfirmedLandscapeDialog,
+        "_NewProjectDialog",
+        _AcceptedNewProjectDialog,
     )
 
 
