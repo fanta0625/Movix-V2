@@ -141,6 +141,7 @@ Media、Timeline、Preview、AI 与 Export 的领域内细节仍由各自后续�
 - clean 标签的 Save 诚实反馈“没有需要保存的更改”，不制造 I/O 或 dirty 变化。
 - Save 成功后才更新该标签保存基线并清 dirty；其他标签的 dirty、history 和路径不变。
 - Save 失败保留当前内存工程、history、dirty、path、旧工程文件及可重试入口；错误只投影到所属标签和带标签名的全局通知。
+- 失败后该标签保持**持久 attention**：标签标题带非颜色标记，标签 tooltip 与标题栏保存状态说明保存失败且仍有未保存更改，当前标签的状态栏说明不从超时中消失。切到其他标签不把失败转移过去，切回仍显示同一原因；下一次成功 Save/Save As 或关闭标签才清除。该 attention 是标签会话状态，来自真实 lifecycle 结果，不进入 Project/history/dirty，也不建立第二份保存状态 owner。
 - 保存期间该标签的持久工程 mutation 必须被阻止或等待；其他标签仍可按各自状态继续工作。
 - active Export 可以继续使用启动时冻结的输入；Save 不得把运行中 Export 伪装成使用了新保存版本。
 

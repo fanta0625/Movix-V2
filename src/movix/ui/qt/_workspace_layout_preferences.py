@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from PySide6.QtCore import QCoreApplication, QSettings
@@ -14,8 +14,10 @@ from PySide6.QtCore import QCoreApplication, QSettings
 _ORGANIZATION_NAME = "Movix"
 _APPLICATION_NAME = "Movix"
 _SETTINGS_KEY = "workspace/layout_preferences"
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _DEFAULT_MEDIA_RATIO = 0.28
+_DEFAULT_TASK_LAYOUT = "edit"
+_TASK_LAYOUT_MAX_LENGTH = 32
 _MISSING = object()
 
 
@@ -50,6 +52,7 @@ class _WorkspaceLayoutPreferenceRecord:
     ai_manual_collapsed: bool
     ai_last_visible_ratio: float
     media_ratio: float
+    task_layout: str = _DEFAULT_TASK_LAYOUT
 
 
 class _WorkspaceLayoutPreferencesCodec:
@@ -57,6 +60,14 @@ class _WorkspaceLayoutPreferencesCodec:
 
     @staticmethod
     def encode(record: _WorkspaceLayoutPreferenceRecord) -> str:
+        if record.version == 3:
+            # In-memory v3 records (legacy callers and fixtures) upgrade to the
+            # current shape; only the current version is ever written.
+            record = replace(
+                record,
+                version=_SCHEMA_VERSION,
+                task_layout=_DEFAULT_TASK_LAYOUT,
+            )
         if record.version != _SCHEMA_VERSION:
             raise ValueError("unsupported workspace layout preference version")
         payload = {
@@ -66,6 +77,7 @@ class _WorkspaceLayoutPreferencesCodec:
                 ),
                 "ratio": _require_ratio(record.root_ratio),
             },
+            "task_layout": _require_task_layout(record.task_layout),
             "upper": {
                 "ai": {
                     "last_visible_ratio": _require_ratio(
@@ -110,19 +122,43 @@ class _WorkspaceLayoutPreferencesCodec:
 
 
 def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
-    """Decode strict v2 migration input or the current v3 shape."""
+    """Decode strict legacy migration input or the current v4 shape."""
 
     if not isinstance(payload, dict):
         return None
-    if set(payload) != {"root", "upper", "version"}:
-        return None
-    version = payload["version"]
+    version = payload.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
         return None
     if version == 2:
+        if set(payload) != {"root", "upper", "version"}:
+            return None
         return _decode_v2_payload(payload)
+    if version == 3:
+        # v3 carried no task layout; it opens as the default built-in one.
+        if set(payload) != {"root", "upper", "version"}:
+            return None
+        return _decode_sizes_payload(
+            payload, version=3, task_layout=_DEFAULT_TASK_LAYOUT
+        )
     if version != _SCHEMA_VERSION:
         return None
+    if set(payload) != {"root", "task_layout", "upper", "version"}:
+        return None
+    task_layout = payload["task_layout"]
+    if not _task_layout_is_valid(task_layout):
+        return None
+    return _decode_sizes_payload(
+        payload, version=version, task_layout=task_layout
+    )
+
+
+def _decode_sizes_payload(
+    payload: dict[object, object],
+    *,
+    version: int,
+    task_layout: str,
+) -> _WorkspaceLayoutPreferenceRecord | None:
+    """Decode the shared v3/v4 splitter size shape."""
 
     root = payload["root"]
     if not isinstance(root, dict) or set(root) != {
@@ -187,13 +223,14 @@ def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
         ai_manual_collapsed=ai_manual_collapsed,
         ai_last_visible_ratio=ai_last_visible_ratio,
         media_ratio=media_ratio,
+        task_layout=task_layout,
     )
 
 
 def _decode_v2_payload(
     payload: dict[object, object],
 ) -> _WorkspaceLayoutPreferenceRecord | None:
-    """Decode the exact v2 record and upgrade it in memory to v3."""
+    """Decode the exact v2 record and upgrade it in memory."""
 
     root = payload["root"]
     if not isinstance(root, dict) or set(root) != {
@@ -240,6 +277,7 @@ def _decode_v2_payload(
         return None
     return _WorkspaceLayoutPreferenceRecord(
         version=_SCHEMA_VERSION,
+        task_layout=_DEFAULT_TASK_LAYOUT,
         root_ratio=root_ratio,
         root_last_visible_ratio=root_last_visible_ratio,
         dock_ratio=dock_ratio,
@@ -271,6 +309,22 @@ def _require_ratio(value: object) -> float:
     if ratio is None:
         raise ValueError("workspace layout ratio must be finite and normalized")
     return ratio
+
+
+def _task_layout_is_valid(value: object) -> bool:
+    """One built-in layout identity; the owner maps unknown ids to default."""
+
+    if not isinstance(value, str):
+        return False
+    if not value or len(value) > _TASK_LAYOUT_MAX_LENGTH:
+        return False
+    return all(character.isalnum() or character in "-_" for character in value)
+
+
+def _require_task_layout(value: object) -> str:
+    if not _task_layout_is_valid(value):
+        raise ValueError("workspace task layout identity is not valid")
+    return str(value)
 
 
 def _require_bool(value: object) -> bool:

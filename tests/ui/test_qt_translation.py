@@ -1663,3 +1663,70 @@ def test_zh_cn_delivery_panel_strings_use_runtime_catalogue(
         )
     finally:
         fallback.close()
+
+
+def test_media_organization_and_import_feedback_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QToolButton
+
+    from movix.ui.qt._workspace_media_panel import _WorkspaceMediaPanel
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    panel = _WorkspaceMediaPanel(QAction("Import"), None)
+    try:
+        button = panel.findChild(QToolButton, "movix-media-panel-list-mode")
+        assert button.text() == "列表视图"
+        locate = panel.findChild(QToolButton, "movix-media-panel-locate-import")
+        assert locate.text() == "定位本次导入素材"
+        assert QCoreApplication.translate(
+            "MediaImportReviewDialog",
+            "Imported {added}; reused {reused}; excluded {excluded}.",
+        ) == "已导入 {added} 项；复用 {reused} 项；排除 {excluded} 项。"
+        assert QCoreApplication.translate(
+            "MediaImportReviewDialog",
+            "Checking selected media… {done}/{total} file(s) checked; "
+            "{ready} ready.",
+        ).startswith("正在检查所选媒体")
+    finally:
+        panel.close()
+        panel.deleteLater()
+        owner.close()
+
+
+def test_zh_cn_task_layouts_failure_attention_and_export_canvas_labels(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        for source, expected in (
+            ("Editing", "剪辑"),
+            ("Color", "调色"),
+            ("Audio", "音频"),
+            ("Delivery", "交付"),
+            ("Restore Default Layout", "恢复默认布局"),
+            ("Workspace layout: {layout}", "工作区布局：{layout}"),
+            (
+                "Save failed - unsaved changes remain",
+                "保存失败 - 仍有未保存的更改",
+            ),
+        ):
+            assert QCoreApplication.translate(
+                "WorkspaceWindow", source
+            ) == expected
+        assert QCoreApplication.translate(
+            "ExportPanel",
+            "Frozen task: {width}×{height} @ {numerator}/{denominator}",
+        ) == "冻结任务：{width}×{height} @ {numerator}/{denominator}"
+        assert QCoreApplication.translate(
+            "ExportPanel", "Current project: {canvas}"
+        ) == "当前工程：{canvas}"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Audition"
+        ) == "试听"
+    finally:
+        owner.close()

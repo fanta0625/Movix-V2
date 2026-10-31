@@ -1208,7 +1208,7 @@ def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
     )
 
     preference = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.40,
         root_last_visible_ratio=0.40,
         dock_ratio=0.40,
@@ -2593,7 +2593,7 @@ def test_workspace_ai_handle_hard_stop_keeps_nonmanual_geometry(
     )
 
     preference = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.30,
@@ -3163,7 +3163,7 @@ def test_media_drag_write_failure_preserves_previous_ratio(
     )
 
     previous = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.30,
@@ -3976,7 +3976,7 @@ def test_invalid_or_minimum_conflicting_preferences_use_safe_defaults(
     )
 
     invalid_record = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.9,
         root_last_visible_ratio=0.9,
         dock_ratio=0.9,
@@ -4273,7 +4273,9 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
         == "Exporting the frozen program version…"
     )
     assert runtime_a.export_panel.target_path == str(target)
-    assert "冻结任务" in runtime_a.export_panel._job_canvas.text()
+    # The frozen-task label is user-visible static copy: it follows the single
+    # Qt catalogue instead of a hard-coded Chinese literal.
+    assert "Frozen task:" in runtime_a.export_panel._job_canvas.text()
     assert export_a.coordinator.state.job_id == job_id
     assert runtime_a.export_panel.progress_value > first_progress
     assert len(backend_a.requests) == 1
@@ -7718,6 +7720,43 @@ def test_save_failure_and_save_as_conflict_preserve_exact_origin_state(
     assert "still dirty" in failure_message
     assert "disk" not in failure_message.lower()
 
+    # The failure becomes durable per-tab attention instead of a message that
+    # silently expires: the tab marks it, the tooltip keeps the exact reason,
+    # the titlebar save status stops claiming the tab is merely dirty, and the
+    # status bar keeps the explanation while this tab is current.
+    runtime_a = window._tabs_by_id[a.tab_id]
+    runtime_b = window._tabs_by_id[b.tab_id]
+    assert runtime_a.save_failure_message == failure_message
+    assert runtime_b.save_failure_message is None
+    assert window.statusBar().currentMessage() == failure_message
+    index_a = window._tabs.indexOf(runtime_a.page)
+    assert window._tabs.tabText(index_a).endswith(" !")
+    tooltip = window._tabs.tabToolTip(index_a)
+    assert str(a.path) in tooltip
+    assert failure_message in tooltip
+    assert (
+        window._window_chrome.titlebar.save_status.text()
+        == "Save failed - unsaved changes remain"
+    )
+    # Switching away never transfers the failure to the other tab, and coming
+    # back restores the same reason without dispatching anything.
+    window.tab_widget.setCurrentWidget(runtime_b.page)
+    app.processEvents()
+    assert window._tabs_by_id[b.tab_id].save_failure_message is None
+    assert window.statusBar().currentMessage() == ""
+    window.tab_widget.setCurrentWidget(runtime_a.page)
+    app.processEvents()
+    assert window.statusBar().currentMessage() == failure_message
+
+    # A transient notice may cover the explanation, but the current tab's own
+    # durable attention returns when that notice expires.
+    window.statusBar().showMessage("Transient workspace notice", 50)
+    app.processEvents()
+    assert window.statusBar().currentMessage() == "Transient workspace notice"
+    _wait_until(
+        lambda: window.statusBar().currentMessage() == failure_message
+    )
+
     assert window.save_current_as(b.path) is None
     conflicted = window._last_lifecycle_result
     assert conflicted is not None
@@ -7736,6 +7775,104 @@ def test_save_failure_and_save_as_conflict_preserve_exact_origin_state(
     assert "remains open" in conflict_message
     assert "still dirty" in conflict_message
     _dispose_window(window, app)
+
+
+def test_successful_save_clears_the_per_tab_failure_attention(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.app import Workspace
+    from movix.app.project_storage import _ProjectPublicationDisposition
+    from movix.app.project_storage_fakes import (
+        _FakePreparedProjectPublicationStorage,
+    )
+    from movix.ui.qt import WorkspaceWindow
+
+    storage = _FakePreparedProjectPublicationStorage()
+    workspace = Workspace(
+        _storage=storage, _identity_port=storage.identity_port
+    )
+    window = WorkspaceWindow(workspace)
+    try:
+        _new_named_project(window, tmp_path / "attention.movix", "Attention")
+        tab = workspace.observe().tabs[0]
+        runtime = window._tabs_by_id[tab.tab_id]
+        _dirty_tab(window, tab.tab_id, width=1_431)
+        storage.queue_outcome(_ProjectPublicationDisposition.NOT_PUBLISHED)
+        assert window.save_current() is None
+        app.processEvents()
+        assert runtime.save_failure_message is not None
+        assert window.statusBar().currentMessage() == (
+            runtime.save_failure_message
+        )
+        index = window._tabs.indexOf(runtime.page)
+        assert window._tabs.tabText(index).endswith(" !")
+        assert (
+            window._window_chrome.titlebar.save_status.text()
+            == "Save failed - unsaved changes remain"
+        )
+        saved = window.save_current()
+        assert saved is not None
+        app.processEvents()
+        assert runtime.save_failure_message is None
+        assert window.statusBar().currentMessage() == ""
+        assert not window._tabs.tabText(index).endswith(" !")
+        assert window._window_chrome.titlebar.save_status.text() == "Saved"
+        current = workspace.observe().tabs[0]
+        assert not current.is_dirty
+        assert window._tabs.tabToolTip(index) == (
+            f"{current.display_name}\n{current.path}"
+        )
+    finally:
+        _dispose_window(window, app)
+
+
+def test_closing_the_failed_tab_clears_its_status_bar_attention(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app()
+    from movix.app import Workspace
+    from movix.app.project_storage import _ProjectPublicationDisposition
+    from movix.app.project_storage_fakes import (
+        _FakePreparedProjectPublicationStorage,
+    )
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._message_dialog import _MessageDialog
+
+    storage = _FakePreparedProjectPublicationStorage()
+    workspace = Workspace(
+        _storage=storage, _identity_port=storage.identity_port
+    )
+    window = WorkspaceWindow(workspace)
+    try:
+        _new_named_project(window, tmp_path / "failed-a.movix", "Failed A")
+        _new_named_project(window, tmp_path / "failed-b.movix", "Failed B")
+        a, b = workspace.observe().tabs
+        runtime_a = window._tabs_by_id[a.tab_id]
+        window.tab_widget.setCurrentWidget(runtime_a.page)
+        app.processEvents()
+        _dirty_tab(window, a.tab_id, width=1_431)
+        storage.queue_outcome(_ProjectPublicationDisposition.NOT_PUBLISHED)
+        assert window.save_current() is None
+        app.processEvents()
+        failure_message = window.statusBar().currentMessage()
+        assert failure_message
+        assert runtime_a.save_failure_message == failure_message
+
+        monkeypatch.setattr(
+            _MessageDialog,
+            "choose",
+            lambda _parent, **_kwargs: "discard",
+        )
+        assert window.close_current()
+        app.processEvents()
+        assert a.tab_id not in window._tabs_by_id
+        assert workspace.observe().current_tab_id == b.tab_id
+        assert window.statusBar().currentMessage() == ""
+        assert window._tabs_by_id[b.tab_id].save_failure_message is None
+    finally:
+        _dispose_window(window, app)
 
 
 def test_save_as_cancel_does_not_dispatch_or_change_path(

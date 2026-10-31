@@ -12,6 +12,7 @@ from pathlib import Path
 try:
     from PySide6.QtCore import (
         QCoreApplication,
+        QEvent,
         QObject,
         QPoint,
         QRect,
@@ -20,9 +21,10 @@ try:
         Signal,
         Slot,
     )
-    from PySide6.QtGui import QAction
+    from PySide6.QtGui import QAction, QBrush
     from PySide6.QtWidgets import (
         QApplication,
+        QBoxLayout,
         QComboBox,
         QGridLayout,
         QHBoxLayout,
@@ -32,6 +34,8 @@ try:
         QSizePolicy,
         QSlider,
         QToolButton,
+        QTreeWidget,
+        QTreeWidgetItem,
         QVBoxLayout,
         QWidget,
     )
@@ -99,10 +103,16 @@ from ._media_panel_grid import (
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 
 
-_TOOLBAR_TEXT_MIN_WIDTH = 420
+_TOOLBAR_TEXT_MIN_WIDTH = 300
 _TOOLBAR_ACTION_MINIMUM_WIDTH = 24
 _SORT_FIELD_MINIMUM_WIDTH = 96
 _SORT_DIRECTION_MINIMUM_WIDTH = 88
+# The bin tree is a navigation column beside the Asset view. Below this panel
+# width the column would leave too little room for the Asset toolbar and cards,
+# so the same tree is stacked above the view instead of squeezing it.
+_BIN_TREE_COLUMN_MINIMUM_PANEL_WIDTH = 320
+_BIN_TREE_MAXIMUM_WIDTH = 140
+_BIN_TREE_STACKED_MAXIMUM_HEIGHT = 96
 _MEDIA_TOOL_ICON_SIZE = QSize(18, 18)
 _THUMBNAIL_REQUEST_MAX_PIXELS = 256
 MEDIA_BIN_SCOPE_ALL = "all"
@@ -119,6 +129,7 @@ class _MediaPanelBinScope:
     bin_id: str | None
     depth: int = 0
     path: str = ""
+    name: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.key, str) or not self.key:
@@ -161,6 +172,7 @@ def _bin_scope_items(
                     value.id,
                     depth,
                     label,
+                    value.name,
                 )
             )
             _walk(value.id, depth + 1)
@@ -323,6 +335,7 @@ class _WorkspaceMediaPanel(QWidget):
     bin_rename_requested = Signal(str)
     bin_delete_requested = Signal(str)
     assets_move_requested = Signal(object, object)
+    locate_import_requested = Signal()
     asset_metadata_requested = Signal(str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
@@ -331,6 +344,10 @@ class _WorkspaceMediaPanel(QWidget):
             raise TypeError("import_action must be a QAction")
         self.setObjectName("movix-media-panel")
         self._projections: tuple[_MediaPanelAssetProjection, ...] = ()
+        # Set while the browser column is built below; toolbar density runs
+        # earlier and must not depend on it.
+        self._browser_layout: QBoxLayout | None = None
+        self._bin_tree_stacked: bool | None = None
 
         self._toolbar = QWidget(self)
         self._toolbar.setObjectName("movix-media-panel-toolbar")
@@ -613,7 +630,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._audition_button = QToolButton(self._toolbar)
         self._audition_button.setObjectName("movix-media-panel-audition")
         self._audition_button.setCheckable(True)
-        self._audition_button.setText(self.tr("试听"))
+        self._audition_button.setText(self.tr("Audition"))
         self._audition_button.setToolTip(
             self.tr("Audition the selected audio asset")
         )
@@ -712,7 +729,26 @@ class _WorkspaceMediaPanel(QWidget):
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-        root_layout.addWidget(self._content)
+        browser = QWidget(self)
+        browser_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, browser)
+        browser_layout.setContentsMargins(0, 0, 0, 0)
+        browser_layout.setSpacing(4)
+        browser_layout.addWidget(self._bin_tree)
+        browser_layout.addWidget(self._content, 1)
+        self._browser_layout = browser_layout
+        self._toolbar.installEventFilter(self)
+        root_layout.addWidget(browser)
+        self._import_result = _ElidedTextLabel(self._content)
+        self._import_result.setObjectName("movix-media-panel-import-result")
+        self._locate_import = QToolButton(self._content)
+        self._locate_import.setObjectName("movix-media-panel-locate-import")
+        self._locate_import.setText(self.tr("Locate imported assets"))
+        self._locate_import.setAccessibleName(self.tr("Locate imported assets"))
+        self._locate_import.clicked.connect(self.locate_import_requested.emit)
+        self._import_result.hide()
+        self._locate_import.hide()
+        content_layout.insertWidget(1, self._import_result)
+        content_layout.insertWidget(2, self._locate_import)
         self._show_empty()
 
     def _build_bin_bar(self) -> QWidget:
@@ -729,21 +765,27 @@ class _WorkspaceMediaPanel(QWidget):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        self._bin_scope_combo = QComboBox(bar)
-        self._bin_scope_combo.setObjectName("movix-media-panel-bin-scope")
-        self._bin_scope_combo.setAccessibleName(self.tr("Media bin scope"))
-        self._bin_scope_combo.setToolTip(
-            self.tr("Browse all assets, unclassified assets, or one media bin")
+        self._bin_tree = QTreeWidget(self)
+        self._bin_tree.setObjectName("movix-media-panel-bin-scope")
+        self._bin_tree.setAccessibleName(self.tr("Media bin scope"))
+        self._bin_tree.setHeaderHidden(True)
+        self._bin_tree.setMinimumWidth(100)
+        self._bin_tree.setMaximumWidth(_BIN_TREE_MAXIMUM_WIDTH)
+        self._bin_tree.setIndentation(14)
+        self._bin_tree.currentItemChanged.connect(
+            lambda _current, _previous: self._emit_bin_scope_changed(0)
         )
-        self._bin_scope_combo.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._bin_scope_combo.setMinimumContentsLength(8)
-        self._bin_scope_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        self._bin_tree_items: dict[str, QTreeWidgetItem] = {}
+        self._bin_drop_hover: str | None = None
+        self._list_mode_button = self._bin_tool_button(
+            bar, "movix-media-panel-list-mode", self.tr("List view"),
+            self.tr("Switch between cards and compact rows"),
         )
-        self._bin_scope_combo.currentIndexChanged.connect(
-            self._emit_bin_scope_changed
+        self._list_mode_button.setCheckable(True)
+        self._list_mode_button.toggled.connect(
+            lambda compact: self._asset_view.set_compact(compact)
         )
-        layout.addWidget(self._bin_scope_combo, 1)
+        layout.addWidget(self._list_mode_button)
         self._bin_create_button = self._bin_tool_button(
             bar,
             "movix-media-panel-bin-create",
@@ -828,7 +870,8 @@ class _WorkspaceMediaPanel(QWidget):
         return self._bin_scope_rows
 
     def current_bin_scope(self) -> str:
-        data = self._bin_scope_combo.currentData()
+        item = self._bin_tree.currentItem()
+        data = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         return data if isinstance(data, str) else MEDIA_BIN_SCOPE_ALL
 
     def set_bin_scopes(
@@ -844,21 +887,42 @@ class _WorkspaceMediaPanel(QWidget):
         exists (otherwise the runtime already fell back to all assets).
         """
 
+        hierarchy_changed = scopes != self._bin_scope_rows
         self._bin_scope_rows = scopes
         known = {scope.key for scope in scopes}
         if current not in known:
             current = MEDIA_BIN_SCOPE_ALL
-        self._bin_scope_combo.blockSignals(True)
+        expanded = {
+            key for key, item in self._bin_tree_items.items()
+            if item.isExpanded()
+        }
+        previous_keys = set(self._bin_tree_items)
+        self._bin_tree.blockSignals(True)
         try:
-            self._bin_scope_combo.clear()
-            for scope in scopes:
-                self._bin_scope_combo.addItem(scope.label, scope.key)
-            index = self._bin_scope_combo.findData(current)
-            self._bin_scope_combo.setCurrentIndex(max(0, index))
+            if hierarchy_changed:
+                self._bin_tree.clear()
+                self._bin_tree_items = {}
+                parents: dict[int, QTreeWidgetItem] = {}
+                for scope in scopes:
+                    parent = parents.get(scope.depth - 1)
+                    item = QTreeWidgetItem([scope.name or scope.label])
+                    item.setData(0, Qt.ItemDataRole.UserRole, scope.key)
+                    item.setToolTip(0, scope.path or scope.label)
+                    if scope.bin_id and parent is not None:
+                        parent.addChild(item)
+                    else:
+                        self._bin_tree.addTopLevelItem(item)
+                    if scope.bin_id:
+                        parents[scope.depth] = item
+                    item.setExpanded(scope.key in expanded
+                                     or scope.key not in previous_keys)
+                    self._bin_tree_items[scope.key] = item
+            self._bin_tree.setCurrentItem(self._bin_tree_items.get(current))
         finally:
-            self._bin_scope_combo.blockSignals(False)
-        self._bin_scope_combo.setAccessibleDescription(
-            self._bin_scope_combo.currentText()
+            self._bin_tree.blockSignals(False)
+        self._bin_tree.setAccessibleDescription(
+            self._bin_tree.currentItem().toolTip(0)
+            if self._bin_tree.currentItem() else ""
         )
         is_bin = current not in {
             MEDIA_BIN_SCOPE_ALL,
@@ -881,6 +945,49 @@ class _WorkspaceMediaPanel(QWidget):
                     self._emit_assets_move(key)
                 )
             )
+
+    def bin_drop_scope(self, position: object) -> str | None:
+        """Resolve a bin under the global pointer without changing selection."""
+
+        point = position.toPoint() if hasattr(position, "toPoint") else position
+        local = self._bin_tree.viewport().mapFromGlobal(point)
+        item = self._bin_tree.itemAt(local)
+        if item is None or not self._bin_tree.isVisible():
+            return None
+        key = item.data(0, Qt.ItemDataRole.UserRole)
+        return key if key != MEDIA_BIN_SCOPE_ALL else None
+
+    def show_bin_drop_target(self, position: object | None) -> None:
+        """Highlight the destination with the existing palette."""
+
+        key = self.bin_drop_scope(position) if position is not None else None
+        if key == self._bin_drop_hover:
+            return
+        previous = self._bin_tree_items.get(self._bin_drop_hover)
+        if previous is not None:
+            previous.setBackground(0, QBrush())
+            previous.setForeground(0, QBrush())
+        self._bin_drop_hover = key
+        item = self._bin_tree_items.get(key)
+        if item is not None:
+            palette = self._bin_tree.palette()
+            item.setBackground(0, palette.highlight())
+            item.setForeground(0, palette.highlightedText())
+
+    def show_import_result(self, text: str, *, can_locate: bool) -> None:
+        """Show the last committed batch as one line plus its full detail.
+
+        The label paints one elided line so a batch never pushes the Asset view
+        down; the complete per-file breakdown stays available in its tooltip.
+        """
+
+        lines = text.splitlines()
+        summary = lines[0] if lines else ""
+        self._import_result.setFullText(summary)
+        if len(lines) > 1:
+            self._import_result.setToolTip(text)
+        self._import_result.show()
+        self._locate_import.setVisible(can_locate)
 
     def _emit_bin_scope_changed(self, _index: int) -> None:
         self.bin_scope_changed.emit(self.current_bin_scope())
@@ -1079,19 +1186,58 @@ class _WorkspaceMediaPanel(QWidget):
         super().resizeEvent(event)
         self._apply_toolbar_density()
 
+    def eventFilter(self, watched: object, event: object) -> bool:
+        # The Asset toolbar is the only widget whose width constrains the
+        # filter row; the panel can be resized without the toolbar geometry
+        # being final yet, so re-apply once the real width is known.
+        if (
+            watched is self._toolbar
+            and event.type() == QEvent.Type.Resize
+        ):
+            self._apply_toolbar_density()
+        return super().eventFilter(watched, event)
+
     def _apply_toolbar_density(self) -> None:
         """Keep every Asset action reachable when the panel is narrow."""
 
+        self._layout_bin_tree()
         self._layout_filter_controls()
+        width = self._toolbar.width() or self.width()
         style = (
             Qt.ToolButtonStyle.ToolButtonIconOnly
-            if self.width() < _TOOLBAR_TEXT_MIN_WIDTH
+            if width < _TOOLBAR_TEXT_MIN_WIDTH
             else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
         if self._asset_action_buttons[0].toolButtonStyle() == style:
             return
         for button in self._asset_action_buttons:
             button.setToolButtonStyle(style)
+
+    def _layout_bin_tree(self) -> None:
+        """Keep the bin tree usable without shrinking the Asset view.
+
+        Wide panels get the familiar navigation column; narrow panels stack
+        the same tree above the Asset view so the toolbar and the cards keep
+        the full panel width. Only presentation changes: the tree keeps its
+        items, expansion, current scope and drag-target owner.
+        """
+
+        stacked = self.width() < _BIN_TREE_COLUMN_MINIMUM_PANEL_WIDTH
+        if stacked == self._bin_tree_stacked or self._browser_layout is None:
+            return
+        self._bin_tree_stacked = stacked
+        self._browser_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom
+            if stacked
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self._bin_tree.setMinimumWidth(0 if stacked else 100)
+        self._bin_tree.setMaximumWidth(
+            16_777_215 if stacked else _BIN_TREE_MAXIMUM_WIDTH
+        )
+        self._bin_tree.setMaximumHeight(
+            _BIN_TREE_STACKED_MAXIMUM_HEIGHT if stacked else 16_777_215
+        )
 
     def _layout_filter_controls(self) -> None:
         controls = (
@@ -1104,7 +1250,9 @@ class _WorkspaceMediaPanel(QWidget):
             for widget in controls
         )
         margins = self._toolbar.layout().contentsMargins()
-        available = self.width() - margins.left() - margins.right()
+        available = (
+            self._toolbar.width() or self.width()
+        ) - margins.left() - margins.right()
         gap = self._filter_layout.spacing()
         mode = (
             1 if available >= sum(widths) + 2 * gap
@@ -1314,6 +1462,8 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._favorite_keys: frozenset[str] = frozenset()
         self._sort_field = _MediaPanelSortField.IMPORT_ORDER
         self._sort_direction = _MediaPanelSortDirection.ASCENDING
+        self._last_import_ids: tuple[str, ...] = ()
+        self.panel.locate_import_requested.connect(self.locate_imported_assets)
         self.panel.selection_intended.connect(self.select_asset)
         self.panel.recheck_requested.connect(self.recheck_selected)
         self.panel.search_changed.connect(self.set_search_text)
@@ -1447,6 +1597,31 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         ):
             return
         self._start(project, self._project_revision)
+
+    def record_import_result(self, text: str, asset_ids: tuple[str, ...]) -> None:
+        if self._closed:
+            return
+        self._last_import_ids = asset_ids
+        self.panel.show_import_result(text, can_locate=bool(asset_ids))
+
+    @Slot()
+    def locate_imported_assets(self) -> None:
+        """Reveal the last successful batch without mutating the Project."""
+
+        if self._closed:
+            return
+        ids = tuple(value for value in self._last_import_ids
+                    if any(asset.id == value for asset in self._project.assets))
+        self.panel._search_edit.clear()
+        for combo in self.panel._filter_combos:
+            combo.setCurrentIndex(0)
+        self.panel._favorites_only.setChecked(False)
+        self._selected_asset_ids = ids
+        self._selected_asset_id = ids[0] if ids else None
+        self.set_bin_scope(MEDIA_BIN_SCOPE_ALL)
+        self._publish_rows()
+        self.panel.asset_view._ensure_selected_visible()
+        self.panel.asset_view.setFocus()
 
     @Slot(str)
     def select_asset(self, asset_id: str) -> None:

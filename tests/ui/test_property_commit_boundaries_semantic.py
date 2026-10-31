@@ -775,3 +775,75 @@ def _graphics_project(path: Path) -> Path:
         project, target_context=project_document_context(path),
     ))
     return path
+
+
+def test_pending_scalar_draft_never_crosses_a_tab_switch(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A draft belongs to the field, Clip and tab that received the input.
+
+    Leaving the tab neither commits it into its own project behind the user's
+    back nor writes anything into the newly active project; returning keeps the
+    uncommitted text in the same field, and that field's own boundary still
+    commits exactly once to its own Clip.
+    """
+
+    from PySide6.QtWidgets import QLineEdit
+
+    from movix.ui.qt import WorkspaceWindow
+
+    from tests.ui.test_clip_compositing_editor_semantic import (
+        _compositing,
+        _project as _compositing_project,
+        _select as _compositing_select,
+    )
+    from tests.ui.test_qt_workspace_window import _dispose_window
+
+    window = WorkspaceWindow()
+    try:
+        _, driver, _, first_session, preview = _compositing_select(
+            window, qt_application,
+            _compositing_project(tmp_path / "tab-one.movix"),
+        )
+        preview.set_compositing_field(
+            "movix-preview-opacity", "1/2", commit=False
+        )
+        editor = preview.root.compositing_panel().findChild(
+            QLineEdit, "movix-preview-opacity"
+        )
+        assert editor is not None and editor.hasFocus()
+        assert editor.text() == "1/2"
+        assert _entry_count(first_session) == 0
+
+        assert window.open_project(
+            _compositing_project(tmp_path / "tab-two.movix")
+        ) is not None
+        driver.process_events()
+        second_tab = next(
+            item for item in window.workspace.observe().tabs if item.is_current
+        )
+        second_session = window.workspace.get_project_session(
+            tab_id=second_tab.tab_id, session_id=second_tab.session_id,
+        )
+        # Leaving the tab commits nothing anywhere.
+        assert _entry_count(first_session) == 0
+        assert _compositing(first_session).opacity == 1
+        assert _entry_count(second_session) == 0
+
+        driver.select_tab(0)
+        driver.process_events()
+        assert window._tabs.currentIndex() == 0
+        # The uncommitted input is still owned by the field that received it.
+        assert editor.text() == "1/2"
+        assert _entry_count(first_session) == 0
+        editor.setFocus()
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        driver.wait_for(
+            lambda: _entry_count(first_session) == 1,
+            description="the field's own boundary to commit once",
+        )
+        assert _compositing(first_session).opacity == Fraction(1, 2)
+        assert _entry_count(second_session) == 0
+    finally:
+        _dispose_window(window, qt_application)

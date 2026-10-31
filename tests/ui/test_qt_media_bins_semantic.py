@@ -638,6 +638,310 @@ def test_import_into_the_browsed_bin_is_atomic(
             lambda: media.visible_asset_ids() == (imported.id,),
             description="imported asset visible in the browsed bin",
         )
+        from PySide6.QtWidgets import QLabel
+
+        summary = window.findChild(
+            QLabel, "movix-media-panel-import-result"
+        )
+        assert summary is not None and summary.isVisible()
+        assert "Imported 1; reused 0; excluded 0" in summary.toolTip()
+        media.search_assets("does-not-match")
+        media.locate_imported_assets()
+        assert media.current_bin_scope_key() == "all"
+        assert media.selected_asset_ids() == (imported.id,)
+        assert imported.id in media.visible_asset_ids()
+
+        history = _session(window).observe().editing.history.entry_count
+        _run_auto_confirmed_import(window, monkeypatch, media_file)
+        assert _session(window).observe().editing.history.entry_count == history
+        assert "Imported 0; reused 1; excluded 0" in summary.toolTip()
+        # Reusing an existing Asset must not silently re-file it: the Asset
+        # keeps the membership it got at its original import.
+        assert _project(window).get_asset(imported.id).media_bin_id == bin_id
+        media.locate_imported_assets()
+        assert media.selected_asset_ids() == (imported.id,)
+    finally:
+        _dispose(window)
+
+
+def test_tree_drag_compact_view_and_undo_share_one_selection_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QTreeWidget
+
+    window, driver, media, _source, _assets_value = _open_window(
+        tmp_path, monkeypatch
+    )
+    try:
+        _install_name_dialog(monkeypatch, name="Footage / Raw")
+        media.click_create_bin()
+        parent_id = _project(window).media_bins[0].id
+        _install_name_dialog(monkeypatch, name="Interviews")
+        media.click_create_bin()
+        child_id = _project(window).media_bins[1].id
+        tree = window.findChild(QTreeWidget, "movix-media-panel-bin-scope")
+        parent = tree.topLevelItem(2)
+        assert parent.text(0) == "Footage / Raw"
+        assert parent.child(0).text(0) == "Interviews"
+        media.select_bin_scope_key(parent_id)
+        QTest.keyClick(tree, Qt.Key.Key_Left)
+        driver.process_events()
+        assert not parent.isExpanded()
+        media.select_bin_scope_key(child_id)
+        assert tree.currentItem().text(0) == "Interviews"
+        media.select_bin_scope_key("all")
+        media.toggle_list_view()
+        media.select_asset("asset-drone")
+        before = _session(window).observe().editing.history.entry_count
+        media.drag_asset_to_bin("asset-drone", child_id)
+        driver.wait_for(
+            lambda: _project(window).assets[0].media_bin_id == child_id,
+            description="tree drop moves asset to child bin",
+        )
+        assert _session(window).observe().editing.history.entry_count == before + 1
+        assert media.selected_asset_ids() == ("asset-drone",)
+        driver.timeline().click_undo()
+        driver.wait_for(
+            lambda: _project(window).assets[0].media_bin_id is None,
+            description="tree move undo",
+        )
+        media.toggle_list_view()
+        assert media.selected_asset_ids() == ("asset-drone",)
+        media.drag_asset_to_bin("asset-drone", parent_id)
+        driver.wait_for(
+            lambda: _project(window).assets[0].media_bin_id == parent_id,
+            description="card mode tree drop",
+        )
+        media.drag_asset_to_bin("asset-drone", "unclassified")
+        driver.wait_for(
+            lambda: _project(window).assets[0].media_bin_id is None,
+            description="drop to unclassified",
+        )
+    finally:
+        _dispose(window)
+
+
+def test_bin_drop_preserves_batch_selection_and_cancel_has_no_transaction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, driver, media, _source, _assets_value = _open_window(
+        tmp_path, monkeypatch
+    )
+    try:
+        _install_name_dialog(monkeypatch, name="Batch")
+        media.click_create_bin()
+        bin_id = _project(window).media_bins[0].id
+        media.select_bin_scope_key("all")
+        media.select_asset("asset-drone")
+        media.toggle_asset_selection("asset-interview")
+        expected = ("asset-drone", "asset-interview")
+        assert media.selected_asset_ids() == expected
+        before = _session(window).observe().editing.history.entry_count
+        media.drag_asset_to_bin("asset-drone", bin_id, release=False)
+        assert media.selected_asset_ids() == expected
+        media.cancel_asset_drag()
+        assert _session(window).observe().editing.history.entry_count == before
+        assert all(asset.media_bin_id is None for asset in _project(window).assets)
+        media.drag_asset_to_bin("asset-drone", bin_id)
+        driver.wait_for(
+            lambda: all(asset.media_bin_id == bin_id
+                        for asset in _project(window).assets[:2]),
+            description="batch drop is one atomic organization edit",
+        )
+        assert _project(window).assets[2].media_bin_id is None
+        assert _session(window).observe().editing.history.entry_count == before + 1
+        driver.timeline().click_undo()
+        driver.wait_for(
+            lambda: all(asset.media_bin_id is None
+                        for asset in _project(window).assets),
+            description="undo restores the entire batch",
+        )
+    finally:
+        _dispose(window)
+
+
+def test_bin_tree_keeps_node_identity_expansion_and_scope_across_a_rename(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QTreeWidget
+
+    window, driver, media, _source, _assets_value = _open_window(
+        tmp_path, monkeypatch
+    )
+    try:
+        _install_name_dialog(monkeypatch, name="Footage")
+        media.click_create_bin()
+        parent_id = _project(window).media_bins[0].id
+        _install_name_dialog(monkeypatch, name="Interviews")
+        media.click_create_bin()
+        project = _project(window)
+        child_id = project.media_bins[1].id
+        assert project.media_bins[1].parent_id == parent_id
+
+        tree = window.findChild(QTreeWidget, "movix-media-panel-bin-scope")
+        media.select_bin_scope_key(parent_id)
+        parent_item = tree.currentItem()
+        assert parent_item.text(0) == "Footage"
+        # A new bin is expanded so its children stay reachable, and the real
+        # tree keys collapse/expand it without losing the nodes.
+        assert parent_item.isExpanded()
+        QTest.keyClick(tree, Qt.Key.Key_Left)
+        driver.process_events()
+        assert not parent_item.isExpanded()
+        QTest.keyClick(tree, Qt.Key.Key_Right)
+        driver.process_events()
+        assert parent_item.isExpanded()
+        media.select_bin_scope_key(parent_id)
+        assert tree.currentItem() is parent_item
+
+        _install_name_dialog(monkeypatch, name="Footage / Raw")
+        media.click_rename_bin()
+        driver.wait_for(
+            lambda: _project(window).media_bins[0].name == "Footage / Raw",
+            description="bin renamed",
+        )
+        # The stable bin identity keeps the current scope, the expansion state
+        # and the parent/child relationship; only the presented name changes.
+        # Rebuilding the hierarchy recreates the Qt items, so the assertion is
+        # on the persisted bin identity rather than one widget object.
+        assert media.current_bin_scope_key() == parent_id
+        current_item = tree.currentItem()
+        assert current_item is not None
+        assert current_item.data(
+            0, Qt.ItemDataRole.UserRole
+        ) == parent_id
+        assert current_item.text(0) == "Footage / Raw"
+        assert current_item.isExpanded()
+        assert current_item.childCount() == 1
+        assert current_item.child(0).text(0) == "Interviews"
+        assert current_item.child(0).data(
+            0, Qt.ItemDataRole.UserRole
+        ) == child_id
+        assert media.current_bin_scope_label() == "Footage / Raw"
+    finally:
+        _dispose(window)
+
+
+def test_empty_bin_stays_in_the_tree_and_receives_a_drop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, driver, media, _source, _assets_value = _open_window(
+        tmp_path, monkeypatch
+    )
+    try:
+        _install_name_dialog(monkeypatch, name="Empty Reel")
+        media.click_create_bin()
+        bin_id = _project(window).media_bins[0].id
+        driver.wait_for(
+            lambda: media.empty_state_visible(),
+            description="empty bin presents its empty state",
+        )
+        assert media.current_bin_scope_key() == bin_id
+        assert media.visible_asset_ids() == ()
+        assert "Empty Reel" in media.bin_scope_labels()
+        # The empty bin is still a real drop target: browse all assets, drag
+        # one Asset onto the empty bin node and the same scope shows it.
+        media.select_bin_scope_key("all")
+        driver.wait_for(
+            lambda: len(media.visible_asset_ids()) == 3,
+            description="all assets scope",
+        )
+        media.drag_asset_to_bin("asset-drone", bin_id)
+        driver.wait_for(
+            lambda: _project(window).get_asset("asset-drone").media_bin_id
+            == bin_id,
+            description="empty bin drop",
+        )
+        media.select_bin_scope_key(bin_id)
+        driver.wait_for(
+            lambda: media.visible_asset_ids() == ("asset-drone",),
+            description="moved asset visible in the bin",
+        )
+    finally:
+        _dispose(window)
+
+
+def test_narrow_panel_stacks_the_tree_and_keeps_navigation_usable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QSplitterHandle
+
+    window, driver, media, _source, _assets_value = _open_window(
+        tmp_path, monkeypatch
+    )
+    try:
+        _install_name_dialog(monkeypatch, name="Footage")
+        media.click_create_bin()
+        bin_id = _project(window).media_bins[0].id
+        media.select_bin_scope_key("all")
+        runtime = window._current_runtime()
+        assert media.root._bin_tree_stacked is False
+        handle = runtime.workspace_layout.workspace_splitter.handle(1)
+        assert isinstance(handle, QSplitterHandle)
+        start = window.mapFromGlobal(
+            handle.mapToGlobal(handle.rect().center())
+        )
+        surface = window.windowHandle()
+        QTest.mousePress(surface, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(surface, start + QPoint(-1000, 0))
+        QTest.mouseRelease(
+            surface, Qt.MouseButton.LeftButton, pos=start + QPoint(-1000, 0)
+        )
+        for _ in range(8):
+            driver.process_events()
+        panel = media.root
+        assert panel.width() < 320
+        assert panel._bin_tree_stacked is True
+        assert panel._bin_tree.isVisible()
+        assert panel._bin_tree.width() == panel.width()
+        assert driver.layout_violations() == ()
+        # Real keyboard navigation and the compact presentation still work at
+        # the narrowest supported pane width.
+        media.select_bin_scope_key(bin_id)
+        assert media.current_bin_scope_key() == bin_id
+        media.toggle_list_view()
+        media.select_bin_scope_key("all")
+        driver.wait_for(
+            lambda: len(media.visible_asset_ids()) == 3,
+            description="all assets at narrow width",
+        )
+        assert driver.layout_violations() == ()
+    finally:
+        _dispose(window)
+
+
+def test_bin_drop_does_not_require_a_timeline_media_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, driver, media, _source, _assets_value = _open_window(
+        tmp_path, monkeypatch
+    )
+    try:
+        _install_name_dialog(monkeypatch, name="Unavailable media")
+        media.click_create_bin()
+        bin_id = _project(window).media_bins[0].id
+        media.select_bin_scope_key("all")
+        runtime = window._current_runtime()
+        monkeypatch.setattr(
+            runtime.source_runtime, "build_media_drag_identity", lambda _: None
+        )
+        media.drag_asset_to_bin("asset-drone", bin_id)
+        driver.wait_for(
+            lambda: _project(window).assets[0].media_bin_id == bin_id,
+            description="organization does not require Timeline admission",
+        )
     finally:
         _dispose(window)
 
@@ -676,6 +980,63 @@ def test_bins_are_isolated_between_tabs(
         first = window._current_runtime()
         assert first is not None
         assert len(_project(window).media_bins) == 1
+    finally:
+        _dispose(window)
+
+
+def test_import_result_belongs_to_the_tab_that_imported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.media import CadenceProbeMode
+    from tests.media.support import make_probe
+    import movix.ui.qt._workspace_media_import as review_module
+    from tests.ui.test_qt_media_import_review import _run_auto_confirmed_import
+
+    window, driver, media, _source, assets = _open_window(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(
+            review_module,
+            "probe_local_media",
+            lambda *args, **kwargs: make_probe(
+                cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+            ),
+        )
+        media_file = tmp_path / "imported.mp4"
+        media_file.write_bytes(b"imported-media")
+        assert _run_auto_confirmed_import(
+            window, monkeypatch, media_file
+        ) is not None
+        first = window._current_runtime()
+        first_panel = first.media_panel_runtime
+        driver.wait_for(
+            lambda: bool(first_panel._last_import_ids),
+            description="first tab recorded the import result",
+        )
+        first_ids = first_panel._last_import_ids
+        assert first_panel.panel._import_result.isVisible()
+        assert first_panel.panel._locate_import.isVisible()
+
+        second_source = _asset_project(
+            tmp_path / "bins-two.movix", assets=assets
+        )
+        assert window.open_project(second_source) is not None
+        driver.process_events()
+        second = window._current_runtime()
+        second_panel = second.media_panel_runtime
+        driver.wait_for(
+            lambda: len(second_panel.panel.projections) == 3,
+            description="second tab assets",
+        )
+        # Another tab never inherits the batch summary or its locate entry.
+        assert second_panel._last_import_ids == ()
+        assert not second_panel.panel._import_result.isVisible()
+        assert not second_panel.panel._locate_import.isVisible()
+
+        window._tabs.setCurrentIndex(0)
+        driver.process_events()
+        assert first_panel._last_import_ids == first_ids
+        assert first_panel.panel._import_result.isVisible()
     finally:
         _dispose(window)
 

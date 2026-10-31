@@ -217,6 +217,8 @@ class MediaImportReviewDialog(QDialog):
         self._confirmation: MediaImportConfirmation | None = None
         self._reused_asset_ids: tuple[str, ...] = ()
         self._excluded_count = 0
+        self.result_summary = ""
+        self.result_details = ""
         self._summary_dialog: _MediaImportCommitSummaryDialog | None = None
 
         self.setModal(True)
@@ -691,6 +693,13 @@ class MediaImportReviewDialog(QDialog):
         if not self._review_paths_are_fresh(targets):
             return
 
+        self.result_summary = self.tr(
+            "Imported {added}; reused {reused}; excluded {excluded}."
+        ).format(added=len(assets), reused=len(reused_asset_ids),
+                 excluded=self._excluded_count + skipped_count)
+        self.result_details = "\n".join(
+            f"{entry.file_name}: {entry.action}" for entry in entries
+        )
         self._reused_asset_ids = tuple(reused_asset_ids)
         self._confirmation = (
             MediaImportConfirmation(
@@ -938,7 +947,13 @@ class MediaImportReviewDialog(QDialog):
             not pending and 0 < ready_count < len(self._items)
         )
         if pending:
-            self._summary.setText(self.tr("Checking selected media…"))
+            checking = sum(item.status is _ReviewStatus.CHECKING
+                           for item in self._items)
+            self._summary.setText(self.tr(
+                "Checking selected media… {done}/{total} file(s) checked; "
+                "{ready} ready."
+            ).format(done=len(self._items) - checking,
+                     total=len(self._items), ready=ready_count))
         else:
             success = sum(self._item_is_ready(item) for item in self._items)
             failed = len(self._items) - success

@@ -32,6 +32,7 @@ try:
     )
     from PySide6.QtWidgets import (
         QAbstractScrollArea,
+        QBoxLayout,
         QApplication,
         QFrame,
         QHBoxLayout,
@@ -487,6 +488,7 @@ class _MediaAssetCard(QWidget):
         self.setProperty("mediaSelected", False)
         self.setProperty("mediaViewFocused", False)
         self._adapted_width = -1
+        self._compact = False
         self._press_position: QPoint | None = None
         self._pressed = False
         self._dragging = False
@@ -645,6 +647,18 @@ class _MediaAssetCard(QWidget):
             widget.setToolTip(text)
         self._thumbnail.setToolTip(text)
 
+    def set_compact(self, compact: bool) -> None:
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self._adapted_width = -1
+        self._thumbnail.setVisible(not compact)
+        self._card_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if compact
+            else QBoxLayout.Direction.TopToBottom
+        )
+        self._adapt_to_width(self.width())
+
     def preferred_height(self, width: int) -> int:
         """Height of this card at ``width``, adapting its own fixed regions."""
 
@@ -703,6 +717,16 @@ class _MediaAssetCard(QWidget):
         inner = max(1, width - 2 * _CARD_PADDING)
         metrics = QFontMetrics(self._name.font())
         line_height = metrics.lineSpacing()
+        if self._compact:
+            for label, text in ((self._name, content.name),
+                                (self._meta, content.secondary_text),
+                                (self._status, content.status_text)):
+                label.setText(metrics.elidedText(
+                    text, Qt.TextElideMode.ElideRight, max(1, inner // 3 - 30)
+                ))
+                label.setFixedHeight(line_height + 2)
+            self._status_row.setFixedHeight(line_height + 2)
+            return
         lines = _elided_lines(
             metrics,
             self._name.font(),
@@ -837,11 +861,13 @@ class _MediaGridView(QAbstractScrollArea):
         self._order: tuple[str, ...] = ()
         self._selected_asset_id: str | None = None
         self._selected_asset_ids: tuple[str, ...] = ()
+        self._pressed_selection: tuple[str, ...] = ()
         self._selection_anchor_id: str | None = None
         self._placements: dict[str, QRect] = {}
         self._content_height = 0
         self._card_height = 0
         self._columns = 1
+        self._compact = False
         self._laid_out_width = -1
         self._recomputing = False
         self._drag_asset_id: str | None = None
@@ -890,6 +916,7 @@ class _MediaGridView(QAbstractScrollArea):
                 # the list page its first show; every later import created a
                 # card that never painted, so the Asset looked missing.
                 card.show()
+            card.set_compact(self._compact)
             card.apply_content(content)
         self._order = tuple(content.asset_id for content in contents)
         if (
@@ -964,6 +991,14 @@ class _MediaGridView(QAbstractScrollArea):
         extent = self.verticalScrollBar().sizeHint().width()
         return max(1, self.width() - extent)
 
+    def set_compact(self, compact: bool) -> None:
+        """Change presentation while retaining cards, selection and drag owner."""
+
+        self._compact = compact
+        for card in self._cards.values():
+            card.set_compact(compact)
+        self._recompute_layout(anchor=False)
+
     def _place_cards(self, *, anchor: bool) -> None:
         width = self._available_width()
         anchor_state = (
@@ -973,7 +1008,16 @@ class _MediaGridView(QAbstractScrollArea):
         )
         card_width = self._card_width_for(width)
         card_height = self._card_height_for(card_width)
-        metrics = _grid_metrics(len(self._order), card_height, width)
+        if self._compact:
+            row_height = QFontMetrics(self.font()).lineSpacing() + 20
+            metrics = _GridMetrics(
+                1, width, row_height,
+                len(self._order) * (row_height + 4),
+                tuple((0, index * (row_height + 4))
+                      for index in range(len(self._order))),
+            )
+        else:
+            metrics = _grid_metrics(len(self._order), card_height, width)
         for asset_id in self._order:
             card = self._cards[asset_id]
             if card.height() != metrics.card_height:
@@ -1237,6 +1281,11 @@ class _MediaGridView(QAbstractScrollArea):
         if asset_id not in self._cards:
             return
         self.setFocus(Qt.FocusReason.MouseFocusReason)
+        flags = int(getattr(modifiers, "value", modifiers) or 0)
+        self._pressed_selection = (
+            self._selected_asset_ids
+            if not flags and asset_id in self._selected_asset_ids else ()
+        )
         self._apply_card_selection(asset_id, modifiers)
         self._sync_selection()
         self.selection_intended.emit(asset_id)
@@ -1291,6 +1340,14 @@ class _MediaGridView(QAbstractScrollArea):
         if asset_id not in self._cards:
             return
         self._drag_asset_id = asset_id
+        if len(self._pressed_selection) > 1:
+            self._selected_asset_ids = tuple(
+                value for value in self._pressed_selection
+                if value in self._cards
+            )
+            self._selected_asset_id = asset_id
+            self._sync_selection()
+            self.selection_set_changed.emit(self._selected_asset_ids)
         for card in self._cards.values():
             card.set_tooltip_suppressed(True)
         QToolTip.hideText()

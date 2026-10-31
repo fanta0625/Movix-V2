@@ -377,3 +377,70 @@ def test_shortcut_reference_opens_while_a_field_owns_the_keyboard(
         assert QApplication.activeModalWidget() is None
     finally:
         _dispose_window(window, qt_application)
+
+
+def test_product_menu_and_timeline_tool_share_one_split_command(
+    qt_application, tmp_path: Path,
+) -> None:
+    """One command, two availability projections, both explained.
+
+    The Product menu and the shortcut are focus-local, so a text field that owns
+    the keyboard disables them with the ownership reason. The explicit Timeline
+    entry stays usable because activating it moves that ownership into the
+    Timeline first — and it still reports the same command label.
+    """
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+
+    from movix.ui.qt import WorkspaceWindow
+    from tests.ui.test_clip_compositing_editor_semantic import (
+        _project as _compositing_project,
+        _select as _compositing_select,
+    )
+    from tests.ui.test_qt_workspace_window import _dispose_window
+
+    window = WorkspaceWindow()
+    try:
+        _, driver, timeline, session, preview = _compositing_select(
+            window, qt_application,
+            _compositing_project(tmp_path / "menu.movix"),
+        )
+        preview.set_program_playhead(Time(3, 2))
+        timeline.select_clip("clip-v1")
+        action = window._actions["split"]
+        button = timeline.timeline_tool("timeline-split-button")
+        driver.wait_for(
+            action.isEnabled,
+            description="the Split command to become available",
+        )
+        assert button.isEnabled()
+        # Both surfaces read the same command identity: the entry derives its
+        # label and accessibility name from the shared QAction.
+        assert button.accessibleName() == action.text().replace("&", "")
+        assert button.toolTip() == action.text().replace("&", "")
+
+        preview.set_compositing_field(
+            "movix-preview-opacity", "1/2", commit=False
+        )
+        editor = preview.root.compositing_panel().findChild(
+            QLineEdit, "movix-preview-opacity"
+        )
+        assert editor is not None and editor.hasFocus()
+        driver.wait_for(
+            lambda: not action.isEnabled(),
+            description="the menu entry to report text ownership",
+        )
+        assert "Finish text editing first." in action.statusTip()
+        assert button.isEnabled()
+        assert "Finish text editing first." not in button.toolTip()
+        # The shortcut shares the strict menu state and stays inert while the
+        # field owns the keyboard; no transaction may appear.
+        QTest.keyClick(
+            window, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier
+        )
+        driver.process_events()
+        assert session.observe().editing.history.entry_count == 0
+    finally:
+        _dispose_window(window, qt_application)

@@ -97,7 +97,7 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
-from .export_panel import ExportPanel, _DeliveryCallbacks
+from .export_panel import ExportPanel, _DeliveryCallbacks, _translate
 
 
 _ACTIVE_EXPORT_STATUSES = frozenset(
@@ -2892,7 +2892,14 @@ class _WorkspaceExportRuntime(QObject):
         job = current
         if request is not None:
             video = request.plan.preset.video
-            job = f"冻结任务：{video.width}×{video.height} @ {video.frame_rate.numerator}/{video.frame_rate.denominator}"
+            job = _translate(
+                "Frozen task: {width}×{height} @ {numerator}/{denominator}"
+            ).format(
+                width=video.width,
+                height=video.height,
+                numerator=video.frame_rate.numerator,
+                denominator=video.frame_rate.denominator,
+            )
         publication = None
         if isinstance(receipt, ExportReceipt):
             publication = receipt.publication
@@ -2902,7 +2909,11 @@ class _WorkspaceExportRuntime(QObject):
             self._binding_token,
             state=_panel_export_state(state),
             current_canvas_row=0,
-            job_canvas_text=(f"当前工程：{current}" if request is None else job),
+            job_canvas_text=(
+                _translate("Current project: {canvas}").format(canvas=current)
+                if request is None
+                else job
+            ),
             receipt_output_size_bytes=(
                 None if not isinstance(receipt, ExportReceipt) else receipt.output_size_bytes
             ),

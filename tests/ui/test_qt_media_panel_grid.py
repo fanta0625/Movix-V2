@@ -717,7 +717,7 @@ def test_narrow_panel_keeps_every_asset_action_inside_the_toolbar() -> None:
             "movix-media-panel-replace",
             "movix-media-panel-reselect-streams",
         )
-        for width in (196, 260, 520):
+        for width in (196, 260, 520, 900):
             panel.resize(width, 420)
             _app().processEvents()
             for name in ("movix-media-panel-import",) + action_names:
@@ -737,7 +737,22 @@ def test_narrow_panel_keeps_every_asset_action_inside_the_toolbar() -> None:
         for name in action_names:
             button = panel.findChild(QToolButton, name)
             assert button.toolButtonStyle() is Qt.ToolButtonStyle.ToolButtonIconOnly
+        panel.resize(260, 420)
+        _app().processEvents()
+        for name in action_names:
+            button = panel.findChild(QToolButton, name)
+            assert button.toolButtonStyle() is Qt.ToolButtonStyle.ToolButtonIconOnly
+        # The bin tree owns a navigation column, so the Asset toolbar — not the
+        # whole panel — decides when text labels fit again.
         panel.resize(520, 420)
+        _app().processEvents()
+        for name in action_names:
+            button = panel.findChild(QToolButton, name)
+            assert (
+                button.toolButtonStyle()
+                is Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+        panel.resize(900, 420)
         _app().processEvents()
         for name in action_names:
             button = panel.findChild(QToolButton, name)

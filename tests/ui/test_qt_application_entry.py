@@ -591,7 +591,7 @@ def test_workspace_layout_preference_codec_is_versioned_and_stable() -> None:
     )
 
     record = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.3,
@@ -601,16 +601,18 @@ def test_workspace_layout_preference_codec_is_versioned_and_stable() -> None:
         ai_manual_collapsed=False,
         ai_last_visible_ratio=0.16,
         media_ratio=0.2,
+        task_layout="color",
     )
     serialized = _WorkspaceLayoutPreferencesCodec.encode(record)
 
     assert serialized == (
         '{"root":{"last_visible_ratio":0.48,"ratio":0.48},'
+        '"task_layout":"color",'
         '"upper":{"ai":{"last_visible_ratio":0.16,'
         '"manual_collapsed":false,"ratio":0.16},'
         '"dock":{"last_visible_ratio":0.3,'
         '"manual_collapsed":false,"ratio":0.3},'
-        '"media":{"ratio":0.2}},"version":3}'
+        '"media":{"ratio":0.2}},"version":4}'
     )
     decoded = _WorkspaceLayoutPreferencesCodec.decode(serialized)
     assert decoded == record
@@ -658,7 +660,7 @@ def test_workspace_layout_preference_codec_migrates_v2_without_write() -> None:
     adapter = _WorkspaceLayoutPreferences(_settings=settings)
     migrated = adapter.read()
     assert migrated is not None
-    assert migrated.version == 3
+    assert migrated.version == 4
     assert migrated.media_ratio == 0.28
     assert settings.write_calls == []
     assert settings.values[_SETTINGS_KEY] == v2
@@ -670,7 +672,8 @@ def test_workspace_layout_preference_codec_migrates_v2_without_write() -> None:
     import json
 
     payload = json.loads(written)
-    assert payload["version"] == 3
+    assert payload["version"] == 4
+    assert payload["task_layout"] == "edit"
     assert set(payload["upper"]) == {"ai", "dock", "media"}
     assert _WorkspaceLayoutPreferencesCodec.decode(written) == migrated
 
@@ -785,7 +788,7 @@ def test_workspace_layout_preferences_use_movix_ini_identity(
     )
     adapter = _WorkspaceLayoutPreferences()
     record = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.44,
         root_last_visible_ratio=0.44,
         dock_ratio=0.34,
@@ -844,7 +847,7 @@ def test_workspace_layout_preferences_failures_are_safe() -> None:
             return QSettings.Status.NoError
 
     record = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.3,
@@ -862,7 +865,7 @@ def test_workspace_layout_preferences_failures_are_safe() -> None:
     assert adapter.write(record)
     settings.fail_next_sync = True
     changed = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+        version=4,
         root_ratio=0.4,
         root_last_visible_ratio=0.4,
         dock_ratio=0.35,

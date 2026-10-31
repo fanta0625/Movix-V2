@@ -288,6 +288,27 @@ dock/AI handle 仍属 upper splitter。左侧列在每个 size class 都保留�
 测试自己的临时文件；此前未绑定该 scope 的 UI 测试会读取开发者真实的 `Movix.ini`，现在不再依赖
 本机保存的 splitter ratio。
 
+### 4.3.1 内置任务布局（2026-11-01）
+
+Product `WS-001` 已锁定“首次 P1 采用受控 Dock 与内置工作区预设，不承诺任意多窗口
+topology”，并明确用户自定义范围由 P1 详细需求决定。当前实现只交付**内置**任务布局，
+不建立用户自定义布局、任意 Dock、浮动窗口或第二持久化系统。
+
+- owner：唯一 `_WorkspaceLayout` 拥有布局比例投影；唯一 application-private
+  `_WorkspaceLayoutPreferences`（v4）拥有当前布局 identity 与既有 splitter 比例。
+  Project、history、dirty、selection、playhead、任务与导出事实都不参与。
+- 预设：`edit` 是既有默认（不写死比例，沿用 size-class 默认）、`color`、`audio`、
+  `delivery`。每个预设只调整同一组 Media / Program / Dock / Timeline 面板比例并确保
+  Dock 可见；不新增 Panel、不隐藏任务、不改 Program/Sequence、不清选择或播放头。
+- 入口：Product Menu 的 `Workspace` 子菜单（四个可勾选内置布局 + `Restore Default
+  Layout`）。没有新增快捷键。切换对当前窗口所有标签生效；新增标签沿用持久 identity 与比例。
+- 持久化：preference 记录新增 `task_layout` 字段（v2/v3 文档在读取时安全迁移为
+  `edit`，只有当前 v4 形状会被写出）。未知/损坏 identity 不影响工程打开，回落到 `edit`；
+  写入失败沿用既有“恢复旧值并保留会话内结果”的政策。
+- 用户手动拖动 splitter 后仍保留所选布局 identity，比例以用户拖动为准（不新增
+  “custom”第五状态）；再次选择预设或恢复默认会重新投影该预设比例。切换布局不写
+  Project、不造成 dirty、不改变任务。物理窗口 DPI 与真实鼠标拖动仍按环境边界记录。
+
 ### 4.4 控件布局、收缩与内容可达性
 
 当前尺寸下限（2026-10-22）：按用户授权，主窗口最小为 `1200×720` logical px，

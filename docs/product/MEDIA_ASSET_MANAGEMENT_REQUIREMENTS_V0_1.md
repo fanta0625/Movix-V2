@@ -762,7 +762,7 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 | R0 Requirement | R1b 覆盖位置 | Media 责任或交接性质 | 主要场景 |
 | --- | --- | --- | --- |
 | `MED-001` | §7.1–7.4 | Media：正式 Import 与检查确认 | `MA-SC-001`、`MA-SC-003` |
-| `MED-002` | §7.2–7.5、`OPEN-047` | Media：多文件结果与提交边界 | `MA-SC-002`、`MA-SC-004` |
+| `MED-002` | §7.2–7.5、`OPEN-047` | Media：多文件结果与提交边界 | `MA-SC-002`、`MA-SC-004`、`MA-SC-051` |
 | `MED-003` | §6.2、§6.5、§9.2、`OPEN-009`、`OPEN-051-R`、`OPEN-053-R` | Media：重复识别、expected baseline、fresh unverified首次消费与用户结果 | `MA-SC-009`–`MA-SC-011`、`MA-SC-043`–`MA-SC-044`、`MA-SC-049`–`MA-SC-050` |
 | `MED-004` | §8、§9.5、`OPEN-049`、`OPEN-052` | Media：物理Stream展示、全部支持流保留、持久确认与严格原子重选 | `MA-SC-005`–`MA-SC-008`、`MA-SC-045`–`MA-SC-046` |
 | `MED-005` | §6、§10–11 | Media：Panel 状态与代表图 | `MA-SC-018`–`MA-SC-021` |
@@ -770,7 +770,7 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 | `MED-007` | §6、§9.3–9.4、`OPEN-009`、`OPEN-051-R`、`OPEN-053-R` | Media：offline/changed/unverified；Preview/Export最终admission边界 | `MA-SC-012`、`MA-SC-015`、`MA-SC-043`–`MA-SC-044`、`MA-SC-048`–`MA-SC-050` |
 | `MED-008` | §9.4、`OPEN-009`、`OPEN-051-R`、`OPEN-053-R` | Media：严格Relink、baseline比较与无baseline后保持unverified但允许fresh首次消费 | `MA-SC-013`–`MA-SC-014`、`MA-SC-048`–`MA-SC-049` |
 | `MED-009` | §13.1、`OPEN-015` | Media P1：Asset移除 | `MA-SC-034`、`MA-SC-035` |
-| `MED-010` | §13.2、`OPEN-028` | Media P1：组织与查找 | `MA-SC-036` |
+| `MED-010` | §13.2、`OPEN-028` | Media P1：组织与查找 | `MA-SC-036`、`MA-SC-051`–`MA-SC-052` |
 | `MED-011` | §8、§13.2–13.3 | Media提供原始metadata/proxy状态；Audio/Color消费 | `MA-SC-037`、`MA-SC-038` |
 | `NAV-004`–`NAV-006` | §7.1、§7.7、§10.3 | Workspace约束；Media按标签隔离 | `MA-SC-022`–`MA-SC-025` |
 | `DOC-002`–`DOC-005` | §2.3、§6.3、§6.5、§7.6–7.7、§9 | Document拥有Open/Save/Save As/Close；Media不绕过dirty、路径和关闭权 | `MA-SC-012`、`MA-SC-028`–`MA-SC-029`、`MA-SC-042`–`MA-SC-043`、`MA-SC-049`–`MA-SC-050` |
@@ -860,6 +860,8 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 | `MA-SC-048` 有baseline的Relink revision不匹配 | offline Asset有expected baseline -> 选择结构兼容但内容/revision不匹配候选 | Relink拒绝；baseline、locator、Stream、Clip、history和dirty全部保持，不用候选observation覆盖预期；只引导到独立Replace、恢复原媒体、Import新Asset或返回 | `MED-007`、`MED-008`、`PRO-001`、`OPEN-009`、`OPEN-051-R` |
 | `MA-SC-049` v0.4/no-baseline消费 | 打开baseline为`None`的合法v0.4 Project -> 激活检查 -> Recheck -> 尝试Source Monitor、Add、Program Preview和Export | Project正常打开并显示unverified；Recheck后仍不自证match；fresh完整observation、严格binding及consumer能力满足时四类消费均可继续，Project/history/dirty/revision不变 | `DOC-002`、`MED-003`、`MED-006`–`MED-008`、`PRE-010`、`OPEN-053-R` |
 | `MA-SC-050` 无Accept路线与正式baseline建立 | 对unverified Asset检查Media Panel/命令面；再分别执行正式Import、Replace、Relink、Strict Stream Reselect和纯Recheck | 不存在Accept Current Media命令、Panel动作、确认或history事务；Import在确认集合原子提交时建立baseline，Replace在明确确认且全部引用合法时替换baseline，Relink逐值保留已有baseline或保持`None`，Stream Reselect对已有baseline的changed evidence拒绝并引导Replace，成功时逐值保留原baseline（`None`仍为`None`），Recheck/observation永不写baseline；失败/cancel/stale均无partial Project状态 | `DOC-003`、`SET-003`、`MED-003`、`MED-006`–`MED-008`、`PRO-001`、`OPEN-051-R`、`OPEN-052`、`OPEN-053-R` |
+| `MA-SC-051` 导入逐项反馈与批次定位 | 选择有效、复用、失败与已排除的一组文件 -> 观察检查进度与逐项原因 -> 确认有效集合 -> 观察批次完成后从面板定位本次素材 | 检查期间显示已检查数与就绪数，逐项保留成功/复用/排除/失败原因；确认摘要与面板结果只在实际提交后报告已导入数量、复用数与排除数；`定位本次素材` 清除搜索/筛选/收藏与浏览范围以便看到整批并选中本批身份；取消、失败、stale 或跨标签时不得报告成功，复用不改变既有归属且不新增 history | `MED-001`、`MED-002`、`MED-003`、`MED-010`、`FB-001`–`FB-003`、`OPEN-047`、`OPEN-048` |
+| `MA-SC-052` 素材箱树导航与拖放整理 | 已建层级素材箱 -> 在树中展开/折叠并按键盘切换浏览范围 -> 用卡片或紧凑列表选中一个或多个 Asset -> 拖到素材箱或未分类 | 树节点按持久箱身份区分（重命名不改变范围/展开/父子关系），空箱仍可浏览且可作为落点；拖放只改归属，单选/多选各为一个 `MEDIA_MOVE_ASSETS` 事务并可 Undo/Redo 与保存重开；拖放取消、释放在树外、目标已过期或跨标签不提交归属事务且零 history（树外释放到 Timeline 仍走原拖放路径）；整理不依赖 Timeline 媒体准入，原 Media→Timeline 拖放不变；卡片/紧凑列表共享同一选择、拖放与媒体观察 owner，视图与展开状态不进入 Project | `MED-010`、`MED-011`、`OPEN-028`、`OPEN-025`、`FB-003` |
 
 ## 18. 决策收敛结论与阶段影响
 

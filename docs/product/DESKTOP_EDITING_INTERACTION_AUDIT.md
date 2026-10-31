@@ -330,8 +330,9 @@ offscreen 截图只检查 Widgets 表面，不代表嵌入式 QQuickView 的最�
 保存恢复和导出全流程，以及 UI 样式和交互；本节持久化调查和完整任务计划。
 **本节为调查与待实施计划，不是 Accepted 设计、已完成声明或新的领域契约。**
 实施状态：**部分实施**。2026-11-01 已完成 FC-01、FC-02 与 FC-07 的路径投影，
-并补正 FC-10 的对应静态文案与 Qt i18n；FC-03–FC-06、FC-08、FC-09 仍未实施。
-逐项状态、证据与剩余条件见 §9.9。
+并补正 FC-10 的对应静态文案与 Qt i18n，随后交付 FC-03、FC-04、FC-07、FC-08、FC-09 与 FC-10 的主流程子集，并对 FC-05/FC-06
+完成一致性核查（无实现缺口）；FC-10 的整仓文案/密度统一仍未完成。逐项状态、证据与
+剩余条件见 §9.9。
 
 调查时 Movix 为 `main`、HEAD `33f02ec`；这是历史定位，不是后续任务门禁。
 工作树已有 animation fixture 与 audio_playback vector JSON 改动，非本轮产物，
@@ -574,14 +575,14 @@ owner、没有为测试新增生产入口。
 | --- | --- | --- | --- | --- |
 | FC-01 首页与最近工程 | 已交付 | 唯一 application-private `_RecentProjectsOwner`（`src/movix/ui/qt/_recent_projects.py`）拥有排序/去重/12 条上限/移除与严格 JSON codec；QSettings 适配器与 per-application 绑定，未绑定（测试/直接构造窗口）时为 null owner，不写任何磁盘状态。Welcome 新增独立 `Recent projects` 分区（名称 + 父目录消歧、缺失/不可读标记与原因 tooltip、`从列表移除`），与恢复候选分区并列。点击条目走既有 `DOCUMENT_OPEN` 唯一 lifecycle（记忆路径即 exact target，不再弹路径选择），打开失败给出结构化原因且不产生假标签。New/Open/Save As 成功才记录；记录不进入 Project/history/dirty/revision。 | `tests/ui/test_qt_workspace_recent_projects.py`（owner 排序/上限/去重/移除/编码拒绝/缺失状态/写入失败，真实 Welcome 列表的键盘激活打开、缺失条目失败解释与移除、路径状态栏） | 真实鼠标 hover/DPI 与原生目录选择仍未在物理窗口验证（`DEFERRED`）；列表尚未显示"最近使用时间"文本（排序已按时间），也不支持列表内直接打开到指定标签位置 |
 | FC-02 新建工程 | 已交付 | 单一 `_NewProjectDialog`（`src/movix/ui/qt/_workspace_new_project.py`）同屏组织名称、位置（含目录选择）、横/竖/自定义画幅、常用精确帧率（23.976=24000/1001、24、25、29.97=30000/1001、30、50、59.94=60000/1001、60 与自定义精确有理数）和高级精确设置；表单有效即确认，`Create` 直接提交，不再有独立 `Confirm Canvas`，也不再固定 30/1。无效字段禁用 `Create` 并给出 typed 原因；取消、无效、覆盖拒绝均零副作用。名称校验与 exact target 共用唯一 `_project_stem()` 归一：最多去掉一个大小写不敏感的 `.movix` 后缀（`plain`、`name.with.dots`、`with.movix`、`with.MOVIX` 均有效），后缀之后为空（`.movix`/`.MOVIX`）在表单内以可翻译字段错误拒绝，`Create` 禁用且不关闭 dialog、不 dispatch、不产生文件或标签；dialog 默认标题走 Qt i18n（zh_CN 为“新建工程”）。`.movix` exact path、覆盖确认、stale token、单事务与合法图校验全部保留。旧 `_ProgramSettingsDialog` 与 `_choose_new_path` 已删除，不存在第二路由。 | `tests/ui/test_qt_workspace_commands.py`（对话框有效/无效矩阵、精确帧率、连续 dialog 隔离、单一 continuation、覆盖拒绝、取消零副作用）、`tests/ui/test_qt_workspace_welcome.py`、`tests/ui/test_qt_workspace_window.py`、`tests/ui/test_qt_timeline_playhead_transport_semantic.py`、`tests/ui/test_program_monitor_refresh.py` | Product/Contract 已同批更新：[DOC-001](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)、Workspace §6.3、[Workspace Lifecycle §13.2.10](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 的 2026-11-01 修订。物理窗口下的原生目录选择与 DPI 仍 `DEFERRED` |
-| FC-03 导入反馈 | 未实施 | 既有探测/流选择/审阅未改 | 既有 `tests/ui/test_qt_media_import_review.py` | 批量完成/失败/取消摘要与"完成后定位本次素材"未实现 |
-| FC-04 素材整理 | 未实施 | 既有素材箱树/搜索/筛选/批量归属未改 | 既有 `tests/ui/test_qt_media_bins_semantic.py` | 素材箱拖放归属、紧凑列表视图仍缺 |
-| FC-05 剪辑发现性与手势 | 未实施（核查未做） | — | 既有 §7/§8 证据 | 菜单/工具/快捷键与焦点一致性核查、多选 Inspector 共同/混合值仍未做 |
-| FC-06 参数编辑 | 未实施（核查未做） | — | 既有 §7.3 规则表与 `tests/ui/test_property_commit_boundaries_semantic.py` | 各面板提交规则的一致性复核与标签/数值统一未做 |
-| FC-07 保存与恢复呈现 | 部分交付 | 状态栏新增 `_ProjectPathStatusLabel`（`movix-project-path-status`）：显示当前标签工程的 exact 路径，空间不足时从左侧省略并始终保留文件名，完整路径在 tooltip 与 `path_text`；无标签时隐藏。与既有标题 dirty 标记、`Saved`/`Unsaved changes` 与恢复保护状态/Retry 并存；保存失败不清 dirty、不关标签的既有语义未改 | `tests/ui/test_qt_workspace_recent_projects.py::test_status_bar_shows_the_exact_current_project_path`、`tests/ui/test_qt_workspace_layout_geometry.py`、`tests/ui/test_qt_context_inspector.py` | Recent 与恢复的进一步分区文案、Save/Open 失败后的可执行动作细化未做 |
-| FC-08 完整交付 | 已交付（含复审返修） | 唯一 `movix.export.delivery`（用途/preset/设置/显式 In/Out/冻结请求/按 `DeliveryTargetKind` 的目标布局）、`delivery_tasks`（应用会话 `DeliveryTaskOwner`：queued→preflight→preparing→running→cancelling→succeeded/partially succeeded/failed/cancelled/stale，逐文件结果、Retry/旧版本新目标、20 项/30 天近期摘要与手动清除）、`delivery_report`（严格版本化完整报告 + 原子保存）。`ExportPlan.program_start` 支持显式范围；`ExportCoordinator.start` 接受冻结 plan/job_id；Qt `ExportPanel` 提供用途/预设（保存/删除/恢复）、全 Sequence 或精确 In/Out、caption 策略、检查、加入队列、Quick Export、队列排序/移除/重试/报告/清除近期；成片 + SRT 逐文件原子发布与 part-success；全部新增文案走 Qt i18n（catalogue 2000 条 0 unfinished）。跨标签：队列全局唯一、origin 标签关闭即 stale、退出对话框汇总丢弃数量；整个任务（含 SRT 发布）占用唯一活动任务/slot/Close/Exit/取消，`PARTIALLY_SUCCEEDED` 只允许显式恢复失败目标（新请求、排除已发布文件） | `tests/export/test_delivery_models.py`、`test_delivery_tasks.py`、`test_delivery_report.py`、`test_delivery_backend.py`（真实 PyAV 30 帧范围 + 平移 SRT）、`tests/ui/test_qt_delivery_semantic.py`（16 项真实控件语义，含延迟 SRT 的 close/exit/cancel、字体失败但 SRT 成功、显式补交、跨标签）、`tests/ui/test_qt_translation.py::test_zh_cn_delivery_panel_strings_use_runtime_catalogue`；契约见 [Delivery Queue and Report](../export/DELIVERY_QUEUE_AND_REPORT_V0_1.md) | 正式物理 Windows 窗口/DPI/native 对话框与物理声音仍 `DEFERRED`；跨进程恢复队列、命名版本工作台、批量范围/多 Sequence、embedded captions 与云发布仍不在范围 |
-| FC-09 工作区与密度 | 未实施 | 既有 splitter 与应用级布局记忆未改 | `tests/ui/test_qt_workspace_layout_geometry.py` | 命名任务布局（剪辑/调色/音频/交付）与保存/恢复默认未做 |
-| FC-10 样式与文字质量 | 部分交付 | Welcome 页与新建表单的全部用户可见静态文案改走既有 Qt i18n（新增 `_WelcomePage`/`_WelcomeRecentSection`/`_NewProjectDialog`/`WorkspaceWindow` 上下文，`lrelease` 重建 `movix_zh_CN.qm`，1895 条 0 unfinished）；状态栏路径标签复用唯一 token/QSS owner。字段错误逐项显示而不是只变红 | `tests/ui/test_qt_translation.py::test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue` | 既有 offscreen 截图方框字形的根因是当前环境 `QFontDatabase.families()` 为空（无字体后端），测试用 `qt_render_font` 注册系统字体后才可读；正式窗口使用系统字体，结论仍待物理窗口重拍确认。全仓其余面板的硬编码文案与密度统一未做 |
+| FC-03 导入反馈 | 已交付 | 既有探测/流选择/审阅/重复识别与 `ImportMediaAssetsEdit` 原子提交未改；新增检查期进度文案（已检查/总数/就绪数）、提交摘要与面板批次结果（已导入/复用/排除数量 + 逐文件动作，逐文件明细在 tooltip），以及 `定位本次素材`：清除搜索/筛选/仅收藏并回到全部素材后选中本批身份。结果记录由 Workspace 在 `MEDIA_IMPORT` 真正 `committed` 后写入；取消、失败、stale 与跨标签都不写结果，也不替换上一批真实结果；复用不改变原归属、不新增 history。文案走既有 Qt i18n。 | `tests/ui/test_qt_media_import_review.py`（检查进度、逐项原因、Workspace 提交结果、stale 不更新结果/定位目标）、`tests/ui/test_qt_media_bins_semantic.py::test_import_into_the_browsed_bin_is_atomic`（批次结果、定位清过滤、复用零 history 且保持原归属）、`::test_import_result_belongs_to_the_tab_that_imported`、`tests/ui/test_qt_translation.py::test_media_organization_and_import_feedback_use_runtime_catalogue` | 结果标签只显示最近一批并在该标签内保留到关标签；没有“历史导入记录/撤销定位”概念。真实 native 文件对话框与物理 DPI 仍 `DEFERRED` |
+| FC-04 素材整理 | 已交付 | 素材箱浏览从下拉框改为真实 `QTreeWidget`：根层“全部素材/未分类”+ 持久箱层级，节点身份用 `MediaBin.id`，键盘导航/展开折叠/空箱稳定，重命名只换文案并保留当前范围、展开与父子关系；面板窄时同一棵树改为列表上方的单列窄带（只是响应式呈现，不是第二套导航），Asset 工具栏按实际工具栏宽度恢复文字标签。新增卡片/紧凑列表切换（同一 `_MediaGridView`、卡片、选择与拖放 owner，session-only，不重建卡片、不改 Project/history/dirty）。素材拖放归属：卡片/紧凑列表选择拖到素材箱或未分类，单选/批量都经一个既有 `MEDIA_MOVE_ASSETS` 事务（一次 Undo/Redo、保存重开保持）；拖动时保留批量选择，悬停用既有 palette highlight 且离开/结束即清除；取消、释放在树外、目标过期与跨标签不提交归属事务（过期只显示既有结构化提示；树外释放到 Timeline 仍走原拖放路径）；整理不依赖 Timeline 媒体准入，原 Media→Timeline 拖放不变。 | `tests/ui/test_qt_media_bins_semantic.py`（树的键盘导航/展开折叠/重命名身份保持/空箱浏览与落点/拖放到箱与未分类/批量一次事务与 Undo/取消与树外释放零事务/无 Timeline 身份仍可整理/紧凑列表共享选择/窄面板）/ `tests/ui/test_qt_media_panel_grid.py::test_narrow_panel_keeps_every_asset_action_inside_the_toolbar`、`tests/ui/test_qt_workspace_layout_geometry.py`（两种语言、1024×680/1280×720/1920×1080 与窗格极值无越界） | 拖放不做循环/深度校验的第二套实现（非法目标由 Core/Router 结构化拒绝，UI 只提供合法箱/未分类落点）；手动箱重排、智能/自动分类、跨工程素材库与真实鼠标多选/DPI 仍不在本增量，物理 GUI 复验 `DEFERRED` |
+| FC-05 剪辑发现性与手势 | 核查通过（无新增实现） | 逐项核对“要求→正式入口→现有测试→实际缺口”后未发现需要修改的实现缺口，因此不改领域语义：①发现性与状态：Product Menu `File/Edit`、Timeline 工具按钮与 `QAction` 快捷键共用同一命令身份，`F1` 快捷键参考表由真实 `QAction.shortcuts()` 与 Timeline-focus 键位生成（含别名）；禁用时菜单/按钮 tooltip 与 statusTip 都是同一结构化原因。②焦点：`Ctrl+B`/Delete/Space/Ctrl+Z 等在 `TEXT_INPUT`/IME 下由字段自己处理，`QAction` 保持严格 focus-local 禁用；显式 Timeline 工具按钮只忽略“输入归属”类原因，点击先把字段自身提交边界与焦点移入 Timeline 再 dispatch。③选中/移动/裁切/吸附：ghost、吸附反馈（kind/edge/x/time）与释放后提交位置来自同一 app final-state 计划；拒绝（锁轨/边界/stale）零事务。④Escape/Undo/Redo：手势取消零事务、一次手势一个 history，`media_drag`/`timeline_drag` 的 Escape 仲裁成对恢复。⑤Inspector 身份：单视频 Clip → video/keyframe/effect/color 页；单音频 → audio；多选 → 明确声明“object properties need a single selection”且不展示任何单对象值（画布批量变换仍走既有 `SelectionSummary` 与一次事务，不并入 Inspector）。核查补充两条真实控件回归：菜单项与 Timeline 工具按钮在文本焦点下投影不同的可用性但同源同因，以及快捷键在文本焦点下保持 inert。 | 既有 `tests/ui/test_qt_timeline_edit_tools_semantic.py`、`test_qt_timeline_clip_interaction_semantic.py`、`test_qt_timeline_snap_trim_semantic.py`、`test_qt_timeline_trim_semantic.py`、`test_qt_timeline_split_semantic.py`、`test_qt_timeline_ripple_roll_semantic.py`、`test_qt_timeline_slip_slide_semantic.py`、`test_qt_timeline_blade_semantic.py`、`test_qt_timeline_detach_semantic.py`、`test_qt_unicut_interactions_semantic.py`、`test_qt_inspector_navigation_semantic.py`（含新增 `test_product_menu_and_timeline_tool_share_one_split_command`） | 没有“多选共同值/混合值”编辑器：产品只在画布提供批量 Transform 手势，Inspector 对多选显式说明需要单选，不显示可能误导的单对象值；若以后要新增共同/混合字段编辑，属于新公共产品行为，需先走设计决定。物理 DPI、真实鼠标 hover/拖动与 native 菜单仍 `DEFERRED` |
+| FC-06 参数编辑 | 核查通过（无新增实现） | 沿 §7.3 逐行核对：Transform/Opacity/Crop/Blur/Sharpen/校色/关键帧数值、音频 Track/Element 电平、LUT 强度、速度/定格等标量都用各自 `editingFinished`（Enter 或失焦）提交一次，同值第二次不产生事务；非法/不可解析/领域拒绝只回退该字段并保留其他合法字段；组合草稿（声道映射、cue、图文、节目设置）保留显式 Apply 与“修改尚未应用”反馈；连续拖动（滑杆、构图框、音量线、关键帧 lane）press 冻结目标、move 只预演、release 一次提交，Escape/目标失效取消且迟到 release 不提交；对象或 revision 变化丢弃旧草稿，切换标签不把旧草稿写入新目标；Export 只从已提交 Project 冻结请求，导出域没有草稿概念。 | 既有 `tests/ui/test_property_commit_boundaries_semantic.py`（含新增 `test_pending_scalar_draft_never_crosses_a_tab_switch`）、`test_qt_inspector_slider_semantic.py`、`test_qt_unicut_parameter_entries_semantic.py`、`test_qt_context_inspector.py`、`test_audio_mix_controls_semantic.py`、`test_qt_monitor_audio_draft_pcm.py`、`tests/ui/test_qt_delivery_semantic.py`（冻结请求） | 单值字段在切标签后仍保留未提交文本（不后台提交、不跨目标），没有独立“单值未应用”标记——§7.3 未要求，新增标记属新 UI 行为；物理设备/DPI 与严格性能仍 `DEFERRED` |
+| FC-07 保存与恢复呈现 | 已交付 | 既有 exact-path 状态栏、标题 dirty、`Saved`/`Unsaved changes`、恢复保护状态与 `Retry recovery protection` 保留；新增**每标签持久 save attention**：Save/Save As 失败时记录该标签的真实 lifecycle 原因（session-only，不进入 Project/history/dirty），标签标题加 `!` 标记并把完整原因写入 tooltip，标题栏保存状态改为 `Save failed - unsaved changes remain`（`error` token），当前标签的状态栏说明不再超时消失；状态栏只投影当前标签：切到无失败的标签不继承上一标签的失败提示，切回恢复同一原因，成功 Save/Save As 或关闭标签同时清除该标签的提示；临时消息覆盖结束后仍恢复当前标签的持久 attention，且不无条件清除无关任务通知。保存失败保持 dirty、标签与 path 不变，Save As 冲突仍拒绝且不切路径/不写目标。失败组合文案走唯一 Qt translator。 | `tests/ui/test_qt_workspace_window.py::test_save_failure_and_save_as_conflict_preserve_exact_origin_state`（持久 attention、切标签隔离与状态栏、切回恢复、临时消息后恢复）、`::test_successful_save_clears_the_per_tab_failure_attention`（成功后清除 runtime/标签/状态栏/tooltip）、`::test_closing_the_failed_tab_clears_its_status_bar_attention`（关闭标签清除）、`::test_partial_save_failure_reopens_replacement_and_never_resaves_success`、`tests/ui/test_qt_workspace_recent_projects.py::test_status_bar_shows_the_exact_current_project_path`、`tests/ui/test_qt_workspace_layout_geometry.py`、`tests/ui/test_project_recovery_semantic.py` | 恢复保护的进一步分区文案与 Save/Open 失败的额外快捷动作未新增；物理 native 对话框与 DPI 仍 `DEFERRED` |
+| FC-09 工作区与密度 | 已交付（内置预设） | 唯一 `_WorkspaceLayout` 新增内置任务布局 `edit/color/audio/delivery` 与 `Restore Default Layout`：只重排既有 Media/Program/Dock/Timeline 面板比例并确保属性 Dock 可见，不新增 Panel、不隐藏任务、不改 Project/history/dirty/selection/playhead/Program/Sequence，不新建第二 layout owner。入口为 Product Menu 的 `Workspace` 子菜单（四个可勾选预设 + 恢复默认），未新增快捷键；应用级偏好 owner 升到 v4 并在同一记录中拥有 `task_layout`（v2/v3 读取迁移为 `edit`，未知 identity 回落 `edit`，写失败恢复旧值）。切换对窗口内所有标签生效，新标签沿用持久 identity 与比例；手动拖动 splitter 后仍保留所选 identity、比例以用户为准。依 Product `WS-001`，用户自定义布局/任意 Dock/多窗口属于未决 P1 范围，本轮不实现。 | `tests/ui/test_qt_workspace_layout_presets.py`（菜单结构、切换、恢复默认、Project/history/selection/playhead 不变、持久 identity 与后续标签）、`tests/ui/test_workspace_layout_preferences.py`（v4 往返、v3 迁移、非法 identity、写失败恢复）、`tests/ui/test_qt_workspace_layout_geometry.py`（en/zh_CN、1024×680/1280×720/1920×1080 与窗格极值无越界）、`tests/ui/test_qt_workspace_window.py` 既有 splitter/布局回归 | 物理 DPI、真实鼠标拖动与多显示器仍是环境 `DEFERRED`；用户自定义/覆盖/命名保存语义等待 P1 详细需求，不在本轮 |
+| FC-10 样式与文字质量 | 部分交付（主流程子集） | Welcome/新建表单（前批）已将全部用户可见静态文案改走既有 Qt i18n（新增 `_WelcomePage`/`_WelcomeRecentSection`/`_NewProjectDialog`/`WorkspaceWindow` 上下文，字段错误逐项显示而不是只变红），状态栏路径标签复用唯一 token/QSS owner。本轮继续清理主流程已知硬编码文案：Export 的 `_job_canvas` 由 `冻结任务：…`/`当前工程：…` 改为 `Frozen task: {width}×{height} @ {numerator}/{denominator}` 与 `Current project: {canvas}` 经唯一 translator；Media Panel 试听按钮 source 从中文 `试听` 改为 `Audition`；Save/Save As 失败组合文案、任务布局菜单与恢复默认文案全部进入 `WorkspaceWindow` catalogue；`lrelease` 重建 `movix_zh_CN.qm`（2021 条 0 unfinished）。任务布局切换复用既有 token/QSS，新增的保存失败状态只用既有 `error` 颜色 token。 | `tests/ui/test_qt_translation.py::test_zh_cn_task_layouts_failure_attention_and_export_canvas_labels`、`::test_media_organization_and_import_feedback_use_runtime_catalogue`、`::test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue`、`tests/ui/test_qt_workspace_window.py`（Export job canvas 断言改用 i18n source）、`tests/ui/test_qt_semantic_theme.py` | 全仓其余面板的硬编码文案、密度与空/忙/失败状态统一仍未做（`_detach`/`_time_map` 等非用户可见注释不在此范围）；既有 offscreen 截图方框字形的根因是当前环境 `QFontDatabase.families()` 为空（无字体后端），测试用 `qt_render_font` 注册系统字体后才可读；正式窗口使用系统字体，结论仍待物理窗口重拍确认 |
+| FC-08 完整交付 | 已交付（含复审返修） | 唯一 `movix.export.delivery`（用途/preset/设置/显式 In/Out/冻结请求/按 `DeliveryTargetKind` 的目标布局）、`delivery_tasks`（应用会话 `DeliveryTaskOwner`：queued→preflight→preparing→running→cancelling→succeeded/partially succeeded/failed/cancelled/stale，逐文件结果、Retry/旧版本新目标、20 项/30 天近期摘要与手动清除）、`delivery_report`（严格版本化完整报告 + 原子保存）。`ExportPlan.program_start` 支持显式范围；`ExportCoordinator.start` 接受冻结 plan/job_id；Qt `ExportPanel` 提供用途/预设（保存/删除/恢复）、全 Sequence 或精确 In/Out、caption 策略、检查、加入队列、Quick Export、队列排序/移除/重试/报告/清除近期；成片 + SRT 逐文件原子发布与 part-success；全部新增文案走 Qt i18n（catalogue 2000 条 0 unfinished）。跨标签：队列全局唯一、origin 标签关闭即 stale、退出对话框汇总丢弃数量；整个任务（含 SRT 发布）占用唯一活动任务/slot/Close/Exit/取消，`PARTIALLY_SUCCEEDED` 只允许显式恢复失败目标（新请求、排除已发布文件） | `tests/export/test_delivery_models.py`、`test_delivery_tasks.py`、`test_delivery_report.py`、`test_delivery_backend.py`（真实 PyAV 30 帧范围 + 平移 SRT）、`tests/ui/test_qt_delivery_semantic.py`（16 项真实控件语义，含延迟 SRT 的 close/exit/cancel、字体失败但 SRT 成功、显式补交、跨标签）、`tests/ui/test_main_workflow_acceptance.py`（重开工程经真实交付面板提交并由真实 PyAV backend 完成任务/slot 释放断言）、`tests/ui/test_qt_translation.py::test_zh_cn_delivery_panel_strings_use_runtime_catalogue`；契约见 [Delivery Queue and Report](../export/DELIVERY_QUEUE_AND_REPORT_V0_1.md) | 正式物理 Windows 窗口/DPI/native 对话框与物理声音仍 `DEFERRED`；跨进程恢复队列、命名版本工作台、批量范围/多 Sequence、embedded captions 与云发布仍不在范围 |
 
 本轮验证：`tests/ui/test_qt_workspace_commands.py`、
 `tests/ui/test_qt_workspace_welcome.py`、`tests/ui/test_qt_application_entry.py`、
@@ -595,8 +596,10 @@ owner、没有为测试新增生产入口。
 在 1024×680 / 1280×720 / 1920×1080 与 1.25 文字缩放下不越界（自实现左侧省略、文件名保留、
 完整路径在 tooltip 与 `path_text`）。期间发现并修复了两个自引入缺陷：未知 QSS token
 （`text_muted`，由主题校验门拒绝）以及路径标签误继承 `_LibraryDropTarget` 的
-`@dataclass(frozen=True, slots=True)`。物理 DPI、原生目录选择、真实鼠标 hover 与整条
-`新建→导入→整理→剪辑→保存重开→导出` 用例仍未完成，因此**不得**宣称“本次对齐完成”。
+`@dataclass(frozen=True, slots=True)`。物理 DPI、原生目录选择与真实鼠标 hover 仍 `DEFERRED`；整条
+`新建→导入→整理→剪辑→保存重开→导出` 已由 `tests/ui/test_main_workflow_acceptance.py`
+以真实控件和真实 PyAV 后端覆盖（见本节 FC-07/FC-09/FC-10 实施），但物理窗口体验
+未验收，因此**不得**宣称“本次对齐完成”。
 
 复审返修（2026-11-01）：①`_NewProjectDialog` 的名称校验与 `project_path()` 现共用
 `_project_stem()`，覆盖 `.movix`、`.MOVIX`、普通名称与带扩展名名称；后缀之外为空的
@@ -641,6 +644,63 @@ Workspace partial）、显式补交失败 SRT（不重跑视频）、跨标签�
 `test_redelivering_the_failed_video_still_rejects_a_missing_font`（仍不可用拒绝路径）；契约同步于
 [Delivery Queue and Report §4.2/§5.1.1](../export/DELIVERY_QUEUE_AND_REPORT_V0_1.md)。全量：`tests/export` 289、
 `tests/app` 1546、`tests/ui` 2121、`tests/tools` 65 通过。
+
+FC-03/FC-04 实施（2026-11-01）：导入反馈与素材整理在既有探测/审阅/重复识别、
+`MEDIA_IMPORT` 原子提交、唯一 Router 与 `MEDIA_MOVE_ASSETS` 之上接线，没有新增 Project
+schema、公共 API、第二 writer 或第二导入/拖放路线。Media Panel 的浏览范围从下拉框改为
+真实 `QTreeWidget`（持久箱身份、展开折叠、空箱、键盘），并新增卡片/紧凑列表切换；
+素材拖放只改归属并保持批量选择。复审阶段发现并修复了两个自引入问题：①箱树固定宽度在
+窗格极值把 Asset 工具栏挤出父容器（`movix-media-panel-sort-direction` / `recheck`
+越界），修法是按真实工具栏宽度决定筛选行与文字密度，并在窄面板把同一棵树改为列表上方
+单列窄带；②导入结果文本包含逐文件明细时会让单行标签长高，改为标签只画首行、完整明细
+只进 tooltip。针对性回归：`tests/ui/test_qt_media_bins_semantic.py` 25 项、
+`tests/ui/test_qt_media_import_review.py`、`tests/ui/test_qt_translation.py`、
+`tests/ui/test_qt_media_panel_grid.py`、`tests/ui/test_qt_workspace_layout_geometry.py`
+与 `tests/ui/test_qt_semantic_theme.py` 均通过；窄布局证据覆盖 en/zh_CN 与
+1024×680 / 1280×720 / 1920×1080 及窗格极值。物理鼠标多选、native 文件对话框、DPI 与
+真实拖动手感仍 `DEFERRED`。
+
+FC-05/FC-06 核查（2026-11-01）：未发现需要修改的领域缺口，因此本轮不制造实现改动，只补两条真实
+控件回归并复核既有证据链。核查覆盖 Product Menu/Timeline 工具/快捷键的同源命令身份与禁用原因、
+`TEXT_INPUT`/IME 下的快捷键门控、选中/拖动/裁切/吸附的预演与提交同源、Escape 零事务与一次手势一次
+history、Inspector 对象身份与多选“需要单选”的显式声明、§7.3 各字段提交边界与标签隔离，以及导出只
+消费已提交 Project。补充回归：`tests/ui/test_qt_inspector_navigation_semantic.py::
+test_product_menu_and_timeline_tool_share_one_split_command` 与
+`tests/ui/test_property_commit_boundaries_semantic.py::
+test_pending_scalar_draft_never_crosses_a_tab_switch`。针对性回归：
+`tests/ui/test_property_commit_boundaries_semantic.py`、`test_qt_inspector_slider_semantic.py`、
+`test_qt_inspector_navigation_semantic.py`、`test_qt_context_inspector.py`、
+`test_qt_timeline_edit_tools_semantic.py`、`test_qt_timeline_clip_interaction_semantic.py`、
+`test_qt_timeline_snap_trim_semantic.py`、`test_qt_timeline_trim_semantic.py`、
+`test_qt_timeline_split_semantic.py`、`test_qt_timeline_ripple_roll_semantic.py`、
+`test_qt_timeline_slip_slide_semantic.py`、`test_qt_timeline_blade_semantic.py`、
+`test_qt_timeline_detach_semantic.py` 共 171 项通过。未新增多选共同/混合值编辑器、单值“未应用”
+标记或任何第二套快捷键/参数/工具 owner。物理 DPI、真实鼠标 hover/拖动与 native 菜单仍 `DEFERRED`。
+
+FC-07/FC-09/FC-10 实施（2026-11-01）：FC-09 依 Product `WS-001` 只交付**内置**任务布局
+（`edit`/`color`/`audio`/`delivery` + 恢复默认），入口为 Product Menu 的 `Workspace`
+子菜单，唯一 layout/preference owner 升到 v4 并在同一记录中持久 `task_layout`；用户
+自定义布局、任意 Dock 与多窗口按 Product 仍属未决 P1，本轮不实现。FC-07 在既有
+exact-path/dirty/恢复保护与 Retry 之上新增每标签持久保存失败 attention（标签标记与
+tooltip、标题栏保存状态、不超时的状态栏说明）；状态栏只投影当前标签的 attention：
+切到正常标签不继承上一标签的失败提示，切回恢复同一原因，成功 Save/Save As 或关闭
+标签同时清除，临时消息结束后仍恢复当前标签的持久说明，且不会无条件清除无关任务
+通知；不建立第二份保存状态 owner。FC-10 清理了主流程已知硬编码文案（Export
+`_job_canvas`、Media Panel 试听 source、保存失败组合文案、任务布局菜单）并重建
+`movix_zh_CN.qm`（2021 条 0 unfinished）。主流程自动验收为
+`tests/ui/test_main_workflow_acceptance.py`：真实 Workspace 控件完成新建（在正式 New
+Project 表单填入名称、经真实的目录选择控件设定位置并点击 Create）→真实导入→建箱并
+入箱→Media Panel 拖放至空 Timeline（同一事务建轨）→播放头分割→保存（v0.18 内容
+断言）→关闭重开（归属/片段/路径一致）→在正式交付面板设置显式 Sequence In/Out 0–30
+并提交目标，经既有 Router、`DeliveryTaskOwner`、Workspace export slot 与真实 PyAV
+后端完成任务，验证终态、输出文件、解码 30 帧与预设尺寸，并确认 slot 与活动任务已
+释放；native 路径选择只在该边界提供受控目标。该端到端用例通过。针对性
+回归：`tests/ui/test_qt_workspace_layout_presets.py`、`tests/ui/test_workspace_layout_preferences.py`、
+`tests/ui/test_qt_workspace_layout_geometry.py`、`tests/ui/test_qt_semantic_theme.py`、
+`tests/ui/test_qt_translation.py`（34 项）、保存失败/恢复相关 `test_qt_workspace_window.py`
+用例、`tests/ui/test_project_recovery_semantic.py` 通过。物理 DPI、真实鼠标拖动/多显示器、
+native 对话框与物理声音仍 `DEFERRED`；FC-10 的全仓文案/密度统一未完成，不宣称整个
+FilmCraft 对齐完成。
 
 ### 9.10 FC-08 一次性完整交付任务提示词
 
@@ -768,4 +828,58 @@ __all__ 显式导出并检查 API Map；仅私有 UI 状态不得进入公共 AP
 docs/PROJECT_CONTEXT.md 当前缺口/能力摘要及实际 Contract/Architecture 导航；不要声称
 FC-01～FC-10 全部完成，只报告本任务真实完成范围。交付必须列出修改文件、公开行为、
 测试结果、未覆盖环境证据、剩余风险和下一安全动作。保持改动未暂存、未提交，等待复审。
+```
+
+
+### 9.11 剩余对齐任务提示词（可独立执行）
+
+以下三组依次推进；每组只关闭实际完成的条目。共同前置：完整读取 AGENTS.md、
+PROJECT_CONTEXT 和 DOCUMENTATION_INDEX，核验 main/HEAD/远端/暂存/工作树归属。
+保留既有 animation fixture/audio vector 改动，不暂存、不提交、不 push。
+按现有 owner 实施，不为 UI 新增 Project schema、双 writer 或第二路产品流程。
+
+#### 任务一：FC-03/FC-04 导入与素材组织
+
+```text
+在当前 Movix 工作区完成 FC-03/FC-04：导入逐项进度和可解释结果，提交成功后的
+批次摘要与定位素材入口；素材箱树形导航、展开折叠、拖放归属，以及卡片/列表切换。
+先读本审计 §9.3/§9.9、MEDIA_ASSET_MANAGEMENT_REQUIREMENTS、MEDIA_PROBE_IMPORT、
+MEDIA_BINS_AND_ASSET_METADATA 契约及当前实现。Core media_bins/Asset.media_bin_id
+是唯一持久真相；浏览/展开/呈现/选择是 session 状态。复用既有 Review、媒体观察 owner、
+MEDIA_IMPORT、MEDIA_MOVE_ASSETS 和 history；批量移动必须一个事务可撤销。
+重复导入复用不得悄悄改变既有归属；取消/stale/失败不能虚报导入完成；异步结果不能跨标签。
+拖放只搬归属，不改媒体、Clip 或 Timeline；原 Timeline 拖放继续可用。
+复用语义 Driver 与真实控件测试树键盘导航、层级/空箱、拖放/取消/撤销、列表选择、
+导入成功/复用/部分失败与定位、保存重开、多标签、中英文和窄面板。测试数据与缓存
+按 AGENTS 放 tests/.tmp/。更新受影响契约、audit §9.9 和 Context 当前能力；交付精确
+修改/测试/未覆盖项。允许实施以上范围及必要邻近调用方/测试；不允许任何 Git 写操作。
+```
+
+#### 任务二：FC-05/FC-06 剪辑与参数交互一致性
+
+```text
+核查并完成本审计 FC-05/FC-06，先定位现有 Product/Contract 与正式入口，建立验收清单，
+逐项用真实 Workspace 控件验证剪辑工具可发现性、快捷键/焦点、选中/拖动/裁切/吸附反馈，
+以及 Inspector 数值输入、连续拖动、Enter/失焦提交、Escape 取消、Undo/Redo 一致性。
+只修复已确认缺口；复用唯一 editing transaction/history 与既有参数 commit boundary；
+一次手势一个事务，取消零副作用，不建立并行快捷键/工具/参数 owner。
+新增静态文案走 Qt i18n，样式走现有 token/QSS。用现有语义 Driver 覆盖真实入口、
+边界/失败/多标签隔离和无副作用，再跑受影响 domain/跨域回归。更新 audit 实际状态与
+Context 一条摘要；物理设备/DPI/native 环境证据如实保留。允许实施及必要邻近测试与
+契约勘误，不允许暂存、提交、push 或扩大到新编辑模型/时间语义。
+```
+
+#### 任务三：FC-07/FC-09/FC-10 状态、布局与样式
+
+```text
+以本审计 FC-07/09/10 和当前 UI Foundation/主题/Workspace 契约为锚点，完成工程状态与
+失败反馈、命名任务布局及恢复默认、静态文案 i18n、密度与视觉层级的一致性。
+先区分已经交付的 exact-path 状态与残余项。复用唯一主题 token/QSS、translator 与
+layout owner；命名布局仅编排既有面板，不新增 Project 字段或影子持久化 owner。
+若现有 Product 未决定命名布局的存储/覆盖/恢复语义，首次写入相关实现前使用本地
+movix-strategy 解决具体未决点，其余独立项继续。不做无关大重构或全面换肤。
+通过真实 Workspace 控件/Qt 渲染验证最小窗口、中英文、长路径、空/忙/失败状态、
+布局切换/恢复/多标签、键盘/焦点与主题校验；不得用 offscreen 冒充物理 DPI/native。
+更新有效契约和 audit §9.9、Context 实际能力；交付修改/测试/风险及剩余环境边界。
+允许以上实施，不允许任何 Git 写操作；不声称 FC 全部完成，除非每项都有证据。
 ```

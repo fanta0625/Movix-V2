@@ -24,7 +24,13 @@ try:
         Qt,
         Signal,
     )
-    from PySide6.QtGui import QAction, QCloseEvent, QCursor, QKeySequence
+    from PySide6.QtGui import (
+        QAction,
+        QActionGroup,
+        QCloseEvent,
+        QCursor,
+        QKeySequence,
+    )
     from PySide6.QtWidgets import (
         QApplication,
         QDialog,
@@ -351,7 +357,10 @@ from ._media_bin_dialogs import (
 from ._media_drag_preview import _MediaDragPreview
 from ._media_panel_grid import _MediaCardContent
 from ._workspace_media_import import MediaImportReviewDialog
-from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
+from ._workspace_media_panel import (
+    MEDIA_BIN_SCOPE_UNCLASSIFIED,
+    _WorkspaceMediaPanelRuntime,
+)
 from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_removal import MediaAssetRemovalDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
@@ -1175,6 +1184,10 @@ class _TabRuntime:
     # intent, modal/IME owner, Timeline gesture or action menu). It is routed
     # once the gate clears so a pause or EOS during the gate is not lost.
     pending_program_playhead: Time | None = None
+    # Latest failed Save/Save As for this tab. Session-only attention state:
+    # it is derived from a real lifecycle result, never Project truth, and it
+    # clears on the next successful save or when the tab closes.
+    save_failure_message: str | None = None
     # ``TE-REQ-113`` per-tab session-only sequential-append context: the id of
     # the main video Track an empty-Timeline Media Panel drop created. While it
     # still matches the Sequence main video Track, Media Panel drops append at
@@ -1225,6 +1238,8 @@ class _MediaDropGestureState:
 
     gesture_id: str
     asset_id: str
+    bin_asset_ids: tuple[str, ...] = ()
+    bin_target: object | None = None
     armed: bool = False
     valid_emitted: bool = False
     blocked_emitted: bool = False
@@ -1544,6 +1559,13 @@ class WorkspaceWindow(QMainWindow):
         status_bar.addPermanentWidget(self._recovery_status_label)
         status_bar.addPermanentWidget(self._recovery_retry_button)
         self.setStatusBar(status_bar)
+        # A failed Save keeps durable per-tab attention, and the status bar only
+        # mirrors the current tab. When an unrelated timed message expires, the
+        # current tab's still-unsaved failure must reappear instead of being
+        # silently dropped with the notice.
+        status_bar.messageChanged.connect(
+            self._restore_current_save_attention
+        )
         self._recovery_timer = QTimer(self)
         self._recovery_timer.setObjectName("movix-recovery-protection-timer")
         self._recovery_timer.setInterval(1_000)
@@ -1553,6 +1575,8 @@ class WorkspaceWindow(QMainWindow):
             self._actions,
             self,
             shortcut_reference=self._shortcut_reference_action,
+            task_layout_actions=self._task_layout_actions,
+            restore_layout_action=self._restore_layout_action,
         )
         self.setMenuWidget(self._window_chrome)
         # One coalescing timer for the session-only monitor draft echo. Only the
@@ -1969,6 +1993,7 @@ class WorkspaceWindow(QMainWindow):
         selected_paths: list[str] = []
         confirmation: MediaImportConfirmation | None = None
         reused_asset_ids: tuple[str, ...] = ()
+        result_summary = ""
         self._command_router.update_application_interaction(modal_active=True)
         self._project_actions(self._command_router.snapshot())
         try:
@@ -1992,6 +2017,10 @@ class WorkspaceWindow(QMainWindow):
                 try:
                     if dialog.exec() == QDialog.DialogCode.Accepted:
                         confirmation = dialog.confirmation
+                        result_summary = getattr(dialog, "result_summary", "")
+                        details = getattr(dialog, "result_details", "")
+                        if details:
+                            result_summary += "\n" + details
                         reused_asset_ids = tuple(
                             getattr(dialog, "reused_asset_ids", ())
                         )
@@ -2002,14 +2031,7 @@ class WorkspaceWindow(QMainWindow):
             self._project_actions(self._command_router.snapshot())
             self._publish_qt_interaction()
 
-        if confirmation is None:
-            if reused_asset_ids:
-                self.statusBar().showMessage(
-                    self.tr(
-                        "Reused {count} existing Asset(s); no new media files were imported."
-                    ).format(count=len(reused_asset_ids)),
-                    8_000,
-                )
+        if confirmation is None and not reused_asset_ids:
             return None
 
         current = self._command_router.snapshot()
@@ -2019,15 +2041,30 @@ class WorkspaceWindow(QMainWindow):
             or current_target is None
             or not _same_import_target_revision(target, current_target)
         ):
-            self._observe_media_import_outcome(
-                confirmation,
-                code="media_import_discarded",
-            )
+            if confirmation is not None:
+                self._observe_media_import_outcome(
+                    confirmation,
+                    code="media_import_discarded",
+                )
             self.statusBar().showMessage(
                 self.tr("The Media Import review is stale and was discarded."),
                 5_000,
             )
             return None
+        if confirmation is None:
+            if reused_asset_ids:
+                if runtime_for_import.media_panel_runtime is not None:
+                    runtime_for_import.media_panel_runtime.record_import_result(
+                        result_summary, reused_asset_ids
+                    )
+                self.statusBar().showMessage(
+                    self.tr(
+                        "Reused {count} existing Asset(s); no new media files were imported."
+                    ).format(count=len(reused_asset_ids)),
+                    8_000,
+                )
+            return None
+
         invocation = WorkspaceCommandInvocation(
             f"media-import-invocation-{uuid4().hex}",
             CommandId.MEDIA_IMPORT,
@@ -2061,6 +2098,12 @@ class WorkspaceWindow(QMainWindow):
                     "Imported {imported} media file(s) into the project."
                 ).format(imported=imported_count)
             self.statusBar().showMessage(message, 8_000)
+            if runtime_for_import.media_panel_runtime is not None:
+                runtime_for_import.media_panel_runtime.record_import_result(
+                    result_summary or message,
+                    tuple(asset.id for asset in confirmation.assets)
+                    + reused_asset_ids,
+                )
         return result
 
     def _observe_media_import_outcome(
@@ -3781,6 +3824,79 @@ class WorkspaceWindow(QMainWindow):
             self._show_shortcut_reference
         )
         self.addAction(self._shortcut_reference_action)
+        self._build_task_layout_actions()
+
+    def _build_task_layout_actions(self) -> None:
+        """Create the built-in task layout entries owned by this window.
+
+        These are view commands only: they reorganize the existing panes and
+        persist an application-level layout choice. They own no Project,
+        history, dirty or task state, and they add no Project field.
+        """
+
+        self._task_layout_actions: dict[str, QAction] = {}
+        self._task_layout_group = QActionGroup(self)
+        self._task_layout_group.setExclusive(True)
+        for key, label in (
+            ("edit", self.tr("Editing")),
+            ("color", self.tr("Color")),
+            ("audio", self.tr("Audio")),
+            ("delivery", self.tr("Delivery")),
+        ):
+            action = QAction(label, self)
+            action.setObjectName(f"movix-task-layout-{key}")
+            action.setCheckable(True)
+            hint = self.tr(
+                "Reorganize the existing panels for {task}."
+            ).format(task=label)
+            action.setToolTip(hint)
+            action.setStatusTip(hint)
+            action.triggered.connect(
+                lambda _checked=False, layout=key: self._apply_task_layout(
+                    layout
+                )
+            )
+            self._task_layout_group.addAction(action)
+            self._task_layout_actions[key] = action
+        self._restore_layout_action = QAction(
+            self.tr("Restore Default Layout"), self
+        )
+        self._restore_layout_action.setObjectName(
+            "movix-task-layout-restore"
+        )
+        restore_hint = self.tr(
+            "Return every panel to the default Editing proportions."
+        )
+        self._restore_layout_action.setToolTip(restore_hint)
+        self._restore_layout_action.setStatusTip(restore_hint)
+        self._restore_layout_action.triggered.connect(
+            lambda _checked=False: self._apply_task_layout("edit")
+        )
+        self._task_layout_id = "edit"
+        self._sync_task_layout_actions()
+
+    def _apply_task_layout(self, layout_id: str) -> None:
+        """Apply one built-in layout to every tab without changing any truth."""
+
+        applied = False
+        for runtime in self._tabs_by_id.values():
+            if runtime.workspace_layout.apply_task_layout(layout_id):
+                applied = True
+        if not applied:
+            return
+        self._task_layout_id = layout_id
+        self._sync_task_layout_actions()
+        label = self._task_layout_actions[layout_id].text()
+        self.statusBar().showMessage(
+            self.tr("Workspace layout: {layout}").format(layout=label),
+            5_000,
+        )
+
+    def _sync_task_layout_actions(self) -> None:
+        current = self._task_layout_id
+        action = self._task_layout_actions.get(current)
+        if action is not None and not action.isChecked():
+            action.setChecked(True)
 
     def shortcut_reference_rows(self) -> tuple[object, ...]:
         """Build the reference from the real action bindings plus Timeline keys.
@@ -3917,7 +4033,16 @@ class WorkspaceWindow(QMainWindow):
                         runtime.caption_import_owner = None
                     runtime.caption_import_request_id = None
                     runtime.caption_selected_cue_id = None
+                    closing_attention = runtime.save_failure_message
                     self._tabs_by_id.pop(tab_id, None)
+                    if (
+                        closing_attention is not None
+                        and self.statusBar().currentMessage()
+                        == closing_attention
+                    ):
+                        # Closing the tab clears its durable attention, and the
+                        # status bar must not keep explaining a closed tab.
+                        self.statusBar().clearMessage()
                     self._monitor_bypass_by_tab.pop(tab_id, None)
                     self._monitor_color_bypass_by_tab.pop(tab_id, None)
                     self._color_check_by_tab.pop(tab_id, None)
@@ -4092,10 +4217,7 @@ class WorkspaceWindow(QMainWindow):
                 current_index = self._tabs.indexOf(runtime.page)
                 if current_index != desired_index:
                     self._tabs.tabBar().moveTab(current_index, desired_index)
-                self._tabs.setTabText(
-                    desired_index,
-                    f"{tab.display_name}{' *' if tab.is_dirty else ''}",
-                )
+                self._apply_tab_label(tab, runtime, desired_index)
             current_runtime = (
                 None
                 if state.current_tab_id is None
@@ -4106,12 +4228,36 @@ class WorkspaceWindow(QMainWindow):
                 and self._last_synced_tab_id != state.current_tab_id
             ):
                 leaving = self._tabs_by_id.get(self._last_synced_tab_id)
+                leaving_attention = (
+                    None if leaving is None
+                    else leaving.save_failure_message
+                )
+                current_attention = (
+                    None if current_runtime is None
+                    else current_runtime.save_failure_message
+                )
+                if current_attention:
+                    self.statusBar().showMessage(current_attention)
+                elif (
+                    leaving_attention is not None
+                    and self.statusBar().currentMessage()
+                    == leaving_attention
+                ):
+                    # The failure belongs to the tab that just left; the new
+                    # current tab must not inherit it. Unrelated transient
+                    # notifications are left untouched.
+                    self.statusBar().clearMessage()
                 if (
                     leaving is not None
                     and leaving.media_audition_runtime is not None
                 ):
                     leaving.media_audition_runtime.stop()
             self._last_synced_tab_id = state.current_tab_id
+            if current_runtime is not None:
+                self._task_layout_id = (
+                    current_runtime.workspace_layout.current_task_layout()
+                )
+                self._sync_task_layout_actions()
             if (
                 previous_runtime is not None
                 and previous_runtime is not current_runtime
@@ -4192,6 +4338,12 @@ class WorkspaceWindow(QMainWindow):
             title,
             dirty=dirty,
             has_project=current_tab is not None,
+            attention=(
+                current_runtime is not None
+                and current_runtime.save_failure_message is not None
+                and current_tab is not None
+                and current_tab.tab_id == state.current_tab_id
+            ),
         )
         self._window_chrome.sync_window_state()
         if state.status is WorkspaceStatus.ACTIVE:
@@ -10766,6 +10918,17 @@ class WorkspaceWindow(QMainWindow):
             tab = None if runtime is None else self._live_command_tab(runtime)
             if runtime is not None and tab is not None:
                 self._prune_deleted_selection(runtime, tab)
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and result.origin.command_id
+            in {CommandId.DOCUMENT_SAVE, CommandId.DOCUMENT_SAVE_AS}
+        ):
+            target = result.origin.target
+            runtime = (
+                None if target is None else self._tabs_by_id.get(target.tab_id)
+            )
+            if runtime is not None:
+                self._clear_save_attention(runtime)
         self._sync_from_workspace()
         self._project_welcome_feedback(result)
         if result.status is CommandResultStatus.EXECUTED:
@@ -11551,18 +11714,29 @@ class WorkspaceWindow(QMainWindow):
         # Program position that advanced while the gesture owned input.
         self._flush_pending_program_playhead(runtime)
 
+    def _apply_tab_label(self, tab: object, runtime: _TabRuntime, index: int) -> None:
+        """Project one tab's identity, dirty marker and durable attention."""
+
+        if index < 0:
+            return
+        attention = runtime.save_failure_message
+        marker = " *" if tab.is_dirty else ""
+        self._tabs.setTabText(
+            index,
+            f"{tab.display_name}{marker}{' !' if attention else ''}",
+        )
+        tooltip = "\n".join((tab.display_name, str(tab.path)))
+        if attention:
+            tooltip = "\n".join((tooltip, attention))
+        self._tabs.setTabToolTip(index, tooltip)
+
     def _refresh_tab_labels(self) -> None:
         state = self._workspace.observe()
         for tab in state.tabs:
             runtime = self._tabs_by_id.get(tab.tab_id)
             if runtime is None:
                 continue
-            index = self._tabs.indexOf(runtime.page)
-            if index >= 0:
-                self._tabs.setTabText(
-                    index,
-                    f"{tab.display_name}{' *' if tab.is_dirty else ''}",
-                )
+            self._apply_tab_label(tab, runtime, self._tabs.indexOf(runtime.page))
 
     @staticmethod
     def _runtime_matches_target(
@@ -12485,6 +12659,13 @@ class WorkspaceWindow(QMainWindow):
             self._media_drop_states.pop(runtime.tab_id, None)
             self._mint_media_drop_gesture(runtime, asset_id)
             self._media_drop_observe(runtime, "media_drop_pressed", asset_id=asset_id)
+        state = self._media_drop_states.get(runtime.tab_id)
+        panel_runtime = runtime.media_panel_runtime
+        if state is not None and panel_runtime is not None:
+            state.bin_asset_ids = (
+                panel_runtime.panel.asset_view.selected_asset_ids
+            )
+            state.bin_target = self._command_router.snapshot().current_target
         context = self._media_panel_drag_context(runtime, asset_id)
         if context is None:
             self._media_drop_observe(
@@ -12493,7 +12674,6 @@ class WorkspaceWindow(QMainWindow):
                 reason="identity_unavailable",
                 asset_id=asset_id,
             )
-            self._end_media_drop_gesture(runtime)
             return
         if runtime.timeline.begin_media_drag(context):
             armed_state = self._media_drop_states.get(runtime.tab_id)
@@ -12525,7 +12705,6 @@ class WorkspaceWindow(QMainWindow):
             reason=reason,
             asset_id=asset_id,
         )
-        self._end_media_drop_gesture(runtime)
 
     def _restore_media_drag_escape_shortcut(self, runtime: _TabRuntime) -> None:
         if (
@@ -12539,6 +12718,8 @@ class WorkspaceWindow(QMainWindow):
     def _finish_media_drag(self, runtime: _TabRuntime) -> None:
         """Release the preview on every terminal media-drag transition."""
 
+        if runtime.media_panel_runtime is not None:
+            runtime.media_panel_runtime.panel.show_bin_drop_target(None)
         self._hide_media_drag_preview()
         self._restore_media_drag_escape_shortcut(runtime)
 
@@ -12614,6 +12795,8 @@ class WorkspaceWindow(QMainWindow):
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         point = position if isinstance(position, QPointF) else QPointF(position)
+        if runtime.media_panel_runtime is not None:
+            runtime.media_panel_runtime.panel.show_bin_drop_target(point)
         runtime.timeline.update_media_drag_global(point)
         self._sync_media_drag_preview(runtime, point)
         state = self._media_drop_states.get(runtime.tab_id)
@@ -12653,9 +12836,40 @@ class WorkspaceWindow(QMainWindow):
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         point = position if isinstance(position, QPointF) else QPointF(position)
+        panel_runtime = runtime.media_panel_runtime
+        scope = (panel_runtime.panel.bin_drop_scope(point)
+                 if panel_runtime is not None else None)
+        state = self._media_drop_states.get(runtime.tab_id)
+        if (scope is not None and state is not None
+                and state.bin_target is not None):
+            ids, target = state.bin_asset_ids, state.bin_target
+            self._cancel_media_drag(runtime, "bin_drop")
+            self._finish_media_drag(runtime)
+            self._end_media_drop_gesture(runtime)
+            current = self._command_router.snapshot().current_target
+            if (runtime is self._current_runtime() and target is not None
+                    and current is not None
+                    and _same_import_target_revision(target, current)):
+                self._move_media_assets(
+                    runtime, ids,
+                    None if scope == MEDIA_BIN_SCOPE_UNCLASSIFIED else scope,
+                )
+            else:
+                panel_runtime.panel.show_feedback(self.tr(
+                    "The media organization target is no longer current."
+                ))
+            return
         # The adapter resolves the exact release placement and signals it from
         # both pointer paths before the synchronous admission request.
+        if panel_runtime is not None:
+            panel_runtime.panel.show_bin_drop_target(None)
         runtime.timeline.release_media_drag_global(point)
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is not None and not state.ended and not state.armed:
+            # A Media drag that never armed a Timeline placement (for example
+            # an Asset without a Timeline media identity) has no adapter
+            # terminal signal, so its own correlation ends here.
+            self._end_media_drop_gesture(runtime)
         self._restore_media_drag_escape_shortcut(runtime)
 
     def _on_media_drop_release(self, runtime: _TabRuntime, placement: object) -> None:
@@ -12705,6 +12919,11 @@ class WorkspaceWindow(QMainWindow):
     ) -> None:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is not None:
+            state.bin_target = None
+        if runtime.media_panel_runtime is not None:
+            runtime.media_panel_runtime.panel.show_bin_drop_target(None)
         runtime.timeline.cancel_media_drag(reason)
         runtime.source_runtime.cancel_drop_admission()
         self._pending_drop_tokens.pop(runtime.tab_id, None)
@@ -14970,6 +15189,21 @@ class WorkspaceWindow(QMainWindow):
                             runtime_generation=target.runtime_generation,
                         ),
                     )
+        if (
+            result.lifecycle_result is not None
+            and result.lifecycle_result.status
+            is WorkspaceLifecycleResultStatus.COMMITTED
+            and result.origin.command_id
+            in {CommandId.DOCUMENT_SAVE, CommandId.DOCUMENT_SAVE_AS}
+        ):
+            saved_target = result.origin.target
+            saved_runtime = (
+                None
+                if saved_target is None
+                else self._tabs_by_id.get(saved_target.tab_id)
+            )
+            if saved_runtime is not None:
+                self._clear_save_attention(saved_runtime)
         self._sync_from_workspace()
         message = self._command_result_error_message(
             result,
@@ -14977,7 +15211,12 @@ class WorkspaceWindow(QMainWindow):
             payload=payload,
         )
         if message is not None:
-            self.statusBar().showMessage(message, 8_000)
+            timeout = (
+                0
+                if self._note_save_attention(result, message)
+                else 8_000
+            )
+            self.statusBar().showMessage(message, timeout)
         self._project_welcome_feedback(
             result,
             invocation,
@@ -15314,7 +15553,12 @@ class WorkspaceWindow(QMainWindow):
                 self._exit_outer = result.continuation
         message = self._command_result_error_message(result)
         if message is not None:
-            self.statusBar().showMessage(message, 8_000)
+            timeout = (
+                0
+                if self._note_save_attention(result, message)
+                else 8_000
+            )
+            self.statusBar().showMessage(message, timeout)
         if result.continuation_rejection is not None:
             self._drive_exit_state(
                 self._workspace.observe(),
@@ -15664,10 +15908,19 @@ class WorkspaceWindow(QMainWindow):
             origin_tab = _tab_for_target(state, result.origin.target)
             if origin_tab is None:
                 return message
-            dirty_state = "still dirty" if origin_tab.is_dirty else "clean"
-            return (
-                f'"{origin_tab.display_name}" ({origin_tab.path}): {message} '
-                f"The project remains open and is {dirty_state}."
+            dirty_state = (
+                self.tr("still dirty")
+                if origin_tab.is_dirty
+                else self.tr("clean")
+            )
+            return self.tr(
+                '"{name}" ({path}): {message} The project remains open and '
+                "is {state}."
+            ).format(
+                name=origin_tab.display_name,
+                path=origin_tab.path,
+                message=message,
+                state=dirty_state,
             )
 
         if payload is None:
@@ -15683,6 +15936,62 @@ class WorkspaceWindow(QMainWindow):
         ):
             return f"{affected_path}: {message}"
         return message
+
+    def _clear_save_attention(self, runtime: _TabRuntime) -> None:
+        """Forget one tab's durable save failure and its status-bar mirror."""
+
+        cleared = runtime.save_failure_message
+        runtime.save_failure_message = None
+        if (
+            cleared is not None
+            and self._current_runtime() is runtime
+            and self.statusBar().currentMessage() == cleared
+        ):
+            self.statusBar().clearMessage()
+
+    def _restore_current_save_attention(self, message: str) -> None:
+        """Re-project the current tab's durable save failure after a notice.
+
+        ``QStatusBar`` clears a timed message by emitting an empty message.
+        That must not erase the only explanation of a failed save on the tab
+        the user is looking at, so the current tab's own attention is shown
+        again. The tab runtime remains the single owner of that state.
+        """
+
+        if message:
+            return
+        runtime = self._current_runtime()
+        attention = None if runtime is None else runtime.save_failure_message
+        if attention:
+            self.statusBar().showMessage(attention)
+
+    def _note_save_attention(
+        self,
+        result: WorkspaceCommandResult,
+        message: str,
+    ) -> bool:
+        """Keep a failed Save/Save As visible on its own tab.
+
+        Returns True when the message now belongs to that tab's session-only
+        attention state, so the caller keeps it in the status bar instead of
+        letting a timeout erase the only explanation of what happened.
+        """
+
+        if result.origin.command_id not in {
+            CommandId.DOCUMENT_SAVE,
+            CommandId.DOCUMENT_SAVE_AS,
+        }:
+            return False
+        target = result.origin.target
+        runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
+        if runtime is None:
+            return False
+        runtime.save_failure_message = message
+        self._refresh_tab_labels()
+        # Re-project the current tab so the titlebar save status reports the
+        # failure immediately instead of only after the next synced change.
+        self._sync_from_workspace()
+        return True
 
     def _project_welcome_feedback(
         self,

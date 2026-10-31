@@ -152,6 +152,69 @@ QLabel#movix-media-panel-empty-title {
     padding: 0 10px;
 }
 
+QTreeWidget#movix-media-panel-bin-scope {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    border-radius: 3px;
+    color: {{text_primary}};
+    outline: none;
+    padding: 2px;
+}
+
+QTreeWidget#movix-media-panel-bin-scope:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QTreeWidget#movix-media-panel-bin-scope::item {
+    border-radius: 3px;
+    min-height: 20px;
+}
+
+QTreeWidget#movix-media-panel-bin-scope::item:hover {
+    background: {{hover_overlay}};
+}
+
+QTreeWidget#movix-media-panel-bin-scope::item:selected {
+    background: {{selection}};
+    color: {{text_primary}};
+}
+
+QTreeWidget#movix-media-panel-bin-scope::branch {
+    background: transparent;
+}
+
+QToolButton#movix-media-panel-list-mode,
+QToolButton#movix-media-panel-locate-import {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    min-height: 24px;
+    padding: 1px 6px;
+}
+
+QToolButton#movix-media-panel-list-mode:hover,
+QToolButton#movix-media-panel-locate-import:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-media-panel-list-mode:focus,
+QToolButton#movix-media-panel-locate-import:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#movix-media-panel-list-mode:checked {
+    background: {{checked_overlay}};
+    color: {{text_primary}};
+}
+
+QLabel#movix-media-panel-import-result {
+    color: {{text_secondary}};
+    font-size: 11px;
+    padding: 0 6px;
+}
+
 QAbstractScrollArea#movix-media-asset-grid {
     background: {{panel}};
     border: none;
@@ -824,6 +887,10 @@ QLabel#movix-window-save-status {
 
 QLabel#movix-window-save-status[movixDirty="true"] {
     color: {{warning}};
+}
+
+QLabel#movix-window-save-status[movixAttention="true"] {
+    color: {{error}};
 }
 
 QLabel#movix-window-project-title {

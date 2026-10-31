@@ -417,6 +417,13 @@ def test_workspace_reports_the_real_import_commit_outcome(
         ]
         assert len(committed) == 1
         assert committed[0]["origin"] == "workspace_media_import"
+        runtime = window._current_runtime()
+        panel_runtime = runtime.media_panel_runtime
+        assert panel_runtime is not None
+        committed_ids = panel_runtime._last_import_ids
+        assert len(committed_ids) == 1
+        baseline_summary = panel_runtime.panel._import_result.toolTip()
+        assert "alpha.mp4" in baseline_summary
 
         # A captured review that the Workspace discards never claims a commit.
         recorder.calls.clear()
@@ -435,6 +442,11 @@ def test_workspace_reports_the_real_import_commit_outcome(
             call["code"] == "media_import_committed"
             for call in recorder.calls
         )
+        # The stale batch must not be reported as imported, must not replace
+        # the last real result and must not become the locate target.
+        assert panel_runtime._last_import_ids == committed_ids
+        assert panel_runtime.panel._import_result.toolTip() == baseline_summary
+        assert "beta.mp4" not in baseline_summary
     finally:
         _dispose_window(window)
 

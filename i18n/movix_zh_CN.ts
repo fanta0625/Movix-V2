@@ -1034,6 +1034,61 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>No legal target Track for this media. Choose a Media Track target in the Source Monitor first.</source>
         <translation>该素材没有合法的目标轨道。请先在源监视器中选定目标媒体轨。</translation>
     </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Editing</source>
+        <translation>剪辑</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Color</source>
+        <translation>调色</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Audio</source>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Reorganize the existing panels for {task}.</source>
+        <translation>按“{task}”任务重新组织现有面板。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Restore Default Layout</source>
+        <translation>恢复默认布局</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Return every panel to the default Editing proportions.</source>
+        <translation>将所有面板恢复为默认的剪辑布局比例。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Workspace layout: {layout}</source>
+        <translation>工作区布局：{layout}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Save failed - unsaved changes remain</source>
+        <translation>保存失败 - 仍有未保存的更改</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>still dirty</source>
+        <translation>仍有未保存的更改</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>clean</source>
+        <translation>已保存</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>"{name}" ({path}): {message} The project remains open and is {state}.</source>
+        <translation>“{name}”（{path}）：{message} 工程仍保持打开，{state}。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -1320,6 +1375,14 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message>
         <source>Add new Asset (explicitly accepted change)</source>
         <translation>新增 Asset（已明确接受内容变化）</translation>
+    </message>
+    <message>
+        <source>Imported {added}; reused {reused}; excluded {excluded}.</source>
+        <translation>已导入 {added} 项；复用 {reused} 项；排除 {excluded} 项。</translation>
+    </message>
+    <message>
+        <source>Checking selected media… {done}/{total} file(s) checked; {ready} ready.</source>
+        <translation>正在检查所选媒体… 已检查 {done}/{total} 个文件；{ready} 项已就绪。</translation>
     </message>
 </context>
 <context>
@@ -1896,7 +1959,7 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <name>_WorkspaceMediaPanel</name>
     <message>
         <location filename="../src/movix/ui/qt/_workspace_media_panel.py"/>
-        <source>试听</source>
+        <source>Audition</source>
         <translation>试听</translation>
     </message>
     <message>
@@ -2054,6 +2117,18 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Favorites could not be saved; this change only lasts for this session.</source><translation>收藏无法保存；此更改仅在本次会话中有效。</translation></message>
     <message><source>Added to favorites.</source><translation>已加入收藏。</translation></message>
     <message><source>Removed from favorites.</source><translation>已从收藏中移除。</translation></message>
+    <message>
+        <source>List view</source>
+        <translation>列表视图</translation>
+    </message>
+    <message>
+        <source>Switch between cards and compact rows</source>
+        <translation>切换卡片与紧凑列表视图</translation>
+    </message>
+    <message>
+        <source>Locate imported assets</source>
+        <translation>定位本次导入素材</translation>
+    </message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
@@ -2452,7 +2527,17 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>not chosen</source><translation>未选择</translation></message>
      <message><source>Deliver failed outputs…</source><translation>交付失败项…</translation></message>
      <message><source>Publishing subtitles</source><translation>正在发布字幕</translation></message>
- </context>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_export.py"/>
+        <source>Frozen task: {width}×{height} @ {numerator}/{denominator}</source>
+        <translation>冻结任务：{width}×{height} @ {numerator}/{denominator}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_export.py"/>
+        <source>Current project: {canvas}</source>
+        <translation>当前工程：{canvas}</translation>
+    </message>
+</context>
   <context>
     <name>_AudioMixPanel</name>
     <message><source>Apply audio mix</source><translation>应用音频混音</translation></message>

@@ -46,6 +46,7 @@ except ModuleNotFoundError as error:
 
 from ._workspace_layout_preferences import (
     _DEFAULT_MEDIA_RATIO,
+    _SCHEMA_VERSION as _LAYOUT_PREFERENCE_VERSION,
     _WorkspaceLayoutPreferenceRecord,
     _workspace_layout_preferences_for_current_application,
 )
@@ -87,6 +88,29 @@ _WORKSPACE_HANDLE_OBJECT_NAMES = {
 class _WorkspaceOpacityMotion:
     effect: QGraphicsOpacityEffect
     animation: QPropertyAnimation
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkspaceTaskLayoutSpec:
+    """One built-in task layout: panel proportions, never Project content."""
+
+    layout_id: str
+    media_ratio: float | None
+    dock_ratio: float | None
+    root_ratio: float | None
+
+
+#: The built-in task layouts. ``edit`` means "the accepted defaults": every
+#: ratio is ``None`` so the existing size-class policy applies untouched. The
+#: others only rebalance the same Media / Program / Dock / Timeline panes.
+_TASK_LAYOUT_SPECS: dict[str, _WorkspaceTaskLayoutSpec] = {
+    "edit": _WorkspaceTaskLayoutSpec("edit", None, None, None),
+    "color": _WorkspaceTaskLayoutSpec("color", 0.18, 0.38, 0.62),
+    "audio": _WorkspaceTaskLayoutSpec("audio", 0.18, 0.32, 0.45),
+    "delivery": _WorkspaceTaskLayoutSpec("delivery", 0.22, 0.35, 0.60),
+}
+_TASK_LAYOUT_IDS: tuple[str, ...] = tuple(_TASK_LAYOUT_SPECS)
+_DEFAULT_TASK_LAYOUT = "edit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +272,11 @@ class _WorkspaceLayout(QObject):
         )
         self._media_ratio = (
             None if preference is None else preference.media_ratio
+        )
+        self._task_layout = (
+            _DEFAULT_TASK_LAYOUT
+            if preference is None or preference.task_layout not in _TASK_LAYOUT_SPECS
+            else preference.task_layout
         )
         self._persisted_ai_ratio = self._ai_ratio
         self._persisted_ai_last_visible_ratio = self._ai_last_visible_ratio
@@ -1612,6 +1641,41 @@ class _WorkspaceLayout(QObject):
         self._start_dock_motion(self._program_settings)
         self._refresh_monitor_layout()
 
+    def current_task_layout(self) -> str:
+        """Return the built-in task layout identity this workspace projects."""
+
+        return self._task_layout
+
+    def apply_task_layout(self, layout_id: str) -> bool:
+        """Apply one built-in task layout to the existing panes.
+
+        Only panel proportions change: Media / Program / Dock / Timeline keep
+        their owners, the window keeps its Project, history, dirty state,
+        selection, playhead and tasks, and nothing is added to Project JSON.
+        """
+
+        if layout_id not in _TASK_LAYOUT_SPECS:
+            return False
+        spec = _TASK_LAYOUT_SPECS[layout_id]
+        self._cancel_splitter_drag()
+        self._stop_and_reset_handle_motion()
+        self._stop_and_reset_dock_motion()
+        self._stop_and_reset_ai_motion()
+        self._task_layout = spec.layout_id
+        self._root_user_ratio = spec.root_ratio
+        self._root_preference_ratio = spec.root_ratio
+        self._root_ratio = spec.root_ratio
+        self._dock_ratio = spec.dock_ratio
+        self._last_visible_dock_ratio = spec.dock_ratio
+        self._media_ratio = spec.media_ratio
+        self._manual_dock_collapsed = False
+        # Re-run the size-class projection so a hidden or already-sized pane
+        # receives the new proportions on its next real layout pass too.
+        self._size_class = None
+        self._apply_current_size_class()
+        self._persist_preferences()
+        return True
+
     def collapse_dock(self) -> None:
         self._ai_expansion_dock_restore_width = None
         self._manual_dock_collapsed = True
@@ -2401,7 +2465,7 @@ class _WorkspaceLayout(QObject):
             )
             ai_manual_collapsed = bool(self._persisted_ai_manual_collapsed)
         record = _WorkspaceLayoutPreferenceRecord(
-            version=3,
+            version=_LAYOUT_PREFERENCE_VERSION,
             root_ratio=self._root_ratio,
             root_last_visible_ratio=(
                 self._root_last_visible_ratio or self._root_ratio
@@ -2413,6 +2477,7 @@ class _WorkspaceLayout(QObject):
             ai_manual_collapsed=ai_manual_collapsed,
             ai_last_visible_ratio=ai_last_visible_ratio,
             media_ratio=self._media_ratio or _DEFAULT_MEDIA_RATIO,
+            task_layout=self._task_layout,
         )
         return self._preferences.write(record)
 

@@ -2501,7 +2501,10 @@ class WorkspaceDriver(QtSemanticDriver):
             description="Export panel to become visible",
             observe=panel.isVisible,
         )
-        return ExportDriver(panel, application=self.application)
+        # Root the driver at the tab page, not the panel: every control lookup
+        # already resolves through this page and the panel is one of its
+        # children.
+        return ExportDriver(page, application=self.application)
 
     def drag_media_asset_to_timeline(
         self,
@@ -8611,38 +8614,103 @@ class MediaPanelDriver(QtSemanticDriver):
 
     # -- controlled media bins --------------------------------------------
 
-    def _bin_scope_combo(self) -> Any:
-        from PySide6.QtWidgets import QComboBox
+    def _bin_scope_tree(self) -> Any:
+        from PySide6.QtWidgets import QTreeWidget
 
         return self.find_child(
-            QComboBox,
-            "movix-media-panel-bin-scope",
-            semantic="Media Panel bin scope selector",
+            QTreeWidget, "movix-media-panel-bin-scope",
+            semantic="Media Panel bin tree",
         )
 
+    def _bin_scope_items(self) -> tuple[Any, ...]:
+        from PySide6.QtWidgets import QTreeWidgetItemIterator
+
+        iterator = QTreeWidgetItemIterator(self._bin_scope_tree())
+        items = []
+        while iterator.value():
+            items.append(iterator.value())
+            iterator += 1
+        return tuple(items)
+
     def bin_scope_labels(self) -> tuple[str, ...]:
-        combo = self._bin_scope_combo()
-        return tuple(combo.itemText(index) for index in range(combo.count()))
+        return tuple(item.toolTip(0) for item in self._bin_scope_items())
 
     def current_bin_scope_key(self) -> str:
-        value = self._bin_scope_combo().currentData()
-        return value if isinstance(value, str) else ""
+        from PySide6.QtCore import Qt
+
+        item = self._bin_scope_tree().currentItem()
+        return item.data(0, Qt.ItemDataRole.UserRole) if item else ""
 
     def current_bin_scope_label(self) -> str:
-        return self._bin_scope_combo().currentText()
+        item = self._bin_scope_tree().currentItem()
+        return item.toolTip(0) if item else ""
 
     def select_bin_scope(self, label: str) -> None:
-        """Choose one browse scope through real combo keyboard interaction."""
+        from PySide6.QtCore import Qt
 
-        combo = self._bin_scope_combo()
-        self._select_combo_label(combo, label)
+        for item in self._bin_scope_items():
+            if item.toolTip(0) == label or item.text(0) == label:
+                self.select_bin_scope_key(item.data(0, Qt.ItemDataRole.UserRole))
+                return
+        raise AssertionError(f"Media Panel has no bin scope {label!r}")
 
     def select_bin_scope_key(self, key: str) -> None:
-        combo = self._bin_scope_combo()
-        index = combo.findData(key)
-        if index < 0:
-            raise AssertionError(f"Media Panel has no bin scope {key!r}")
-        self._select_combo_label(combo, combo.itemText(index))
+        """Navigate the real tree using keyboard expansion and selection."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        tree = self._bin_scope_tree()
+        tree.setFocus()
+        QTest.keyClick(tree, Qt.Key.Key_Home)
+        for _ in range(len(self._bin_scope_items()) * 2 + 2):
+            self.process_events()
+            if self.current_bin_scope_key() == key:
+                return
+            item = tree.currentItem()
+            if item is not None and item.childCount() and not item.isExpanded():
+                QTest.keyClick(tree, Qt.Key.Key_Right)
+            else:
+                QTest.keyClick(tree, Qt.Key.Key_Down)
+        raise AssertionError(f"Media Panel has no bin scope {key!r}")
+
+    def drag_asset_to_bin(
+        self, asset_id: str, key: str, *, release: bool = True
+    ) -> None:
+        from PySide6.QtCore import Qt
+
+        tree = self._bin_scope_tree()
+        item = next(item for item in self._bin_scope_items()
+                    if item.data(0, Qt.ItemDataRole.UserRole) == key)
+        tree.scrollToItem(item)
+        self.process_events()
+        point = tree.viewport().mapToGlobal(tree.visualItemRect(item).center())
+        self.drag_asset_over(asset_id, (point,))
+        if release:
+            self.release_asset_drag(point)
+
+    def toggle_asset_selection(self, asset_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        card = self.card(asset_id)
+        QTest.mouseClick(
+            card, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+            card.rect().center(),
+        )
+        self.process_events()
+
+    def toggle_list_view(self) -> None:
+        self._click_widget(
+            self._bin_button("movix-media-panel-list-mode", "Media list view"),
+            description="Media list view",
+        )
+
+    def locate_imported_assets(self) -> None:
+        self._click_widget(
+            self._bin_button("movix-media-panel-locate-import", "Import result"),
+            description="Locate imported assets",
+        )
 
     def bin_scope_summary(self) -> str:
         from PySide6.QtWidgets import QLabel

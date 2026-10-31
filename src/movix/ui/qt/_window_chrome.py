@@ -58,6 +58,8 @@ class _WindowTitleBar(QFrame):
         restore_callback: Callable[[], object],
         fullscreen_restore_callback: Callable[[bool], None],
         shortcut_reference: QAction | None = None,
+        task_layout_actions: Mapping[str, QAction] | None = None,
+        restore_layout_action: QAction | None = None,
     ) -> None:
         super().__init__(parent)
         self._window = window
@@ -220,6 +222,22 @@ class _WindowTitleBar(QFrame):
             "mute_audio",
         ):
             self._edit_menu.addAction(actions[key])
+        # The submenu is reached through its own menu action: holding a second
+        # Python wrapper for the same owned QMenu is fragile when another
+        # caller also resolves ``action.menu()``.
+        self._workspace_menu_action: QAction | None = None
+        if task_layout_actions:
+            workspace_menu = QMenu(self.tr("&Workspace"), self._product_menu)
+            workspace_menu.setObjectName("movix-workspace-layout-menu")
+            self._product_menu.addMenu(workspace_menu)
+            self._workspace_menu_action = workspace_menu.menuAction()
+            for key in ("edit", "color", "audio", "delivery"):
+                action = task_layout_actions.get(key)
+                if action is not None:
+                    workspace_menu.addAction(action)
+            if restore_layout_action is not None:
+                workspace_menu.addSeparator()
+                workspace_menu.addAction(restore_layout_action)
         self._product_menu.addSeparator()
         self._product_menu.addAction(actions["recovery"])
         self._product_menu.addAction(actions["diagnostics"])
@@ -354,6 +372,11 @@ class _WindowTitleBar(QFrame):
     @property
     def edit_menu(self) -> QMenu:
         return self._edit_menu
+
+    @property
+    def workspace_menu(self) -> QMenu | None:
+        action = self._workspace_menu_action
+        return None if action is None else action.menu()
 
     def _make_button(
         self,
@@ -544,6 +567,7 @@ class _WindowTitleBar(QFrame):
         *,
         dirty: bool,
         has_project: bool = True,
+        attention: bool = False,
     ) -> None:
         self._project_title.setText(title)
         self._project_title.setToolTip(title)
@@ -552,10 +576,15 @@ class _WindowTitleBar(QFrame):
         self._project_title.style().unpolish(self._project_title)
         self._project_title.style().polish(self._project_title)
         self._save_status.setVisible(has_project)
-        self._save_status.setText(
-            self.tr("Unsaved changes") if dirty else self.tr("Saved")
-        )
+        if attention:
+            save_text = self.tr("Save failed - unsaved changes remain")
+        elif dirty:
+            save_text = self.tr("Unsaved changes")
+        else:
+            save_text = self.tr("Saved")
+        self._save_status.setText(save_text)
         self._save_status.setProperty("movixDirty", dirty)
+        self._save_status.setProperty("movixAttention", attention)
         self._save_status.style().unpolish(self._save_status)
         self._save_status.style().polish(self._save_status)
 
@@ -607,6 +636,8 @@ class _WindowChrome(QWidget):
         parent: QWidget | None = None,
         *,
         shortcut_reference: QAction | None = None,
+        task_layout_actions: Mapping[str, QAction] | None = None,
+        restore_layout_action: QAction | None = None,
     ) -> None:
         super().__init__(parent or window)
         self._window = window
@@ -624,6 +655,8 @@ class _WindowChrome(QWidget):
             restore_callback=self._request_restore,
             fullscreen_restore_callback=self._restore_from_fullscreen,
             shortcut_reference=shortcut_reference,
+            task_layout_actions=task_layout_actions,
+            restore_layout_action=restore_layout_action,
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -656,17 +689,23 @@ class _WindowChrome(QWidget):
     def edit_menu(self) -> QMenu:
         return self._titlebar.edit_menu
 
+    @property
+    def workspace_menu(self) -> QMenu | None:
+        return self._titlebar.workspace_menu
+
     def set_project_projection(
         self,
         title: str,
         *,
         dirty: bool,
         has_project: bool = True,
+        attention: bool = False,
     ) -> None:
         self._titlebar.set_project_projection(
             title,
             dirty=dirty,
             has_project=has_project,
+            attention=attention,
         )
 
     def eventFilter(self, watched, event: QEvent) -> bool:
