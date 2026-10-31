@@ -358,6 +358,38 @@ No visible video; canonical silence</source>
     </message>
     <message><source>Scopes</source><translation>示波器</translation></message>
     <message><source>Measure the fresh Program Monitor frame</source><translation>测量当前节目监视器画面</translation></message>
+    <message>
+        <source>No fresh Program frame.</source>
+        <translation>没有新的节目画面。</translation>
+    </message>
+    <message>
+        <source>The Clip is on a locked track; unlock it before editing keyframes.</source>
+        <translation>片段位于锁定轨道；请先解锁再编辑关键帧。</translation>
+    </message>
+    <message>
+        <source>The current frame already carries a keyframe for this parameter.</source>
+        <translation>当前帧已存在此参数的关键帧。</translation>
+    </message>
+    <message>
+        <source>The current time is outside the Clip's visible range.</source>
+        <translation>当前时间不在片段的可见范围内。</translation>
+    </message>
+    <message>
+        <source>The keyframe change was refused.</source>
+        <translation>关键帧修改已被拒绝。</translation>
+    </message>
+    <message>
+        <source>The selected Clip has no video content to animate.</source>
+        <translation>选中的片段没有可动画的视频内容。</translation>
+    </message>
+    <message>
+        <source>The selected keyframe no longer exists.</source>
+        <translation>选中的关键帧已不存在。</translation>
+    </message>
+    <message>
+        <source>This parameter is animated but the current frame has no keyframe. Add a keyframe first, or navigate to an existing one.</source>
+        <translation>此参数已动画，但当前帧没有关键帧。请先添加关键帧，或导航到已有的关键帧。</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceWindow</name>
@@ -1089,6 +1121,140 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>"{name}" ({path}): {message} The project remains open and is {state}.</source>
         <translation>“{name}”（{path}）：{message} 工程仍保持打开，{state}。</translation>
     </message>
+    <message>
+        <source>Added to favorites.</source>
+        <translation>已加入收藏。</translation>
+    </message>
+    <message>
+        <source>Removed from favorites.</source>
+        <translation>已从收藏中移除。</translation>
+    </message>
+    <message>
+        <source>Favorites could not be saved; this change only lasts for this session.</source>
+        <translation>收藏无法保存；此更改仅在本次会话中有效。</translation>
+    </message>
+    <message>
+        <source>Cross Dissolve</source>
+        <translation>交叉叠化</translation>
+    </message>
+    <message>
+        <source>Fade From Color</source>
+        <translation>从纯色淡入</translation>
+    </message>
+    <message>
+        <source>Fade To Color</source>
+        <translation>淡出至纯色</translation>
+    </message>
+    <message>
+        <source>Input color: not checked</source>
+        <translation>输入颜色：尚未检查</translation>
+    </message>
+    <message>
+        <source>Check and confirm the input color before grading.</source>
+        <translation>请先检查并确认输入颜色，再进行调色。</translation>
+    </message>
+    <message>
+        <source>Select an Audio Element before analyzing.</source>
+        <translation>请先选择音频元素再进行分析。</translation>
+    </message>
+    <message>
+        <source>Loudness analysis needs a ready Program preview for this tab.</source>
+        <translation>响度分析需要当前标签的节目预览已就绪。</translation>
+    </message>
+    <message>
+        <source>The measurement belongs to an older Project state. Analyze the Element again before normalizing.</source>
+        <translation>该测量结果属于较早的工程状态。请重新分析该元素后再归一化。</translation>
+    </message>
+    <message>
+        <source>Clip elements detached</source>
+        <translation>片段元素已分离</translation>
+    </message>
+    <message>
+        <source>Detach All Elements</source>
+        <translation>分离所有元素</translation>
+    </message>
+    <message>
+        <source>Detach &amp;All Elements</source>
+        <translation>分离所有元素(&amp;A)</translation>
+    </message>
+    <message>
+        <source>Split at &amp;Playhead</source>
+        <translation>在播放头处分割(&amp;P)</translation>
+    </message>
+    <message>
+        <source>Timeline focus</source>
+        <translation>时间线焦点</translation>
+    </message>
+    <message>
+        <source>Replace Existing Export</source>
+        <translation>替换现有导出文件</translation>
+    </message>
+    <message>
+        <source>Replace this exact file?
+%1</source>
+        <translation>要替换这个确切文件吗？
+%1</translation>
+    </message>
+    <message>
+        <source>The target changed since the previous confirmation.
+Replace this exact file?
+%1</source>
+        <translation>目标在上次确认后已改变。
+要替换这个确切文件吗？
+%1</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <translation>视频</translation>
+    </message>
+    <message>
+        <source>Subtitle</source>
+        <translation>字幕</translation>
+    </message>
+    <message>
+        <source>Element</source>
+        <translation>元素</translation>
+    </message>
+    <message>
+        <source>Detach {kind}</source>
+        <translation>分离{kind}</translation>
+    </message>
+    <message>
+        <source>Detach subtitle: {text}</source>
+        <translation>分离字幕：{text}</translation>
+    </message>
+    <message>
+        <source>Select a multi-element clip first.</source>
+        <translation>请先选择包含多个元素的片段。</translation>
+    </message>
+    <message>
+        <source>Program settings are no longer current for this tab.</source>
+        <translation>该标签的工程设置已不是最新状态。</translation>
+    </message>
+    <message>
+        <source>The Project changed; the settings draft was reset from the current Project.</source>
+        <translation>工程已更改；设置草稿已按当前工程重置。</translation>
+    </message>
+    <message>
+        <source>Program settings can no longer be applied to this tab.</source>
+        <translation>无法再对该标签应用工程设置。</translation>
+    </message>
+    <message>
+        <source>Program settings cannot be applied right now.</source>
+        <translation>当前无法应用工程设置。</translation>
+    </message>
+    <message>
+        <source>Program settings applied.</source>
+        <translation>工程设置已应用。</translation>
+    </message>
+    <message>
+        <source>Program settings are unchanged.</source>
+        <translation>工程设置没有变化。</translation>
+    </message>
+    <message>
+        <source>The program settings change was refused.</source>
+        <translation>工程设置修改已被拒绝。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -1384,6 +1550,10 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Checking selected media… {done}/{total} file(s) checked; {ready} ready.</source>
         <translation>正在检查所选媒体… 已检查 {done}/{total} 个文件；{ready} 项已就绪。</translation>
     </message>
+    <message>
+        <source>Media checking failed; retry or choose another file</source>
+        <translation>素材检查失败；请重试或选择其他文件</translation>
+    </message>
 </context>
 <context>
     <name>_MediaImportCommitSummaryDialog</name>
@@ -1486,6 +1656,14 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message>
         <source>Export</source>
         <translation>导出</translation>
+    </message>
+    <message>
+        <source>Save failed - unsaved changes remain</source>
+        <translation>保存失败 - 仍有未保存的更改</translation>
+    </message>
+    <message>
+        <source>&amp;Workspace</source>
+        <translation>工作区(&amp;W)</translation>
     </message>
 </context>
 <context>
@@ -2129,6 +2307,14 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Locate imported assets</source>
         <translation>定位本次导入素材</translation>
     </message>
+    <message>
+        <source>Change the search, filters or Favorites toggle to see more assets, or import new media.</source>
+        <translation>请调整搜索、筛选或“仅收藏”开关以查看更多素材，或导入新媒体。</translation>
+    </message>
+    <message>
+        <source>Append to Timeline</source>
+        <translation>追加到时间线</translation>
+    </message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
@@ -2188,6 +2374,10 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>a referenced Stream cannot be removed from the confirmed set</source><translation>不能将被引用的流从已确认集合中移除</translation></message>
     <message><source>an existing A/V link no longer maps to one presentation range</source><translation>现有 A/V 链接不再映射到同一呈现范围</translation></message>
     <message><source>the current media changed; use Replace Media</source><translation>当前媒体已发生变化；请使用“替换媒体”</translation></message>
+    <message>
+        <source>No Project change was made. Correct the selection or cancel.</source>
+        <translation>工程没有任何更改。请修正选择或取消。</translation>
+    </message>
 </context>
 <context>
     <name>MediaRelinkReviewDialog</name>
@@ -2409,6 +2599,14 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Fresh source color evidence is unavailable; Program and Export are blocked.</source><translation>缺少新的源颜色证据；节目与导出被阻塞。</translation></message>
     <message><source>The saved input color decision is stale for this media; Program and Export are blocked.</source><translation>保存的输入颜色决定已对该媒体失效；节目与导出被阻塞。</translation></message>
     <message><source>Source color evidence no longer matches the bound stream; Program and Export are blocked.</source><translation>源颜色证据不再匹配绑定流；节目与导出被阻塞。</translation></message>
+    <message>
+        <source>Overwrite</source>
+        <translation>覆盖</translation>
+    </message>
+    <message>
+        <source>Overwrite into Timeline</source>
+        <translation>覆盖到时间线</translation>
+    </message>
 </context>
  <context>
     <name>ReferencePreviewPanel</name>
@@ -2537,6 +2735,306 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Current project: {canvas}</source>
         <translation>当前工程：{canvas}</translation>
     </message>
+    <message>
+        <source>Export program or plan is not valid.</source>
+        <translation>导出节目或计划无效。</translation>
+    </message>
+    <message>
+        <source>Export media admission failed.</source>
+        <translation>导出媒体准入失败。</translation>
+    </message>
+    <message>
+        <source>Export preflight is blocked.</source>
+        <translation>导出预检被阻止。</translation>
+    </message>
+    <message>
+        <source>Export admission is unavailable.</source>
+        <translation>导出准入不可用。</translation>
+    </message>
+    <message>
+        <source>Export blocked: an applied creative LUT does not match the recorded grid size.</source>
+        <translation>导出被阻止：已应用的创意 LUT 与记录的网格尺寸不一致。</translation>
+    </message>
+    <message>
+        <source>Export blocked: source color evidence no longer matches the bound stream.</source>
+        <translation>导出被阻止：源颜色证据已不再匹配所绑定的流。</translation>
+    </message>
+    <message>
+        <source>Export blocked: a source is outside the supported SDR BT.709 limited envelope.</source>
+        <translation>导出被阻止：某个源超出受支持的 SDR BT.709 有限范围。</translation>
+    </message>
+    <message>
+        <source>Export blocked: a source color cannot be classified from fresh evidence.</source>
+        <translation>导出被阻止：无法根据最新证据判定某个源的颜色。</translation>
+    </message>
+    <message>
+        <source>Export blocked: confirm the input color for every video source.</source>
+        <translation>导出被阻止：请确认每个视频源的输入颜色。</translation>
+    </message>
+    <message>
+        <source>Export blocked: a source reports conflicting color metadata.</source>
+        <translation>导出被阻止：某个源报告了相互冲突的颜色元数据。</translation>
+    </message>
+    <message>
+        <source>Export blocked: a saved input color decision is stale for the changed media.</source>
+        <translation>导出被阻止：已保存的输入颜色决定对已更改的媒体已过期。</translation>
+    </message>
+    <message>
+        <source>Export blocked: an applied creative LUT is not available in the LUT library.</source>
+        <translation>导出被阻止：已应用的创意 LUT 不在 LUT 库中。</translation>
+    </message>
+    <message>
+        <source>Export provider configuration is unavailable.</source>
+        <translation>导出 provider 配置不可用。</translation>
+    </message>
+    <message>
+        <source>Export provider is unavailable.</source>
+        <translation>导出 provider 不可用。</translation>
+    </message>
+    <message>
+        <source>The selected Export provider cannot handle this plan.</source>
+        <translation>所选导出 provider 无法处理该计划。</translation>
+    </message>
+    <message>
+        <source>Export color configuration is invalid.</source>
+        <translation>导出颜色配置无效。</translation>
+    </message>
+    <message>
+        <source>Export source color configuration is unsupported.</source>
+        <translation>导出源颜色配置不受支持。</translation>
+    </message>
+    <message>
+        <source>Export media binding is missing.</source>
+        <translation>导出媒体绑定缺失。</translation>
+    </message>
+    <message>
+        <source>Export media binding is invalid.</source>
+        <translation>导出媒体绑定无效。</translation>
+    </message>
+    <message>
+        <source>Export source media is unavailable.</source>
+        <translation>导出源媒体不可用。</translation>
+    </message>
+    <message>
+        <source>Export source media cannot be resolved.</source>
+        <translation>导出源媒体无法解析。</translation>
+    </message>
+    <message>
+        <source>Export source media could not be verified.</source>
+        <translation>导出源媒体无法校验。</translation>
+    </message>
+    <message>
+        <source>Export source media changed during the run.</source>
+        <translation>导出源媒体在运行期间被更改。</translation>
+    </message>
+    <message>
+        <source>Export media decoding failed.</source>
+        <translation>导出媒体解码失败。</translation>
+    </message>
+    <message>
+        <source>Export audio processing failed.</source>
+        <translation>导出音频处理失败。</translation>
+    </message>
+    <message>
+        <source>Export encoder is unavailable.</source>
+        <translation>导出编码器不可用。</translation>
+    </message>
+    <message>
+        <source>Export container writer is unavailable.</source>
+        <translation>导出封装写入器不可用。</translation>
+    </message>
+    <message>
+        <source>Export video filter is unavailable.</source>
+        <translation>导出视频滤镜不可用。</translation>
+    </message>
+    <message>
+        <source>Export encoder could not be opened.</source>
+        <translation>无法打开导出编码器。</translation>
+    </message>
+    <message>
+        <source>Export encoder rejected its configuration.</source>
+        <translation>导出编码器拒绝了该配置。</translation>
+    </message>
+    <message>
+        <source>Export blocked: the main Caption Track font or glyph coverage is not reliable. Replace the font or fix the text.</source>
+        <translation>导出被阻止：主要字幕轨的字体或字形覆盖不可靠。请更换字体或修正文字。</translation>
+    </message>
+    <message>
+        <source>Export blocked: no main Caption Track is selected.</source>
+        <translation>导出被阻止：未选择主要字幕轨。</translation>
+    </message>
+    <message>
+        <source>Export blocked: the main Caption Track has no cues.</source>
+        <translation>导出被阻止：主要字幕轨没有字幕条。</translation>
+    </message>
+    <message>
+        <source>The SRT sidecar could not be written.</source>
+        <translation>无法写入 SRT 边车文件。</translation>
+    </message>
+    <message>
+        <source>Export timing validation failed.</source>
+        <translation>导出时间校验失败。</translation>
+    </message>
+    <message>
+        <source>Export frame validation failed.</source>
+        <translation>导出帧校验失败。</translation>
+    </message>
+    <message>
+        <source>Export encoding failed.</source>
+        <translation>导出编码失败。</translation>
+    </message>
+    <message>
+        <source>Export output writing failed.</source>
+        <translation>导出输出写入失败。</translation>
+    </message>
+    <message>
+        <source>Export output validation failed.</source>
+        <translation>导出输出校验失败。</translation>
+    </message>
+    <message>
+        <source>Export target already exists.</source>
+        <translation>导出目标已存在。</translation>
+    </message>
+    <message>
+        <source>Export target is not available.</source>
+        <translation>导出目标不可用。</translation>
+    </message>
+    <message>
+        <source>Export target changed after the overwrite confirmation.</source>
+        <translation>导出目标在覆盖确认后发生变化。</translation>
+    </message>
+    <message>
+        <source>Export cannot write because the disk is full.</source>
+        <translation>磁盘已满，导出无法写入。</translation>
+    </message>
+    <message>
+        <source>Export cannot write to the target.</source>
+        <translation>导出无法写入目标。</translation>
+    </message>
+    <message>
+        <source>Export cannot publish the target safely.</source>
+        <translation>导出无法安全发布目标。</translation>
+    </message>
+    <message>
+        <source>Export cannot read the target path; check its permissions.</source>
+        <translation>导出无法读取目标路径；请检查其权限。</translation>
+    </message>
+    <message>
+        <source>Export was cancelled.</source>
+        <translation>导出已取消。</translation>
+    </message>
+    <message>
+        <source>Export backend failed unexpectedly.</source>
+        <translation>导出后端意外失败。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the selected setting combination is not supported.</source>
+        <translation>交付被阻止：所选设置组合不受支持。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the selected preset is not available.</source>
+        <translation>交付被阻止：所选预设不可用。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: a built-in preset cannot be modified in place.</source>
+        <translation>交付被阻止：内置预设无法就地修改。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: another preset already uses this name.</source>
+        <translation>交付被阻止：已有其他预设使用该名称。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the settings are not a supported preset.</source>
+        <translation>交付被阻止：这些设置不构成受支持的预设。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: a Sequence In/Out is required.</source>
+        <translation>交付被阻止：需要指定序列入点/出点。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the delivery range is empty.</source>
+        <translation>交付被阻止：交付范围为空。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the Sequence In/Out is reversed.</source>
+        <translation>交付被阻止：序列入点/出点顺序颠倒。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the Sequence In/Out crosses the program end.</source>
+        <translation>交付被阻止：序列入点/出点越过节目结束点。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the frozen range no longer matches the program.</source>
+        <translation>交付被阻止：冻结范围已不再匹配节目。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: select a main Caption Track first.</source>
+        <translation>交付被阻止：请先选择主要字幕轨。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the main Caption Track has no cues.</source>
+        <translation>交付被阻止：主要字幕轨没有字幕条。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the caption font or glyph coverage is not reliable.</source>
+        <translation>交付被阻止：字幕字体或字形覆盖不可靠。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the frozen range covers no caption cue.</source>
+        <translation>交付被阻止：冻结范围不包含任何字幕条。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: a target file path is not valid.</source>
+        <translation>交付被阻止：目标文件路径无效。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: every target must be observed before freezing.</source>
+        <translation>交付被阻止：冻结前必须观测每个目标。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: a target changed after its confirmation.</source>
+        <translation>交付被阻止：某个目标在确认后发生变化。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: a target collides with another file or the media.</source>
+        <translation>交付被阻止：某个目标与其他文件或媒体冲突。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the frozen program does not match the Project.</source>
+        <translation>交付被阻止：冻结的节目与工程不匹配。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the task is no longer available.</source>
+        <translation>交付被阻止：该任务已不存在。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: the task state does not allow this action.</source>
+        <translation>交付被阻止：该任务状态不允许此操作。</translation>
+    </message>
+    <message>
+        <source>Delivery blocked: choose a delivery target file first.</source>
+        <translation>交付被阻止：请先选择交付目标文件。</translation>
+    </message>
+    <message>
+        <source>One H.264/AAC MP4 at the Sequence canvas for quick local review and sharing.</source>
+        <translation>一个与序列画布一致的 H.264/AAC MP4，用于本地快速审阅与分享。</translation>
+    </message>
+    <message>
+        <source>One H.264/AAC MP4 at the Sequence canvas kept as the local master copy, without derived scaling or frame-rate conversion.</source>
+        <translation>一个与序列画布一致的 H.264/AAC MP4，作为本地母版保存，不做派生缩放或帧率转换。</translation>
+    </message>
+    <message>
+        <source>One H.264/AAC MP4 plus an SRT sidecar carrying the main Caption Track text and exact program time.</source>
+        <translation>一个 H.264/AAC MP4 加一个 SRT 边车，携带主要字幕轨文本与精确节目时间。</translation>
+    </message>
+    <message>
+        <source>A complete report requires a terminal delivery task.</source>
+        <translation>完整报告需要已结束的交付任务。</translation>
+    </message>
+    <message>
+        <source>The report could not be saved: %1</source>
+        <translation>报告无法保存：%1</translation>
+    </message>
 </context>
   <context>
     <name>_AudioMixPanel</name>
@@ -2641,6 +3139,14 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Analyzing the selected Audio Element...</source><translation>正在分析所选音频元素…</translation></message>
     <message><source>Normalization is refused: the required {gain} dB would set the Element level to {level} dB, outside the supported range. Nothing was changed and the limiter stays as it is.</source><translation>归一化被拒绝：所需 {gain} dB 会把元素电平设为 {level} dB，超出受支持范围。工程未做任何修改，限制器保持原样。</translation></message>
     <message><source>Required gain {gain} dB; Element level becomes {level} dB; predicted peaks {sample_peak} dBFS / {true_peak} dBTP.</source><translation>所需增益 {gain} dB；元素电平将变为 {level} dB；预测峰值 {sample_peak} dBFS / {true_peak} dBTP。</translation></message>
+    <message>
+        <source>Enabled</source>
+        <translation>启用</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
 </context>
   <context>
     <name>_ClipCompositingPanel</name>
@@ -2694,6 +3200,18 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message>
         <source>Drag or step to preview this value; one operation applies it once.</source>
         <translation>拖动或步进可预演该数值；一次操作只提交一次。</translation>
+    </message>
+    <message>
+        <source>Enter a speed as a number or a fraction.</source>
+        <translation>请输入数字或分数作为速度。</translation>
+    </message>
+    <message>
+        <source>Speed must be between 0.10 and 16.00.</source>
+        <translation>速度必须在 0.10 到 16.00 之间。</translation>
+    </message>
+    <message>
+        <source>Exact constant speed between 0.10x and 16.00x, as a number or a fraction. The program duration follows the speed; the retained source window is kept, so returning to 1x restores every frame.</source>
+        <translation>精确恒定速度，范围 0.10x–16.00x，可输入数字或分数。节目时长随速度变化，保留的源窗口不会改写，因此回到 1x 时能恢复每一帧。</translation>
     </message>
 </context>
   <context>
@@ -2834,7 +3352,19 @@ Declared duration limit: %3 frames</source>
     <message><source>Transition verification failed. Retry with current media.</source><translation>转场验证失败。请使用当前媒体重试。</translation></message>
     <message><source>Enter an opaque fade color as #RRGGBB.</source><translation>请输入不透明淡入淡出颜色，格式为 #RRGGBB。</translation></message>
     <message><source>Select two adjacent clips on the same track.</source><translation>请选择同轨道上两个相邻片段。</translation></message>
-  </context>
+      <message>
+        <source>Both clips must contain video at the bound edge.</source>
+        <translation>两个片段在绑定边缘处都必须包含视频。</translation>
+    </message>
+    <message>
+        <source>Verifying current media and exact handle frames…</source>
+        <translation>正在校验当前媒体与精确手柄帧…</translation>
+    </message>
+    <message>
+        <source>Transition was not saved. Check the Track lock, media state and project revision.</source>
+        <translation>转场未保存。请检查轨道锁定、媒体状态与工程修订。</translation>
+    </message>
+</context>
   <context>
     <name>_ClipEffectsPanel</name>
     <message><source>Center X</source><translation>中心 X</translation></message>
@@ -2903,9 +3433,33 @@ Declared duration limit: %3 frames</source>
         <source>Bottom</source>
         <translation>下</translation>
     </message>
+    <message>
+        <source>Crop {side}</source>
+        <translation>裁剪 {side}</translation>
+    </message>
+    <message>
+        <source>Mask {parameter}</source>
+        <translation>遮罩 {parameter}</translation>
+    </message>
+    <message>
+        <source>Crop</source>
+        <translation>裁剪</translation>
+    </message>
+    <message>
+        <source>Blur</source>
+        <translation>模糊</translation>
+    </message>
+    <message>
+        <source>Sharpen</source>
+        <translation>锐化</translation>
+    </message>
+    <message>
+        <source>Chroma Key</source>
+        <translation>色键抠像</translation>
+    </message>
 </context>
   <context>
-    <name>_ClipEffectsPanelTooltips</name>
+    <name>_ClipEffectsPanel</name>
     <message><source>Restore this effect parameters; the associated mask is kept.</source><translation>恢复此效果的参数；关联遮罩保留。</translation></message>
     <message><source>Delete this effect together with its associated mask.</source><translation>删除此效果及其关联遮罩。</translation></message>
     <message><source>Restore this mask parameters; keep its shape and the effect.</source><translation>恢复此遮罩参数；保留其形状和关联效果。</translation></message>
@@ -3505,6 +4059,14 @@ Declared duration limit: %3 frames</source>
     <message>
         <source>The sequence number is out of order</source>
         <translation>序号顺序不正确</translation>
+    </message>
+    <message>
+        <source>The cue overlaps another candidate cue</source>
+        <translation>该字幕条与另一候选字幕条重叠</translation>
+    </message>
+    <message>
+        <source>The cue overlaps an existing cue on the target track</source>
+        <translation>该字幕条与目标轨上已有字幕条重叠</translation>
     </message>
 </context>
 <context>
@@ -4605,7 +5167,15 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The source project is unknown</source>
         <translation>源工程未知</translation>
     </message>
-    </context>
+        <message>
+        <source>Size</source>
+        <translation>字号</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+</context>
     <context>
         <name>_WelcomeRecoverySection</name>
     <message>
@@ -4613,7 +5183,15 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Review recovery candidates…</source>
         <translation>查看全部恢复候选…</translation>
     </message>
-    </context>
+        <message>
+        <source>Recover unsaved work</source>
+        <translation>恢复未保存的工作</translation>
+    </message>
+    <message>
+        <source>Recovery candidates</source>
+        <translation>恢复候选</translation>
+    </message>
+</context>
     <context>
         <name>RecoveryDialog</name>
     <message>
@@ -4848,7 +5426,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
   </context>
   <context>
-    <name>_ClipCompositingPanelAlignment</name>
+    <name>_ClipCompositingPanel</name>
     <message>
         <source>Position</source>
         <translation>位置</translation>
@@ -4962,7 +5540,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
   </context>
   <context>
-    <name>ReferencePreviewPanelAnimationPreset</name>
+    <name>ReferencePreviewPanel</name>
     <message>
         <source>This parameter already has keyframes. Reset its animation first if you want to replace it with a preset.</source>
         <translation>该参数已有关键帧。若要改用预设，请先重置它的动画。</translation>
@@ -4993,7 +5571,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
   </context>
   <context>
-    <name>WorkspaceWindowCanvasEntries</name>
+    <name>WorkspaceWindow</name>
     <message>
         <source>Select one video Clip to align it on the canvas.</source>
         <translation>请选择一个视频片段，再在画布上对齐。</translation>
@@ -5314,7 +5892,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>{scope} · {visible} of {total} assets</source><translation>{scope} · {visible}/{total} 个素材</translation></message>
 </context>
 <context>
-    <name>_MediaBinNameDialog</name>
+    <name>MediaBinNameDialog</name>
     <message><source>Bin name</source><translation>素材箱名称</translation></message>
     <message><source>Name</source><translation>名称</translation></message>
     <message><source>Cancel</source><translation>取消</translation></message>
@@ -5322,7 +5900,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>Enter a name for the media bin.</source><translation>请输入素材箱名称。</translation></message>
 </context>
 <context>
-    <name>_MediaBinDeletionDialog</name>
+    <name>MediaBinDeletionDialog</name>
     <message><source>Delete Media Bin</source><translation>删除素材箱</translation></message>
     <message><source>Delete this media bin?</source><translation>要删除该素材箱吗？</translation></message>
     <message><source>Bin</source><translation>素材箱</translation></message>
@@ -5338,7 +5916,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>Move Contents Up and Delete</source><translation>上移内容并删除</translation></message>
 </context>
 <context>
-    <name>_MediaAssetInfoDialog</name>
+    <name>MediaAssetInfoDialog</name>
     <message><source>Asset Info</source><translation>素材信息</translation></message>
     <message><source>Only the display name, notes and tags below are user overrides. Imported media facts stay unchanged.</source><translation>只有下面的显示名称、备注与标签属于用户覆盖；导入的媒体事实保持不变。</translation></message>
     <message><source>Original name</source><translation>原始名称</translation></message>
@@ -5467,4 +6045,455 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <name>WorkspaceWindow</name>
     <message><source>The failed output target could not be observed.</source><translation>无法观察失败的输出目标。</translation></message>
  </context>
+  <context>
+    <name>_RecordRangeBar</name>
+    <message>
+        <source>Record range</source>
+        <translation>记录范围</translation>
+    </message>
+  </context>
+  <context>
+    <name>SourceAudioSelectionControl</name>
+    <message>
+        <source>Audio source selection</source>
+        <translation>音频源选择</translation>
+    </message>
+    <message>
+        <source>Viewed audio stream</source>
+        <translation>当前查看的音频流</translation>
+    </message>
+    <message>
+        <source>Selected audio stream count</source>
+        <translation>已选音频流数量</translation>
+    </message>
+    <message>
+        <source>Audio stream {0}</source>
+        <translation>音频流 {0}</translation>
+    </message>
+    <message>
+        <source>{0} selected</source>
+        <translation>已选择 {0} 个</translation>
+    </message>
+  </context>
+  <context>
+    <name>_DiagnosticsDialog</name>
+    <message>
+        <source>Copy Summary preview</source>
+        <translation>复制摘要预览</translation>
+    </message>
+    <message>
+        <source>Product-redacted Copy Summary preview</source>
+        <translation>已脱敏的产品复制摘要预览</translation>
+    </message>
+    <message>
+        <source>Diagnostics</source>
+        <translation>诊断</translation>
+    </message>
+    <message>
+        <source>Application</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <source>Capabilities</source>
+        <translation>能力</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>状态</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>详情</translation>
+    </message>
+    <message>
+        <source>Copy Summary</source>
+        <translation>复制摘要</translation>
+    </message>
+    <message>
+        <source>Open Log Folder</source>
+        <translation>打开日志文件夹</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Hide Details</source>
+        <translation>隐藏详情</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>不可用</translation>
+    </message>
+    <message>
+        <source>Version</source>
+        <translation>版本</translation>
+    </message>
+    <message>
+        <source>Build</source>
+        <translation>构建</translation>
+    </message>
+    <message>
+        <source>Platform</source>
+        <translation>平台</translation>
+    </message>
+    <message>
+        <source>Observed</source>
+        <translation>观测时间</translation>
+    </message>
+    <message>
+        <source>Errors</source>
+        <translation>错误</translation>
+    </message>
+    <message>
+        <source>Tasks</source>
+        <translation>任务</translation>
+    </message>
+    <message>
+        <source>Recovery</source>
+        <translation>恢复</translation>
+    </message>
+    <message>
+        <source>Log</source>
+        <translation>日志</translation>
+    </message>
+    <message>
+        <source>Disk</source>
+        <translation>磁盘</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>路径</translation>
+    </message>
+    <message>
+        <source>Diagnostics snapshot unavailable: %1</source>
+        <translation>诊断快照不可用：%1</translation>
+    </message>
+    <message>
+        <source>No capability status available.</source>
+        <translation>暂无可用的能力状态。</translation>
+    </message>
+    <message>
+        <source>No current error recorded.</source>
+        <translation>当前没有记录的错误。</translation>
+    </message>
+    <message>
+        <source>No active or recent task summary.</source>
+        <translation>没有正在运行或近期的任务摘要。</translation>
+    </message>
+    <message>
+        <source>Details unavailable: %1</source>
+        <translation>详情不可用：%1</translation>
+    </message>
+    <message>
+        <source>No additional details available.</source>
+        <translation>没有更多详情。</translation>
+    </message>
+    <message>
+        <source>Copy Summary unavailable: %1</source>
+        <translation>复制摘要不可用：%1</translation>
+    </message>
+    <message>
+        <source>Preview: %1. Owner: %2. Path depth: %3.</source>
+        <translation>预览：%1。归属：%2。路径深度：%3。</translation>
+    </message>
+    <message>
+        <source>Copy failed: %1</source>
+        <translation>复制失败：%1</translation>
+    </message>
+    <message>
+        <source>Summary copied.</source>
+        <translation>摘要已复制。</translation>
+    </message>
+    <message>
+        <source>Open Log Folder failed: %1</source>
+        <translation>打开日志文件夹失败：%1</translation>
+    </message>
+    <message>
+        <source>Open Log Folder failed: directory unavailable</source>
+        <translation>打开日志文件夹失败：目录不可用</translation>
+    </message>
+    <message>
+        <source>Open Log Folder failed: system open failed</source>
+        <translation>打开日志文件夹失败：系统打开失败</translation>
+    </message>
+    <message>
+        <source>Log folder opened.</source>
+        <translation>已打开日志文件夹。</translation>
+    </message>
+    <message>
+        <source>Log folder opened. No logs yet.</source>
+        <translation>已打开日志文件夹，暂无日志。</translation>
+    </message>
+    <message>
+        <source>permission denied</source>
+        <translation>权限被拒绝</translation>
+    </message>
+    <message>
+        <source>directory missing</source>
+        <translation>目录不存在</translation>
+    </message>
+    <message>
+        <source>directory unavailable</source>
+        <translation>目录不可用</translation>
+    </message>
+    <message>
+        <source>directory replaced</source>
+        <translation>目录已被替换</translation>
+    </message>
+    <message>
+        <source>disk full</source>
+        <translation>磁盘已满</translation>
+    </message>
+    <message>
+        <source>system open failed</source>
+        <translation>系统打开失败</translation>
+    </message>
+    <message>
+        <source>operation unavailable</source>
+        <translation>操作不可用</translation>
+    </message>
+  </context>
+  <context>
+    <name>_WorkspaceExitDialog</name>
+    <message>
+        <source>Exit Movix</source>
+        <translation>退出 Movix</translation>
+    </message>
+    <message>
+        <source>Exit all projects</source>
+        <translation>退出所有工程</translation>
+    </message>
+    <message>
+        <source>Review every open project and choose safe actions before exiting.</source>
+        <translation>退出前请检查每个打开的工程并选择安全的操作。</translation>
+    </message>
+    <message>
+        <source>Review all open projects. Save or discard each dirty project, or return to editing.</source>
+        <translation>检查所有打开的工程。请保存或放弃每个有未保存更改的工程，或返回编辑。</translation>
+    </message>
+    <message>
+        <source>Exit impact summary</source>
+        <translation>退出影响摘要</translation>
+    </message>
+    <message>
+        <source>Exit error</source>
+        <translation>退出错误</translation>
+    </message>
+    <message>
+        <source>Queued delivery tasks</source>
+        <translation>排队中的交付任务</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>工程</translation>
+    </message>
+    <message>
+        <source>State / impact</source>
+        <translation>状态 / 影响</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>路径</translation>
+    </message>
+    <message>
+        <source>Action</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>Projects affected by Exit</source>
+        <translation>受退出影响的工程</translation>
+    </message>
+    <message>
+        <source>Keep Waiting</source>
+        <translation>继续等待</translation>
+    </message>
+    <message>
+        <source>Continue Exit</source>
+        <translation>继续退出</translation>
+    </message>
+    <message>
+        <source>Return to Editing</source>
+        <translation>返回编辑</translation>
+    </message>
+    <message>
+        <source>dirty</source>
+        <translation>有未保存更改</translation>
+    </message>
+    <message>
+        <source>clean</source>
+        <translation>已保存</translation>
+    </message>
+    <message>
+        <source>needs attention</source>
+        <translation>需要处理</translation>
+    </message>
+    <message>
+        <source>Exit action for %1</source>
+        <translation>%1 的退出操作</translation>
+    </message>
+    <message>
+        <source>No Project action</source>
+        <translation>无工程操作</translation>
+    </message>
+    <message>
+        <source>Wait</source>
+        <translation>等待</translation>
+    </message>
+    <message>
+        <source>Exit waits until this finishes.</source>
+        <translation>退出会等到该操作结束。</translation>
+    </message>
+    <message>
+        <source>{kind}: {phase}</source>
+        <translation>{kind}：{phase}</translation>
+    </message>
+    <message>
+        <source>Task action for %1 in %2</source>
+        <translation>%2 中 %1 的任务操作</translation>
+    </message>
+    <message>
+        <source>%1 — %2</source>
+        <translation>%1 — %2</translation>
+    </message>
+    <message>
+        <source>Choose an explicit task action</source>
+        <translation>请选择明确的任务操作</translation>
+    </message>
+    <message>
+        <source>Operation in progress</source>
+        <translation>操作进行中</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Discard changes</source>
+        <translation>放弃更改</translation>
+    </message>
+    <message>
+        <source>Request cancellation</source>
+        <translation>请求取消</translation>
+    </message>
+    <message>
+        <source>Abandon local result</source>
+        <translation>放弃本地结果</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>AI</source>
+        <translation>AI</translation>
+    </message>
+    <message>
+        <source>Media</source>
+        <translation>媒体</translation>
+    </message>
+    <message>
+        <source>Saving in progress</source>
+        <translation>正在保存</translation>
+    </message>
+    <message>
+        <source>Preparing to close</source>
+        <translation>正在准备关闭</translation>
+    </message>
+    <message>
+        <source>Closing in progress</source>
+        <translation>正在关闭</translation>
+    </message>
+      <message>
+        <source>Save As</source>
+        <translation>另存为</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>操作</translation>
+    </message>
+</context>
+  <context>
+    <name>_ProgramSettingsPanel</name>
+    <message>
+        <source>Width (px)</source>
+        <translation>宽度（像素）</translation>
+    </message>
+    <message>
+        <source>Height (px)</source>
+        <translation>高度（像素）</translation>
+    </message>
+    <message>
+        <source>PAR numerator</source>
+        <translation>像素宽高比分子</translation>
+    </message>
+    <message>
+        <source>PAR denominator</source>
+        <translation>像素宽高比分母</translation>
+    </message>
+    <message>
+        <source>Rate numerator</source>
+        <translation>帧率分子</translation>
+    </message>
+    <message>
+        <source>Rate denominator</source>
+        <translation>帧率分母</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>宽度</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <translation>高度</translation>
+    </message>
+    <message>
+        <source>Pixel aspect numerator</source>
+        <translation>像素宽高比分子</translation>
+    </message>
+    <message>
+        <source>Pixel aspect denominator</source>
+        <translation>像素宽高比分母</translation>
+    </message>
+    <message>
+        <source>Edit-rate numerator</source>
+        <translation>帧率分子</translation>
+    </message>
+    <message>
+        <source>Edit-rate denominator</source>
+        <translation>帧率分母</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <source>%1: enter a whole number greater than zero.</source>
+        <translation>%1：请输入大于零的整数。</translation>
+    </message>
+    <message>
+        <source>%1: this number is too large to use here.</source>
+        <translation>%1：该数字过大，无法在此使用。</translation>
+    </message>
+  </context>
 </TS>

@@ -191,6 +191,16 @@ _PREVIEW_CLOSED_TEXT = QT_TRANSLATE_NOOP(
     "ReferencePreviewPanel",
     "PREVIEW CLOSED",
 )
+_EFFECT_KIND_TEXT = {
+    ClipEffectKind.CROP: QT_TRANSLATE_NOOP("_ClipEffectsPanel", "Crop"),
+    ClipEffectKind.BLUR: QT_TRANSLATE_NOOP("_ClipEffectsPanel", "Blur"),
+    ClipEffectKind.SHARPEN: QT_TRANSLATE_NOOP(
+        "_ClipEffectsPanel", "Sharpen"
+    ),
+    ClipEffectKind.CHROMA_KEY: QT_TRANSLATE_NOOP(
+        "_ClipEffectsPanel", "Chroma Key"
+    ),
+}
 _PREVIEW_STAGE_LABELS = {
     "frame": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Frame"),
     "loading": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Loading"),
@@ -3671,7 +3681,8 @@ class _ClipEffectsPanel(QWidget):
             self._CROP_FIELDS, start=1
         ):
             editor = self._param_editor(
-                object_name, self.tr("Crop ") + field_name
+                object_name,
+                self.tr("Crop {side}").format(side=crop_titles[field_name]),
             )
             caption = QLabel(crop_titles[field_name], self)
             caption.setBuddy(editor)
@@ -3786,7 +3797,11 @@ class _ClipEffectsPanel(QWidget):
         }
         for index, (field_name, object_name) in enumerate(self._MASK_FIELDS):
             editor = self._param_editor(
-                object_name, self.tr("Mask ") + field_name, commit=False
+                object_name,
+                self.tr("Mask {parameter}").format(
+                    parameter=mask_labels[index]
+                ),
+                commit=False,
             )
             label = QLabel(mask_labels[index], self)
             label.setBuddy(editor)
@@ -4015,8 +4030,9 @@ class _ClipEffectsPanel(QWidget):
         for index, effect in enumerate(projection.effects):
             mask = self.tr("mask") if effect.mask is not None else ""
             state = self.tr("on") if effect.enabled else self.tr("off")
+            kind = self.tr(_EFFECT_KIND_TEXT[effect.kind])
             item = QListWidgetItem(
-                f"{index + 1}. {effect.kind.value} ({state}) {mask}".strip()
+                f"{index + 1}. {kind} ({state}) {mask}".strip()
             )
             item.setData(Qt.ItemDataRole.UserRole, effect.id)
             self._list.addItem(item)
@@ -6840,13 +6856,27 @@ def _translate_visible_text(text: str) -> str:
     return QCoreApplication.translate(_PREVIEW_CONTEXT, text)
 
 
-def _stable_playback_error_text(kind: object, code: object) -> str:
+def _playback_failure_label(kind: object, code: object) -> str:
+    """Translated failure sentence for the primary monitor text."""
+
     kind_value = getattr(kind, "value", None)
     if not isinstance(kind_value, str) or not isinstance(code, str):
         return _PREVIEW_FAILURE_TEXT
     label = _PLAYBACK_ERROR_LABELS.get(code)
     if label is None or not _playback_kind_matches_code(kind_value, code):
         return _PREVIEW_FAILURE_TEXT
+    return label
+
+
+def _stable_playback_error_text(kind: object, code: object) -> str:
+    """Keep the typed failure identity for the diagnostics surface only."""
+
+    kind_value = getattr(kind, "value", None)
+    if not isinstance(kind_value, str) or not isinstance(code, str):
+        return _PREVIEW_FAILURE_TEXT
+    label = _playback_failure_label(kind, code)
+    if label == _PREVIEW_FAILURE_TEXT:
+        return label
     return f"ERROR [{kind_value}/{code}]\n{label}"
 
 
@@ -6951,7 +6981,7 @@ def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.ERROR and state.error is not None:
         if _is_pending_admission_code(state.error.code):
             return _PREVIEW_LOADING_TEXT
-        return _stable_playback_error_text(state.error.kind, state.error.code)
+        return _playback_failure_label(state.error.kind, state.error.code)
     if state.status == PreviewStatus.CLOSED:
         return _PREVIEW_CLOSED_TEXT
     return state.status.value.upper()
@@ -7048,7 +7078,7 @@ def _av_preview_text(state: AVPreviewState) -> str:
     if state.playback_status is PlaybackStatus.ERROR and state.error is not None:
         if _is_pending_admission_code(state.error.code):
             return _PREVIEW_LOADING_TEXT
-        return _stable_playback_error_text(state.error.kind, state.error.code)
+        return _playback_failure_label(state.error.kind, state.error.code)
     if state.playback_status is PlaybackStatus.CLOSED:
         return _PREVIEW_CLOSED_TEXT
     if state.visual_status is VisualStatus.LOADING:

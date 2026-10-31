@@ -6,7 +6,7 @@ import re
 from typing import Callable
 
 try:
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt
     from PySide6.QtWidgets import (
         QFormLayout,
         QGroupBox,
@@ -30,6 +30,12 @@ from movix.app import CommandState
 from movix.core import FrameRate, ProgramCanvas, ProgramSettings
 
 from ._workspace_inspector import _WorkspaceInspector
+
+
+def _translate(source: str) -> str:
+    """Translate one Program settings surface string."""
+
+    return QCoreApplication.translate("_ProgramSettingsPanel", source)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,19 +71,29 @@ class _ProgramSettingsFields(QWidget):
         form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
         )
-        self.width = _field("program-settings-width", form, "Width (px)")
-        self.height = _field("program-settings-height", form, "Height (px)")
+        self.width = _field("program-settings-width", form, _translate("Width (px)"))
+        self.height = _field(
+            "program-settings-height", form, _translate("Height (px)")
+        )
         self.par_numerator = _field(
-            "program-settings-par-numerator", form, "PAR numerator"
+            "program-settings-par-numerator",
+            form,
+            _translate("PAR numerator"),
         )
         self.par_denominator = _field(
-            "program-settings-par-denominator", form, "PAR denominator"
+            "program-settings-par-denominator",
+            form,
+            _translate("PAR denominator"),
         )
         self.rate_numerator = _field(
-            "program-settings-rate-numerator", form, "Rate numerator"
+            "program-settings-rate-numerator",
+            form,
+            _translate("Rate numerator"),
         )
         self.rate_denominator = _field(
-            "program-settings-rate-denominator", form, "Rate denominator"
+            "program-settings-rate-denominator",
+            form,
+            _translate("Rate denominator"),
         )
         self._set_tab_order()
 
@@ -127,19 +143,29 @@ class _ProgramSettingsFields(QWidget):
             editor.setText(str(value))
 
     def parse(self) -> ProgramSettings:
-        width = _positive_decimal(self.width.text(), "width")
-        height = _positive_decimal(self.height.text(), "height")
+        width = _positive_decimal(self.width.text(), "width", _translate("Width"))
+        height = _positive_decimal(
+            self.height.text(), "height", _translate("Height")
+        )
         par_numerator = _positive_decimal(
-            self.par_numerator.text(), "pixel aspect numerator"
+            self.par_numerator.text(),
+            "pixel aspect numerator",
+            _translate("Pixel aspect numerator"),
         )
         par_denominator = _positive_decimal(
-            self.par_denominator.text(), "pixel aspect denominator"
+            self.par_denominator.text(),
+            "pixel aspect denominator",
+            _translate("Pixel aspect denominator"),
         )
         rate_numerator = _positive_decimal(
-            self.rate_numerator.text(), "edit-rate numerator"
+            self.rate_numerator.text(),
+            "edit-rate numerator",
+            _translate("Edit-rate numerator"),
         )
         rate_denominator = _positive_decimal(
-            self.rate_denominator.text(), "edit-rate denominator"
+            self.rate_denominator.text(),
+            "edit-rate denominator",
+            _translate("Edit-rate denominator"),
         )
         return ProgramSettings(
             FrameRate(rate_numerator, rate_denominator),
@@ -199,9 +225,13 @@ class _ProgramSettingsPanel(QGroupBox):
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(4)
-        self.apply_button = QPushButton("Apply", self._scroll_content)
+        self.apply_button = QPushButton(
+            _translate("Apply"), self._scroll_content
+        )
         self.apply_button.setObjectName("program-settings-apply")
-        self.reset_button = QPushButton("Reset", self._scroll_content)
+        self.reset_button = QPushButton(
+            _translate("Reset"), self._scroll_content
+        )
         self.reset_button.setObjectName("program-settings-reset")
         buttons.addWidget(self.apply_button)
         buttons.addWidget(self.reset_button)
@@ -249,10 +279,20 @@ class _ProgramSettingsPanel(QGroupBox):
         self._base_project_revision = project_revision
         self.feedback.clear()
 
-    def update_command_state(self, state: CommandState) -> None:
+    def update_command_state(
+        self,
+        state: CommandState,
+        reason_text: str = "",
+    ) -> None:
+        """Project the command gate; ``reason_text`` stays user-readable.
+
+        The owner passes the already translated reason so this panel never
+        shows a typed command-gate token.
+        """
+
         self.apply_button.setEnabled(state.enabled)
-        reason = "" if state.reason_code is None else state.reason_code.value
-        self.apply_button.setToolTip(reason)
+        self.apply_button.setToolTip(reason_text)
+        self.apply_button.setStatusTip(reason_text)
 
     def show_validation_error(self, error: BaseException) -> None:
         self.feedback.setText(str(error))
@@ -293,23 +333,29 @@ def _field(object_name: str, form: QFormLayout, label: str) -> QLineEdit:
 _DECIMAL_INTEGER = re.compile(r"[0-9]+", re.ASCII)
 
 
-def _positive_decimal(raw: str, field_name: str) -> int:
+def _positive_decimal(raw: str, field_name: str, label: str) -> int:
     if not isinstance(raw, str) or _DECIMAL_INTEGER.fullmatch(raw) is None:
         raise _ProgramSettingsParseError(
             field_name,
-            f"{field_name} must be a positive decimal integer",
+            _translate("%1: enter a whole number greater than zero.").replace(
+                "%1", label
+            ),
         )
     try:
         value = int(raw, 10)
     except ValueError as error:
         raise _ProgramSettingsParseError(
             field_name,
-            f"{field_name} is outside the supported integer input range",
+            _translate("%1: this number is too large to use here.").replace(
+                "%1", label
+            ),
         ) from error
     if value <= 0:
         raise _ProgramSettingsParseError(
             field_name,
-            f"{field_name} must be greater than zero",
+            _translate("%1: enter a whole number greater than zero.").replace(
+                "%1", label
+            ),
         )
     return value
 

@@ -808,7 +808,7 @@ def test_new_project_dialog_offers_exact_common_rates_and_vertical_frame(
         (
             lambda dialog: dialog.custom.click()
             or dialog.fields.width.setText("not-an-integer"),
-            "width",
+            "Width",
         ),
         (
             lambda dialog: dialog.custom.click()
@@ -2647,7 +2647,7 @@ def test_new_rejects_an_invalid_form_without_product_side_effects(
     window._new_project_dialog_factory = _UnvalidatedDialog
     target = (tmp_path / "invalid.movix").resolve()
 
-    with pytest.raises(ValueError, match="positive decimal integer"):
+    with pytest.raises(ValueError, match="whole number greater than zero"):
         window.new_project(target)
 
     assert not target.exists()
@@ -2772,9 +2772,14 @@ def test_program_settings_panel_raw_validation_apply_noop_and_projection(
 
     monkeypatch.setattr(window._command_router, "dispatch", record)
     panel.fields.width.setText("12.5")
-    assert window._apply_program_settings(runtime, panel) is None
+    assert (
+        window._apply_program_settings(
+            window._current_runtime(), panel
+        )
+        is None
+    )
     assert calls == []
-    assert "positive decimal integer" in panel.feedback.text()
+    assert "whole number greater than zero" in panel.feedback.text()
 
     panel.fields.width.setText("1280")
     result = window._apply_program_settings(runtime, panel)
@@ -2835,6 +2840,14 @@ def test_program_settings_text_focus_is_local_but_ime_and_modal_block_apply(
         .reason_code.value
         == "modal_active"
     )
+    # The panel explains the gate in user copy, never with the typed token.
+    assert (
+        window._apply_program_settings(window._current_runtime(), panel)
+        is None
+    )
+    assert panel.feedback.text() == "Close the active dialog first."
+    assert "modal_active" not in panel.feedback.text()
+    assert panel.apply_button.toolTip() == "Close the active dialog first."
     _dispose(window)
 
 

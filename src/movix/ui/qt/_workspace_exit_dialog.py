@@ -23,13 +23,44 @@ except ModuleNotFoundError as error:
 from movix.app import (
     ExitAggregateDecision,
     ExitLifecycleDependencyAction,
+    ExitLifecycleDependencyObservation,
     ExitLifecycleDependencyPlanItem,
     ExitTabDecision,
     ExitTabPlanItem,
     ExitTaskAction,
+    ExitTaskKind,
     ExitTaskPlanItem,
     ExitWorkspacePlan,
+    ProjectSessionStatus,
+    WorkspaceOperationKind,
 )
+
+
+_DEPENDENCY_STATE_TEXT = {
+    (WorkspaceOperationKind.SAVE_PROJECT, ProjectSessionStatus.SAVING): (
+        "Saving in progress"
+    ),
+    (WorkspaceOperationKind.SAVE_PROJECT_AS, ProjectSessionStatus.SAVING): (
+        "Saving in progress"
+    ),
+    (WorkspaceOperationKind.CLOSE_TAB, ProjectSessionStatus.CLOSE_PREPARING): (
+        "Preparing to close"
+    ),
+    (WorkspaceOperationKind.CLOSE_TAB, ProjectSessionStatus.CLOSING): (
+        "Closing in progress"
+    ),
+}
+
+_DEPENDENCY_KIND_TEXT = {
+    WorkspaceOperationKind.SAVE_PROJECT: "Save",
+    WorkspaceOperationKind.SAVE_PROJECT_AS: "Save As",
+    WorkspaceOperationKind.CLOSE_TAB: "Close",
+}
+_TASK_KIND_TEXT = {
+    ExitTaskKind.EXPORT: "Export",
+    ExitTaskKind.AI: "AI",
+    ExitTaskKind.MEDIA: "Media",
+}
 
 
 class _WorkspaceExitDialog(QDialog):
@@ -52,46 +83,58 @@ class _WorkspaceExitDialog(QDialog):
         self._task_actions: dict[tuple[str, str], QComboBox] = {}
         self._initial_focus: QWidget | None = None
 
-        self.setWindowTitle("Exit Movix")
+        self.setWindowTitle(self.tr("Exit Movix"))
         self.setModal(True)
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumSize(760, 420)
-        self.setAccessibleName("Exit all projects")
+        self.setAccessibleName(self.tr("Exit all projects"))
         self.setAccessibleDescription(
-            "Review every open project and choose safe actions before exiting."
+            self.tr(
+                "Review every open project and choose safe actions before "
+                "exiting."
+            )
         )
 
         layout = QVBoxLayout(self)
         heading = QLabel(
-            "Review all open projects. Save or discard each dirty project, "
-            "or return to editing.",
+            self.tr(
+                "Review all open projects. Save or discard each dirty "
+                "project, or return to editing."
+            ),
             self,
         )
         heading.setWordWrap(True)
-        heading.setAccessibleName("Exit impact summary")
+        heading.setAccessibleName(self.tr("Exit impact summary"))
         layout.addWidget(heading)
 
         self._error_label = QLabel(self)
         self._error_label.setWordWrap(True)
         self._error_label.setObjectName("workspace-exit-error")
-        self._error_label.setAccessibleName("Exit error")
+        self._error_label.setAccessibleName(self.tr("Exit error"))
         self._error_label.setText(error_message or "")
         self._error_label.setVisible(bool(error_message))
         layout.addWidget(self._error_label)
         self._queue_label = QLabel(self)
         self._queue_label.setWordWrap(True)
         self._queue_label.setObjectName("workspace-exit-queue")
-        self._queue_label.setAccessibleName("Queued delivery tasks")
+        self._queue_label.setAccessibleName(self.tr("Queued delivery tasks"))
         self._queue_label.setVisible(False)
         layout.addWidget(self._queue_label)
 
         self._tree = QTreeWidget(self)
         self._tree.setObjectName("workspace-exit-summary")
         self._tree.setColumnCount(4)
-        self._tree.setHeaderLabels(("Project", "State / impact", "Path", "Action"))
+        self._tree.setHeaderLabels(
+            (
+                self.tr("Project"),
+                self.tr("State / impact"),
+                self.tr("Path"),
+                self.tr("Action"),
+            )
+        )
         self._tree.setRootIsDecorated(True)
         self._tree.setAlternatingRowColors(True)
-        self._tree.setAccessibleName("Projects affected by Exit")
+        self._tree.setAccessibleName(self.tr("Projects affected by Exit"))
         header = self._tree.header()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -112,9 +155,9 @@ class _WorkspaceExitDialog(QDialog):
             QDialogButtonBox.StandardButton.Cancel
         )
         self._continue_button.setText(
-            "Keep Waiting" if return_only else "Continue Exit"
+            self.tr("Keep Waiting") if return_only else self.tr("Continue Exit")
         )
-        self._return_button.setText("Return to Editing")
+        self._return_button.setText(self.tr("Return to Editing"))
         self._continue_button.setAccessibleName(self._continue_button.text())
         self._return_button.setAccessibleName(self._return_button.text())
         self._continue_button.setDefault(not return_only)
@@ -224,9 +267,11 @@ class _WorkspaceExitDialog(QDialog):
 
     def _populate_tree(self) -> None:
         for tab in self._decision.tabs:
-            state_parts = ["dirty" if tab.is_dirty else "clean"]
+            state_parts = [
+                self.tr("dirty") if tab.is_dirty else self.tr("clean")
+            ]
             if tab.has_attention:
-                state_parts.append("needs attention")
+                state_parts.append(self.tr("needs attention"))
             item = QTreeWidgetItem(
                 self._tree,
                 (
@@ -240,7 +285,11 @@ class _WorkspaceExitDialog(QDialog):
             item.setToolTip(2, str(tab.path))
             if tab.allowed:
                 combo = QComboBox(self._tree)
-                combo.setAccessibleName(f"Exit action for {tab.display_name}")
+                combo.setAccessibleName(
+                    self.tr("Exit action for %1").replace(
+                        "%1", tab.display_name
+                    )
+                )
                 for action in tab.allowed:
                     combo.addItem(_tab_action_label(action), action)
                 safe_index = combo.findData(ExitTabDecision.SAVE)
@@ -251,46 +300,55 @@ class _WorkspaceExitDialog(QDialog):
                 self._tab_actions[tab.tab_id] = combo
                 self._remember_initial_focus(combo)
             else:
-                item.setText(3, "No Project action")
+                item.setText(3, self.tr("No Project action"))
 
             dependency = tab.lifecycle_dependency
             if dependency is not None:
                 child = QTreeWidgetItem(
                     item,
                     (
-                        dependency.display_label,
-                        f"{dependency.status.value}: {dependency.wait_summary}",
+                        _dependency_kind_text(dependency),
+                        _dependency_state_text(dependency),
                         "",
-                        "Wait",
+                        self.tr("Wait"),
                     ),
                 )
-                child.setToolTip(1, dependency.wait_summary)
+                child.setToolTip(1, self.tr("Exit waits until this finishes."))
 
             for task in tab.tasks:
                 child = QTreeWidgetItem(
                     item,
                     (
                         task.display_label,
-                        f"{task.kind.value}: {task.phase_label}",
+                        self.tr("{kind}: {phase}").format(
+                            kind=self.tr(_TASK_KIND_TEXT[task.kind]),
+                            phase=task.phase_label,
+                        ),
                         "",
                         "",
                     ),
                 )
                 combo = QComboBox(self._tree)
                 combo.setAccessibleName(
-                    f"Task action for {task.display_label} in {tab.display_name}"
+                    self.tr("Task action for %1 in %2")
+                    .replace("%1", task.display_label)
+                    .replace("%2", tab.display_name)
                 )
                 summaries = dict(task.action_summaries)
                 for action in task.allowed:
                     combo.addItem(
-                        f"{_task_action_label(action)} — {summaries[action]}",
+                        self.tr("%1 — %2")
+                        .replace("%1", _task_action_label(action))
+                        .replace("%2", summaries[action]),
                         action,
                     )
                 safe_index = combo.findData(ExitTaskAction.WAIT)
                 if safe_index >= 0:
                     combo.setCurrentIndex(safe_index)
                 else:
-                    combo.setPlaceholderText("Choose an explicit task action")
+                    combo.setPlaceholderText(
+                        self.tr("Choose an explicit task action")
+                    )
                     combo.setCurrentIndex(-1)
                 combo.setEnabled(not self._return_only)
                 combo.currentIndexChanged.connect(self._update_submit_enabled)
@@ -322,16 +380,52 @@ class _WorkspaceExitDialog(QDialog):
             self._return_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
 
+def _translate(source: str) -> str:
+    """Translate one Exit surface string through the one translator."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    return QCoreApplication.translate("_WorkspaceExitDialog", source)
+
+
+def _dependency_kind_text(
+    dependency: ExitLifecycleDependencyObservation,
+) -> str:
+    """Name the pending Save/Close without the app-owned English label."""
+
+    source = _DEPENDENCY_KIND_TEXT.get(dependency.operation_kind)
+    if source is None:
+        return _translate("Operation")
+    return _translate(source)
+
+
+def _dependency_state_text(
+    dependency: ExitLifecycleDependencyObservation,
+) -> str:
+    """Describe a pending Save/Close without exposing its internal token."""
+
+    source = _DEPENDENCY_STATE_TEXT.get(
+        (dependency.operation_kind, dependency.status)
+    )
+    if source is None:
+        return _translate("Operation in progress")
+    return _translate(source)
+
+
 def _tab_action_label(action: ExitTabDecision) -> str:
-    return {
-        ExitTabDecision.SAVE: "Save",
-        ExitTabDecision.DISCARD: "Discard changes",
-    }[action]
+    return _translate(
+        {
+            ExitTabDecision.SAVE: "Save",
+            ExitTabDecision.DISCARD: "Discard changes",
+        }[action]
+    )
 
 
 def _task_action_label(action: ExitTaskAction) -> str:
-    return {
-        ExitTaskAction.WAIT: "Wait",
-        ExitTaskAction.CANCEL: "Request cancellation",
-        ExitTaskAction.ABANDON: "Abandon local result",
-    }[action]
+    return _translate(
+        {
+            ExitTaskAction.WAIT: "Wait",
+            ExitTaskAction.CANCEL: "Request cancellation",
+            ExitTaskAction.ABANDON: "Abandon local result",
+        }[action]
+    )

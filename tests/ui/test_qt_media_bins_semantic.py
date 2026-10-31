@@ -1063,10 +1063,10 @@ def test_media_bin_and_metadata_strings_have_zh_translations() -> None:
             "_WorkspaceMediaPanel", "{scope} · {count} assets"
         ) == "{scope} · {count} 个素材"
         assert QCoreApplication.translate(
-            "_MediaBinDeletionDialog", "Move Contents Up and Delete"
+            "MediaBinDeletionDialog", "Move Contents Up and Delete"
         ) == "上移内容并删除"
         assert QCoreApplication.translate(
-            "_MediaAssetInfoDialog", "Clear Overrides"
+            "MediaAssetInfoDialog", "Clear Overrides"
         ) == "清除覆盖"
         assert QCoreApplication.translate(
             "WorkspaceWindow", "The asset info is unchanged."

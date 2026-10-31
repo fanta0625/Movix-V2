@@ -138,12 +138,17 @@ def test_export_overwrite_prompt_uses_runtime_translation_path(
     try:
         assert owner._translator is not None
         assert QCoreApplication.translate(
+            context, "Replace Existing Export"
+        ) == "替换现有导出文件"
+        assert QCoreApplication.translate(
+            context, "Replace this exact file?\n%1"
+        ) == "要替换这个确切文件吗？\n%1"
+        assert QCoreApplication.translate(
             context,
             "The target changed since the previous confirmation.\n"
             "Replace this exact file?\n%1",
         ) == (
-            "The target changed since the previous confirmation.\n"
-            "Replace this exact file?\n%1"
+            "目标在上次确认后已改变。\n要替换这个确切文件吗？\n%1"
         )
     finally:
         owner.close()
@@ -1289,13 +1294,13 @@ def test_unicut_parameter_entries_use_zh_catalogue_and_keep_source_fallback(
             "_KeyframeDot", "Reset animation…"
         ) == "重置动画…"
         assert QCoreApplication.translate(
-            "_ClipCompositingPanelAlignment", "Align left"
+            "_ClipCompositingPanel", "Align left"
         ) == "左对齐"
         assert QCoreApplication.translate(
-            "_ClipCompositingPanelAlignment", "Center vertically"
+            "_ClipCompositingPanel", "Center vertically"
         ) == "垂直居中"
         assert QCoreApplication.translate(
-            "_ClipCompositingPanelAlignment",
+            "_ClipCompositingPanel",
             "Uses the visible bounds after Crop, scale and rotation.",
         ) == "依据裁剪、缩放与旋转后的可见范围计算。"
         assert QCoreApplication.translate(
@@ -1308,15 +1313,15 @@ def test_unicut_parameter_entries_use_zh_catalogue_and_keep_source_fallback(
             "_AnimationPresetPanel", "Apply preset"
         ) == "应用预设"
         assert QCoreApplication.translate(
-            "ReferencePreviewPanelAnimationPreset",
+            "ReferencePreviewPanel",
             "Animation presets need a Clip with video content.",
         ) == "动画预设需要包含视频内容的片段。"
         assert QCoreApplication.translate(
-            "WorkspaceWindowCanvasEntries",
+            "WorkspaceWindow",
             "Select one video Clip to align it on the canvas.",
         ) == "请选择一个视频片段，再在画布上对齐。"
         assert QCoreApplication.translate(
-            "WorkspaceWindowCanvasEntries",
+            "WorkspaceWindow",
             "The aligned position would be outside the supported transform range. "
             "Reduce the scale or move the object first.",
         ) == "对齐后的位置会超出支持的变换范围。请先缩小缩放比例或移动对象。"

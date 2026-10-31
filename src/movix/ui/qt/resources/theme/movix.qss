@@ -152,6 +152,18 @@ QLabel#movix-media-panel-empty-title {
     padding: 0 10px;
 }
 
+QLabel#movix-media-panel-no-results-title {
+    background: {{panel}};
+    color: {{text_secondary}};
+    padding: 0 10px;
+}
+
+QLabel#movix-media-panel-no-results-hint {
+    background: {{panel}};
+    color: {{text_disabled}};
+    padding: 0 10px;
+}
+
 QTreeWidget#movix-media-panel-bin-scope {
     background: {{panel}};
     border: 1px solid {{divider}};
@@ -1348,6 +1360,13 @@ QToolButton#movix-message-dialog-close {
 
 QToolButton#movix-message-dialog-close:hover {
     background: {{elevated_surface}};
+}
+
+QLabel#movix-recovery-heading,
+QLabel#movix-diagnostics-heading {
+    color: {{text_primary}};
+    font-size: 20px;
+    font-weight: 600;
 }
 
 QDialogButtonBox QPushButton:default {

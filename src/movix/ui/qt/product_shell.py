@@ -446,6 +446,13 @@ def _timeline_clip(project: object, clip_id: str) -> object | None:
         return None
 
 
+_DETACH_ELEMENT_KIND_TEXT: dict[str, str] = {
+    "video": QT_TRANSLATE_NOOP("WorkspaceWindow", "Video"),
+    "audio": QT_TRANSLATE_NOOP("WorkspaceWindow", "Audio"),
+    "subtitle": QT_TRANSLATE_NOOP("WorkspaceWindow", "Subtitle"),
+}
+
+
 def _detach_element_label(window: object, element: object) -> str:
     """Stable, translatable Detach submenu label for one Clip element."""
 
@@ -454,7 +461,9 @@ def _detach_element_label(window: object, element: object) -> str:
         text = getattr(element, "text", "")
         if isinstance(text, str) and text.strip():
             return window.tr("Detach subtitle: {text}").format(text=text)
-    return window.tr("Detach {kind}").format(kind=kind)
+    source = _DETACH_ELEMENT_KIND_TEXT.get(kind)
+    label = window.tr("Element") if source is None else window.tr(source)
+    return window.tr("Detach {kind}").format(kind=label)
 
 
 def _timeline_clip_muted(project: object, clip_id: str) -> bool:
@@ -1030,6 +1039,15 @@ def _action_display_text(action: QAction) -> str:
     return action.text().replace("&", "").replace("…", "").strip()
 
 
+def _command_reason_text(reason_code: CommandReasonCode) -> str:
+    """Localized user text for one typed command-gate reason."""
+
+    return QCoreApplication.translate(
+        "WorkspaceWindow",
+        _COMMAND_REASON_USER_TEXT[reason_code],
+    )
+
+
 def _command_feedback_text(
     action: QAction,
     reason_code: CommandReasonCode | None,
@@ -1037,10 +1055,7 @@ def _command_feedback_text(
     label = action.text().replace("&", "").replace("…", "")
     if reason_code is None:
         return label
-    reason = QCoreApplication.translate(
-        "WorkspaceWindow",
-        _COMMAND_REASON_USER_TEXT[reason_code],
-    )
+    reason = _command_reason_text(reason_code)
     return f"{label} - {reason}"
 
 
@@ -5879,10 +5894,14 @@ class WorkspaceWindow(QMainWindow):
         self._publish_qt_interaction()
         _focus, modal_active, ime_composing = self._interaction_observer.observe()
         if modal_active:
-            panel.show_feedback(CommandId.EDIT_APPLY_PROGRAM_SETTINGS.value + ": modal_active")
+            panel.show_feedback(
+                _command_reason_text(CommandReasonCode.MODAL_ACTIVE)
+            )
             return None
         if ime_composing:
-            panel.show_feedback(CommandId.EDIT_APPLY_PROGRAM_SETTINGS.value + ": ime_composing")
+            panel.show_feedback(
+                _command_reason_text(CommandReasonCode.IME_COMPOSING)
+            )
             return None
         try:
             settings = panel.parse()
@@ -5902,11 +5921,18 @@ class WorkspaceWindow(QMainWindow):
             None,
         )
         if tab is None or state.current_tab_id != runtime.tab_id:
-            panel.show_feedback("Program Settings origin is no longer current")
+            panel.show_feedback(
+                self.tr("Program settings are no longer current for this tab.")
+            )
             return None
         if tab.project_revision != panel.base_project_revision:
             self._project_program_settings(runtime, tab)
-            panel.show_feedback("Project changed; the draft was reset from the current Project")
+            panel.show_feedback(
+                self.tr(
+                    "The Project changed; the settings draft was reset from "
+                    "the current Project."
+                )
+            )
             return None
         target = self._target_for_tab(tab)
         snapshot = self._command_router.snapshot_for(
@@ -5916,14 +5942,22 @@ class WorkspaceWindow(QMainWindow):
             runtime_generation=target.runtime_generation,
         )
         if snapshot is None:
-            panel.show_feedback("Program Settings origin is stale")
+            panel.show_feedback(
+                self.tr("Program settings can no longer be applied to this tab.")
+            )
             return None
         command_state = snapshot.state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
-        panel.update_command_state(command_state)
+        reason_text = (
+            ""
+            if command_state.reason_code is None
+            else _command_reason_text(command_state.reason_code)
+        )
+        panel.update_command_state(command_state, reason_text)
         if not command_state.enabled:
             panel.show_feedback(
-                "Program Settings Apply is disabled: "
-                + ("unknown" if command_state.reason_code is None else command_state.reason_code.value)
+                self.tr("Program settings cannot be applied right now.")
+                if not reason_text
+                else reason_text
             )
             return None
         result = self._command_router.dispatch(
@@ -5965,15 +5999,17 @@ class WorkspaceWindow(QMainWindow):
                 if tab is not None:
                     self._project_program_settings(runtime, tab)
                     panel.show_feedback(
-                        "Program Settings applied"
+                        self.tr("Program settings applied.")
                         if edit_result.status.value == "committed"
-                        else "Program Settings are unchanged"
+                        else self.tr("Program settings are unchanged.")
                     )
                 return
             if edit_result.error is not None:
                 panel.show_feedback(_product_owner_error_text(edit_result.error))
             else:
-                panel.show_feedback("Program Settings were rejected")
+                panel.show_feedback(
+                    self.tr("The program settings change was refused.")
+                )
             self._project_actions(self._command_router.snapshot())
             return
         self._sync_from_workspace()
@@ -5989,7 +6025,9 @@ class WorkspaceWindow(QMainWindow):
         if tab is not None and tab.project_revision != panel.base_project_revision:
             self._project_program_settings(runtime, tab)
         else:
-            panel.show_feedback(result.status.value)
+            panel.show_feedback(
+                self.tr("The program settings change was refused.")
+            )
 
     def _reset_program_settings(
         self,
@@ -8597,7 +8635,7 @@ class WorkspaceWindow(QMainWindow):
         if panel is not None and result.status is not CommandResultStatus.EXECUTED:
             panel.media_status.setText(
                 panel.tr(
-                    "Transition was not saved. Check the track lock, media "
+                    "Transition was not saved. Check the Track lock, media "
                     "state and project revision."
                 )
             )
@@ -11066,8 +11104,14 @@ class WorkspaceWindow(QMainWindow):
                 runtime_generation=runtime.runtime_generation,
             )
             if local is not None:
+                program_state = local.state_for(
+                    CommandId.EDIT_APPLY_PROGRAM_SETTINGS
+                )
                 runtime.program_settings_panel.update_command_state(
-                    local.state_for(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
+                    program_state,
+                    ""
+                    if program_state.reason_code is None
+                    else _command_reason_text(program_state.reason_code),
                 )
                 if runtime.export_runtime is not None:
                     runtime.export_runtime.project_command_snapshot(local)

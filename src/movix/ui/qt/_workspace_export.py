@@ -97,7 +97,14 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
-from .export_panel import ExportPanel, _DeliveryCallbacks, _translate
+from .export_panel import (
+    ExportPanel,
+    _DeliveryCallbacks,
+    _caption_text,
+    _preset_text,
+    _purpose_text,
+    _translate,
+)
 
 
 _ACTIVE_EXPORT_STATUSES = frozenset(
@@ -977,9 +984,11 @@ class _WorkspaceExportRuntime(QObject):
         error, target_blocker = self._evaluate_draft(draft)
         lines: list[str] = []
         if error is not None:
-            lines.append(f"[{error.code}] {error.message}")
+            lines.append(error.message)
         if target_blocker is not None:
-            lines.append(f"[{target_blocker}] {_stable_export_message(target_blocker, 'preflight')}")
+            lines.append(
+                _stable_export_message(target_blocker, "preflight")
+            )
         self._panel._product_delivery_summary(
             self._binding_token,
             summary_text=self._draft_summary_text(draft),
@@ -1106,9 +1115,9 @@ class _WorkspaceExportRuntime(QObject):
             f"{rate.numerator}/{rate.denominator}, "
             f"{translate('program end')} {end_frame}",
             f"{translate('Range')}: {range_text}",
-            f"{translate('Purpose')}: {draft.preset.purpose.value}",
-            f"{translate('Preset')}: {draft.preset.name}",
-            f"{translate('Captions')}: {draft.settings.captions.value}",
+            f"{translate('Purpose')}: {_purpose_text(draft.preset.purpose)}",
+            f"{translate('Preset')}: {_preset_text(draft.preset)}",
+            f"{translate('Captions')}: {_caption_text(draft.settings.captions)}",
             f"{translate('Targets')}: "
             + (", ".join(names) if names else translate("not chosen")),
         ]
@@ -1119,7 +1128,7 @@ class _WorkspaceExportRuntime(QObject):
         self._panel._product_delivery_summary(
             self._binding_token,
             summary_text=self._draft_summary_text(draft),
-            blocker_text=f"[{error.code}] {error.message}",
+            blocker_text=error.message,
         )
 
     def _freeze_request(
@@ -1695,7 +1704,9 @@ class _WorkspaceExportRuntime(QObject):
 
         task = self._delivery_owner.task(task_id)
         if task is None or not task.state.is_terminal:
-            return "A complete report requires a terminal delivery task."
+            return _translate(
+                "A complete report requires a terminal delivery task."
+            )
         report = build_delivery_report(
             task,
             provider_id=LIBX264_REFERENCE_V1.provider_id.value,
@@ -1707,7 +1718,9 @@ class _WorkspaceExportRuntime(QObject):
         try:
             write_delivery_report(path, report)
         except (OSError, ValueError) as error:
-            return f"The report could not be saved: {error}"
+            return _translate(
+                "The report could not be saved: %1"
+            ).replace("%1", str(error))
         return None
 
     def reexport_to_new_target(
@@ -2141,8 +2154,8 @@ class _WorkspaceExportRuntime(QObject):
                 if cancelling
                 else ExitTaskPhase.RUNNING
             ),
-            "Delivery",
-            (
+            _translate("Delivery"),
+            _translate(
                 "Cancellation requested"
                 if cancelling
                 else (
@@ -2155,11 +2168,11 @@ class _WorkspaceExportRuntime(QObject):
             tuple(
                 (
                     action,
-                    (
+                    _translate(
                         "Wait for the delivery to reach a real terminal state"
                         if action is ExitTaskAction.WAIT
-                        else "Request cooperative delivery cancellation "
-                        "and wait for terminal"
+                        else "Request cooperative delivery cancellation and "
+                        "wait for terminal"
                     ),
                 )
                 for action in allowed
@@ -3097,6 +3110,15 @@ def _delivery_command_error(
 
 
 def _stable_export_message(code: str, phase: str) -> str:
+    """Readable, localized explanation for one typed Export failure code."""
+
+    message = _stable_export_source_message(code, phase)
+    return _translate(message)
+
+
+def _stable_export_source_message(code: str, phase: str) -> str:
+    """Stable English source for one failure code, before translation."""
+
     backend_message = _EXPORT_BACKEND_STABLE_MESSAGES.get(code)
     if backend_message is not None:
         return backend_message

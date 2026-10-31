@@ -30,6 +30,14 @@ except ModuleNotFoundError as error:
     raise
 
 
+def _translate(source: str) -> str:
+    """Translate one Diagnostics surface string through the one translator."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    return QCoreApplication.translate("_DiagnosticsDialog", source)
+
+
 class _DiagnosticsPreview(QPlainTextEdit):
     """Accessible, visible preview with every implicit clipboard route disabled."""
 
@@ -40,8 +48,10 @@ class _DiagnosticsPreview(QPlainTextEdit):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.setAcceptDrops(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Copy Summary preview")
-        self.setAccessibleDescription("Product-redacted Copy Summary preview")
+        self.setAccessibleName(_translate("Copy Summary preview"))
+        self.setAccessibleDescription(
+            _translate("Product-redacted Copy Summary preview")
+        )
 
     def copy(self) -> None:
         return None
@@ -82,7 +92,7 @@ class _DiagnosticsDialog(QDialog):
         self._copy_payload: str | None = None
         self._retry_callback: Callable[[], None] | None = None
         self.setObjectName("movix-diagnostics-dialog")
-        self.setWindowTitle("Diagnostics")
+        self.setWindowTitle(self.tr("Diagnostics"))
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumSize(720, 560)
         self._build_ui()
@@ -93,9 +103,8 @@ class _DiagnosticsDialog(QDialog):
         root.setContentsMargins(24, 22, 24, 20)
         root.setSpacing(14)
 
-        heading = QLabel("Diagnostics", self)
+        heading = QLabel(self.tr("Diagnostics"), self)
         heading.setObjectName("movix-diagnostics-heading")
-        heading.setStyleSheet("font-size: 20px; font-weight: 600;")
         root.addWidget(heading)
 
         self._status_label = QLabel(self)
@@ -104,7 +113,7 @@ class _DiagnosticsDialog(QDialog):
         self._status_label.setVisible(False)
         root.addWidget(self._status_label)
 
-        application_group = QGroupBox("Application", self)
+        application_group = QGroupBox(self.tr("Application"), self)
         application_form = QFormLayout(application_group)
         self._application_values = {
             name: self._value_label(application_form)
@@ -114,7 +123,7 @@ class _DiagnosticsDialog(QDialog):
             application_form.setWidget(
                 list(self._application_values).index(name),
                 QFormLayout.ItemRole.LabelRole,
-                QLabel(f"{name}:", application_group),
+                QLabel(f"{self.tr(name)}:", application_group),
             )
             application_form.setWidget(
                 list(self._application_values).index(name),
@@ -123,7 +132,7 @@ class _DiagnosticsDialog(QDialog):
             )
         root.addWidget(application_group)
 
-        capabilities_group = QGroupBox("Capabilities", self)
+        capabilities_group = QGroupBox(self.tr("Capabilities"), self)
         capabilities_layout = QVBoxLayout(capabilities_group)
         self._capabilities_label = QLabel(capabilities_group)
         self._capabilities_label.setObjectName("movix-diagnostics-capabilities")
@@ -131,7 +140,7 @@ class _DiagnosticsDialog(QDialog):
         capabilities_layout.addWidget(self._capabilities_label)
         root.addWidget(capabilities_group)
 
-        state_group = QGroupBox("State", self)
+        state_group = QGroupBox(self.tr("State"), self)
         state_form = QFormLayout(state_group)
         self._state_values = {
             name: self._value_label(state_form)
@@ -141,7 +150,7 @@ class _DiagnosticsDialog(QDialog):
             state_form.setWidget(
                 row,
                 QFormLayout.ItemRole.LabelRole,
-                QLabel(f"{name}:", state_group),
+                QLabel(f"{self.tr(name)}:", state_group),
             )
             state_form.setWidget(row, QFormLayout.ItemRole.FieldRole, label)
         root.addWidget(state_group)
@@ -165,42 +174,44 @@ class _DiagnosticsDialog(QDialog):
 
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
-        self._details_button = QPushButton("Details", self)
+        self._details_button = QPushButton(self.tr("Details"), self)
         self._details_button.setObjectName("movix-diagnostics-details-button")
         self._details_button.setCheckable(True)
         self._details_button.clicked.connect(self._toggle_details)
         action_row.addWidget(self._details_button)
 
-        self._copy_button = QPushButton("Copy Summary", self)
+        self._copy_button = QPushButton(self.tr("Copy Summary"), self)
         self._copy_button.setObjectName("movix-diagnostics-copy-button")
         self._copy_button.clicked.connect(self._start_copy)
         action_row.addWidget(self._copy_button)
 
-        self._open_folder_button = QPushButton("Open Log Folder", self)
+        self._open_folder_button = QPushButton(
+            self.tr("Open Log Folder"), self
+        )
         self._open_folder_button.setObjectName("movix-diagnostics-open-folder-button")
         self._open_folder_button.clicked.connect(self._open_log_folder)
         action_row.addWidget(self._open_folder_button)
 
-        self._retry_button = QPushButton("Retry", self)
+        self._retry_button = QPushButton(self.tr("Retry"), self)
         self._retry_button.setObjectName("movix-diagnostics-retry-button")
         self._retry_button.setVisible(False)
         self._retry_button.clicked.connect(self._retry)
         action_row.addWidget(self._retry_button)
         action_row.addStretch(1)
 
-        self._confirm_copy_button = QPushButton("Copy", self)
+        self._confirm_copy_button = QPushButton(self.tr("Copy"), self)
         self._confirm_copy_button.setObjectName("movix-diagnostics-confirm-copy-button")
         self._confirm_copy_button.setVisible(False)
         self._confirm_copy_button.clicked.connect(self._confirm_copy)
         action_row.addWidget(self._confirm_copy_button)
 
-        self._cancel_copy_button = QPushButton("Cancel", self)
+        self._cancel_copy_button = QPushButton(self.tr("Cancel"), self)
         self._cancel_copy_button.setObjectName("movix-diagnostics-cancel-copy-button")
         self._cancel_copy_button.setVisible(False)
         self._cancel_copy_button.clicked.connect(self._cancel_copy)
         action_row.addWidget(self._cancel_copy_button)
 
-        close_button = QPushButton("Close", self)
+        close_button = QPushButton(self.tr("Close"), self)
         close_button.setObjectName("movix-diagnostics-close-button")
         close_button.clicked.connect(self.reject)
         action_row.addWidget(close_button)
@@ -221,7 +232,9 @@ class _DiagnosticsDialog(QDialog):
             snapshot = self._runtime_snapshot()
         except Exception as error:
             self._show_failure(
-                f"Diagnostics snapshot unavailable: {_error_category(error)}",
+                self.tr(
+                    "Diagnostics snapshot unavailable: %1"
+                ).replace("%1", _error_category(error)),
                 self._refresh_snapshot,
             )
             return
@@ -241,13 +254,21 @@ class _DiagnosticsDialog(QDialog):
         capabilities = _pairs_value(snapshot, "capabilities")
         self._capabilities_label.setText(
             "\n".join(f"{name}: {value}" for name, value in capabilities)
-            or "No capability status available."
+            or self.tr("No capability status available.")
         )
         self._state_values["Errors"].setText(
-            _list_value(snapshot, "errors", "No current error recorded.")
+            _list_value(
+                snapshot,
+                "errors",
+                self.tr("No current error recorded."),
+            )
         )
         self._state_values["Tasks"].setText(
-            _list_value(snapshot, "tasks", "No active or recent task summary.")
+            _list_value(
+                snapshot,
+                "tasks",
+                self.tr("No active or recent task summary."),
+            )
         )
         self._state_values["Recovery"].setText(
             _display_value(snapshot, "recovery_status")
@@ -271,23 +292,25 @@ class _DiagnosticsDialog(QDialog):
         if not checked:
             self._details_label.clear()
             self._details_label.setVisible(False)
-            self._details_button.setText("Details")
+            self._details_button.setText(self.tr("Details"))
             return
         try:
             details = self._runtime_details()
         except Exception as error:
             self._show_failure(
-                f"Details unavailable: {_error_category(error)}",
+                self.tr("Details unavailable: %1").replace(
+                    "%1", _error_category(error)
+                ),
                 lambda: self._toggle_details(True),
             )
             return
         items = _pairs_value(details, "items")
         self._details_label.setText(
             "\n".join(f"{name}: {value}" for name, value in items)
-            or "No additional details available."
+            or self.tr("No additional details available.")
         )
         self._details_label.setVisible(True)
-        self._details_button.setText("Hide Details")
+        self._details_button.setText(self.tr("Hide Details"))
 
     def _runtime_details(self) -> object:
         if self._runtime is None:
@@ -305,7 +328,9 @@ class _DiagnosticsDialog(QDialog):
                 raise ValueError("copy payload is unavailable")
         except Exception as error:
             self._show_failure(
-                f"Copy Summary unavailable: {_error_category(error)}",
+                self.tr("Copy Summary unavailable: %1").replace(
+                    "%1", _error_category(error)
+                ),
                 self._start_copy,
             )
             return
@@ -332,7 +357,10 @@ class _DiagnosticsDialog(QDialog):
         path_depth = getattr(payload, "path_depth", "none")
         category_text = ", ".join(str(value) for value in categories) or "none"
         self._show_failure(
-            f"Preview: {category_text}. Owner: {owner}. Path depth: {path_depth}.",
+            self.tr("Preview: %1. Owner: %2. Path depth: %3.")
+            .replace("%1", category_text)
+            .replace("%2", str(owner))
+            .replace("%3", str(path_depth)),
             None,
             failure=False,
         )
@@ -348,11 +376,13 @@ class _DiagnosticsDialog(QDialog):
             clipboard.setText(text)
         except Exception as error:
             self._show_failure(
-                f"Copy failed: {_error_category(error)}",
+                self.tr("Copy failed: %1").replace(
+                    "%1", _error_category(error)
+                ),
                 self._confirm_copy,
             )
             return
-        self._finish_copy("Summary copied.")
+        self._finish_copy(self.tr("Summary copied."))
 
     def _cancel_copy(self) -> None:
         self._copy_payload = None
@@ -380,7 +410,9 @@ class _DiagnosticsDialog(QDialog):
             )
             if failure is not None:
                 self._show_failure(
-                    f"Open Log Folder failed: {failure}",
+                    self.tr("Open Log Folder failed: %1").replace(
+                        "%1", failure
+                    ),
                     self._open_log_folder,
                 )
                 return
@@ -399,25 +431,27 @@ class _DiagnosticsDialog(QDialog):
                 or (not is_runtime_observation and not path.is_dir())
             ):
                 self._show_failure(
-                    "Open Log Folder failed: directory unavailable",
+                    self.tr("Open Log Folder failed: directory unavailable"),
                     self._open_log_folder,
                 )
                 return
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                 self._show_failure(
-                    "Open Log Folder failed: system open failed",
+                    self.tr("Open Log Folder failed: system open failed"),
                     self._open_log_folder,
                 )
                 return
         except Exception as error:
             self._show_failure(
-                f"Open Log Folder failed: {_error_category(error)}",
+                self.tr("Open Log Folder failed: %1").replace(
+                    "%1", _error_category(error)
+                ),
                 self._open_log_folder,
             )
             return
-        message = "Log folder opened."
+        message = self.tr("Log folder opened.")
         if getattr(result, "has_logs", None) is False:
-            message = "Log folder opened. No logs yet."
+            message = self.tr("Log folder opened. No logs yet.")
         self._show_failure(message, None, failure=False)
 
     def _runtime_log_directory(self) -> object:
@@ -460,7 +494,9 @@ class _DiagnosticsDialog(QDialog):
 
 def _display_value(value: object, name: str) -> str:
     result = getattr(value, name, None)
-    return result if isinstance(result, str) and result else "Unavailable"
+    if isinstance(result, str) and result:
+        return result
+    return _translate("Unavailable")
 
 
 def _list_value(value: object, name: str, empty: str) -> str:
@@ -482,23 +518,25 @@ def _pairs_value(value: object, name: str) -> tuple[tuple[str, str], ...]:
 
 
 def _error_category(error: BaseException) -> str:
+    """Localized reason for one Diagnostics action failure."""
+
     if isinstance(error, PermissionError):
-        return "permission denied"
+        return _translate("permission denied")
     if isinstance(error, FileNotFoundError):
-        return "directory missing"
+        return _translate("directory missing")
     if isinstance(error, OSError) and error.errno == errno.ENOTDIR:
-        return "directory unavailable"
+        return _translate("directory unavailable")
     if isinstance(error, OSError) and error.errno == errno.ELOOP:
-        return "directory replaced"
+        return _translate("directory replaced")
     if isinstance(error, OSError) and error.errno == errno.ENOSPC:
-        return "disk full"
+        return _translate("disk full")
     if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM):
-        return "permission denied"
+        return _translate("permission denied")
     if isinstance(error, RuntimeError) and "open log directory" in str(error):
-        return "system open failed"
+        return _translate("system open failed")
     if isinstance(error, OSError) and error.errno in (errno.EINVAL, errno.EIO):
-        return "directory unavailable"
-    return "operation unavailable"
+        return _translate("directory unavailable")
+    return _translate("operation unavailable")
 
 
 def _directory_failure_text(value: object) -> str | None:
@@ -511,7 +549,7 @@ def _directory_failure_text(value: object) -> str | None:
     }
     if value is None:
         return None
-    return labels.get(value, "directory unavailable")
+    return _translate(labels.get(value, "directory unavailable"))
 
 
 __all__: list[str] = []

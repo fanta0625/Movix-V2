@@ -167,7 +167,6 @@ class _RecoveryDialog(QDialog):
 
         heading = QLabel(self.tr("Recover unsaved work"), self)
         heading.setObjectName("movix-recovery-heading")
-        heading.setStyleSheet("font-size: 20px; font-weight: 600;")
         root.addWidget(heading)
 
         explanation = QLabel(

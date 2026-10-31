@@ -1168,6 +1168,7 @@ class ExportPanel(QWidget):
         self._progress.setFormat(f"{progress_value / 10:.1f}%")
         self._status.setText(status_text)
         self._error.setText(error_text)
+        self._error.setToolTip(_error_detail_text(state))
         self._recovery.setText(recovery_text)
         self._job_canvas.setText(job_canvas_text)
         self._receipt.setText(receipt_text)
@@ -1245,9 +1246,17 @@ def _task_values(state: ExportState) -> tuple[str, int, str, str]:
     return (
         status_text,
         progress_value,
-        f"[{state.error.code}/{state.error.phase}] {state.error.message}",
+        state.error.message,
         _recovery_text(state.error),
     )
+
+
+def _error_detail_text(state: ExportState) -> str:
+    """Technical failure identity, kept out of the readable failure line."""
+
+    if state.error is None:
+        return ""
+    return f"{state.error.code} ({state.error.phase})"
 
 
 def _publication_text(

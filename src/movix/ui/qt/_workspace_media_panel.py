@@ -521,7 +521,7 @@ class _WorkspaceMediaPanel(QWidget):
             workspace_icon(_WorkspaceIcon.IMPORT, self.palette())
         )
         self._add_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
-        self._add_button.setText(self.tr("Add to Timeline"))
+        self._add_button.setText(self.tr("Append to Timeline"))
         self._add_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
@@ -532,7 +532,7 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._add_button.setToolTip(add_hint)
         self._add_button.setStatusTip(add_hint)
-        self._add_button.setAccessibleName(self.tr("Add to Timeline"))
+        self._add_button.setAccessibleName(self.tr("Append to Timeline"))
         self._add_button.setEnabled(False)
         self._add_button.clicked.connect(self._emit_add)
         self._asset_action_buttons = (
@@ -696,10 +696,20 @@ class _WorkspaceMediaPanel(QWidget):
         no_results_title.setObjectName("movix-media-panel-no-results-title")
         no_results_title.setWordWrap(True)
         self._no_results_title = no_results_title
+        no_results_hint = QLabel(
+            self.tr(
+                "Change the search, filters or Favorites toggle to see more "
+                "assets, or import new media."
+            ),
+            self._no_results_page,
+        )
+        no_results_hint.setObjectName("movix-media-panel-no-results-hint")
+        no_results_hint.setWordWrap(True)
         no_results_layout = QVBoxLayout(self._no_results_page)
         no_results_layout.setContentsMargins(12, 16, 12, 16)
         no_results_layout.setSpacing(8)
         no_results_layout.addWidget(no_results_title)
+        no_results_layout.addWidget(no_results_hint)
         no_results_layout.addStretch(1)
 
         self._asset_view = _MediaGridView(self)

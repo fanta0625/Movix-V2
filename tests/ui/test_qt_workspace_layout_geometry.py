@@ -23,7 +23,9 @@ from tests.ui.support.semantic import QtSemanticDriver, WorkspaceDriver
 
 
 @pytest.mark.parametrize("locale", ["en", "zh_CN"])
-@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1024, 680)])
+@pytest.mark.parametrize(
+    "size", [(1920, 1080), (1280, 720), (1200, 720), (1024, 680)]
+)
 def test_workspace_layout_contains_controls_at_pane_limits(
     qt_application: QApplication,
     tmp_path: Path,

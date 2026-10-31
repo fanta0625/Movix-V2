@@ -287,7 +287,9 @@ def test_caption_delivery_without_a_main_track_is_blocked_before_start(
     driver.choose_purpose(2)
     driver.click_check()
     blockers = driver.blockers_text()
-    assert "delivery_caption_track_required" in blockers
+    # The panel explains the refusal; the typed code stays out of the copy.
+    assert "select a main Caption Track first" in blockers
+    assert "delivery_caption_track_required" not in blockers
     runtime = window._tabs_by_id[window.workspace.observe().current_tab_id]
     assert runtime.export_runtime.delivery_owner.tasks() == ()
     assert backends[runtime.tab_id].requests == ()
@@ -643,7 +645,8 @@ def test_burn_in_font_failure_still_delivers_the_srt_sidecar(
     driver.choose_captions(3)
     driver.click_check()
     blockers = driver.blockers_text()
-    assert "export_caption_font_unavailable" in blockers
+    assert "font or glyph coverage is not reliable" in blockers
+    assert "export_caption_font_unavailable" not in blockers
     driver.click_start()
     runtime = window._tabs_by_id[tab].export_runtime
     _wait_until(

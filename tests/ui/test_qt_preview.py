@@ -423,7 +423,10 @@ def test_reference_panel_pending_media_admission_is_a_loading_state() -> None:
         error=replace(pending.error, code="media_open_failed"),
     )
     panel.set_av_preview_state(failed)
-    assert panel.preview_text.startswith("ERROR [media/media_open_failed]")
+    # The stage explains the failure; the typed identity stays in diagnostics.
+    assert panel.preview_text == "The preview media could not be opened."
+    assert "media_open_failed" not in panel.preview_text
+    assert "media/media_open_failed" in panel._diagnostics_label.toolTip()
     assert panel._preview_status_label.property("movixPreviewState") == "error"
     panel.close()
 
