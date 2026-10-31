@@ -1610,3 +1610,56 @@ def test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue(
         dialog.deleteLater()
     finally:
         owner.close()
+
+def test_zh_cn_delivery_panel_strings_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        context = "ExportPanel"
+        assert QCoreApplication.translate(
+            context, "Local review / share"
+        ) == "本地审阅 / 分享"
+        assert QCoreApplication.translate(
+            context, "Full Sequence"
+        ) == "全部 Sequence"
+        assert QCoreApplication.translate(
+            context, "Sequence In/Out"
+        ) == "Sequence 入点/出点"
+        assert QCoreApplication.translate(
+            context, "Partially succeeded"
+        ) == "部分成功"
+        assert QCoreApplication.translate(
+            context, "Add to queue"
+        ) == "加入队列"
+        assert QCoreApplication.translate(
+            context, "Quick Export"
+        ) == "快速导出"
+        assert QCoreApplication.translate(
+            context, "Current session queue"
+        ) == "当前会话队列"
+        assert QCoreApplication.translate(
+            context, "Save report…"
+        ) == "保存报告…"
+        assert QCoreApplication.translate(
+            context, "Deliver failed outputs…"
+        ) == "交付失败项…"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "%1 queued delivery task(s) will be discarded when Movix "
+            "exits; no output is created.",
+        ).startswith("Movix 退出时")
+    finally:
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert fallback._translator is None
+        assert (
+            QCoreApplication.translate("ExportPanel", "Partially succeeded")
+            == "Partially succeeded"
+        )
+    finally:
+        fallback.close()

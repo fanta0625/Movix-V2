@@ -24,9 +24,10 @@ from movix.media import (
 from movix.program import (
     ProgramAudioSpan,
     ProgramCaptionLayer,
-    ProgramGraphicsLayer,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
+    ProgramGraphicsLayer,
+    ProgramRangeSemantics,
     ProgramSegment,
     ProgramSourceDependency,
 )
@@ -151,8 +152,17 @@ def build_export_plan(
     preset_id: ExportPresetId,
     *,
     lut_library: LutLibrary | None = None,
+    timeline_range: TimeRange | None = None,
 ) -> ExportPlan:
-    """Build the backend plan from one exact admitted FULL Program result.
+    """Build the backend plan from one exact admitted Program result.
+
+    The Program result may be a FULL evaluation or an explicit RANGE
+    evaluation. An explicit range is translated into a zero-based output
+    timeline: every RenderSegment is shifted so the output frame grid starts at
+    time 0, while the frozen `program_start` keeps Program captions and
+    graphics bound to their absolute program time. A range must match the
+    Program result it is paired with; a mismatch is a typed plan error rather
+    than a silently truncated or extended output.
 
     Creative LUT content is resolved here, once, from the exact content
     identity each Clip records. The resolved grid becomes part of the frozen
@@ -162,29 +172,28 @@ def build_export_plan(
     if type(program) is not ProgramEvaluationSuccess:
         raise TypeError("program must be an exact ProgramEvaluationSuccess")
     semantics = program.semantics
-    if not isinstance(semantics, ProgramFullSemantics):
-        raise _export_plan_error(
-            ExportPlanErrorCode.INVALID_PROJECT,
-            "Export requires FULL Program semantics",
-        )
     header = semantics.header
-    if semantics.is_empty or header.eos <= Time.zero():
-        raise _export_plan_error(
-            ExportPlanErrorCode.NO_VIDEO_PROGRAM,
-            "Program has no content",
-            entity_id=program.correlation.graph_id,
-        )
+    program_start, duration = _plan_interval(semantics, timeline_range)
+    if isinstance(semantics, ProgramFullSemantics):
+        if semantics.is_empty or duration <= Time.zero():
+            raise _export_plan_error(
+                ExportPlanErrorCode.NO_VIDEO_PROGRAM,
+                "Program has no content",
+                entity_id=program.correlation.graph_id,
+            )
     preset = _canvas_preset(
         get_export_preset(preset_id, header.edit_rate),
         header.canvas_intent.canvas,
     )
     dependencies = {value.source: value for value in program.source_dependencies}
     segments = tuple(
-        _program_render_segment(value, dependencies, lut_library)
+        _shift_render_segment(
+            _program_render_segment(value, dependencies, lut_library),
+            program_start,
+        )
         for value in semantics.segments
     )
     animation_resolutions = _animation_resolutions(semantics.graphics_layers)
-    duration = header.eos
     _validate_partition(segments, duration)
     video_frame_count = video_frame_index_at_or_after(duration, header.edit_rate)
     encoded_duration = Time.frames(video_frame_count, header.edit_rate)
@@ -220,6 +229,67 @@ def build_export_plan(
         caption_layers=tuple(semantics.caption_layers),
         graphics_layers=tuple(semantics.graphics_layers),
         animation_resolutions=animation_resolutions,
+        program_start=program_start,
+    )
+
+
+def _plan_interval(
+    semantics: ProgramFullSemantics | ProgramRangeSemantics,
+    timeline_range: TimeRange | None,
+) -> tuple[Time, Time]:
+    """Return the zero-based offset and duration a plan must encode."""
+
+    if timeline_range is not None and not isinstance(timeline_range, TimeRange):
+        raise _export_plan_error(
+            ExportPlanErrorCode.INVALID_PROJECT,
+            "Export timeline range must be a TimeRange or None",
+        )
+    if isinstance(semantics, ProgramRangeSemantics):
+        requested = semantics.requested_range
+        if timeline_range is not None and timeline_range != requested:
+            raise _export_plan_error(
+                ExportPlanErrorCode.INVALID_PROJECT,
+                "Export timeline range does not match the Program range",
+                details={
+                    "requested_start": str(requested.start),
+                    "requested_end": str(requested.end),
+                },
+            )
+        return requested.start, requested.duration
+    if not isinstance(semantics, ProgramFullSemantics):
+        raise _export_plan_error(
+            ExportPlanErrorCode.INVALID_PROJECT,
+            "Export requires FULL or RANGE Program semantics",
+        )
+    full = TimeRange.from_start_end(Time.zero(), semantics.header.eos)
+    if timeline_range is not None and timeline_range != full:
+        raise _export_plan_error(
+            ExportPlanErrorCode.INVALID_PROJECT,
+            "Export timeline range requires a matching Program range result",
+            details={
+                "range_start": str(timeline_range.start),
+                "range_end": str(timeline_range.end),
+            },
+        )
+    return Time.zero(), semantics.header.eos
+
+
+def _shift_render_segment(
+    segment: RenderSegment,
+    offset: Time,
+) -> RenderSegment:
+    """Translate one absolute Program segment onto the zero-based output grid."""
+
+    if offset == Time.zero():
+        return segment
+    timeline_range = TimeRange.from_start_end(
+        segment.timeline_range.start - offset,
+        segment.timeline_range.end - offset,
+    )
+    return replace(
+        segment,
+        timeline_range=timeline_range,
+        audio_output_window=_audio_output_window(timeline_range),
     )
 
 
@@ -413,9 +483,10 @@ def resolve_export_video_frame(
             },
         )
     timeline_time = Time.frames(frame_index, plan.preset.video.frame_rate)
+    program_time = plan.program_start + timeline_time
     segment_index, segment = _segment_at(plan, timeline_time)
-    caption_layer = _caption_at(plan, timeline_time)
-    graphics_layers = _graphics_at(plan, timeline_time)
+    caption_layer = _caption_at(plan, program_time)
+    graphics_layers = _graphics_at(plan, program_time)
     if not segment.video_layers:
         return ExportVideoFrameTarget(
             frame_index=frame_index,

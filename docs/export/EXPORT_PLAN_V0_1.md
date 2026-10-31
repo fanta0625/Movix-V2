@@ -18,6 +18,14 @@
 
 当前状态只证明[`Export / Delivery`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)中与单Sequence、启动时冻结和当前有限节目解析相符的实施子集；不得由EDL需求编号范围反推完整产品已经交付。
 
+## 1.1 显式范围（2026-11-01）
+
+`build_export_plan` 接受一个与 Program RANGE 结果配对的 `timeline_range`。范围导出的 RenderSegment 被平移到以 0 起始的输出
+时间线，`ExportPlan.program_start` 保留绝对节目起点；caption/graphics layer 保留绝对节目时间，并在
+`resolve_export_video_frame` 中以 `program_start + timeline_index_time` 选取。`program_start` 默认 `Time.zero()`，全 Sequence
+导出的 plan 语义与既有契约完全一致。范围与冻结请求的 owner 见
+[Delivery Queue and Report](DELIVERY_QUEUE_AND_REPORT_V0_1.md)。
+
 ## 2. 模块与依赖边界
 
 ```text

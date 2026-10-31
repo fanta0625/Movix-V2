@@ -4094,7 +4094,8 @@ def test_product_export_runtime_uses_router_program_canvas_and_global_slot(
     assert panel_result is not None and panel_result.status.value == "effect_required"
     runtime_a = window._tabs_by_id[tab_a.tab_id]
     assert not runtime_a.export_panel.isHidden()
-    assert not runtime_a.export_panel._preset.isVisible()
+    # The delivery surface keeps the purpose/preset selector in the panel.
+    assert not runtime_a.export_panel._preset.isHidden()
     runtime_a.export_panel._start.click()
     job_id = backends[tab_a.tab_id].wait_until_running()
     runtime_a.export_runtime.pump()
@@ -4108,7 +4109,9 @@ def test_product_export_runtime_uses_router_program_canvas_and_global_slot(
     assert window.workspace.observe().export_slot.tab_id == tab_a.tab_id
     window.tab_widget.setCurrentWidget(window._tabs_by_id[tab_b.tab_id].page)
     runtime_b = window._tabs_by_id[tab_b.tab_id]
-    assert not runtime_b.export_panel._start.isEnabled()
+    # Another tab owns the single active export, but a delivery start freezes
+    # and queues, so the command entry stays available.
+    assert runtime_b.export_panel._start.isEnabled()
 
     backends[tab_a.tab_id].complete(job_id)
     _wait_until(lambda: window.workspace.observe().export_slot.tab_id is None)
@@ -4265,7 +4268,10 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
     app.processEvents()
     assert not runtime_a.export_panel.isHidden()
     assert action.isChecked()
-    assert runtime_a.export_panel.status_text == "正在导出启动时的工程版本…"
+    assert (
+        runtime_a.export_panel.status_text
+        == "Exporting the frozen program version…"
+    )
     assert runtime_a.export_panel.target_path == str(target)
     assert "冻结任务" in runtime_a.export_panel._job_canvas.text()
     assert export_a.coordinator.state.job_id == job_id
@@ -4283,9 +4289,9 @@ def test_export_action_hide_reopen_preserves_exact_active_job_slot_and_tab_state
     assert not runtime_b.export_panel.isHidden()
     assert action.isChecked()
     assert not runtime_a.export_panel.isHidden()
-    assert runtime_b.export_panel.status_text == "尚未开始导出"
+    assert runtime_b.export_panel.status_text == "No export started"
     assert runtime_b.export_panel.target_path == ""
-    assert not runtime_b.export_panel._start.isEnabled()
+    assert runtime_b.export_panel._start.isEnabled()
     assert window.workspace.observe().export_slot == slot
 
     window.tab_widget.setCurrentWidget(runtime_a.page)
@@ -8757,7 +8763,7 @@ def test_export_success_with_cleanup_warning_keeps_open_output_available(
             ).enabled
         )
         panel = runtime.export_panel
-        assert panel.status_text == "导出完成并已验证 MP4"
+        assert panel.status_text == "Export completed and the MP4 was verified"
         assert panel._open_output.isEnabled()
         assert not panel._open_output.isHidden()
         assert (

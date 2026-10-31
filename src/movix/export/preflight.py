@@ -9,6 +9,7 @@ from movix.core._project import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
+from movix.core.time import TimeRange
 from movix.media import MediaObservationBatchDelivery
 from movix.media._native import native_module_available
 from movix.preflight import (
@@ -27,7 +28,9 @@ from movix.program import (
     ProgramEvaluationResult,
     ProgramEvaluationSuccess,
     ProgramInputCorrelation,
+    ProgramRangeRequest,
     evaluate_full_program,
+    evaluate_program_range,
 )
 
 
@@ -80,6 +83,7 @@ def evaluate_export_program_preflight(
     batch: MediaObservationBatchDelivery,
     request_revision: int = 0,
     lut_library: object | None = None,
+    timeline_range: TimeRange | None = None,
 ) -> ExportProgramPreflightResult:
     correlation = ProgramInputCorrelation(
         session_id,
@@ -89,7 +93,7 @@ def evaluate_export_program_preflight(
         project_revision,
         create_project_semantic_snapshot(project),
     )
-    program = evaluate_full_program(project, correlation=correlation)
+    program = _evaluate_program(project, correlation, timeline_range)
     if not isinstance(program, ProgramEvaluationSuccess):
         return ExportProgramPreflightResult(None, program)
     request = build_program_consumer_preflight_request(
@@ -115,6 +119,25 @@ def evaluate_export_program_preflight(
     return ExportProgramPreflightResult(
         result.program if isinstance(result, ProgramPreflightReady) else None,
         result,
+    )
+
+
+def _evaluate_program(
+    project: Project,
+    correlation: ProgramInputCorrelation,
+    timeline_range: TimeRange | None,
+) -> ProgramEvaluationResult:
+    if timeline_range is None:
+        return evaluate_full_program(project, correlation=correlation)
+    if not isinstance(timeline_range, TimeRange):
+        raise TypeError("timeline_range must be a TimeRange or None")
+    return evaluate_program_range(
+        project,
+        correlation=correlation,
+        request=ProgramRangeRequest(
+            timeline_range.start,
+            timeline_range.duration,
+        ),
     )
 
 

@@ -519,6 +519,11 @@ class _BoundExportRuntime:
         self.cancelled = False
         return self.observe_export(), self.active_job_id, None
 
+    def enqueue_export(self, payload: ExportStartCommandPayload):
+        self.calls.append(("enqueue", payload))
+        self.queued_task_id = f"queued-{self.tab.tab_id}"
+        return self.observe_export(), self.queued_task_id, None
+
     def cancel_export(self):
         self.calls.append(CommandId.EXPORT_CANCEL)
         job_id = self.active_job_id
@@ -640,10 +645,27 @@ def test_export_runtime_start_uses_exact_continuation_and_one_global_slot(
     tab_b = workspace.observe().tabs[1]
     runtime_b = _BoundExportRuntime(tab_b)
     router._bind_export_runtime(runtime_b)
-    busy = router.snapshot().state_for(CommandId.EXPORT_START)
-    assert not busy.enabled
-    assert busy.reason_code is CommandReasonCode.EXPORT_SLOT_BUSY
-    assert runtime_b.calls == []
+    # A delivery start while another tab owns the single global slot freezes
+    # and queues a new task instead of being rejected.
+    queued_start = router.dispatch(
+        WorkspaceCommandInvocation(
+            "export-start-b",
+            CommandId.EXPORT_START,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert queued_start.status is CommandResultStatus.DIALOG_REQUIRED
+    assert queued_start.continuation is not None
+    target_b_path = (tmp_path / "b.mp4").resolve()
+    queued = router.continue_pending(
+        continuation=queued_start.continuation,
+        payload=_export_payload(target_b_path),
+    )
+    assert queued.status is CommandResultStatus.EXECUTED
+    assert runtime_b.calls == [("enqueue", _export_payload(target_b_path))]
+    assert workspace.observe().export_slot.tab_id == tab_a.tab_id
+    assert router.snapshot().state_for(CommandId.EXPORT_START).enabled
 
     assert runtime_a.complete(router)
     assert not runtime_a.complete(router)

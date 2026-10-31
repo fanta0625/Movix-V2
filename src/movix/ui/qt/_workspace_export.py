@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -31,9 +33,12 @@ from movix.app.media_observation_planning import (
 )
 from movix.core import (
     EntityId,
+    FrameRate,
     LocalFileObservation,
     ProgramCanvas,
     Project,
+    Time,
+    TimeRange,
 )
 from movix.export import (
     ExportBackendError,
@@ -42,6 +47,7 @@ from movix.export import (
     ExportCoordinator,
     ExportCoordinatorError,
     ExportError,
+    ExportPlanError,
     ExportPlanErrorCode,
     ExportProgramPreflightResult,
     ExportPhase,
@@ -52,13 +58,35 @@ from movix.export import (
     LIBX264_REFERENCE_V1,
     PyAVExportBackend,
     STANDARD_H264_SDR_V2,
-    CaptionBurnInBlockReason,
-    build_caption_sidecar_plan,
-    evaluate_caption_burn_in,
+    CaptionSidecarPlan,
+    DeliveryCaptionPolicy,
+    DeliveryFrozenRequest,
+    DeliveryIssueCode,
+    DeliveryPreset,
+    DeliveryPresetLibrary,
+    DeliveryPresetStore,
+    DeliveryRange,
+    DeliveryRangeScope,
+    DeliverySettings,
+    DeliverySummaryStore,
+    DeliveryTargetKind,
+    DeliveryTargetLayout,
+    DeliveryTargetResult,
+    DeliveryTargetState,
+    DeliveryTask,
+    DeliveryTaskOwner,
+    DeliveryTaskState,
+    DeliveryValidationError,
+    evaluate_burn_in_blocker,
+    build_delivery_report,
     evaluate_export_program_preflight,
     export_caption_sidecar as _publish_caption_sidecar,
+    freeze_delivery_request,
+    preview_delivery_request,
     local_file_publication_issue,
     observe_local_file,
+    replace_delivery_targets,
+    write_delivery_report,
 )
 from movix.app import CaptionSidecarCommandPayload
 from movix.export.preflight import _export_result_issue_code
@@ -69,7 +97,7 @@ from movix.media import (
     MediaObservationLifecycle,
     MediaObservationOwner,
 )
-from .export_panel import ExportPanel
+from .export_panel import ExportPanel, _DeliveryCallbacks
 
 
 _ACTIVE_EXPORT_STATUSES = frozenset(
@@ -253,6 +281,71 @@ _EXPORT_BACKEND_STABLE_MESSAGES = {
     ExportBackendErrorCode.CANCELLED.value: "Export was cancelled.",
     ExportBackendErrorCode.BACKEND_UNEXPECTED.value: "Export backend failed unexpectedly.",
 }
+_DELIVERY_STABLE_MESSAGES = {
+    DeliveryIssueCode.SETTINGS_UNSUPPORTED.value: (
+        "Delivery blocked: the selected setting combination is not supported."
+    ),
+    DeliveryIssueCode.PRESET_UNKNOWN.value: (
+        "Delivery blocked: the selected preset is not available."
+    ),
+    DeliveryIssueCode.PRESET_BUILTIN_READONLY.value: (
+        "Delivery blocked: a built-in preset cannot be modified in place."
+    ),
+    DeliveryIssueCode.PRESET_NAME_CONFLICT.value: (
+        "Delivery blocked: another preset already uses this name."
+    ),
+    DeliveryIssueCode.PRESET_UNSUPPORTED_SETTINGS.value: (
+        "Delivery blocked: the settings are not a supported preset."
+    ),
+    DeliveryIssueCode.RANGE_REQUIRED.value: (
+        "Delivery blocked: a Sequence In/Out is required."
+    ),
+    DeliveryIssueCode.RANGE_EMPTY.value: (
+        "Delivery blocked: the delivery range is empty."
+    ),
+    DeliveryIssueCode.RANGE_REVERSED.value: (
+        "Delivery blocked: the Sequence In/Out is reversed."
+    ),
+    DeliveryIssueCode.RANGE_OUT_OF_BOUNDS.value: (
+        "Delivery blocked: the Sequence In/Out crosses the program end."
+    ),
+    DeliveryIssueCode.RANGE_PROGRAM_MISMATCH.value: (
+        "Delivery blocked: the frozen range no longer matches the program."
+    ),
+    DeliveryIssueCode.CAPTION_TRACK_REQUIRED.value: (
+        "Delivery blocked: select a main Caption Track first."
+    ),
+    DeliveryIssueCode.CAPTION_TRACK_EMPTY.value: (
+        "Delivery blocked: the main Caption Track has no cues."
+    ),
+    DeliveryIssueCode.CAPTION_FONT_UNAVAILABLE.value: (
+        "Delivery blocked: the caption font or glyph coverage is not reliable."
+    ),
+    DeliveryIssueCode.CAPTION_RANGE_EMPTY.value: (
+        "Delivery blocked: the frozen range covers no caption cue."
+    ),
+    DeliveryIssueCode.TARGET_INVALID.value: (
+        "Delivery blocked: a target file path is not valid."
+    ),
+    DeliveryIssueCode.TARGET_UNOBSERVED.value: (
+        "Delivery blocked: every target must be observed before freezing."
+    ),
+    DeliveryIssueCode.TARGET_STALE.value: (
+        "Delivery blocked: a target changed after its confirmation."
+    ),
+    DeliveryIssueCode.TARGET_CONFLICT.value: (
+        "Delivery blocked: a target collides with another file or the media."
+    ),
+    DeliveryIssueCode.PROGRAM_MISMATCH.value: (
+        "Delivery blocked: the frozen program does not match the Project."
+    ),
+    DeliveryIssueCode.TASK_UNAVAILABLE.value: (
+        "Delivery blocked: the task is no longer available."
+    ),
+    DeliveryIssueCode.TASK_STATE_INVALID.value: (
+        "Delivery blocked: the task state does not allow this action."
+    ),
+}
 _EXPORT_COORDINATOR_STABLE_MESSAGES = {
     "export_job_active": "Another Export is already running.",
     "export_coordinator_closed": "Export is no longer available.",
@@ -309,6 +402,14 @@ class _DeferredExportBackend:
 
 class _ObservationSignals(QObject):
     completed = Signal(object)
+    sidecar = Signal(object)
+
+
+@dataclass(frozen=True, slots=True)
+class _SidecarOutcome:
+    task_id: str
+    receipt: object | None
+    error: object | None
 
 
 class _WorkspaceExportRuntime(QObject):
@@ -336,6 +437,10 @@ class _WorkspaceExportRuntime(QObject):
         diagnostics_observer: object | None = None,
         backend: ExportBackendPort | None = None,
         poll_interval_ms: int = 50,
+        delivery_owner: DeliveryTaskOwner | None = None,
+        preset_library: DeliveryPresetLibrary | None = None,
+        preset_store: DeliveryPresetStore | None = None,
+        delivery_actions: object | None = None,
     ) -> None:
         super().__init__(parent)
         self._tab_id = tab_id
@@ -370,6 +475,34 @@ class _WorkspaceExportRuntime(QObject):
         self._coordinator._bind_backend_diagnostics_observer(
             self._receive_backend_diagnostics
         )
+        self._delivery_owner = (
+            DeliveryTaskOwner()
+            if delivery_owner is None
+            else delivery_owner
+        )
+        if not isinstance(self._delivery_owner, DeliveryTaskOwner):
+            raise TypeError("delivery_owner must be a DeliveryTaskOwner")
+        self._delivery_actions = delivery_actions
+        self._preset_store = (
+            DeliveryPresetStore()
+            if preset_store is None
+            else preset_store
+        )
+        if preset_library is None:
+            self._preset_library = DeliveryPresetLibrary(
+                self._preset_store.load()
+            )
+        elif not isinstance(preset_library, DeliveryPresetLibrary):
+            raise TypeError("preset_library must be a DeliveryPresetLibrary")
+        else:
+            self._preset_library = preset_library
+        self._current_task_id: str | None = None
+        self._settled_task_ids: set[str] = set()
+        self._sidecar_submitted: set[str] = set()
+        self._sidecar_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="movix-delivery-sidecar",
+        )
         self._binding_token = object()
         self._closed = False
         self._lease_id: EntityId | None = None
@@ -397,10 +530,18 @@ class _WorkspaceExportRuntime(QObject):
             self._receive_batch,
             Qt.ConnectionType.QueuedConnection,
         )
+        self._signals.sidecar.connect(
+            self._receive_sidecar,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._timer = QTimer(self)
         self._timer.setInterval(poll_interval_ms)
         self._timer.timeout.connect(self.pump)
-        panel._product_bind(self._binding_token)
+        panel._product_bind(
+            self._binding_token,
+            self._preset_library.presets,
+            self._delivery_callbacks(),
+        )
         start, cancel, retry, open_output = panel._product_command_buttons()
         self._button_connections = (
             (start.clicked, lambda: self._emit_command(CommandId.EXPORT_START)),
@@ -432,6 +573,65 @@ class _WorkspaceExportRuntime(QObject):
         return self._closed
 
     def observe_export(self) -> ExportCommandObservation:
+        """Project the whole delivery task, not only the video coordinator.
+
+        The SRT publication is part of the same task: while it runs the task is
+        still active, cancellation stays available and no terminal output is
+        advertised.
+        """
+
+        task = self.current_delivery_task()
+        if task is not None:
+            if task.state is DeliveryTaskState.QUEUED:
+                return self._empty_export_observation()
+            if not task.state.is_terminal:
+                return ExportCommandObservation(
+                    self._tab_id,
+                    self._session_id,
+                    self._runtime_id,
+                    self._runtime_generation,
+                    task.task_id,
+                    task.state is not DeliveryTaskState.CANCELLING,
+                    None,
+                    None,
+                )
+            if task.state in (
+                DeliveryTaskState.SUCCEEDED,
+                DeliveryTaskState.PARTIALLY_SUCCEEDED,
+            ):
+                video = next(
+                    (
+                        target
+                        for target in task.published_targets
+                        if target.kind is DeliveryTargetKind.VIDEO
+                    ),
+                    None,
+                )
+                return ExportCommandObservation(
+                    self._tab_id,
+                    self._session_id,
+                    self._runtime_id,
+                    self._runtime_generation,
+                    None,
+                    False,
+                    None,
+                    None if video is None else video.path,
+                )
+            if task.state in (
+                DeliveryTaskState.FAILED,
+                DeliveryTaskState.CANCELLED,
+            ) and task.is_retryable:
+                return ExportCommandObservation(
+                    self._tab_id,
+                    self._session_id,
+                    self._runtime_id,
+                    self._runtime_generation,
+                    None,
+                    False,
+                    task.task_id,
+                    None,
+                )
+            return self._empty_export_observation()
         state, request, receipt = self._read_coherent_truth()
         if state.status in _ACTIVE_EXPORT_STATUSES:
             return ExportCommandObservation(
@@ -474,6 +674,9 @@ class _WorkspaceExportRuntime(QObject):
                 None,
                 str(target),
             )
+        return self._empty_export_observation()
+
+    def _empty_export_observation(self) -> ExportCommandObservation:
         return ExportCommandObservation(
             self._tab_id,
             self._session_id,
@@ -487,116 +690,146 @@ class _WorkspaceExportRuntime(QObject):
 
     def retry_target(self) -> Path | None:
         """Return the frozen retry target while a failed job is retryable."""
-        state, request, _receipt = self._read_coherent_truth()
-        if (
-            state.status not in {ExportStatus.ERROR, ExportStatus.CANCELLED}
-            or request is None
-        ):
+
+        task = self._retryable_task()
+        if task is None or task.request.video_target_path is None:
             return None
-        return Path(request.target_path)
+        return Path(task.request.video_target_path)
 
     def start_export(
         self, payload: ExportStartCommandPayload
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
+        """Freeze the visible delivery draft and start it immediately."""
+
         self._ensure_open()
         if not self._coordinator.has_active_job:
             self._retire_backend_diagnostic_window()
         if payload.observation is None:
             self._last_admission_correlation = None
-            return (
-                self.observe_export(),
-                None,
-                CommandOwnerError(
-                    "export",
-                    "export_target_unobservable",
-                    "The Export target could not be observed",
-                    phase="start",
-                    details=(("path", str(payload.target)),),
-                ),
+            error = CommandOwnerError(
+                "export",
+                "export_target_unobservable",
+                "The Export target could not be observed",
+                phase="start",
+                details=(("path", str(payload.target)),),
             )
-        observation = payload.observation
-        admission = self._preflight(
-            self._project,
-            self._project_revision,
-            f"export-{self._runtime_id}-{self._project_revision}",
-            None,
-        )
-        preflight_error = (
-            admission if isinstance(admission, CommandOwnerError) else None
-        )
-        program = None if preflight_error is not None else admission
-        if preflight_error is not None or program is None:
-            assert preflight_error is not None
-            return self.observe_export(), None, preflight_error
-        authorization = _target_authorization_error(
-            observation,
-            phase="start",
-        )
+            self._project_delivery_blocker(error)
+            return (self.observe_export(), None, error)
+        authorization = self._authorize_payload(payload, "start")
         if authorization is not None:
             self._last_admission_correlation = None
-            return self.observe_export(), None, authorization
-        try:
-            state = self._coordinator.start(
-                program=program,
-                target_path=str(payload.target),
-                target_observation=observation,
-            )
-        except ExportCoordinatorError as error:
-            self._last_admission_correlation = None
-            return self.observe_export(), None, _coordinator_error(error, "start")
-        self._project_panel(state)
-        if state.status is ExportStatus.ERROR and self._coordinator.last_request is None:
-            if (
-                isinstance(state.error, ExportError)
-                and state.error.phase == "plan"
-                and state.error.code in _EXPORT_PLAN_CODES
-            ):
-                correlation = self._last_admission_correlation
-                if correlation is not None:
-                    self._observe_export_failure(
-                        code=state.error.code,
-                        phase="plan",
-                        correlation=correlation,
-                        job=state.job_id,
-                    )
-            self._last_admission_correlation = None
-            return self.observe_export(), None, _state_error(state, "start")
-        context = self._session._observe_source_context()
-        self._job_project = self._project
-        self._job_project_revision = self._project_revision
-        self._job_source_context = (
-            context.source_context_id,
-            context.source_context_revision,
+            self._project_delivery_blocker(authorization)
+            return (self.observe_export(), None, authorization)
+        frozen = self._freeze_request(payload, phase="start")
+        if isinstance(frozen, CommandOwnerError):
+            self._project_delivery_blocker(frozen)
+            return (self.observe_export(), None, frozen)
+        task = self._delivery_owner.enqueue(frozen)
+        return self._launch_frozen_task(task, phase="start")
+
+    @staticmethod
+    def _authorize_payload(
+        payload: ExportStartCommandPayload,
+        phase: str,
+    ) -> CommandOwnerError | None:
+        authorization = _target_authorization_error(
+            payload.observation,
+            phase=phase,
         )
-        self._job_program = program
-        correlation = self._last_admission_correlation
-        if correlation is not None:
-            self._remember_backend_correlation(
-                state.job_id,
-                replace(correlation, job=state.job_id),
+        if authorization is None and payload.sidecar_observation is not None:
+            authorization = _target_authorization_error(
+                payload.sidecar_observation,
+                phase=phase,
             )
-        self._last_admission_correlation = None
-        return self.observe_export(), _require_job_id(state), None
+        return authorization
+
+    def enqueue_export(
+        self, payload: ExportStartCommandPayload
+    ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
+        """Freeze one delivery into the current session queue only."""
+
+        self._ensure_open()
+        if payload.observation is None:
+            error = CommandOwnerError(
+                "export",
+                "export_target_unobservable",
+                "The Export target could not be observed",
+                phase="enqueue",
+                details=(("path", str(payload.target)),),
+            )
+            self._project_delivery_blocker(error)
+            return (self.observe_export(), None, error)
+        authorization = self._authorize_payload(payload, "enqueue")
+        if authorization is not None:
+            self._last_admission_correlation = None
+            self._project_delivery_blocker(authorization)
+            return (self.observe_export(), None, authorization)
+        frozen = self._freeze_request(payload, phase="enqueue")
+        if isinstance(frozen, CommandOwnerError):
+            self._project_delivery_blocker(frozen)
+            return (self.observe_export(), None, frozen)
+        task = self._delivery_owner.enqueue(frozen)
+        self._current_task_id = task.task_id
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+        return (self.observe_export(), task.task_id, None)
+
+    def start_frozen_task(
+        self, task_id: str
+    ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
+        """Start one already-frozen queued task (the Workspace driver)."""
+
+        self._ensure_open()
+        task = self._delivery_owner.task(task_id)
+        if task is None or task.state is not DeliveryTaskState.QUEUED:
+            error = CommandOwnerError(
+                "export",
+                "delivery_task_unavailable",
+                "The queued delivery task is no longer available",
+                phase="start",
+                details=(("task_id", task_id),),
+            )
+            self._project_delivery_blocker(error)
+            return (self.observe_export(), None, error)
+        revalidated = self._revalidate_frozen(task.request, "start")
+        if revalidated is not None:
+            self._fail_task_synchronously(task, revalidated)
+            return (self.observe_export(), None, revalidated)
+        return self._launch_frozen_task(task, phase="start")
 
     def cancel_export(
         self,
     ) -> tuple[ExportCommandObservation, EntityId, CommandOwnerError | None]:
+        """Request cooperative cancellation for the whole delivery task.
+
+        A video job is cancelled through the coordinator. While the SRT is
+        already publishing there is nothing left to interrupt safely, so the
+        task stays cancelling until that real publication returns; a file that
+        was actually published is never reported as revoked.
+        """
+
         self._ensure_open()
-        before = self._coordinator.state
-        job_id = _require_job_id(before)
-        state = self._coordinator.cancel()
-        self._project_panel(state)
-        return self.observe_export(), job_id, None
+        task = self.current_delivery_task()
+        if task is None or task.state.is_terminal:
+            return (self.observe_export(), "", None)
+        self._task_cancel_requested = True
+        self._delivery_owner.mark_cancelling(task.task_id)
+        if self._coordinator.has_active_job:
+            self._coordinator.cancel()
+        self.pump()
+        return (self.observe_export(), task.task_id, None)
 
     def retry_export(
         self,
         payload: ExportStartCommandPayload | None,
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
+        """Retry the same frozen request and target as a new task."""
+
         self._ensure_open()
         if not self._coordinator.has_active_job:
             self._retire_backend_diagnostic_window()
-        frozen = self._coordinator.last_request
-        if frozen is None:
+        task = self._retryable_task()
+        if task is None:
             return (
                 self.observe_export(),
                 None,
@@ -607,7 +840,8 @@ class _WorkspaceExportRuntime(QObject):
                     phase="retry",
                 ),
             )
-        if payload is not None and str(payload.target) != frozen.target_path:
+        request = task.request
+        if payload is not None and str(payload.target) != request.video_target_path:
             self._last_admission_correlation = None
             return (
                 self.observe_export(),
@@ -620,108 +854,1240 @@ class _WorkspaceExportRuntime(QObject):
                     details=(("reason", "target_changed"),),
                 ),
             )
-        if payload is not None:
-            if payload.observation is None:
-                self._last_admission_correlation = None
-                return (
-                    self.observe_export(),
-                    None,
-                    CommandOwnerError(
-                        "export",
-                        "export_target_unobservable",
-                        "The Export target could not be observed",
-                        phase="retry",
-                        details=(("path", str(payload.target)),),
-                    ),
-                )
-            observation = payload.observation
-        else:
-            # No user confirmation was captured. A fresh observation may only
-            # authorize a no-clobber publication of a still-missing target.
-            try:
-                observation = observe_local_file(frozen.target_path)
-            except ExportTargetObservationError:
-                self._last_admission_correlation = None
-                return (
-                    self.observe_export(),
-                    None,
-                    CommandOwnerError(
-                        "export",
-                        "export_target_unobservable",
-                        "The Export target could not be observed",
-                        phase="retry",
-                        details=(("path", frozen.target_path),),
-                    ),
-                )
-        if (
-            self._job_project is None
-            or self._job_project_revision is None
-            or self._job_source_context is None
-            or self._job_program is None
-        ):
+        if payload is not None and payload.observation is None:
+            self._last_admission_correlation = None
             return (
                 self.observe_export(),
                 None,
                 CommandOwnerError(
                     "export",
-                    "retry_unavailable",
-                    "There is no frozen Export Program to retry",
+                    "export_target_unobservable",
+                    "The Export target could not be observed",
                     phase="retry",
+                    details=(("path", str(payload.target)),),
                 ),
             )
-        admission = self._preflight(
-            self._job_project,
-            self._job_project_revision,
-            f"export-retry-{self._runtime_id}-{self._job_project_revision}",
-            self._job_source_context,
-        )
-        preflight_error = (
-            admission if isinstance(admission, CommandOwnerError) else None
-        )
-        program = None if preflight_error is not None else admission
-        if preflight_error is not None:
-            return self.observe_export(), None, preflight_error
-        if program != self._job_program:
+        try:
+            video_observation = (
+                payload.observation
+                if payload is not None
+                else observe_local_file(request.video_target_path)
+            )
+            sidecar_observation = None
+            if request.sidecar_target_path is not None:
+                sidecar_observation = (
+                    payload.sidecar_observation
+                    if payload is not None
+                    else observe_local_file(request.sidecar_target_path)
+                )
+        except ExportTargetObservationError:
             self._last_admission_correlation = None
             return (
                 self.observe_export(),
                 None,
                 CommandOwnerError(
                     "export",
-                    "delivery_program_changed",
-                    "Frozen Export Program no longer matches fresh preflight",
-                    phase="preflight",
+                    "export_target_unobservable",
+                    "The Export target could not be observed",
+                    phase="retry",
+                    details=(("path", request.video_target_path),),
                 ),
             )
-        authorization = _target_authorization_error(
-            observation,
-            phase="retry",
-        )
-        if authorization is not None:
-            self._last_admission_correlation = None
-            return self.observe_export(), None, authorization
+        revalidated = self._revalidate_frozen(task.request, "retry")
+        if revalidated is not None:
+            self._project_delivery_blocker(revalidated)
+            return (self.observe_export(), None, revalidated)
         try:
-            state = self._coordinator.retry(observation)
-        except ExportCoordinatorError as error:
-            self._last_admission_correlation = None
-            return self.observe_export(), None, _coordinator_error(error, "retry")
-        self._project_panel(state)
-        correlation = self._last_admission_correlation
-        if correlation is not None:
-            self._remember_backend_correlation(
-                state.job_id,
-                replace(correlation, job=state.job_id),
+            new_task = self._delivery_owner.retry(
+                task.task_id,
+                video_target_observation=video_observation,
+                sidecar_target_observation=sidecar_observation,
             )
-        self._last_admission_correlation = None
-        return self.observe_export(), _require_job_id(state), None
+        except DeliveryValidationError as error:
+            self._last_admission_correlation = None
+            typed = _delivery_command_error(error, "retry")
+            self._project_delivery_blocker(typed)
+            return (self.observe_export(), None, typed)
+        return self._launch_frozen_task(new_task, phase="retry")
+
+    # ------------------------------------------------------------------
+    # Delivery queue and preset lifecycle
+    # ------------------------------------------------------------------
+    @property
+    def delivery_owner(self) -> DeliveryTaskOwner:
+        return self._delivery_owner
+
+    @property
+    def preset_library(self) -> DeliveryPresetLibrary:
+        return self._preset_library
+
+    def current_delivery_task(self) -> DeliveryTask | None:
+        task_id = self._current_task_id
+        return None if task_id is None else self._delivery_owner.task(task_id)
+
+    def _delivery_callbacks(self) -> _DeliveryCallbacks:
+        return _DeliveryCallbacks(
+            check=self.check_delivery,
+            enqueue=self._enqueue_from_panel,
+            quick_export=self._quick_export_from_panel,
+            retry_task=self._retry_task_from_panel,
+            reexport_task=self._reexport_from_panel,
+            remove_queued=self._remove_queued_from_panel,
+            move_queued=self._move_queued_from_panel,
+            save_report=self._save_report_from_panel,
+            clear_recent=self._clear_recent_from_panel,
+            save_preset=self._save_preset_from_panel,
+            delete_preset=self._delete_preset_from_panel,
+            restore_preset=self._restore_preset_from_panel,
+            set_scheduling_paused=self._set_scheduling_paused_from_panel,
+            redeliver_failed=self._redeliver_from_panel,
+        )
+
+    def _notify_delivery_queue_changed(self) -> None:
+        actions = self._delivery_actions
+        notify = getattr(actions, "delivery_queue_changed", None)
+        if callable(notify):
+            notify()
+
+    def _delivery_presets(self) -> tuple[DeliveryPreset, ...]:
+        return self._preset_library.presets
+
+    def expected_sidecar_path(self, video_path: str) -> str | None:
+        """Return the sidecar a delivery draft would publish next to a video."""
+
+        draft = self._panel.delivery_draft()
+        if not draft.settings.delivers_sidecar:
+            return None
+        layout = DeliveryTargetLayout(
+            str(Path(video_path).parent),
+            Path(video_path).stem,
+        )
+        return layout.sidecar_path
+
+    def check_delivery(self) -> CommandOwnerError | None:
+        """Evaluate the visible draft without creating a task or file.
+
+        A burn-in font problem blocks only the video target when the same
+        request also delivers an SRT sidecar, so it is reported as a target
+        blocker while the request itself stays startable.
+        """
+
+        self._ensure_open()
+        draft = self._panel.delivery_draft()
+        error, target_blocker = self._evaluate_draft(draft)
+        lines: list[str] = []
+        if error is not None:
+            lines.append(f"[{error.code}] {error.message}")
+        if target_blocker is not None:
+            lines.append(f"[{target_blocker}] {_stable_export_message(target_blocker, 'preflight')}")
+        self._panel._product_delivery_summary(
+            self._binding_token,
+            summary_text=self._draft_summary_text(draft),
+            blocker_text="\n".join(lines),
+        )
+        return error
+
+    def _evaluate_draft(
+        self,
+        draft,
+    ) -> tuple[CommandOwnerError | None, str | None]:
+        project = self._project
+        rate = project.sequence.program_settings.edit_rate
+        try:
+            resolved = draft.requested_range.resolve(
+                rate,
+                project.timeline.duration,
+            )
+        except DeliveryValidationError as error:
+            return _delivery_command_error(error, "check"), None
+        timeline_range = (
+            None if draft.requested_range.is_full else resolved
+        )
+        admission = self._preflight(
+            project,
+            self._project_revision,
+            f"delivery-check-{self._runtime_id}-{uuid4().hex}",
+            None,
+            timeline_range=timeline_range,
+        )
+        if isinstance(admission, CommandOwnerError):
+            return admission, None
+        layout = self._draft_layout()
+        try:
+            preview = preview_delivery_request(
+                project=project,
+                program=admission,
+                settings=draft.settings,
+                preset=draft.preset,
+                requested_range=draft.requested_range,
+                layout=layout,
+                lut_library=self._coordinator._lut_library,
+            )
+        except DeliveryValidationError as error:
+            return _delivery_command_error(error, "check"), None
+        except ExportPlanError as error:
+            return (
+                CommandOwnerError(
+                    "export",
+                    error.code.value,
+                    _stable_export_message(error.code.value, "plan"),
+                    phase="plan",
+                ),
+                None,
+            )
+        except ExportBackendError as error:
+            return (
+                CommandOwnerError(
+                    "export",
+                    error.code.value,
+                    _stable_export_message(error.code.value, "check"),
+                    phase="check",
+                ),
+                None,
+            )
+        return None, preview.burn_in_blocked_code
+
+    def _project_is_dirty(self) -> bool:
+        try:
+            observation = self._session.observe()
+        except Exception:
+            return False
+        state = getattr(observation, "state", None)
+        return bool(getattr(state, "is_dirty", False))
+
+    def _draft_layout(self) -> DeliveryTargetLayout:
+        video = self._panel.video_target_path
+        if video is None:
+            fallback = self._project_path
+            if fallback.suffix.lower() != ".mp4":
+                fallback = fallback.with_suffix(".mp4")
+            video = str(fallback)
+        return DeliveryTargetLayout(str(Path(video).parent), Path(video).stem)
+
+    def _draft_summary_text(self, draft) -> str:
+        from PySide6.QtCore import QCoreApplication
+
+        def translate(text: str) -> str:
+            return QCoreApplication.translate("ExportPanel", text)
+
+        project = self._project
+        rate = project.sequence.program_settings.edit_rate
+        canvas = project.sequence.program_settings.canvas
+        end_frame = _frame_index(project.timeline.duration, rate)
+        range_text = (
+            translate("Full Sequence")
+            if draft.requested_range.is_full
+            else (
+                f"{translate('Sequence In/Out')}: "
+                f"{draft.requested_range.start_frame}–"
+                f"{draft.requested_range.end_frame}"
+            )
+        )
+        target = self._panel.video_target_path
+        names = (
+            []
+            if target is None
+            else [
+                Path(target).name,
+                *(
+                    [f"{Path(target).stem}.srt"]
+                    if draft.settings.delivers_sidecar
+                    else []
+                ),
+            ]
+        )
+        lines = [
+            f"{translate('Project')}: {project.name} "
+            f"({translate('dirty') if self._project_is_dirty() else translate('saved')}"
+            f", {translate('revision')} {self._project_revision})",
+            f"{translate('Sequence')}: {project.sequence.id}",
+            f"{translate('Canvas')}: {canvas.width_pixels}×"
+            f"{canvas.height_pixels}, {translate('edit rate')} "
+            f"{rate.numerator}/{rate.denominator}, "
+            f"{translate('program end')} {end_frame}",
+            f"{translate('Range')}: {range_text}",
+            f"{translate('Purpose')}: {draft.preset.purpose.value}",
+            f"{translate('Preset')}: {draft.preset.name}",
+            f"{translate('Captions')}: {draft.settings.captions.value}",
+            f"{translate('Targets')}: "
+            + (", ".join(names) if names else translate("not chosen")),
+        ]
+        return "\n".join(lines)
+
+    def _project_delivery_blocker(self, error: CommandOwnerError) -> None:
+        draft = self._panel.delivery_draft()
+        self._panel._product_delivery_summary(
+            self._binding_token,
+            summary_text=self._draft_summary_text(draft),
+            blocker_text=f"[{error.code}] {error.message}",
+        )
+
+    def _freeze_request(
+        self,
+        payload: ExportStartCommandPayload,
+        *,
+        phase: str,
+    ) -> DeliveryFrozenRequest | CommandOwnerError:
+        draft = self._panel.delivery_draft()
+        project = self._project
+        rate = project.sequence.program_settings.edit_rate
+        try:
+            resolved = draft.requested_range.resolve(
+                rate,
+                project.timeline.duration,
+            )
+        except DeliveryValidationError as error:
+            return _delivery_command_error(error, phase)
+        timeline_range = (
+            None if draft.requested_range.is_full else resolved
+        )
+        admission = self._preflight(
+            project,
+            self._project_revision,
+            f"export-{self._runtime_id}-{self._project_revision}",
+            None,
+            timeline_range=timeline_range,
+        )
+        if isinstance(admission, CommandOwnerError):
+            return admission
+        layout = DeliveryTargetLayout(
+            str(Path(payload.target).parent),
+            Path(payload.target).stem,
+        )
+        try:
+            context = self._session._observe_source_context()
+        except Exception as error:
+            return CommandOwnerError(
+                "export",
+                "media_observation_unavailable",
+                "Export source context is unavailable.",
+                phase="freeze",
+                details=(("reason", type(error).__name__),),
+            )
+        try:
+            return freeze_delivery_request(
+                project=project,
+                program=admission,
+                settings=draft.settings,
+                preset=draft.preset,
+                requested_range=draft.requested_range,
+                layout=layout,
+                video_target_observation=payload.observation,
+                sidecar_target_observation=payload.sidecar_observation,
+                tab_id=self._tab_id,
+                session_id=self._session_id,
+                runtime_id=self._runtime_id,
+                runtime_generation=self._runtime_generation,
+                project_revision=self._project_revision,
+                project_name=project.name,
+                project_dirty=self._project_is_dirty(),
+                project_path=str(self._project_path),
+                source_context_id=context.source_context_id,
+                source_context_revision=context.source_context_revision,
+                lut_library=self._coordinator._lut_library,
+            )
+        except DeliveryValidationError as error:
+            return _delivery_command_error(error, phase)
+        except ExportPlanError as error:
+            return CommandOwnerError(
+                "export",
+                error.code.value,
+                _stable_export_message(error.code.value, "plan"),
+                phase="plan",
+            )
+        except ExportBackendError as error:
+            return CommandOwnerError(
+                "export",
+                error.code.value,
+                _stable_export_message(error.code.value, phase),
+                phase=phase,
+            )
+
+    def _revalidate_frozen(
+        self,
+        request: DeliveryFrozenRequest,
+        phase: str,
+    ) -> CommandOwnerError | None:
+        """Re-prove the frozen request's media and capability facts."""
+
+        if not request.requests_video:
+            # A sidecar-only recovery consumes no media, so the frozen Program
+            # admission is not re-run; the exact SRT target is checked when the
+            # publication starts.
+            return None
+        timeline_range = (
+            None
+            if request.requested_range.start == Time.zero()
+            and request.requested_range.end == request.summary.program_end
+            else request.requested_range
+        )
+        admission = self._preflight(
+            request.project,
+            request.project_revision,
+            f"export-revalidate-{self._runtime_id}-{uuid4().hex}",
+            (
+                request.source_context_id,
+                request.source_context_revision,
+            ),
+            timeline_range=timeline_range,
+        )
+        if isinstance(admission, CommandOwnerError):
+            return admission
+        if admission != request.program:
+            return CommandOwnerError(
+                "export",
+                "delivery_program_changed",
+                "The frozen delivery program no longer matches fresh "
+                "preflight.",
+                phase=phase,
+            )
+        return None
+
+    def _launch_frozen_task(
+        self,
+        task: DeliveryTask,
+        *,
+        phase: str,
+    ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
+        """Start the executable targets of one frozen task.
+
+        The video and the SRT sidecar are admitted independently: a stale video
+        target or an unreliable burn-in font fails only that output, while a
+        validated SRT sidecar is still published. Only request-level problems
+        (settings, range, program, caption track identity, target collisions)
+        are refused before a task exists.
+        """
+
+        request = task.request
+        self._current_task_id = task.task_id
+        self._task_cancel_requested = False
+        self._job_project = request.project
+        self._job_project_revision = request.project_revision
+        self._job_source_context = (
+            request.source_context_id,
+            request.source_context_revision,
+        )
+        self._job_program = request.program
+        self._delivery_owner.mark_preflight(task.task_id)
+        first_error: CommandOwnerError | None = None
+        if request.requests_video:
+            # Burn-in readiness is an environment observation, not frozen
+            # request content: a font that became available again must allow a
+            # redelivery of the same frozen video target.
+            blocked = evaluate_burn_in_blocker(
+                request.project,
+                request.settings,
+            )
+            if blocked is not None:
+                self._record_failed_target(
+                    task,
+                    DeliveryTargetKind.VIDEO,
+                    code=blocked,
+                )
+                first_error = _delivery_target_error(
+                    blocked,
+                    request.video_target_path,
+                    phase,
+                )
+            else:
+                authorization = _target_authorization_error(
+                    request.video_target_observation,
+                    phase=phase,
+                )
+                if authorization is not None:
+                    self._record_failed_target(
+                        task,
+                        DeliveryTargetKind.VIDEO,
+                        code=authorization.code,
+                        details=authorization.details,
+                    )
+                    first_error = authorization
+                else:
+                    try:
+                        state = self._coordinator.start(
+                            program=request.program,
+                            target_path=request.video_target_path,
+                            target_observation=request.video_target_observation,
+                            plan=request.plan,
+                            job_id=task.task_id,
+                        )
+                    except ExportCoordinatorError as error:
+                        self._last_admission_correlation = None
+                        typed = _coordinator_error(error, phase)
+                        self._record_failed_target(
+                            task,
+                            DeliveryTargetKind.VIDEO,
+                            code=typed.code,
+                        )
+                        first_error = typed
+                    else:
+                        self._project_panel(state)
+                        if (
+                            state.status is ExportStatus.ERROR
+                            and self._coordinator.last_request is None
+                        ):
+                            typed = _state_error(state, phase)
+                            self._last_admission_correlation = None
+                            self._record_failed_target(
+                                task,
+                                DeliveryTargetKind.VIDEO,
+                                code=typed.code,
+                            )
+                            first_error = typed
+                        else:
+                            correlation = self._last_admission_correlation
+                            if correlation is not None:
+                                self._remember_backend_correlation(
+                                    state.job_id,
+                                    replace(correlation, job=state.job_id),
+                                )
+                            self._last_admission_correlation = None
+                            self.pump_delivery()
+                            if state.status in _ACTIVE_EXPORT_STATUSES:
+                                self._timer.start()
+                            self._notify_delivery_queue_changed()
+                            return (
+                                self.observe_export(),
+                                _require_job_id(state),
+                                None,
+                            )
+        current = self._delivery_owner.task(task.task_id)
+        if current is not None and not current.state.is_terminal:
+            # The video could not start; an independent sidecar may still run.
+            self._advance_delivery(current)
+            self.pump_delivery()
+            self._notify_delivery_queue_changed()
+            current = self._delivery_owner.task(task.task_id)
+            if current is not None and not current.state.is_terminal:
+                self._timer.start()
+                return (self.observe_export(), task.task_id, None)
+        error = first_error or CommandOwnerError(
+            "export",
+            "delivery_task_unavailable",
+            "No delivery target could start",
+            phase=phase,
+        )
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+        return (self.observe_export(), None, error)
+
+    def _record_failed_target(
+        self,
+        task: DeliveryTask,
+        kind: DeliveryTargetKind,
+        *,
+        code: str,
+        cancelled: bool = False,
+        details: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        path = (
+            task.request.video_target_path
+            if kind is DeliveryTargetKind.VIDEO
+            else task.request.sidecar_target_path
+        )
+        if path is None:
+            return
+        self._delivery_owner.record_target_result(
+            task.task_id,
+            DeliveryTargetResult(
+                kind,
+                path,
+                (
+                    DeliveryTargetState.CANCELLED
+                    if cancelled
+                    else DeliveryTargetState.FAILED
+                ),
+                error_code=code,
+                error_details=details,
+            ),
+        )
+
+    def _retryable_task(self) -> DeliveryTask | None:
+        task = self.current_delivery_task()
+        if task is not None and task.is_retryable:
+            return task
+        for candidate in self._delivery_owner.tasks():
+            if (
+                candidate.request.runtime_id == self._runtime_id
+                and candidate.is_retryable
+            ):
+                return candidate
+        return None
+
+    def _enqueue_from_panel(self) -> None:
+        actions = self._delivery_actions
+        enqueue = getattr(actions, "enqueue_delivery", None)
+        if callable(enqueue):
+            enqueue()
+            return
+        payload, error = self._panel_payload(allow_existing=False)
+        if error is not None:
+            self._project_delivery_blocker(error)
+            return
+        assert payload is not None
+        _, _task_id, owner_error = self.enqueue_export(payload)
+        if owner_error is not None:
+            self._project_delivery_blocker(owner_error)
+
+    def _quick_export_from_panel(self) -> None:
+        actions = self._delivery_actions
+        quick = getattr(actions, "quick_export_delivery", None)
+        if callable(quick):
+            quick()
+            return
+        payload, error = self._panel_payload(allow_existing=False)
+        if error is not None:
+            self._project_delivery_blocker(error)
+            return
+        assert payload is not None
+        _, task_id, owner_error = self.enqueue_export(payload)
+        if owner_error is None and task_id is not None:
+            self._notify_delivery_queue_changed()
+
+    def _panel_payload(
+        self,
+        *,
+        allow_existing: bool,
+        target_path: str | None = None,
+    ) -> tuple[ExportStartCommandPayload | None, CommandOwnerError | None]:
+        path = target_path if target_path is not None else self._panel.video_target_path
+        if path is None:
+            return None, CommandOwnerError(
+                "export",
+                "delivery_target_unobserved",
+                "Choose a delivery target file first.",
+                phase="freeze",
+            )
+        try:
+            observation = observe_local_file(path)
+        except ExportTargetObservationError:
+            return None, CommandOwnerError(
+                "export",
+                "export_target_unobservable",
+                "The Export target could not be observed",
+                phase="freeze",
+                details=(("path", path),),
+            )
+        if observation.existed and not allow_existing:
+            return None, CommandOwnerError(
+                "export",
+                "export_target_exists",
+                "The confirmed delivery target already exists; "
+                "use Start export to confirm the overwrite.",
+                phase="freeze",
+                details=(("path", path),),
+            )
+        sidecar_observation = None
+        sidecar_path = self.expected_sidecar_path(path)
+        if sidecar_path is not None:
+            try:
+                sidecar_observation = observe_local_file(sidecar_path)
+            except ExportTargetObservationError:
+                return None, CommandOwnerError(
+                    "export",
+                    "export_target_unobservable",
+                    "The Export target could not be observed",
+                    phase="freeze",
+                    details=(("path", sidecar_path),),
+                )
+            if sidecar_observation.existed and not allow_existing:
+                return None, CommandOwnerError(
+                    "export",
+                    "export_target_exists",
+                    "The confirmed delivery target already exists; "
+                    "use Start export to confirm the overwrite.",
+                    phase="freeze",
+                    details=(("path", sidecar_path),),
+                )
+        return (
+            ExportStartCommandPayload(
+                observation,
+                sidecar_observation=sidecar_observation,
+            ),
+            None,
+        )
+
+    def _retry_task_from_panel(self, task_id: str) -> None:
+        task = self._delivery_owner.task(task_id)
+        if task is None:
+            return
+        try:
+            video = observe_local_file(task.request.video_target_path)
+            sidecar = (
+                None
+                if task.request.sidecar_target_path is None
+                else observe_local_file(task.request.sidecar_target_path)
+            )
+        except ExportTargetObservationError:
+            self._project_delivery_blocker(
+                CommandOwnerError(
+                    "export",
+                    "export_target_unobservable",
+                    "The Export target could not be observed",
+                    phase="retry",
+                )
+            )
+            return
+        try:
+            new_task = self._delivery_owner.retry(
+                task_id,
+                video_target_observation=video,
+                sidecar_target_observation=sidecar,
+            )
+        except DeliveryValidationError as error:
+            self._project_delivery_blocker(
+                _delivery_command_error(error, "retry")
+            )
+            return
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+        self._panel._product_delivery_task_status(
+            self._binding_token,
+            state=new_task.state,
+            detail_text="",
+            current_task_id=self._current_task_id,
+        )
+
+    def _redeliver_from_panel(self, task_id: str) -> None:
+        actions = self._delivery_actions
+        choose = getattr(
+            actions,
+            "choose_delivery_redelivery_targets",
+            None,
+        )
+        if callable(choose):
+            choose(task_id)
+
+    def redeliver_failed_targets(
+        self,
+        task_id: str,
+        *,
+        layout: DeliveryTargetLayout,
+        video_target_observation: LocalFileObservation | None = None,
+        sidecar_target_observation: LocalFileObservation | None = None,
+    ) -> CommandOwnerError | None:
+        """Recover only a partial delivery's failed outputs as a new task."""
+
+        task = self._delivery_owner.task(task_id)
+        if task is None:
+            return CommandOwnerError(
+                "export",
+                "delivery_task_unavailable",
+                "The delivery task is no longer available",
+                phase="redeliver",
+            )
+        try:
+            new_task = self._delivery_owner.redeliver_failed_targets(
+                task_id,
+                layout=layout,
+                video_target_observation=video_target_observation,
+                sidecar_target_observation=sidecar_target_observation,
+            )
+        except DeliveryValidationError as error:
+            typed = _delivery_command_error(error, "redeliver")
+            self._project_delivery_blocker(typed)
+            return typed
+        self._current_task_id = new_task.task_id
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+        return None
+
+    def _reexport_from_panel(self, task_id: str) -> None:
+        actions = self._delivery_actions
+        choose = getattr(actions, "choose_delivery_reexport_target", None)
+        if callable(choose):
+            choose(task_id)
+
+    def _save_report_from_panel(self, task_id: str) -> None:
+        actions = self._delivery_actions
+        save = getattr(actions, "save_delivery_report", None)
+        if callable(save):
+            save(task_id)
+
+    def _remove_queued_from_panel(self, task_id: str) -> None:
+        try:
+            self._delivery_owner.remove_queued(task_id)
+        except DeliveryValidationError as error:
+            self._project_delivery_blocker(
+                _delivery_command_error(error, "queue")
+            )
+            return
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+
+    def _move_queued_from_panel(self, task_id: str, offset: int) -> None:
+        try:
+            self._delivery_owner.move_queued(task_id, offset)
+        except DeliveryValidationError as error:
+            self._project_delivery_blocker(
+                _delivery_command_error(error, "queue")
+            )
+            return
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+
+    def _clear_recent_from_panel(self) -> None:
+        self._delivery_owner.clear_recent_summaries()
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+
+    def _save_preset_from_panel(self, name: str) -> None:
+        draft = self._panel.delivery_draft()
+        name = "" if not isinstance(name, str) else name.strip()
+        if not name:
+            self._project_delivery_blocker(
+                CommandOwnerError(
+                    "export",
+                    "delivery_preset_name_conflict",
+                    "A preset name is required.",
+                    phase="preset",
+                )
+            )
+            return
+        preset = DeliveryPreset(
+            preset_id=f"user.delivery.{uuid4().hex}",
+            name=name,
+            purpose=draft.preset.purpose,
+            settings=draft.settings,
+            builtin=False,
+        )
+        try:
+            self._preset_library.save_user(preset)
+            self._preset_store.save(self._preset_library.user_presets)
+        except DeliveryValidationError as error:
+            self._project_delivery_blocker(
+                _delivery_command_error(error, "preset")
+            )
+            return
+        self._panel._product_delivery_presets(
+            self._binding_token,
+            self._delivery_presets(),
+        )
+        self._panel._product_select_preset(
+            self._binding_token,
+            preset.preset_id,
+        )
+
+    def _delete_preset_from_panel(self, preset_id: str) -> None:
+        try:
+            self._preset_library.delete_user(preset_id)
+            self._preset_store.save(self._preset_library.user_presets)
+        except DeliveryValidationError as error:
+            self._project_delivery_blocker(
+                _delivery_command_error(error, "preset")
+            )
+            return
+        self._panel._product_delivery_presets(
+            self._binding_token,
+            self._delivery_presets(),
+        )
+
+    def _restore_preset_from_panel(self) -> None:
+        self._panel._product_restore_defaults(self._binding_token)
+
+    def _set_scheduling_paused_from_panel(self, paused: bool) -> None:
+        self._delivery_owner.set_scheduling_paused(bool(paused))
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+
+    def save_delivery_report(self, task_id: str, path: Path) -> str | None:
+        """Write the complete report for one terminal task; returns an error."""
+
+        task = self._delivery_owner.task(task_id)
+        if task is None or not task.state.is_terminal:
+            return "A complete report requires a terminal delivery task."
+        report = build_delivery_report(
+            task,
+            provider_id=LIBX264_REFERENCE_V1.provider_id.value,
+            profile_id=(
+                f"{STANDARD_H264_SDR_V2.profile_family.value}."
+                f"{STANDARD_H264_SDR_V2.profile_revision}"
+            ),
+        )
+        try:
+            write_delivery_report(path, report)
+        except (OSError, ValueError) as error:
+            return f"The report could not be saved: {error}"
+        return None
+
+    def reexport_to_new_target(
+        self,
+        task_id: str,
+        *,
+        layout: DeliveryTargetLayout,
+        video_target_observation: LocalFileObservation | None,
+        sidecar_target_observation: LocalFileObservation | None = None,
+    ) -> CommandOwnerError | None:
+        task = self._delivery_owner.task(task_id)
+        if task is None:
+            return CommandOwnerError(
+                "export",
+                "delivery_task_unavailable",
+                "The delivery task is no longer available",
+                phase="reexport",
+            )
+        try:
+            self._delivery_owner.reexport_to_new_target(
+                task_id,
+                layout=layout,
+                video_target_observation=video_target_observation,
+                sidecar_target_observation=sidecar_target_observation,
+            )
+        except DeliveryValidationError as error:
+            typed = _delivery_command_error(error, "reexport")
+            self._project_delivery_blocker(typed)
+            return typed
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+        return None
+
+    def mark_delivery_tasks_stale(self, reason: str) -> None:
+        for task in self._delivery_owner.tasks():
+            if (
+                task.request.runtime_id == self._runtime_id
+                and task.state is DeliveryTaskState.QUEUED
+            ):
+                self._delivery_owner.mark_stale(task.task_id, reason)
+        self.pump_delivery()
+
+    def _delivery_task_is_active(self) -> bool:
+        task = self.current_delivery_task()
+        return (
+            task is not None
+            and not task.state.is_terminal
+            and task.state is not DeliveryTaskState.QUEUED
+        )
+
+    def _sync_delivery_state(self, state: ExportState) -> None:
+        task_id = self._current_task_id
+        if task_id is None:
+            return
+        task = self._delivery_owner.task(task_id)
+        if task is None or task.state.is_terminal:
+            return
+        if state.job_id != task_id:
+            return
+        if state.status is ExportStatus.PREFLIGHT:
+            self._delivery_owner.mark_preflight(task_id)
+        elif state.status is ExportStatus.RUNNING:
+            self._delivery_owner.mark_running(task_id)
+        elif state.status is ExportStatus.CANCELLING:
+            self._delivery_owner.mark_cancelling(task_id)
+        if state.progress is not None:
+            self._delivery_owner.report_progress(
+                task_id,
+                state.progress.fraction_completed,
+                stage=state.status.value,
+            )
+        if state.status is ExportStatus.COMPLETED:
+            self._settle_video_success(task)
+        elif state.status in (ExportStatus.ERROR, ExportStatus.CANCELLED):
+            self._settle_failure(task, state)
+
+    def _settle_video_success(self, task: DeliveryTask) -> None:
+        task_id = task.task_id
+        if task_id in self._settled_task_ids:
+            return
+        if not _target_is_pending(task, DeliveryTargetKind.VIDEO):
+            # The video already settled; later pumps must not re-advance the
+            # task while the SRT is still publishing.
+            return
+        receipt = self._coordinator.receipt
+        if receipt is None or receipt.job_id != task_id:
+            self._record_failed_target(
+                task,
+                DeliveryTargetKind.VIDEO,
+                code="export_output_validation_failed",
+            )
+        else:
+            self._delivery_owner.record_target_result(
+                task_id,
+                DeliveryTargetResult(
+                    DeliveryTargetKind.VIDEO,
+                    task.request.video_target_path,
+                    DeliveryTargetState.PUBLISHED,
+                    size_bytes=receipt.output_size_bytes,
+                    publication=receipt.publication,
+                ),
+            )
+        current = self._delivery_owner.task(task_id)
+        if current is not None:
+            self._advance_delivery(current)
+
+    def _settle_failure(self, task: DeliveryTask, state: ExportState) -> None:
+        task_id = task.task_id
+        if task_id in self._settled_task_ids:
+            return
+        if not _target_is_pending(task, DeliveryTargetKind.VIDEO):
+            return
+        error = state.error
+        cancelled = state.status is ExportStatus.CANCELLED
+        if cancelled:
+            self._task_cancel_requested = True
+        code = (
+            "export_cancelled"
+            if cancelled
+            else (
+                "export_backend_unexpected"
+                if error is None
+                else error.code
+            )
+        )
+        self._delivery_owner.record_target_result(
+            task_id,
+            DeliveryTargetResult(
+                DeliveryTargetKind.VIDEO,
+                task.request.video_target_path,
+                (
+                    DeliveryTargetState.CANCELLED
+                    if cancelled
+                    else DeliveryTargetState.FAILED
+                ),
+                error_code=code,
+                publication=None if error is None else error.publication,
+            ),
+        )
+        current = self._delivery_owner.task(task_id)
+        if current is not None:
+            self._advance_delivery(current)
+
+    def _advance_delivery(self, task: DeliveryTask) -> None:
+        """Run the next independent target or close the task honestly."""
+
+        if task is None or task.state.is_terminal:
+            return
+        pending = tuple(
+            target
+            for target in task.targets
+            if target.state is DeliveryTargetState.PENDING
+        )
+        if not pending:
+            self._finish_delivery_task(task)
+            return
+        sidecar_pending = any(
+            target.kind is DeliveryTargetKind.CAPTION_SIDECAR
+            for target in pending
+        )
+        if (
+            sidecar_pending
+            and not self._task_cancel_requested
+            and not _target_is_pending(task, DeliveryTargetKind.VIDEO)
+        ):
+            self._submit_sidecar(task)
+            return
+        for target in pending:
+            self._delivery_owner.record_target_result(
+                task.task_id,
+                replace(
+                    target,
+                    state=DeliveryTargetState.NOT_ATTEMPTED,
+                    error_code=(
+                        "delivery_cancelled_before_publish"
+                        if self._task_cancel_requested
+                        else "delivery_target_not_started"
+                    ),
+                ),
+            )
+        current = self._delivery_owner.task(task.task_id)
+        if current is not None:
+            self._finish_delivery_task(current)
+
+    def _finish_delivery_task(self, task: DeliveryTask) -> None:
+        task_id = task.task_id
+        if task_id in self._settled_task_ids:
+            return
+        failed = tuple(
+            target
+            for target in task.targets
+            if target.state
+            in (
+                DeliveryTargetState.FAILED,
+                DeliveryTargetState.CANCELLED,
+                DeliveryTargetState.NOT_ATTEMPTED,
+            )
+        )
+        code = None if not failed else failed[0].error_code
+        message = (
+            None
+            if code is None
+            else _stable_export_message(code, "publish")
+        )
+        self._delivery_owner.finish(
+            task_id,
+            cancelled=self._task_cancel_requested,
+            error_code=code,
+            error_message=message,
+            error_phase=None if code is None else "publish",
+        )
+        self._settled_task_ids.add(task_id)
+        # Keep polling until pump() releases the whole-task lease; stopping here
+        # would strand the terminal observation and leave the global slot held.
+        self._timer.start()
+
+    def _submit_sidecar(self, task: DeliveryTask) -> None:
+        task_id = task.task_id
+        if task_id in self._sidecar_submitted:
+            return
+        request = task.request
+        if (
+            request.sidecar_target_path is None
+            or request.sidecar_target_observation is None
+            or request.caption_track_id is None
+            or request.caption_language is None
+            or not request.caption_cues
+        ):
+            self._record_failed_target(
+                task,
+                DeliveryTargetKind.CAPTION_SIDECAR,
+                code="export_caption_sidecar_unrepresentable",
+            )
+            current = self._delivery_owner.task(task_id)
+            if current is not None:
+                self._finish_delivery_task(current)
+            return
+        plan = CaptionSidecarPlan(
+            job_id=task_id,
+            project_id=request.project_id,
+            timeline_id=request.timeline_id,
+            project_revision=request.project_revision,
+            track_id=request.caption_track_id,
+            language=request.caption_language,
+            edit_rate=request.summary.edit_rate,
+            cues=request.caption_cues,
+            target_path=request.sidecar_target_path,
+            target_observation=request.sidecar_target_observation,
+        )
+        self._sidecar_submitted.add(task_id)
+        self._delivery_owner.mark_running(task_id)
+        self._delivery_owner.report_progress(task_id, None, stage="publish")
+        self._timer.start()
+        future = self._sidecar_executor.submit(_publish_caption_sidecar, plan)
+        future.add_done_callback(
+            lambda completed, task_id=task_id: self._emit_sidecar(
+                task_id,
+                completed,
+            )
+        )
+
+    def _emit_sidecar(self, task_id: str, future) -> None:
+        try:
+            receipt = future.result()
+            error = None
+        except BaseException as failure:  # noqa: BLE001 - carried to the owner
+            receipt = None
+            error = failure
+        try:
+            self._signals.sidecar.emit(
+                _SidecarOutcome(task_id, receipt, error)
+            )
+        except RuntimeError:
+            # The Qt object was already torn down; a late publication result is
+            # discarded instead of reviving a closed tab.
+            return
+
+    @Slot(object)
+    def _receive_sidecar(self, outcome: object) -> None:
+        if self._closed or not isinstance(outcome, _SidecarOutcome):
+            return
+        task = self._delivery_owner.task(outcome.task_id)
+        if task is None or task.state.is_terminal:
+            return
+        if task.request.sidecar_target_path is None:
+            return
+        if outcome.receipt is not None:
+            # A publication that reached the real target is recorded as
+            # published even when a cancel was requested while it was running.
+            self._delivery_owner.record_target_result(
+                outcome.task_id,
+                DeliveryTargetResult(
+                    DeliveryTargetKind.CAPTION_SIDECAR,
+                    task.request.sidecar_target_path,
+                    DeliveryTargetState.PUBLISHED,
+                    size_bytes=getattr(outcome.receipt, "size_bytes", None),
+                    publication=getattr(
+                        outcome.receipt,
+                        "publication",
+                        None,
+                    ),
+                ),
+            )
+        else:
+            error = outcome.error
+            code = (
+                error.code.value
+                if isinstance(error, ExportBackendError)
+                else "export_caption_sidecar_unrepresentable"
+            )
+            self._delivery_owner.record_target_result(
+                outcome.task_id,
+                DeliveryTargetResult(
+                    DeliveryTargetKind.CAPTION_SIDECAR,
+                    task.request.sidecar_target_path,
+                    DeliveryTargetState.FAILED,
+                    error_code=code,
+                    publication=getattr(error, "publication", None),
+                ),
+            )
+        current = self._delivery_owner.task(outcome.task_id)
+        if current is not None:
+            self._finish_delivery_task(current)
+        self.pump_delivery()
+        self._notify_delivery_queue_changed()
+
+    def pump_delivery(self) -> None:
+        if self._closed:
+            return
+        rate = self._project.sequence.program_settings.edit_rate
+        end_frame = _frame_index(self._project.timeline.duration, rate)
+        self._panel._product_delivery_context(
+            self._binding_token,
+            edit_rate_text=f"{rate.numerator}/{rate.denominator}",
+            program_end_frames=end_frame,
+            has_main_captions=(
+                self._project.sequence.main_caption_track_id is not None
+            ),
+        )
+        from PySide6.QtCore import QCoreApplication
+
+        task = self.current_delivery_task()
+        detail = ""
+        if task is not None:
+            if task.progress is not None:
+                detail = f"{float(task.progress) * 100.0:.1f}%"
+            elif task.stage == "publish":
+                detail = QCoreApplication.translate(
+                    "ExportPanel",
+                    "Publishing subtitles",
+                )
+            if task.error_code:
+                detail = f"[{task.error_code}]"
+        self._panel._product_delivery_task_status(
+            self._binding_token,
+            state=None if task is None else task.state,
+            detail_text=detail,
+            current_task_id=self._current_task_id,
+        )
+        self._panel._product_delivery_queue(
+            self._binding_token,
+            tasks=self._delivery_owner.tasks(),
+            recent=self._delivery_owner.recent_summaries,
+            scheduling_paused=self._delivery_owner.scheduling_paused,
+        )
 
     def commit_export_launch(self, lease_id: EntityId, job_id: EntityId) -> None:
         self._ensure_open()
         if self._lease_id is not None or self._lease_job_id is not None:
             raise RuntimeError("Export runtime already owns a launch capability")
         state = self._coordinator.state
-        if state.job_id != job_id:
-            raise RuntimeError("Export launch job identity changed before lease binding")
+        task = self._delivery_owner.task(job_id)
+        if task is None or task.state.is_terminal:
+            raise RuntimeError(
+                "Export launch task identity changed before lease binding"
+            )
+        if state.status in _ACTIVE_EXPORT_STATUSES and state.job_id != job_id:
+            raise RuntimeError(
+                "Export launch job identity changed before lease binding"
+            )
         self._lease_id = lease_id
         self._lease_job_id = job_id
         correlation = self._backend_correlations.get(job_id)
@@ -734,36 +2100,66 @@ class _WorkspaceExportRuntime(QObject):
         self.pump()
 
     def observe_exit_task(self) -> ExitTaskObservation | None:
-        state = self._coordinator.state
-        if state.status not in _ACTIVE_EXPORT_STATUSES:
+        """Report the delivery task while any of its files is still executing.
+
+        The video coordinator reaching its terminal is not the task terminal:
+        an in-flight SRT publication keeps the task active, so Close and Exit
+        must wait for or cancel the real publication.
+        """
+
+        task = self.current_delivery_task()
+        if (
+            task is None
+            or task.state.is_terminal
+            or task.state is DeliveryTaskState.QUEUED
+        ):
             return None
-        task_id = self._task_observation_id
-        if task_id is None or state.job_id != self._lease_job_id:
-            raise RuntimeError("Active Export lacks its task observation identity")
-        cancelling = state.status is ExportStatus.CANCELLING
+        observation_id = self._task_observation_id
+        if observation_id is None:
+            raise RuntimeError(
+                "Active delivery lacks its task observation identity"
+            )
+        cancelling = task.state is DeliveryTaskState.CANCELLING
         allowed = (
             (ExitTaskAction.WAIT,)
             if cancelling
             else (ExitTaskAction.WAIT, ExitTaskAction.CANCEL)
         )
+        publishing = (
+            task.state is DeliveryTaskState.RUNNING
+            and any(
+                target.kind is DeliveryTargetKind.CAPTION_SIDECAR
+                and target.state is DeliveryTargetState.PENDING
+                for target in task.targets
+            )
+        )
         return ExitTaskObservation(
-            task_id,
+            observation_id,
             ExitTaskKind.EXPORT,
             (
                 ExitTaskPhase.CANCELLATION_REQUESTED
                 if cancelling
                 else ExitTaskPhase.RUNNING
             ),
-            "Export",
-            "Cancellation requested" if cancelling else "Running",
+            "Delivery",
+            (
+                "Cancellation requested"
+                if cancelling
+                else (
+                    "Publishing subtitles"
+                    if publishing
+                    else "Running"
+                )
+            ),
             allowed,
             tuple(
                 (
                     action,
                     (
-                        "Wait for Export to reach a real terminal state"
+                        "Wait for the delivery to reach a real terminal state"
                         if action is ExitTaskAction.WAIT
-                        else "Request cooperative Export cancellation and wait for terminal"
+                        else "Request cooperative delivery cancellation "
+                        "and wait for terminal"
                     ),
                 )
                 for action in allowed
@@ -783,8 +2179,7 @@ class _WorkspaceExportRuntime(QObject):
         if action is ExitTaskAction.CANCEL:
             if self._task_cancel_requested:
                 raise RuntimeError("Export cancellation was already requested")
-            self._task_cancel_requested = True
-            self._coordinator.cancel()
+            self.cancel_export()
 
     def refresh_project(
         self,
@@ -810,6 +2205,8 @@ class _WorkspaceExportRuntime(QObject):
         project_revision: int,
         request_id: str,
         source_context: tuple[str, int] | None = None,
+        *,
+        timeline_range: TimeRange | None = None,
     ) -> object | CommandOwnerError:
         self._last_admission_correlation = None
         context = self._session._observe_source_context()
@@ -998,6 +2395,7 @@ class _WorkspaceExportRuntime(QObject):
                 request_id=request_id,
                 batch=batch,
                 request_revision=self._request_revision,
+                timeline_range=timeline_range,
             )
             if not isinstance(result, ExportProgramPreflightResult):
                 raise TypeError("Export adapter returned an unsupported result")
@@ -1015,14 +2413,6 @@ class _WorkspaceExportRuntime(QObject):
                 phase="preflight",
             )
         if result.program is not None:
-            caption_error = self._caption_burn_in_error(result.program)
-            if caption_error is not None:
-                self._observe_export_failure(
-                    code=caption_error.code,
-                    phase="preflight",
-                    correlation=delivery_correlation,
-                )
-                return caption_error
             self._last_admission_correlation = delivery_correlation
             return result.program
         status = getattr(getattr(result.result, "status", None), "value", None)
@@ -1048,41 +2438,6 @@ class _WorkspaceExportRuntime(QObject):
             code,
             _stable_export_message(code, phase),
             phase=phase,
-        )
-
-    def _caption_burn_in_error(
-        self,
-        program: object,
-    ) -> CommandOwnerError | None:
-        """Block a burn-in Export while the caption font is not reliable.
-
-        Captions only participate when the frozen Program actually carries a
-        main-Track caption layer, so a project without captions keeps its
-        existing Export path unchanged.
-        """
-
-        captions = getattr(program, "captions", ()) or ()
-        if not captions:
-            return None
-        readiness = evaluate_caption_burn_in(self._project)
-        if readiness.ready:
-            return None
-        reason = readiness.reason
-        if reason in (
-            CaptionBurnInBlockReason.FONT_MISSING,
-            CaptionBurnInBlockReason.GLYPH_MISSING,
-            CaptionBurnInBlockReason.FONT_OBSERVER_UNAVAILABLE,
-        ):
-            code = ExportBackendErrorCode.CAPTION_FONT_UNAVAILABLE.value
-        elif reason is CaptionBurnInBlockReason.EMPTY_TRACK:
-            code = ExportBackendErrorCode.CAPTION_NO_CUES.value
-        else:
-            code = ExportBackendErrorCode.CAPTION_NO_MAIN_TRACK.value
-        return CommandOwnerError(
-            "export",
-            code,
-            _stable_export_message(code, "preflight"),
-            phase="preflight",
         )
 
     def export_caption_sidecar(
@@ -1455,15 +2810,18 @@ class _WorkspaceExportRuntime(QObject):
         if self._closed:
             return
         state = self._coordinator.state
+        self._sync_delivery_state(state)
         observation = self.observe_export()
         self._project_panel(state)
+        self.pump_delivery()
         terminal_lease = None
         terminal_job = None
+        task_active = self._delivery_task_is_active()
         if (
             self._lease_id is not None
             and self._lease_job_id is not None
             and state.status not in _ACTIVE_EXPORT_STATUSES
-            and state.job_id == self._lease_job_id
+            and not task_active
         ):
             terminal_lease = self._lease_id
             terminal_job = self._lease_job_id
@@ -1486,7 +2844,9 @@ class _WorkspaceExportRuntime(QObject):
                 terminal_lease,
                 terminal_job,
             )
-        if state.status in _ACTIVE_EXPORT_STATUSES:
+        if state.status in _ACTIVE_EXPORT_STATUSES or (
+            self._delivery_task_is_active()
+        ):
             self._timer.start()
         else:
             self._timer.stop()
@@ -1495,6 +2855,13 @@ class _WorkspaceExportRuntime(QObject):
         if self._closed:
             return
         self._invalidate_batch(stale=False)
+        # Record a terminal coordinator state that has not been pumped yet
+        # before applying the whole-task close gate.
+        self.pump()
+        if self._delivery_task_is_active():
+            raise RuntimeError(
+                "Active delivery must reach terminal before runtime teardown"
+            )
         if self._coordinator.has_active_job or self._lease_id is not None:
             raise RuntimeError("Active Export must reach terminal before runtime teardown")
         self._timer.stop()
@@ -1505,9 +2872,13 @@ class _WorkspaceExportRuntime(QObject):
                 pass
         state = self._coordinator.close()
         self._project_panel(state)
+        self.mark_delivery_tasks_stale("origin_tab_closed")
         self._panel._product_release(self._binding_token)
         self._retire_backend_diagnostic_window()
         self._closed = True
+        # Every publication already reached its real terminal, so teardown
+        # never blocks the GUI thread or discards a delivery result.
+        self._sidecar_executor.shutdown(wait=False, cancel_futures=True)
 
     def _emit_command(self, command_id: CommandId) -> None:
         if not self._closed:
@@ -1651,10 +3022,78 @@ def _preflight_error(result: object) -> tuple[str, str]:
     )
 
 
+def _frame_index(value: Time, rate: FrameRate) -> int:
+    position = value.to_fraction() * Fraction(
+        rate.numerator, rate.denominator
+    )
+    return -(-position.numerator // position.denominator)
+
+
+_DELIVERY_COMMAND_CODE_ALIASES = {
+    DeliveryIssueCode.TARGET_STALE.value: "export_target_stale",
+    DeliveryIssueCode.TARGET_INVALID.value: "export_target_invalid",
+    DeliveryIssueCode.TARGET_UNOBSERVED.value: "export_target_unobservable",
+    DeliveryIssueCode.TARGET_CONFLICT.value: "export_target_invalid",
+}
+
+
+def _target_is_pending(
+    task: DeliveryTask,
+    kind: DeliveryTargetKind,
+) -> bool:
+    return any(
+        target.kind is kind
+        and target.state is DeliveryTargetState.PENDING
+        for target in task.targets
+    )
+
+
+def _delivery_target_error(
+    code: str,
+    path: str | None,
+    phase: str,
+) -> CommandOwnerError:
+    details: tuple[tuple[str, str], ...] = ()
+    if path is not None:
+        details = (("path", path),)
+    return CommandOwnerError(
+        "export",
+        code,
+        _stable_export_message(code, phase),
+        phase=phase,
+        details=details,
+    )
+
+
+def _delivery_command_error(
+    error: DeliveryValidationError,
+    phase: str,
+) -> CommandOwnerError:
+    details = error.details + (("delivery_reason", error.code.value),)
+    if error.path is not None:
+        details = details + (("path", error.path),)
+    code = _DELIVERY_COMMAND_CODE_ALIASES.get(
+        error.code.value,
+        error.code.value,
+    )
+    return CommandOwnerError(
+        "export",
+        code,
+        _stable_export_message(code, phase),
+        phase=phase,
+        details=details,
+    )
+
+
 def _stable_export_message(code: str, phase: str) -> str:
     backend_message = _EXPORT_BACKEND_STABLE_MESSAGES.get(code)
     if backend_message is not None:
         return backend_message
+    delivery_message = _DELIVERY_STABLE_MESSAGES.get(code)
+    if delivery_message is not None:
+        return delivery_message
+    if code == "delivery_target_unobserved":
+        return "Delivery blocked: choose a delivery target file first."
     message = _EXPORT_STABLE_MESSAGES.get(code)
     if message is not None:
         return message

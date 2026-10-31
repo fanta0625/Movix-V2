@@ -21,7 +21,7 @@
 | `movix.program` | 47 | §5 |
 | `movix.preflight` | 51 | §6 |
 | `movix.media` | 151 | §7 |
-| `movix.export` | 113 | §8 |
+| `movix.export` | 171 | §8 |
 | `movix.app` | 368 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 24 | §10.1 |
 | `movix.ui.viewmodel` | 8 | §10.2 |
@@ -159,7 +159,7 @@
 
 上述114项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state、representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner与共享物理 compositor的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
-## 8. `movix.export`（113）
+## 8. `movix.export`（171）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -178,6 +178,9 @@
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 | Caption 交付就绪 / `movix.export.caption_delivery` | `CaptionBurnInReadiness`, `CaptionBurnInBlockReason`, `CaptionSidecarReadiness`, `CaptionSidecarBlockReason`, `evaluate_caption_burn_in`, `evaluate_caption_sidecar` | [Caption Contract §10](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/export/test_caption_sidecar.py`、`tests/export/test_caption_export_backend.py` |
 | SRT sidecar 发布 / `movix.export.caption_sidecar` | `CaptionSidecarPlan`, `CaptionSidecarReceipt`, `build_caption_sidecar_plan`, `export_caption_sidecar` | [Caption Contract §10](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/export/test_caption_sidecar.py` |
+| Delivery 用途/预设/范围/冻结请求 / `movix.export.delivery` | `BUILTIN_DELIVERY_PRESETS`, `CAPTION_DELIVERY_PRESET_ID`, `HIGH_QUALITY_MASTER_PRESET_ID`, `REVIEW_SHARE_PRESET_ID`, `DELIVERY_CONTRACT_VERSION`, `DELIVERY_PRESET_CODEC_VERSION`, `DELIVERY_REPORT_VERSION`, `DELIVERY_SUMMARY_VERSION`, `DeliveryAudioCodec`, `DeliveryCaptionPolicy`, `DeliveryColorTarget`, `DeliveryContainer`, `DeliveryFrozenRequest`, `DeliveryIssueCode`, `DeliveryMediaRequirement`, `DeliveryPreset`, `DeliveryPresetLibrary`, `DeliveryPresetStore`, `DeliveryPreview`, `DeliveryProgramSummary`, `DeliveryPurpose`, `DeliveryRange`, `DeliveryRangeScope`, `DeliverySettings`, `DeliveryTargetKind`, `DeliveryTargetLayout`, `DeliveryValidationError`, `DeliveryVideoCodec`, `DeliveryVideoQuality`, `assert_supported_settings`, `decode_user_presets`, `delivery_target_layout_for`, `evaluate_burn_in_blocker`, `encode_user_presets`, `freeze_delivery_request`, `preview_delivery_request`, `refreeze_failed_targets`, `replace_delivery_targets`, `summarize_program` | [Delivery Queue and Report](export/DELIVERY_QUEUE_AND_REPORT_V0_1.md)，`tests/export/test_delivery_models.py` |
+| Delivery 队列/任务/近期摘要 / `movix.export.delivery_tasks` | `DELIVERY_SUMMARY_LIMIT`, `DELIVERY_SUMMARY_MAX_AGE_MS`, `DeliverySummary`, `DeliverySummaryStore`, `DeliveryTargetResult`, `DeliveryTargetState`, `DeliveryTask`, `DeliveryTaskOwner`, `DeliveryTaskState`, `decode_delivery_summaries`, `encode_delivery_summaries`, `prune_delivery_summaries`, `summarize_task` | [Delivery Queue and Report](export/DELIVERY_QUEUE_AND_REPORT_V0_1.md)，`tests/export/test_delivery_tasks.py` |
+| Delivery 完整报告 / `movix.export.delivery_report` | `DeliveryReport`, `DeliveryReportTarget`, `build_delivery_report`, `encode_delivery_report`, `report_target_layout`, `write_delivery_report` | [Delivery Queue and Report](export/DELIVERY_QUEUE_AND_REPORT_V0_1.md)，`tests/export/test_delivery_report.py`、`tests/export/test_delivery_backend.py` |
 
 ## 9. `movix.app`
 

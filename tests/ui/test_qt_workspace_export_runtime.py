@@ -1008,6 +1008,7 @@ def test_final_ready_admission_precedes_target_validation_and_backend_submit(
     assert target.read_bytes() == b"existing"
     backend.complete(job_id)
     _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
+    runtime.pump()
     runtime.close()
     owner.close()
     parent.deleteLater()
@@ -1648,7 +1649,9 @@ def test_export_panel_shows_success_receipt_cleanup_warning(
         )
         runtime.pump()
         panel = runtime.panel
-        assert panel.status_text == "导出完成并已验证 MP4"
+        assert (
+            panel.status_text == "Export completed and the MP4 was verified"
+        )
         assert runtime.observe_export().output_path == str(target)
         text = panel.publication_text
         assert (
@@ -1693,7 +1696,7 @@ def test_export_panel_shows_failure_publication_state_and_paths(
         )
         runtime.pump()
         panel = runtime.panel
-        assert panel.status_text == "导出失败，目标未发布"
+        assert panel.status_text == "Export failed; no target was published"
         text = panel.publication_text
         assert "The existing target was left unchanged." in text
         assert "A temporary artifact remains." in text

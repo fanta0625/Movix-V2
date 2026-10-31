@@ -632,10 +632,15 @@ class ExportPlan:
     graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
     animation_resolutions: tuple[AnimationResourceResolution, ...] = ()
     audio_limiter: AudioLimiter = AudioLimiter()
+    program_start: Time = Time.zero()
 
     def __post_init__(self) -> None:
         if self.plan_version != EXPORT_PLAN_VERSION:
             raise ValueError("ExportPlan plan_version is not supported")
+        if not isinstance(self.program_start, Time) or self.program_start < Time.zero():
+            raise ValueError(
+                "ExportPlan program_start must be a non-negative Time"
+            )
         for field, value in (
             ("video_frame_count", self.video_frame_count),
             ("timeline_audio_frame_count", self.timeline_audio_frame_count),

@@ -147,6 +147,13 @@ class _WorkspaceCommandEffectExecutor:
             if not isinstance(path, Path) or not QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(path))
             ):
+                record = getattr(
+                    self._window,
+                    "_record_export_open_failure",
+                    None,
+                )
+                if callable(record):
+                    record(effect.origin)
                 raise RuntimeError("The output path could not be opened")
         elif kind is CommandShellEffectKind.CLOSE_APPLICATION:
             self._close_callback()

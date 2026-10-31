@@ -2357,6 +2357,101 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>The temporary output was removed.</source><translation>临时输出已清理。</translation></message>
     <message><source>A temporary artifact remains.</source><translation>仍有临时文件残留。</translation></message>
     <message><source>Residual artifact: %1</source><translation>残留文件：%1</translation></message>
+     <message><source>Add to queue</source><translation>加入队列</translation></message>
+    <message><source>Burn-in and SRT sidecar</source><translation>烧录字幕与 SRT 字幕文件</translation></message>
+    <message><source>Burn-in captions</source><translation>烧录字幕</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>Cancelled</source><translation>已取消</translation></message>
+    <message><source>Cancelling</source><translation>正在取消</translation></message>
+    <message><source>Cancelling cooperatively and cleaning temporary files…</source><translation>正在协作取消并清理临时文件…</translation></message>
+    <message><source>Caption delivery</source><translation>字幕交付</translation></message>
+    <message><source>Captions use the main Caption Track of the Sequence.</source><translation>字幕使用 Sequence 的主要字幕轨。</translation></message>
+    <message><source>Check delivery</source><translation>检查交付</translation></message>
+    <message><source>Checking media and encoding capability…</source><translation>正在检查媒体与编码能力…</translation></message>
+    <message><source>Choose a delivery .mp4 file</source><translation>请选择交付用的 .mp4 文件</translation></message>
+    <message><source>Choose target…</source><translation>选择目标…</translation></message>
+    <message><source>Clear recent</source><translation>清除近期记录</translation></message>
+    <message><source>Confirm the target path, free disk space and the overwrite decision, then retry.</source><translation>请确认目标路径、磁盘空间和覆盖决定后重试。</translation></message>
+    <message><source>Current session queue</source><translation>当前会话队列</translation></message>
+    <message><source>Custom settings</source><translation>自定义设置</translation></message>
+    <message><source>Delete preset</source><translation>删除预设</translation></message>
+    <message><source>Deliver this frozen version</source><translation>交付此冻结版本</translation></message>
+    <message><source>Deliver this frozen version to a new target</source><translation>将此冻结版本交付到新目标</translation></message>
+    <message><source>Deliver to new target…</source><translation>交付到新目标…</translation></message>
+    <message><source>Delivery</source><translation>交付</translation></message>
+    <message><source>Delivery files: </source><translation>交付文件：</translation></message>
+    <message><source>Delivery report</source><translation>交付报告</translation></message>
+    <message><source>Export completed and the MP4 was verified</source><translation>导出完成并已验证 MP4</translation></message>
+    <message><source>Export failed; no target was published</source><translation>导出失败，目标未发布</translation></message>
+    <message><source>Export was cancelled; no target was published</source><translation>导出已取消，目标未发布</translation></message>
+    <message><source>Exporting the frozen program version…</source><translation>正在导出冻结时的工程版本…</translation></message>
+    <message><source>Failed</source><translation>失败</translation></message>
+    <message><source>Fix the delivery settings, range, captions or target files and check again; no task was created.</source><translation>请修正交付设置、范围、字幕或目标文件后重新检查；未创建任务。</translation></message>
+    <message><source>Fix the structured problem; a failure never changes the Project, history or dirty state.</source><translation>请按结构化错误修正问题；失败不会修改工程、history 或 dirty 状态。</translation></message>
+    <message><source>Frozen canvas</source><translation>冻结画布</translation></message>
+    <message><source>Frozen summary</source><translation>冻结摘要</translation></message>
+    <message><source>Full Sequence</source><translation>全部 Sequence</translation></message>
+    <message><source>High quality local master</source><translation>高质量本地母版</translation></message>
+    <message><source>Local review / share</source><translation>本地审阅 / 分享</translation></message>
+    <message><source>Move down</source><translation>下移</translation></message>
+    <message><source>Move up</source><translation>上移</translation></message>
+    <message><source>New preset name</source><translation>新预设名称</translation></message>
+    <message><source>No captions</source><translation>无字幕</translation></message>
+    <message><source>No delivery task</source><translation>无交付任务</translation></message>
+    <message><source>No export started</source><translation>尚未开始导出</translation></message>
+    <message><source>Open output</source><translation>打开输出</translation></message>
+    <message><source>Output validation failed and the target was not published; keep the diagnostics and retry.</source><translation>输出验证未通过，目标未发布；请保留诊断并重试。</translation></message>
+    <message><source>Partially succeeded</source><translation>部分成功</translation></message>
+    <message><source>Pause queue</source><translation>暂停队列</translation></message>
+    <message><source>Preflight</source><translation>预检</translation></message>
+    <message><source>Preparing</source><translation>准备中</translation></message>
+    <message><source>Queued</source><translation>排队中</translation></message>
+    <message><source>Quick Export</source><translation>快速导出</translation></message>
+    <message><source>Re-import the media or fix the exact physical stream binding; Movix never guesses another stream.</source><translation>请重新导入素材或修复明确的物理流绑定；Movix 不会猜测其他流。</translation></message>
+    <message><source>Recent deliveries</source><translation>近期交付</translation></message>
+    <message><source>Remove</source><translation>移除</translation></message>
+    <message><source>Rendering</source><translation>正在渲染</translation></message>
+    <message><source>Restore defaults</source><translation>恢复默认</translation></message>
+    <message><source>Restore the source media, or restart the export from a saved project with a resolvable directory.</source><translation>请恢复源媒体，或从可解析目录的已保存工程重新开始导出。</translation></message>
+    <message><source>Retry</source><translation>重试</translation></message>
+    <message><source>Retry task</source><translation>重试任务</translation></message>
+    <message><source>Retry uses the exact frozen plan of the cancelled request.</source><translation>重试使用已取消请求的同一冻结计划。</translation></message>
+    <message><source>SRT sidecar</source><translation>SRT 字幕文件</translation></message>
+    <message><source>Save preset</source><translation>保存预设</translation></message>
+    <message><source>Save report…</source><translation>保存报告…</translation></message>
+    <message><source>Sequence In/Out</source><translation>Sequence 入点/出点</translation></message>
+    <message><source>Stale</source><translation>已失效</translation></message>
+    <message><source>Start export</source><translation>开始导出</translation></message>
+    <message><source>Stop changing or replacing the source media and retry once the file is stable.</source><translation>请停止修改或替换源媒体，待文件稳定后重试。</translation></message>
+    <message><source>Subtitles (SRT)</source><translation>字幕（SRT）</translation></message>
+    <message><source>Succeeded</source><translation>成功</translation></message>
+    <message><source>The explicit provider is unavailable; install the supported build. The encoder is never switched automatically.</source><translation>当前显式 provider 不可用；请安装受支持构建，编码器不会自动切换。</translation></message>
+    <message><source>The export coordinator is closed</source><translation>导出协调器已关闭</translation></message>
+    <message><source>The target changed after its overwrite confirmation. Confirm the exact path and current state again before a new delivery.</source><translation>目标在覆盖确认后发生变化。建立新的交付前请重新确认准确路径与当前状态。</translation></message>
+    <message><source>Verified output: %1 bytes</source><translation>已验证输出：%1 字节</translation></message>
+    <message><source>Verified summary</source><translation>验证摘要</translation></message>
+    <message><source>Video</source><translation>视频</translation></message>
+    <message><source>cancelled</source><translation>已取消</translation></message>
+    <message><source>failed</source><translation>失败</translation></message>
+    <message><source>not attempted</source><translation>未尝试</translation></message>
+    <message><source>pending</source><translation>等待中</translation></message>
+    <message><source>published</source><translation>已发布</translation></message>
+    <message><source>Project</source><translation>工程</translation></message>
+    <message><source>Sequence</source><translation>Sequence</translation></message>
+    <message><source>Canvas</source><translation>画布</translation></message>
+    <message><source>dirty</source><translation>有未保存修改</translation></message>
+    <message><source>saved</source><translation>已保存</translation></message>
+    <message><source>revision</source><translation>版本</translation></message>
+    <message><source>edit rate</source><translation>帧率</translation></message>
+    <message><source>program end</source><translation>节目结束</translation></message>
+    <message><source>Range</source><translation>范围</translation></message>
+    <message><source>Purpose</source><translation>用途</translation></message>
+    <message><source>Preset</source><translation>预设</translation></message>
+    <message><source>Captions</source><translation>字幕</translation></message>
+    <message><source>Targets</source><translation>目标</translation></message>
+    <message><source>not chosen</source><translation>未选择</translation></message>
+     <message><source>Deliver failed outputs…</source><translation>交付失败项…</translation></message>
+     <message><source>Publishing subtitles</source><translation>正在发布字幕</translation></message>
  </context>
   <context>
     <name>_AudioMixPanel</name>
@@ -5268,4 +5363,23 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <name>WorkspaceWindow</name>
     <message><source>Current project file</source><translation>当前工程文件</translation></message>
 </context>
+ <context>
+    <name>WorkspaceWindow</name>
+    <message><source>Save delivery report</source><translation>保存交付报告</translation></message>
+    <message><source>JSON report (*.json)</source><translation>JSON 报告 (*.json)</translation></message>
+    <message><source>Deliver this frozen version to a new target</source><translation>将此冻结版本交付到新目标</translation></message>
+    <message><source>MP4 video (*.mp4)</source><translation>MP4 视频 (*.mp4)</translation></message>
+    <message><source>Deliver this frozen version</source><translation>交付此冻结版本</translation></message>
+    <message><source>The video target must use the .mp4 suffix.</source><translation>视频目标必须使用 .mp4 后缀。</translation></message>
+    <message><source>Delivery report</source><translation>交付报告</translation></message>
+    <message><source>Delivery</source><translation>交付</translation></message>
+    <message><source>%1 queued delivery task(s) will be discarded when Movix exits; no output is created.</source><translation>Movix 退出时将丢弃 %1 个排队交付任务，不会产生输出。</translation></message>
+    <message><source>Choose a delivery target file before adding it to the queue.</source><translation>加入队列前请先选择交付目标文件。</translation></message>
+    <message><source>The delivery target could not be observed.</source><translation>无法观察交付目标。</translation></message>
+    <message><source>The Quick Export target could not be observed.</source><translation>无法观察快速导出目标。</translation></message>
+ </context>
+ <context>
+    <name>WorkspaceWindow</name>
+    <message><source>The failed output target could not be observed.</source><translation>无法观察失败的输出目标。</translation></message>
+ </context>
 </TS>

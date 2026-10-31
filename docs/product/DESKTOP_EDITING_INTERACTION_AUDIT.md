@@ -579,7 +579,7 @@ owner、没有为测试新增生产入口。
 | FC-05 剪辑发现性与手势 | 未实施（核查未做） | — | 既有 §7/§8 证据 | 菜单/工具/快捷键与焦点一致性核查、多选 Inspector 共同/混合值仍未做 |
 | FC-06 参数编辑 | 未实施（核查未做） | — | 既有 §7.3 规则表与 `tests/ui/test_property_commit_boundaries_semantic.py` | 各面板提交规则的一致性复核与标签/数值统一未做 |
 | FC-07 保存与恢复呈现 | 部分交付 | 状态栏新增 `_ProjectPathStatusLabel`（`movix-project-path-status`）：显示当前标签工程的 exact 路径，空间不足时从左侧省略并始终保留文件名，完整路径在 tooltip 与 `path_text`；无标签时隐藏。与既有标题 dirty 标记、`Saved`/`Unsaved changes` 与恢复保护状态/Retry 并存；保存失败不清 dirty、不关标签的既有语义未改 | `tests/ui/test_qt_workspace_recent_projects.py::test_status_bar_shows_the_exact_current_project_path`、`tests/ui/test_qt_workspace_layout_geometry.py`、`tests/ui/test_qt_context_inspector.py` | Recent 与恢复的进一步分区文案、Save/Open 失败后的可执行动作细化未做 |
-| FC-08 完整交付 | 未实施 | — | 既有 Export 契约与测试 | 用途预设/管理、显式 Sequence In/Out、预检/摘要/估算、等待队列、Quick Export、近期终态与完整报告仍未交付；这是本计划最大剩余项，需先解决队列 owner 与持久化边界 |
+| FC-08 完整交付 | 已交付（含复审返修） | 唯一 `movix.export.delivery`（用途/preset/设置/显式 In/Out/冻结请求/按 `DeliveryTargetKind` 的目标布局）、`delivery_tasks`（应用会话 `DeliveryTaskOwner`：queued→preflight→preparing→running→cancelling→succeeded/partially succeeded/failed/cancelled/stale，逐文件结果、Retry/旧版本新目标、20 项/30 天近期摘要与手动清除）、`delivery_report`（严格版本化完整报告 + 原子保存）。`ExportPlan.program_start` 支持显式范围；`ExportCoordinator.start` 接受冻结 plan/job_id；Qt `ExportPanel` 提供用途/预设（保存/删除/恢复）、全 Sequence 或精确 In/Out、caption 策略、检查、加入队列、Quick Export、队列排序/移除/重试/报告/清除近期；成片 + SRT 逐文件原子发布与 part-success；全部新增文案走 Qt i18n（catalogue 2000 条 0 unfinished）。跨标签：队列全局唯一、origin 标签关闭即 stale、退出对话框汇总丢弃数量；整个任务（含 SRT 发布）占用唯一活动任务/slot/Close/Exit/取消，`PARTIALLY_SUCCEEDED` 只允许显式恢复失败目标（新请求、排除已发布文件） | `tests/export/test_delivery_models.py`、`test_delivery_tasks.py`、`test_delivery_report.py`、`test_delivery_backend.py`（真实 PyAV 30 帧范围 + 平移 SRT）、`tests/ui/test_qt_delivery_semantic.py`（16 项真实控件语义，含延迟 SRT 的 close/exit/cancel、字体失败但 SRT 成功、显式补交、跨标签）、`tests/ui/test_qt_translation.py::test_zh_cn_delivery_panel_strings_use_runtime_catalogue`；契约见 [Delivery Queue and Report](../export/DELIVERY_QUEUE_AND_REPORT_V0_1.md) | 正式物理 Windows 窗口/DPI/native 对话框与物理声音仍 `DEFERRED`；跨进程恢复队列、命名版本工作台、批量范围/多 Sequence、embedded captions 与云发布仍不在范围 |
 | FC-09 工作区与密度 | 未实施 | 既有 splitter 与应用级布局记忆未改 | `tests/ui/test_qt_workspace_layout_geometry.py` | 命名任务布局（剪辑/调色/音频/交付）与保存/恢复默认未做 |
 | FC-10 样式与文字质量 | 部分交付 | Welcome 页与新建表单的全部用户可见静态文案改走既有 Qt i18n（新增 `_WelcomePage`/`_WelcomeRecentSection`/`_NewProjectDialog`/`WorkspaceWindow` 上下文，`lrelease` 重建 `movix_zh_CN.qm`，1895 条 0 unfinished）；状态栏路径标签复用唯一 token/QSS owner。字段错误逐项显示而不是只变红 | `tests/ui/test_qt_translation.py::test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue` | 既有 offscreen 截图方框字形的根因是当前环境 `QFontDatabase.families()` 为空（无字体后端），测试用 `qt_render_font` 注册系统字体后才可读；正式窗口使用系统字体，结论仍待物理窗口重拍确认。全仓其余面板的硬编码文案与密度统一未做 |
 
@@ -608,3 +608,164 @@ extension.`），`Create` 禁用、dialog 不结束、不 dispatch、不产生�
 调用方类属性创建的真实 dialog `windowTitle()=="新建工程"`，并断言无 catalogue 时回落原文。
 针对性回归：`tests/ui/test_qt_workspace_commands.py`+`test_qt_workspace_recent_projects.py`
 +`test_qt_workspace_welcome.py` 共 121 passed，`tests/ui/test_qt_translation.py` 31 passed。
+
+FC-08 实施与复审（2026-11-01）：本轮在既有 Export coordinator/plan/publication 之上增加唯一交付层
+（`movix.export.delivery`、`delivery_tasks`、`delivery_report`）和 Qt/Workspace composition，没有建立第二导出路线、
+第二 Project writer、兼容 fallback 或测试专用生产入口。`ExportPlan` 只新增 `program_start`（全 Sequence 仍为 0）；
+`ExportCoordinator.start` 只新增可选的冻结 `plan`/`job_id`。全局单 active Export、per-tab coordinator、Workspace
+lease/Close/Exit 语义保持不变；`EXPORT_START` 在 slot 被占用时改为“冻结并入队”，并由 Workspace queue driver 在
+slot 释放后驱动 origin runtime 执行。验证：`tests/export`（289 项）、`tests/app`（1546 项，含 `tests/app/test_workspace_commands.py` 103 项）、
+`tests/ui`（2121 项，含 `tests/ui/test_qt_workspace_export_runtime.py` 31 项、
+`tests/ui/test_qt_workspace_window.py` 205 项与 `tests/ui/test_qt_delivery_semantic.py` 16 项）通过；
+i18n catalogue 由 `lrelease` 重建（2000 条 0 unfinished）。物理窗口/DPI/native 对话框、物理声音与严格性能证据
+仍 `DEFERRED`。
+
+FC-08 复审返修（2026-11-01）：①整个交付任务（成片 + SRT）纳入 Workspace 活动任务、全局 slot、Close/Exit 与取消
+协调：SRT 发布期间任务保持 RUNNING/CANCELLING、`observe_exit_task` 仍有效、lease 直到全部目标 terminal 才释放；
+`close()` 对非终态任务明确拒绝，延迟 SRT 完成/取消经 queued 回调回到 GUI 线程，不阻塞窗口。取消视频阶段不启动
+SRT；取消 SRT 发布阶段等待真实结果，已真实发布的文件记录为 published，绝不虚报撤销。②视频/burn-in 与 SRT 分别
+预检与执行：`DeliveryFrozenRequest.target_kinds` 显式记录目标集合；同时请求 SRT 时字体/字形不可靠只阻止视频目标并
+记为 `export_caption_font_unavailable`，合法 SRT 独立发布并按逐目标事实聚合为 partially succeeded；请求级配置错误
+（设置、主要轨、范围、目标冲突）仍整体阻止。③`PARTIALLY_SUCCEEDED` 提供唯一显式失败项恢复路径
+（`redeliver_failed_targets`）：新 task/request 身份、只包含失败 target、排除已发布目标、重新确认目标并完整 preflight，
+不自动重试、不覆盖成功项；报告与 UI（“交付失败项…”）使用同一组事实。契约见
+[Delivery Queue and Report §4.2/§5.1.1](../export/DELIVERY_QUEUE_AND_REPORT_V0_1.md)。复审回归：
+`tests/ui/test_qt_delivery_semantic.py` 新增延迟 SRT 发布期间的 close/exit/cancel、字体失败但 SRT 成功（真实
+Workspace partial）、显式补交失败 SRT（不重跑视频）、跨标签等待整个任务、视频阶段取消不发布 SRT、迟到 sidecar 结果；
+`tests/export/test_delivery_backend.py` 以真实 PyAV 视频 + 真实 SRT 失败/补交断言已发布视频字节不变；
+`tests/export/test_delivery_tasks.py` 覆盖失败项 target 子集与状态门禁。复审再返修（2026-11-01）：burn-in 字体/字形
+可用性改为**实时环境观察**（`evaluate_burn_in_blocker`），不再写入冻结请求；视频启动/队列启动/失败项补交时重新观察，
+恢复即可执行、仍缺失只失败该视频目标；sidecar-only 补交不增加字体/媒体依赖；已发布 SRT 不重写，原任务与旧报告保留
+历史失败事实。真实 Workspace 回归：`test_redelivering_the_failed_video_uses_a_fresh_font_observation`（只恢复环境观察后
+补交视频成功、原 SRT 字节不变、新旧任务/报告身份与事实正确）与
+`test_redelivering_the_failed_video_still_rejects_a_missing_font`（仍不可用拒绝路径）；契约同步于
+[Delivery Queue and Report §4.2/§5.1.1](../export/DELIVERY_QUEUE_AND_REPORT_V0_1.md)。全量：`tests/export` 289、
+`tests/app` 1546、`tests/ui` 2121、`tests/tools` 65 通过。
+
+### 9.10 FC-08 一次性完整交付任务提示词
+
+以下提示词用于一个完整实施任务。它覆盖 FC-08 的产品闭环；不把已有 Export
+基础实现误报为完成，也不把 FilmCraft 的界面照搬为第二套导出架构。
+
+```text
+请在当前 Movix-V2 工作区一次性完成 FC-08“导出完整交付”。
+
+先完整读取 AGENTS.md、docs/PROJECT_CONTEXT.md、
+docs/product/DESKTOP_EDITING_INTERACTION_AUDIT.md §9.5、§9.6、§9.7、§9.10，
+再读取 docs/product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md 全文中与 P0/P1、
+EDL-REQ-001～EDL-REQ-008、EDL-REQ-024～033、EDL-REQ-070～079、Retry、
+多文件交付、报告和验收场景相关章节；按 docs/DOCUMENTATION_INDEX.md 定向
+读取 docs/export/EXPORT_PLAN_V0_1.md、EXPORT_COORDINATION_V0_1.md、
+EXPORT_BACKEND_V0_1.md、ADR-0002、Workspace/Media/Timeline/Audio/Color/
+Effects/Titles 相关 owner、当前 movix.export 与 Qt Export 实现、契约测试。
+只读参考 E:\projects\filmcraft 的 export_mode.rs、preset/queue/report 相关
+源码和截图来比较入口组织，不复制品牌、引擎、格式集合或第二任务系统。
+
+授权在当前 main 工作区完成本目标的具体产品/Architecture/Contract 决策、
+必要文档、生产实现、真实 consumer、测试、验证和复审。默认不创建分支、
+worktree 或 agent；不暂存、commit、merge、rebase 或 push。任务开始必须核对
+branch、HEAD、remote、status、cached/working diff 归属；不得覆盖共享工作区
+已有改动，尤其是既有 animation fixture/vector JSON 改动。
+
+目标用户结果：用户在当前工程中选择一个可理解的本地交付用途，确认目标、
+范围、字幕和受控设置，看到完整预检与摘要后可以立即导出或加入当前会话队列；
+用户可继续编辑、切换标签、保存或关闭其他标签；任务始终使用提交/入队时冻结
+的 Project/Sequence、媒体 revision、节目设置、节目意图、范围、交付设置和
+目标集合。完成后用户能定位输出、查看近期终态或显式保存完整报告；失败、取消、
+stale、目标冲突、打开输出失败和部分多文件失败都要诚实、可恢复、不能污染
+Project/history/dirty。
+
+实现前先处理唯一的 FRONTIER：队列、任务摘要和报告的长期 owner、生命周期、
+跨标签归属与持久化边界。优先复用现有 Export coordinator、immutable request、
+preflight、publication report、Workspace task/diagnostics 与 Export Panel。
+如果这些边界已有有效 Accepted 来源，直接执行；如果需要新跨 owner 公共边界、
+持久 schema、跨标签事务或不可逆路线，使用 repo-local movix-strategy 在同一任务
+完成决定与 owner 文档，并同步受影响 Contract/API Map/测试。不要新增 shadow owner、
+双 writer、fallback、兼容字段、测试专用生产入口或未接线的 candidate DTO。
+
+必须完成以下用户功能：
+
+1. 交付用途与预设
+   - 提供本地审阅/分享、高质量本地母版、字幕交付等实际支持的用途预设。
+   - 预设只保存可验证的交付设置，不保存 Project、Sequence、目标路径或字幕轨身份。
+   - 支持选择、收藏/管理（若 owner 已定义）、自定义设置识别、删除/恢复内置预设；
+     不支持的 codec、尺寸、帧率、音频、字幕组合必须在启动前拒绝，不能静默换 provider、
+     codec、尺寸、丢音频或省略字幕。
+   - Quick Export 必须复用同一冻结、预检、coordinator、publication 和报告路径，
+     不得建立第二导出路线。
+
+2. 范围、目标与冻结摘要
+   - 默认导出 Sequence 0 到节目内容结束时间；提供明确、精确、合法的 Sequence In/Out。
+   - 不能把 playhead、Timeline selection、work area、marker、viewport 或空白导航
+     隐式当成导出范围。
+   - 启动/入队前显示工程、Sequence、Project/媒体版本、Canvas/帧率、音频 mix、
+     Color/Effects/Titles/Captions、范围、用途、目标文件集合和实际能力摘要。
+   - 未提交的参数草稿不进入冻结请求；用户取消确认不创建任务、不改 history/dirty。
+
+3. Preflight 与执行状态
+   - 启动前检查媒体 availability/binding/revision、字体、色彩、能力、权限、空间、
+     目标冲突、参数组合和全部 sidecar 目标；把每个阻塞显示为 typed 可行动原因。
+   - 状态必须区分 draft、queued、preflight、preparing、running、cancelling、
+     succeeded、partially succeeded、failed、cancelled、stale；取消在真实 terminal
+     前不能冒充完成。
+   - 进度、阶段、取消和资源清理走唯一 coordinator；不以 spinner 或 UI 行号伪造任务真相。
+
+4. 当前会话队列与任务动作
+   - 支持可见等待队列、排序/移除（按有效 Contract）、开始/暂停或取消（仅提供真实
+     支持的动作）、逐项状态、失败项重试和清理。
+   - 未完成 queued/running 任务只存在当前应用会话；重启后不得显示为继续运行或恢复执行。
+   - 跨标签切换、继续编辑、Undo/Redo、Save、关闭其他标签不改变冻结任务；关闭/退出
+     必须遵守 Workspace 生命周期并保留诚实任务状态。
+   - 原冻结请求 Retry 使用原 Project/媒体/目标/设置；“按当前工程重新导出”建立新任务；
+     旧冻结版本改新目标也建立新任务，三者不得混称。
+
+5. 多文件交付与发布
+   - 在实际支持范围内提供成片 + SRT sidecar 等多文件交付；每个文件逐项预检、临时写入、
+     原子发布和结果记录。允许部分成功时明确显示已发布/失败/未尝试，不能把 partial 当完整成功。
+   - 保留现有 no-clobber、确认冻结 observation、发布前复查、同目录 temporary 原子替换、
+     cleanup report 和已接受的外部竞争窗口。失败/取消不能覆盖旧目标或留下被误报的半成品。
+   - Open Output/Open Folder 只在成功目标存在时启用；系统打不开输出时单独报告打开失败，
+     不反转导出成功。
+
+6. 近期摘要与完整报告
+   - 跨重启只保留产品规定的有界终态摘要（20 项或 30 天先到即清理，可手动清除）；
+     不恢复 pending/running 任务。
+   - 用户可显式保存完整 report/receipt，记录冻结输入、版本、范围、设置、能力、每个目标、
+     发布结果、失败/取消/stale 原因、清理结果和输出位置。报告不是 Project truth，不清 dirty，
+     摘要清理不删除用户保存的完整报告；路径和敏感内容遵守 Diagnostics/隐私边界。
+
+UI 采用现有 Movix token/QSS/i18n 和 Workspace composition：导出页应让用户先选用途，
+再确认范围和目标，随后查看摘要、预检、队列与结果；普通设置与高级设置分层，状态颜色
+同时配合文字/图标。保留键盘焦点、Escape、禁用原因、文本扩展和 1200×720 最小窗口约束。
+不复制 FilmCraft 的 YouTube/Vimeo/FTP/平台账号入口，不做云上传、远程渲染、工程交换、
+插件 provider、全格式 codec 集合或重新设计渲染引擎。
+
+按真实风险完成 owner/schema/Contract/实现/consumer 的原子接线；导出、Preview、媒体、
+字幕、音频、色彩和效果必须继续消费同一 Core/Program 语义。任何新的公开名称由 package
+__all__ 显式导出并检查 API Map；仅私有 UI 状态不得进入公共 API。
+
+验证必须包括：
+ - 现有 export/core/program/media/preflight Contract 与失败矩阵；
+ - 单任务完整冻结、编辑后不变、保存/切标签/关闭其他标签隔离；
+ - 全节目、合法 In/Out、空范围/反向/越界拒绝；
+ - 每个用途预设及非法组合 preflight；
+ - 取消、失败、stale、目标冲突、空间/权限、Open Output 失败；
+ - Retry 原冻结任务、当前工程新任务、旧版本新目标三条路径；
+ - 队列排序/移除/取消/逐项失败/重试及重启后摘要而非任务恢复；
+ - 成片、SRT sidecar、部分成功、原子发布、cleanup report 与完整报告保存；
+ - 真实 PyAV/backend 输出探测/解码，确认视频时长、帧率、音频、字幕和目标文件；
+ - 真实 Workspace 控件和现有语义 Driver，不能直接调用私有 handler 冒充用户操作；
+ - 中英文 i18n、焦点/键盘、最小窗口与主题 token；
+ - 受影响域、跨域集成、必要全量 pytest、round-trip、公共导入、旧路线删除扫描、
+   git diff --check 和最终归属审计。
+
+测试临时文件严格使用 tests/.tmp/<task-id>/，按 AGENTS.md 设置 TMP/TEMP/TMPDIR、
+--basetemp 与 PYTHONPYCACHEPREFIX；任务结束只清理自己的临时目录，若环境阻止清理则
+列出精确路径和原因。物理声音、native dialog、真实 Windows DPI/窗口、严格性能与设备
+证据按累计人工复验单标记 DEFERRED，不能由 offscreen 冒充；其余可自动断言结果必须完成。
+
+结束前更新 docs/product/DESKTOP_EDITING_INTERACTION_AUDIT.md §9.9 的 FC-08 状态、
+docs/PROJECT_CONTEXT.md 当前缺口/能力摘要及实际 Contract/Architecture 导航；不要声称
+FC-01～FC-10 全部完成，只报告本任务真实完成范围。交付必须列出修改文件、公开行为、
+测试结果、未覆盖环境证据、剩余风险和下一安全动作。保持改动未暂存、未提交，等待复审。
+```

@@ -94,6 +94,7 @@ from movix.app import (
     ExitAggregateDecision,
     ExitTabDecision,
     ExitWorkspaceRequest,
+    ExportSlotStatus,
     ExportStartCommandPayload,
     FocusScope,
     MediaCreateBinCommandPayload,
@@ -330,6 +331,18 @@ from ._workspace_source import (
     _WorkspaceSourceRuntime,
 )
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
+from movix.export import (
+    DeliveryPresetLibrary,
+    DeliveryTargetKind,
+    DeliveryTaskState,
+    delivery_target_layout_for,
+    DeliveryPresetStore,
+    DeliverySummaryStore,
+    DeliveryTargetLayout,
+    DeliveryTargetKind,
+    DeliveryTaskOwner,
+    observe_local_file,
+)
 from ._media_bin_dialogs import (
     MediaAssetInfoDialog,
     MediaBinDeletionDialog,
@@ -1262,6 +1275,8 @@ class WorkspaceWindow(QMainWindow):
         _cover_frame_store: CoverFrameStore | None = None,
         _media_audition_device_factory: Callable[[QObject], object] | None = None,
         _media_audition_decoder: Callable[[object], object] | None = None,
+        _delivery_owner: DeliveryTaskOwner | None = None,
+        _delivery_preset_store: DeliveryPresetStore | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1286,6 +1301,38 @@ class WorkspaceWindow(QMainWindow):
         )
         if not isinstance(self._cover_frame_store, CoverFrameStore):
             raise TypeError("_cover_frame_store must be a CoverFrameStore")
+        # Delivery tasks (FC-08): one application-session queue owner and a
+        # bounded recent terminal summary store. Pending or running tasks are
+        # never persisted; only terminal summaries and user presets are.
+        self._delivery_preset_store = (
+            DeliveryPresetStore(
+                self._delivery_user_path("delivery_presets.json")
+            )
+            if _delivery_preset_store is None
+            else _delivery_preset_store
+        )
+        if not isinstance(self._delivery_preset_store, DeliveryPresetStore):
+            raise TypeError(
+                "_delivery_preset_store must be a DeliveryPresetStore"
+            )
+        self._delivery_preset_library = DeliveryPresetLibrary(
+            self._delivery_preset_store.load()
+        )
+        self._delivery_owner = (
+            DeliveryTaskOwner(
+                summary_store=DeliverySummaryStore(
+                    self._delivery_user_path("delivery_summaries.json")
+                )
+            )
+            if _delivery_owner is None
+            else _delivery_owner
+        )
+        if not isinstance(self._delivery_owner, DeliveryTaskOwner):
+            raise TypeError("_delivery_owner must be a DeliveryTaskOwner")
+        self._delivery_queue_timer = QTimer(self)
+        self._delivery_queue_timer.setInterval(300)
+        self._delivery_queue_timer.timeout.connect(self._drive_delivery_queue)
+        self._delivery_dispatching = False
         # Voiceover recording (AUD-UC-002): the app owner holds the capture
         # lifecycle and its candidate files; the Qt port is the only device
         # adapter, and admission runs off the GUI thread with one bounded poll.
@@ -5210,6 +5257,10 @@ class WorkspaceWindow(QMainWindow):
             observation_callback=self._accept_export_runtime_observation,
             observation_owner=self._workspace.media_observation_owner,
             diagnostics_observer=self._diagnostics_observer,
+            delivery_owner=self._delivery_owner,
+            preset_library=self._delivery_preset_library,
+            preset_store=self._delivery_preset_store,
+            delivery_actions=self,
         )
         runtime.export_runtime = export_runtime
         self._command_router._bind_export_runtime(export_runtime)
@@ -9996,9 +10047,12 @@ class WorkspaceWindow(QMainWindow):
                         ),
                     )
                 else:
-                    if observation.existed and not (
-                        self._confirm_exact_export_overwrite(path)
-                    ):
+                    payload = self._export_start_payload(
+                        runtime,
+                        path,
+                        observation,
+                    )
+                    if payload is None:
                         result = self._command_router.continue_pending(
                             continuation=continuation,
                             payload=CommandDialogCancelledPayload(
@@ -10009,7 +10063,7 @@ class WorkspaceWindow(QMainWindow):
                     else:
                         result = self._command_router.continue_pending(
                             continuation=continuation,
-                            payload=ExportStartCommandPayload(observation),
+                            payload=payload,
                         )
         self._accept_command_result(result)
         return result
@@ -10032,6 +10086,7 @@ class WorkspaceWindow(QMainWindow):
             terminal_job_id=terminal_job_id,
         )
         if lease_id is not None and terminal_job_id is not None:
+            self._drive_delivery_queue()
             try:
                 self._workspace._accept_active_task_terminal(runtime)
             except BaseException as error:
@@ -15396,6 +15451,20 @@ class WorkspaceWindow(QMainWindow):
             error_message=error_message,
             return_only=return_only,
         )
+        queued = [
+            task
+            for task in self._delivery_owner.tasks()
+            if task.state is DeliveryTaskState.QUEUED
+        ]
+        if queued:
+            summary = getattr(dialog, "set_queue_summary", None)
+            if callable(summary):
+                summary(
+                    self.tr(
+                        "%1 queued delivery task(s) will be discarded when "
+                        "Movix exits; no output is created."
+                    ).replace("%1", str(len(queued)))
+                )
         self._exit_dialog = dialog
         self._exit_dialog_inner_id = inner_continuation.continuation_id
         request: ContinueWorkspaceLifecycleRequest | None = None
@@ -16082,6 +16151,478 @@ class WorkspaceWindow(QMainWindow):
         # letting a raw OSError escape. Lexical normalization only.
         return Path(os.path.normpath(str(path)))
 
+    @staticmethod
+    def _delivery_user_path(name: str) -> Path:
+        local = os.environ.get("LOCALAPPDATA")
+        root = (
+            Path(local)
+            if local
+            else Path.home() / "AppData" / "Local"
+        )
+        return root / "Movix" / "delivery" / name
+
+    def _export_start_payload(
+        self,
+        runtime: "_TabRuntime",
+        path: Path,
+        observation,
+    ) -> ExportStartCommandPayload | None:
+        """Confirm every file a delivery draft would write, then freeze them."""
+
+        if observation.existed and not self._confirm_exact_export_overwrite(
+            path
+        ):
+            return None
+        export_runtime = runtime.export_runtime
+        sidecar_path = (
+            None
+            if export_runtime is None
+            else export_runtime.expected_sidecar_path(str(path))
+        )
+        sidecar_observation = None
+        if sidecar_path is not None:
+            try:
+                sidecar_observation = observe_local_file(sidecar_path)
+            except ExportTargetObservationError:
+                return ExportStartCommandPayload(unobservable_path=path)
+            if (
+                sidecar_observation.existed
+                and not self._confirm_exact_export_overwrite(
+                    Path(sidecar_path)
+                )
+            ):
+                return None
+        return ExportStartCommandPayload(
+            observation,
+            sidecar_observation=sidecar_observation,
+        )
+
+    def delivery_queue_changed(self) -> None:
+        """Composition sink for a queue mutation; never a task-truth writer."""
+
+        self._project_delivery_queue_all()
+        if self._delivery_owner.tasks():
+            if not self._delivery_queue_timer.isActive():
+                self._delivery_queue_timer.start()
+            self._drive_delivery_queue()
+        else:
+            self._delivery_queue_timer.stop()
+
+    def _project_delivery_queue_all(self) -> None:
+        for runtime in tuple(self._tabs_by_id.values()):
+            export_runtime = runtime.export_runtime
+            if export_runtime is None or export_runtime.is_closed:
+                continue
+            try:
+                export_runtime.pump_delivery()
+            except RuntimeError:
+                continue
+
+    def _delivery_runtime_for(self, task_id: str):
+        for runtime in tuple(self._tabs_by_id.values()):
+            export_runtime = runtime.export_runtime
+            if export_runtime is None:
+                continue
+            if export_runtime.delivery_owner.task(task_id) is not None:
+                return export_runtime
+        return None
+
+    def _drive_delivery_queue(self) -> None:
+        """Start the next queued delivery on its origin runtime."""
+
+        if self._delivery_dispatching:
+            return
+        owner = self._delivery_owner
+        if owner.active_task() is not None:
+            return
+        if not owner.tasks():
+            self._delivery_queue_timer.stop()
+            return
+        state = self._workspace.observe()
+        if (
+            state.status is not WorkspaceStatus.ACTIVE
+            or state.exit_delivery is not None
+            or getattr(self, "_exit_transaction_active", False)
+        ):
+            return
+        if state.export_slot.status is ExportSlotStatus.OCCUPIED:
+            return
+        task = owner.next_queued()
+        if task is None:
+            return
+        origin = self._tabs_by_id.get(task.request.tab_id)
+        runtime = None if origin is None else origin.export_runtime
+        if runtime is None or runtime.is_closed:
+            owner.mark_stale(task.task_id, "origin_tab_closed")
+            self.delivery_queue_changed()
+            return
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == task.request.tab_id
+                and item.session_id == task.request.session_id
+                and item.runtime_id == task.request.runtime_id
+                and item.runtime_generation
+                == task.request.runtime_generation
+            ),
+            None,
+        )
+        if tab is None:
+            owner.mark_stale(task.task_id, "origin_tab_closed")
+            self.delivery_queue_changed()
+            return
+        try:
+            target = self._target_for_tab(tab)
+        except RuntimeError:
+            owner.mark_stale(task.task_id, "origin_runtime_closed")
+            self.delivery_queue_changed()
+            return
+        self._delivery_dispatching = True
+        try:
+            try:
+                lease_id = self._workspace._acquire_export_slot(
+                    tab_id=target.tab_id,
+                    session_id=target.session_id,
+                    runtime_id=target.runtime_id,
+                    runtime_generation=target.runtime_generation,
+                    expected_tab_revision=target.expected_tab_revision,
+                    expected_session_revision=target.expected_session_revision,
+                    expected_project_revision=target.expected_project_revision,
+                )
+            except WorkspaceOperationError as error:
+                if error.code is WorkspaceOperationErrorCode.OPERATION_STALE:
+                    owner.mark_stale(task.task_id, "origin_tab_closed")
+                    self.delivery_queue_changed()
+                return
+            try:
+                observation, job_id, error = runtime.start_frozen_task(
+                    task.task_id
+                )
+            except BaseException:
+                if runtime.observe_export().active_job_id is None:
+                    self._workspace._release_unbound_export_slot(
+                        lease_id=lease_id,
+                        tab_id=target.tab_id,
+                        session_id=target.session_id,
+                        runtime_id=target.runtime_id,
+                        runtime_generation=target.runtime_generation,
+                    )
+                raise
+            if job_id is None:
+                self._workspace._release_unbound_export_slot(
+                    lease_id=lease_id,
+                    tab_id=target.tab_id,
+                    session_id=target.session_id,
+                    runtime_id=target.runtime_id,
+                    runtime_generation=target.runtime_generation,
+                )
+                self.delivery_queue_changed()
+                return
+            self._workspace._bind_export_slot_job(
+                lease_id=lease_id,
+                tab_id=target.tab_id,
+                session_id=target.session_id,
+                runtime_id=target.runtime_id,
+                runtime_generation=target.runtime_generation,
+                job_id=job_id,
+            )
+            runtime.commit_export_launch(lease_id, job_id)
+            self._command_router._accept_export_runtime_observation(
+                runtime,
+                observation,
+            )
+        finally:
+            self._delivery_dispatching = False
+            self._project_delivery_queue_all()
+
+    def save_delivery_report(self, task_id: str) -> None:
+        runtime = self._delivery_runtime_for(task_id)
+        if runtime is None:
+            return
+        task = runtime.delivery_owner.task(task_id)
+        if task is None:
+            return
+        default = Path(
+            self._delivery_user_path(
+                f"{task.request.project_name}-{task_id}.json"
+            )
+        )
+        path, _filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Save delivery report"),
+            str(default),
+            self.tr("JSON report (*.json)"),
+        )
+        if not path:
+            return
+        error = runtime.save_delivery_report(task_id, Path(path))
+        if error is not None:
+            _MessageDialog.choose(
+                self,
+                title=self.tr("Delivery report"),
+                message=error,
+                actions=(
+                    _DialogAction("ok", self.tr("OK"), primary=True),
+                ),
+                default="ok",
+            )
+
+    def choose_delivery_reexport_target(self, task_id: str) -> None:
+        runtime = self._delivery_runtime_for(task_id)
+        if runtime is None:
+            return
+        task = runtime.delivery_owner.task(task_id)
+        if task is None:
+            return
+        path, _filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Deliver this frozen version to a new target"),
+            task.request.video_target_path,
+            self.tr("MP4 video (*.mp4)"),
+        )
+        if not path:
+            return
+        target = Path(path)
+        if target.suffix.lower() != ".mp4":
+            _MessageDialog.choose(
+                self,
+                title=self.tr("Deliver this frozen version"),
+                message=self.tr("The video target must use the .mp4 suffix."),
+                actions=(
+                    _DialogAction("ok", self.tr("OK"), primary=True),
+                ),
+                default="ok",
+            )
+            return
+        try:
+            observation = observe_local_file(target)
+        except ExportTargetObservationError:
+            observation = None
+        if observation is None or (
+            observation.existed
+            and not self._confirm_exact_export_overwrite(target)
+        ):
+            return
+        layout = DeliveryTargetLayout(
+            str(target.parent),
+            target.stem,
+        )
+        sidecar_observation = None
+        if task.request.settings.delivers_sidecar:
+            sidecar_path = layout.sidecar_path
+            try:
+                sidecar_observation = observe_local_file(sidecar_path)
+            except ExportTargetObservationError:
+                return
+            if (
+                sidecar_observation.existed
+                and not self._confirm_exact_export_overwrite(
+                    Path(sidecar_path)
+                )
+            ):
+                return
+        error = runtime.reexport_to_new_target(
+            task_id,
+            layout=layout,
+            video_target_observation=observation,
+            sidecar_target_observation=sidecar_observation,
+        )
+        if error is not None:
+            _MessageDialog.choose(
+                self,
+                title=self.tr("Deliver this frozen version"),
+                message=error.message,
+                actions=(
+                    _DialogAction("ok", self.tr("OK"), primary=True),
+                ),
+                default="ok",
+            )
+        self.delivery_queue_changed()
+
+    def enqueue_delivery(self) -> None:
+        """Freeze the visible draft into the current session queue."""
+
+        runtime = self._current_tab_runtime()
+        if runtime is None or runtime.export_runtime is None:
+            return
+        export_runtime = runtime.export_runtime
+        path_text = export_runtime.panel.video_target_path
+        if not path_text:
+            self._show_delivery_message(
+                "Choose a delivery target file before adding it to the "
+                "queue."
+            )
+            return
+        path = Path(path_text)
+        try:
+            observation = observe_local_file(path)
+        except ExportTargetObservationError:
+            self._show_delivery_message(
+                "The delivery target could not be observed."
+            )
+            return
+        payload = self._export_start_payload(runtime, path, observation)
+        if payload is None:
+            return
+        _observation, _task_id, error = export_runtime.enqueue_export(payload)
+        if error is not None:
+            self._show_delivery_message(error.message)
+            return
+        self.delivery_queue_changed()
+
+    def quick_export_delivery(self) -> None:
+        """Freeze and start the current draft with the stable default target.
+
+        Quick Export reuses the same freeze, preflight, coordinator and
+        publication path as Start; it only skips the target chooser by using a
+        deterministic file name next to the project. An existing file is never
+        overwritten without confirmation.
+        """
+
+        runtime = self._current_tab_runtime()
+        if runtime is None or runtime.export_runtime is None:
+            return
+        export_runtime = runtime.export_runtime
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None:
+            return
+        project_path = tab.path
+        stem = project_path.stem or "delivery"
+        target = project_path.with_name(f"{stem}-delivery.mp4")
+        try:
+            observation = observe_local_file(target)
+        except ExportTargetObservationError:
+            self._show_delivery_message(
+                "The Quick Export target could not be observed."
+            )
+            return
+        payload = self._export_start_payload(runtime, target, observation)
+        if payload is None:
+            return
+        target_snapshot = self._target_for_tab(tab)
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"export-invocation-{uuid4().hex}",
+                CommandId.EXPORT_START,
+                state.workspace_revision,
+                target=target_snapshot,
+            )
+        )
+        if result.status is CommandResultStatus.DIALOG_REQUIRED:
+            continuation = result.continuation
+            if continuation is None:
+                raise RuntimeError(
+                    "Quick Export lost its exact target continuation"
+                )
+            result = self._command_router.continue_pending(
+                continuation=continuation,
+                payload=payload,
+            )
+        self._accept_command_result(result)
+        self.delivery_queue_changed()
+
+    def _current_tab_runtime(self):
+        index = self._tabs.currentIndex()
+        if index < 0:
+            return None
+        widget = self._tabs.widget(index)
+        for runtime in self._tabs_by_id.values():
+            if runtime.page is widget:
+                return runtime
+        return None
+
+    def _show_delivery_message(self, message: str) -> None:
+        _MessageDialog.choose(
+            self,
+            title=self.tr("Delivery"),
+            message=message,
+            actions=(_DialogAction("ok", self.tr("OK"), primary=True),),
+            default="ok",
+        )
+
+    def choose_delivery_redelivery_targets(self, task_id: str) -> None:
+        """Recover only the failed outputs of one partial frozen version.
+
+        The already-published outputs are not part of the new request, so this
+        action can never silently overwrite them. Every recovered file needs its
+        own exact target confirmation before the new task is frozen.
+        """
+
+        runtime = self._delivery_runtime_for(task_id)
+        if runtime is None:
+            return
+        task = runtime.delivery_owner.task(task_id)
+        if task is None or not task.can_redeliver_failed:
+            return
+        kinds = task.recoverable_failed_kinds
+        layout = delivery_target_layout_for(task.request)
+        video_observation = None
+        sidecar_observation = None
+        for kind in kinds:
+            target_text = (
+                task.request.video_target_path
+                if kind is DeliveryTargetKind.VIDEO
+                else task.request.sidecar_target_path
+            )
+            if target_text is None:
+                return
+            target = Path(target_text)
+            try:
+                observation = observe_local_file(target)
+            except ExportTargetObservationError:
+                self._show_delivery_message(
+                    "The failed output target could not be observed."
+                )
+                return
+            if observation.existed and not (
+                self._confirm_exact_export_overwrite(target)
+            ):
+                return
+            if kind is DeliveryTargetKind.VIDEO:
+                video_observation = observation
+            else:
+                sidecar_observation = observation
+        error = runtime.redeliver_failed_targets(
+            task_id,
+            layout=layout,
+            video_target_observation=video_observation,
+            sidecar_target_observation=sidecar_observation,
+        )
+        if error is not None:
+            self._show_delivery_message(error.message)
+            return
+        self.delivery_queue_changed()
+
+    def _record_export_open_failure(self, origin) -> None:
+        target = origin.target
+        if target is None:
+            return
+        runtime = self._tabs_by_id.get(target.tab_id)
+        export_runtime = None if runtime is None else runtime.export_runtime
+        if export_runtime is None:
+            return
+        task = export_runtime.current_delivery_task()
+        if task is None or not task.state.is_terminal:
+            return
+        export_runtime.delivery_owner.record_open_result(
+            task.task_id,
+            DeliveryTargetKind.VIDEO,
+            "open_output_failed",
+        )
+        self._project_delivery_queue_all()
+
     def _confirm_export_retry_overwrite(
         self,
         runtime: "_TabRuntime",
@@ -16096,11 +16637,30 @@ class WorkspaceWindow(QMainWindow):
             observation = observe_local_file(target)
         except ExportTargetObservationError:
             return ExportStartCommandPayload(unobservable_path=target)
-        if not observation.existed:
-            return ExportStartCommandPayload(observation)
-        if not self._confirm_exact_export_overwrite(target, changed=True):
+        if observation.existed and not self._confirm_exact_export_overwrite(
+            target,
+            changed=True,
+        ):
             return _RETRY_OVERWRITE_DECLINED
-        return ExportStartCommandPayload(observation)
+        sidecar_observation = None
+        sidecar_path = export_runtime.expected_sidecar_path(str(target))
+        if sidecar_path is not None:
+            try:
+                sidecar_observation = observe_local_file(sidecar_path)
+            except ExportTargetObservationError:
+                return ExportStartCommandPayload(unobservable_path=target)
+            if (
+                sidecar_observation.existed
+                and not self._confirm_exact_export_overwrite(
+                    Path(sidecar_path),
+                    changed=True,
+                )
+            ):
+                return _RETRY_OVERWRITE_DECLINED
+        return ExportStartCommandPayload(
+            observation,
+            sidecar_observation=sidecar_observation,
+        )
 
     def _confirm_exact_export_overwrite(
         self,

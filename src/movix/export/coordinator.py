@@ -11,7 +11,11 @@ from uuid import uuid4
 
 from movix.core import LocalFileObservation, Time
 from movix.media import LutLibrary, default_lut_library
-from movix.program import ProgramEvaluationSuccess, ProgramFullSemantics
+from movix.program import (
+    ProgramEvaluationSuccess,
+    ProgramFullSemantics,
+    ProgramRangeSemantics,
+)
 
 from .backend import (
     ExportBackendRequest,
@@ -283,22 +287,43 @@ class ExportCoordinator:
         program: ProgramEvaluationSuccess,
         target_path: str,
         target_observation: LocalFileObservation,
+        plan: ExportPlan | None = None,
+        job_id: str | None = None,
     ) -> ExportState:
-        """Submit only an exact admitted Program and frozen delivery target."""
+        """Submit only an exact admitted Program and frozen delivery target.
+
+        A caller that already froze an exact plan (for example the Delivery
+        owner, which freezes a preset, an explicit range and a caption policy)
+        submits that immutable plan instead of rebuilding it here. A plan must
+        always belong to the same Program project and timeline; the coordinator
+        never accepts a plan for another frozen result.
+        """
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
         if not isinstance(program.semantics, ProgramFullSemantics):
-            raise ValueError("Export requires FULL Program semantics")
+            if not isinstance(program.semantics, ProgramRangeSemantics):
+                raise ValueError("Export requires FULL or RANGE Program semantics")
         if not isinstance(target_observation, LocalFileObservation):
             raise TypeError(
                 "target_observation must be a LocalFileObservation"
             )
+        if plan is not None:
+            if not isinstance(plan, ExportPlan):
+                raise TypeError("plan must be an ExportPlan or None")
+            if (
+                plan.project_id != program.correlation.project_id
+                or plan.timeline_id != program.correlation.graph_id
+            ):
+                raise ValueError(
+                    "Export plan must belong to the submitted Program"
+                )
         with self._lock:
             self._ensure_accepting()
             self._ensure_no_active_job()
-            job_id = self._job_id_factory()
-            if not isinstance(job_id, str) or not job_id:
-                raise ValueError("job_id_factory must return a non-empty string")
+            if job_id is None:
+                job_id = self._job_id_factory()
+            elif not isinstance(job_id, str) or not job_id:
+                raise ValueError("job_id must be a non-empty string or None")
             canvas = program.semantics.header.canvas_intent.canvas
             preset_id = (
                 ExportPresetId.PORTRAIT_1080P_V0_1
@@ -306,11 +331,12 @@ class ExportCoordinator:
                 else ExportPresetId.LANDSCAPE_1080P_V0_1
             )
             try:
-                plan = build_export_plan(
-                    program,
-                    preset_id,
-                    lut_library=self._lut_library,
-                )
+                if plan is None:
+                    plan = build_export_plan(
+                        program,
+                        preset_id,
+                        lut_library=self._lut_library,
+                    )
                 spec = resolve_encoding_spec(
                     plan,
                     self._profile_family,

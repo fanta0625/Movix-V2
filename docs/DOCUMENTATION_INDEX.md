@@ -107,6 +107,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | ExportPlan、preset、segment、CFR/audio grid与source revision |
 | [EXPORT_BACKEND_V0_1.md](export/EXPORT_BACKEND_V0_1.md) | profile/spec/capability、颜色、PyAV backend、MP4验证与原子发布 |
 | [EXPORT_COORDINATION_V0_1.md](export/EXPORT_COORDINATION_V0_1.md) | job identity、state/progress、worker、cancel/retry/close与Qt导出协调 |
+| [DELIVERY_QUEUE_AND_REPORT_V0_1.md](export/DELIVERY_QUEUE_AND_REPORT_V0_1.md) | FC-08 交付用途/preset、显式 In/Out、冻结请求、当前会话队列、多文件成片+SRT、Retry/新目标、近期摘要与完整报告 |
 
 ### 3.4 Effects / Compositing 与 Color
 

@@ -681,6 +681,10 @@ class _ExportCommandRuntime(Protocol):
         self, payload: ExportStartCommandPayload
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]: ...
 
+    def enqueue_export(
+        self, payload: ExportStartCommandPayload
+    ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]: ...
+
     def cancel_export(
         self,
     ) -> tuple[ExportCommandObservation, EntityId, CommandOwnerError | None]: ...
@@ -900,6 +904,7 @@ class ExportStartCommandPayload:
 
     observation: LocalFileObservation | None = None
     unobservable_path: Path | None = None
+    sidecar_observation: LocalFileObservation | None = None
 
     def __post_init__(self) -> None:
         if (self.observation is None) == (self.unobservable_path is None):
@@ -923,6 +928,21 @@ class ExportStartCommandPayload:
             _absolute_path_shape(target, "unobservable_path")
         if target.suffix.lower() != ".mp4":
             raise ValueError("Export target must use the .mp4 suffix")
+        if self.sidecar_observation is not None:
+            if not isinstance(self.sidecar_observation, LocalFileObservation):
+                raise TypeError(
+                    "sidecar_observation must be a LocalFileObservation or None"
+                )
+            sidecar = Path(self.sidecar_observation.canonical_path)
+            _normalized_absolute_path(sidecar, "sidecar_target")
+            if sidecar.suffix.lower() != ".srt":
+                raise ValueError(
+                    "Export sidecar target must use the .srt suffix"
+                )
+            if sidecar == target:
+                raise ValueError(
+                    "Export video and sidecar targets must be distinct"
+                )
 
     @property
     def target(self) -> Path:
@@ -4817,9 +4837,9 @@ class _WorkspaceCommandProjectionOwner:
                 if project is None or not any(track.items for track in project.timeline.tracks):
                     reason = CommandReasonCode.TIMELINE_EMPTY
                 elif export is not None and export.active_job_id is not None:
-                    reason = CommandReasonCode.EXPORT_JOB_ACTIVE
-                elif workspace.export_slot.status is ExportSlotStatus.OCCUPIED:
-                    reason = CommandReasonCode.EXPORT_SLOT_BUSY
+                    # A delivery start while this tab already renders freezes
+                    # and queues a new task instead of replacing the active one.
+                    reason = None
             elif command_id is CommandId.EXPORT_CANCEL:
                 if export is None or export.active_job_id is None:
                     reason = CommandReasonCode.EXPORT_JOB_INACTIVE
@@ -7581,10 +7601,36 @@ class WorkspaceCommandRouter:
             )
         except WorkspaceOperationError as error:
             if error.code is WorkspaceOperationErrorCode.EXPORT_SLOT_OCCUPIED:
-                return self._command_rejected(
+                if is_retry:
+                    return self._command_rejected(
+                        origin,
+                        WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                        details=(
+                            (
+                                "reason_code",
+                                CommandReasonCode.EXPORT_SLOT_BUSY.value,
+                            ),
+                        ),
+                    )
+                # A delivery start while another tab holds the single global
+                # export slot freezes and queues instead of being rejected.
+                assert payload is not None
+                queued_observation, task_id, owner_error = (
+                    runtime.enqueue_export(payload)
+                )
+                self._projection.publish_export(queued_observation)
+                if owner_error is not None:
+                    return self._owner_error(origin, owner_error)
+                if task_id is None:
+                    raise RuntimeError(
+                        "Queued delivery launch returned no task identity"
+                    )
+                return WorkspaceCommandResult(
+                    CommandResultStatus.EXECUTED,
+                    origin.command_id,
                     origin,
-                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
-                    details=(("reason_code", CommandReasonCode.EXPORT_SLOT_BUSY.value),),
+                    self.snapshot(),
+                    target_snapshot=_snapshot_for_origin(self, origin),
                 )
             if error.code is WorkspaceOperationErrorCode.OPERATION_STALE:
                 return self._command_rejected(

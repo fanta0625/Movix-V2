@@ -15,6 +15,14 @@
 
 > 2026-07-17阶段重划：本文公开job/Qt行为保持不变。正式build、wheel/DLL、installer、SBOM、许可证材料和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的development/reference与正式分发门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，也不改变profile、provider、receipt或编码契约。
 
+## 1.1 FC-08 交付层（2026-11-01）
+
+用户可见的交付用途、preset、显式 Sequence In/Out、冻结请求、当前会话队列、多文件发布和报告由
+[`DELIVERY_QUEUE_AND_REPORT_V0_1.md`](DELIVERY_QUEUE_AND_REPORT_V0_1.md) 拥有。本文固定的是**执行**语义：每标签唯一
+`ExportCoordinator` 仍是 job state/progress/cancel/receipt 的 owner。交付层只做两件事：向 coordinator 提交它已冻结的
+不可变 `program + plan + job_id + target observation`，以及在收到 exact job 的 terminal 后记录逐目标结果。`ExportPlan`
+新增 `program_start` 以支持显式范围导出；全 Sequence 导出的行为不变。
+
 ## 2. 模块与依赖边界
 
 v0.11.3历史composition为：

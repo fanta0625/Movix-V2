@@ -78,6 +78,12 @@ class _WorkspaceExitDialog(QDialog):
         self._error_label.setText(error_message or "")
         self._error_label.setVisible(bool(error_message))
         layout.addWidget(self._error_label)
+        self._queue_label = QLabel(self)
+        self._queue_label.setWordWrap(True)
+        self._queue_label.setObjectName("workspace-exit-queue")
+        self._queue_label.setAccessibleName("Queued delivery tasks")
+        self._queue_label.setVisible(False)
+        layout.addWidget(self._queue_label)
 
         self._tree = QTreeWidget(self)
         self._tree.setObjectName("workspace-exit-summary")
@@ -134,6 +140,14 @@ class _WorkspaceExitDialog(QDialog):
     @property
     def summary_tree(self) -> QTreeWidget:
         return self._tree
+
+    def set_queue_summary(self, text: str) -> None:
+        """Show how many queued delivery tasks Exit will discard."""
+
+        if not isinstance(text, str):
+            raise TypeError("queue summary must be a string")
+        self._queue_label.setText(text)
+        self._queue_label.setVisible(bool(text))
 
     def set_tab_decision(
         self,

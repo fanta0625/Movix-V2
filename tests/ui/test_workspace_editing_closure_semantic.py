@@ -748,7 +748,7 @@ def test_export_writes_a_verified_short_program(
             description="Export to complete",
         )
         assert export.error_text() == ""
-        assert "已验证输出" in export.receipt_text()
+        assert "Verified output:" in export.receipt_text()
         assert target.is_file()
         with av.open(str(target)) as container:
             video = [

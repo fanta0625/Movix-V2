@@ -9563,6 +9563,291 @@ class SourceMonitorDriver(QtSemanticDriver):
 class ExportDriver(QtSemanticDriver):
     """Drive the product-bound Export panel and read its published state."""
 
+    def _panel(self) -> Any:
+        from PySide6.QtWidgets import QWidget
+
+        return self.find_child(
+            QWidget,
+            "movix-export-panel",
+            semantic="delivery panel",
+        )
+
+    def _widget(self, kind: Any, object_name: str, semantic: str) -> Any:
+        panel = self._panel()
+        widget = panel.findChild(kind, object_name)
+        if widget is None:
+            raise AssertionError(f"missing {semantic}")
+        return widget
+
+    def choose_purpose(self, row: int) -> None:
+        """Pick a delivery purpose through the real combo box."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._widget(
+            QComboBox,
+            "movix-export-purpose",
+            "delivery purpose",
+        )
+        self._click_widget(combo, description="delivery purpose")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(row):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def choose_preset(self, row: int) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._widget(
+            QComboBox,
+            "movix-export-preset",
+            "delivery preset",
+        )
+        self._click_widget(combo, description="delivery preset")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(row):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def choose_captions(self, row: int) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._widget(
+            QComboBox,
+            "movix-export-captions",
+            "caption delivery policy",
+        )
+        self._click_widget(combo, description="caption delivery policy")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(row):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def set_delivery_range_explicit(self, start: int, end: int) -> None:
+        """Switch to Sequence In/Out and type both frame bounds."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QRadioButton, QSpinBox
+
+        explicit = self._widget(
+            QRadioButton,
+            "movix-export-range-explicit",
+            "Sequence In/Out choice",
+        )
+        self._click_widget(explicit, description="Sequence In/Out choice")
+        for object_name, value in (
+            ("movix-export-range-in", start),
+            ("movix-export-range-out", end),
+        ):
+            spin = self._widget(
+                QSpinBox,
+                object_name,
+                object_name,
+            )
+            self._click_widget(spin, description=object_name)
+            QTest.keyClick(
+                spin,
+                Qt.Key.Key_A,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+            QTest.keyClicks(spin, str(value))
+            QTest.keyClick(spin, Qt.Key.Key_Tab)
+        self.process_events()
+
+    def set_delivery_range_full(self) -> None:
+        from PySide6.QtWidgets import QRadioButton
+
+        full = self._widget(
+            QRadioButton,
+            "movix-export-range-full",
+            "full Sequence choice",
+        )
+        self._click_widget(full, description="full Sequence choice")
+        self.process_events()
+
+    def click_check(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-check",
+            "check delivery button",
+        )
+        self._click_widget(button, description="check delivery button")
+
+    def click_enqueue(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-enqueue",
+            "add to queue button",
+        )
+        self._click_widget(button, description="add to queue button")
+
+    def click_quick_export(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-quick",
+            "Quick Export button",
+        )
+        self._click_widget(button, description="Quick Export button")
+
+    def click_clear_recent(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-clear-recent",
+            "clear recent deliveries button",
+        )
+        self._click_widget(button, description="clear recent deliveries")
+
+    def summary_text(self) -> str:
+        return self._label_text("movix-export-summary")
+
+    def blockers_text(self) -> str:
+        return self._label_text("movix-export-blockers")
+
+    def task_status_text(self) -> str:
+        return self._label_text("movix-export-task-status")
+
+    def queue_task_ids(self) -> tuple[str, ...]:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._widget(
+            QListWidget,
+            "movix-export-queue",
+            "delivery queue",
+        )
+        return tuple(
+            widget.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(widget.count())
+        )
+
+    def select_queue_row(self, row: int) -> None:
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._widget(
+            QListWidget,
+            "movix-export-queue",
+            "delivery queue",
+        )
+        item = widget.item(row)
+        if item is None:
+            raise AssertionError("delivery queue row is missing")
+        self._click_widget(widget, description="delivery queue")
+        widget.setCurrentRow(row)
+        self.process_events()
+
+    def toggle_queue_pause(self) -> None:
+        """Toggle the visible queue scheduling pause checkbox."""
+
+        from PySide6.QtWidgets import QCheckBox
+
+        checkbox = self._widget(
+            QCheckBox,
+            "movix-export-pause",
+            "queue pause checkbox",
+        )
+        self._click_widget(checkbox, description="queue pause checkbox")
+
+    def select_queue_task(self, task_id: str) -> None:
+        """Select one delivery task by its exact owner identity."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._widget(
+            QListWidget,
+            "movix-export-queue",
+            "delivery queue",
+        )
+        for row in range(widget.count()):
+            if widget.item(row).data(Qt.ItemDataRole.UserRole) == task_id:
+                self._click_widget(widget, description="delivery queue")
+                widget.setCurrentRow(row)
+                self.process_events()
+                return
+        raise AssertionError(f"delivery queue has no task {task_id}")
+
+    def click_queue_retry(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-queue-retry",
+            "retry selected delivery task button",
+        )
+        self._click_widget(button, description="retry selected task")
+
+    def redeliver_failed_enabled(self) -> bool:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-redeliver",
+            "deliver failed outputs button",
+        )
+        return bool(button.isEnabled())
+
+    def click_redeliver_failed(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-redeliver",
+            "deliver failed outputs button",
+        )
+        if not button.isEnabled():
+            raise AssertionError(
+                "deliver failed outputs is disabled for this task"
+            )
+        self._click_widget(button, description="deliver failed outputs")
+
+    def click_queue_remove(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-queue-remove",
+            "remove selected delivery task button",
+        )
+        self._click_widget(button, description="remove selected task")
+
+    def click_queue_down(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._widget(
+            QPushButton,
+            "movix-export-queue-down",
+            "move selected delivery task down button",
+        )
+        self._click_widget(button, description="move selected task down")
+
+    def preset_names(self) -> tuple[str, ...]:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._widget(
+            QComboBox,
+            "movix-export-preset",
+            "delivery preset",
+        )
+        return tuple(combo.itemText(row) for row in range(combo.count()))
+
     def _button(self, object_name: str, semantic: str) -> Any:
         from PySide6.QtWidgets import QPushButton
 
