@@ -46,6 +46,7 @@ from movix.editing.project_edits import (
     RollTrimEdit,
 )
 from tests.app.test_track_add_remove import stage_session
+from tests.core.support import video_baseline_for
 
 _EDIT_RATE = FrameRate(25)
 
@@ -67,6 +68,10 @@ def _project() -> Project:
         name="Camera",
         semantic_media_target=LocalSemanticMediaTarget(
             MediaPathFlavor.POSIX, "/media/camera.mov"
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            frame_rate=_EDIT_RATE,
         ),
         streams=(
             VideoStream(

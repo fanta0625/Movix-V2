@@ -40,7 +40,11 @@ from movix.editing import (
     ProjectEditStatus,
 )
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import insert_media_clip, make_caption_track
+from tests.core.support import (
+    insert_media_clip,
+    make_caption_track,
+    video_baseline_for,
+)
 
 
 def _make_project(
@@ -65,6 +69,11 @@ def _make_project(
         semantic_media_target=LocalSemanticMediaTarget(
             MediaPathFlavor.POSIX,
             "/media/test.mov",
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=Time.seconds(1),
+            frame_rate=FrameRate(30, 1),
         ),
         streams=(
             VideoStream(

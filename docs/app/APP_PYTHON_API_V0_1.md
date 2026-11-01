@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的显式导出名称（当前 353 项，以代码 `__all__` 为 oracle）；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的显式导出名称（以代码 `__all__` 为 oracle；数量从代码读取，不在本文手工同步）；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -72,6 +72,7 @@ Owner module：`movix.app.workspace`。
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | `movix.app.target_patch` | `MediaDragIdentity`, `MediaDropEvaluation`, `MediaDropNewTrack`, `MediaDropPlan`, `PatchComponent`, `SourceAvailability`, `SourceComponent`, `SourcePatch`, `TargetPatchBlocker`, `TargetPatchBlockerCode`, `TargetPatchEvaluation`, `TargetPatchSession`, `TargetTrackView`, `TrackTargetState`, `media_drag_identity`, `resolve_media_drop_plan`, `target_track_views` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28、§28.10、§28.13，`tests/app/test_target_patch.py`、`tests/app/test_media_drop_plan.py`，`tests/ui/test_qt_source_patch_track_target_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py` |
+| `movix.app.placement` | `AudioSelectionState`, `PLACEMENT_FRAME_SIZE_OUT_OF_RANGE`, `PLACEMENT_SOURCE_DISPLAY_SIZE_UNKNOWN`, `PlacementPlan`, `PlacementRequest`, `build_placement_plan`, `observed_video_display_extent`, `placement_audio_selection`, `placement_video_display_extent`, `placement_video_transform`, `plan_source_placement`, `plan_source_placement_request`, `presentation_ranges_for_asset`, `resolve_placement_plan`, `resolved_placement_window`, `single_placement_target`, `stable_audio_candidates`, `validate_audio_request`, `validate_video_request` | [Effects Contract §3.4.1](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#341-放置时-frame-size-默认set-to-frame-size2026-11-04-交付)，`tests/app/test_composite_placement_plan.py`、`tests/app/test_composite_placement_session.py`、`tests/app/test_placement_frame_size.py` |
 
 每个目标/补丁状态对象都是当前标签的 session-only 值，不进入 Project JSON、history、dirty 或 revision，也不建立第二 Project command bus。`TargetPatchSession` 由每个 Workspace 标签的 Source runtime 唯一拥有。
 
@@ -147,7 +148,7 @@ copy cache 与 Paste/Duplicate 计划都属于当前标签的 session-only 值�
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | `movix.app.canvas_selection` | `build_canvas_selection_projection` | [Effects Contract §9.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#95-画布多选与批量变换2026-10-28-交付)，`tests/app/test_batch_transform.py` |
-| `movix.app.batch_transform` | `BatchRotateGesture`, `BatchScaleGesture`, `BatchTransformGesture`, `BatchTransformKeyframePlan`, `BatchTransformMemberPlan`, `BatchTransformPlan`, `BatchTranslateGesture`, `plan_batch_transform` | [Effects Contract §9.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#95-画布多选与批量变换2026-10-28-交付)，`tests/app/test_batch_transform.py`、`tests/app/test_monitor_draft.py`、`tests/ui/test_qt_canvas_multi_selection_semantic.py` |
+| `movix.app.batch_transform` | `BatchFitGesture`, `BatchRotateGesture`, `BatchScaleGesture`, `BatchTransformGesture`, `BatchTransformKeyframePlan`, `BatchTransformMemberPlan`, `BatchTransformPlan`, `BatchTranslateGesture`, `ClipFitMode`, `plan_batch_transform` | [Effects Contract §9.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#95-画布多选与批量变换2026-10-28-交付)、[§9.8](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#98-显式完整显示--铺满画布2026-11-04-交付)，`tests/app/test_batch_transform.py`、`tests/app/test_frame_size_fit.py`、`tests/app/test_monitor_draft.py`、`tests/ui/test_qt_canvas_multi_selection_semantic.py`、`tests/ui/test_qt_frame_size_fit_semantic.py` |
 
 ## 3. 公开边界说明
 

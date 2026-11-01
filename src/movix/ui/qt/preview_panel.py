@@ -91,6 +91,7 @@ from movix.app import (
     BatchTranslateGesture,
     BatchTransformPlan,
     ClipAnimationPreset,
+    ClipFitMode,
     MonitorClipTransformDraft,
     MonitorEffectDraft,
     MonitorVideoParameterDraft,
@@ -2159,6 +2160,8 @@ class _ClipCompositingPanel(QWidget):
     keyframe_parameter_selected = Signal(object)
     # One of the six single-object canvas alignments.
     alignment_requested = Signal(object)
+    # One explicit frame-size intent for the bound Clip: ``ClipFitMode``.
+    frame_size_requested = Signal(object)
 
     _FIELD_OBJECT_NAMES = {
         "position_x": "movix-preview-transform-x",
@@ -2530,6 +2533,51 @@ class _ClipCompositingPanel(QWidget):
         align_row_layout.addStretch(1)
         layout.addLayout(align_row_layout, align_row, 0, 1, 4)
 
+        # Explicit frame-size operations: one absolute scale/position
+        # submission each, reusing the existing Transform command and its
+        # keyframe policy. They are Clip composition, not monitor zoom.
+        frame_size_row = align_row + 1
+        frame_size_layout = QHBoxLayout()
+        frame_size_layout.setContentsMargins(0, 0, 0, 0)
+        frame_size_layout.setSpacing(2)
+        self._frame_size_buttons: dict[ClipFitMode, QPushButton] = {}
+        for mode, label, tooltip in (
+            (
+                ClipFitMode.FIT,
+                self.tr("Fit to Frame"),
+                self.tr(
+                    "Scale the whole picture to fit inside the canvas, keeping "
+                    "every visible part and centering it. Rotation, Crop, "
+                    "effects and keyframes are preserved."
+                ),
+            ),
+            (
+                ClipFitMode.FILL,
+                self.tr("Fill Frame"),
+                self.tr(
+                    "Scale the picture to cover the canvas; the overflow is "
+                    "cropped. Rotation, Crop, effects and keyframes are "
+                    "preserved."
+                ),
+            ),
+        ):
+            button = QPushButton(label, self)
+            button.setObjectName(f"movix-preview-frame-size-{mode.value}")
+            button.setAccessibleName(label)
+            button.setToolTip(tooltip)
+            button.setMinimumWidth(0)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+            )
+            button.clicked.connect(
+                lambda _checked=False, value=mode: (
+                    self.frame_size_requested.emit(value)
+                )
+            )
+            frame_size_layout.addWidget(button, 1)
+            self._frame_size_buttons[mode] = button
+        layout.addLayout(frame_size_layout, frame_size_row, 0, 1, 4)
+
         self._reset_transform_button = QPushButton(
             self.tr("Reset Transform"), self
         )
@@ -2562,7 +2610,7 @@ class _ClipCompositingPanel(QWidget):
         ))
         self._reset_blend_button.clicked.connect(self._reset_blend_mode)
         reset_layout.addWidget(self._reset_blend_button, 1)
-        layout.addLayout(reset_layout, align_row + 1, 0, 1, 4)
+        layout.addLayout(reset_layout, frame_size_row + 1, 0, 1, 4)
         # The Clip time map stays collapsed until the user asks for it: the
         # narrow Inspector keeps its current minimum width, and the expanded
         # section is a normal row inside the page's existing scroll area.
@@ -2885,6 +2933,8 @@ class _ClipCompositingPanel(QWidget):
         self._freeze_button.setEnabled(enabled)
         self._blend_combo.setEnabled(enabled)
         self._reset_transform_button.setEnabled(enabled)
+        for button in self._frame_size_buttons.values():
+            button.setEnabled(enabled)
         self._reset_opacity_button.setEnabled(enabled)
         self._reset_blend_button.setEnabled(enabled)
         for button in self._alignment_buttons.values():
@@ -5089,6 +5139,8 @@ class ReferencePreviewPanel(QWidget):
     keyframe_reset_from_dot_requested = Signal(object)
     # One of the six single-object canvas alignments.
     alignment_requested = Signal(object)
+    # One explicit frame-size intent for one Clip: ``ClipFitMode``.
+    frame_size_requested = Signal(object)
     # ``(clip_id, preset, duration_frames)`` for one animation preset.
     animation_preset_requested = Signal(object, object, int)
     # One context-menu request from the Program canvas at a global position.
@@ -5419,6 +5471,9 @@ class ReferencePreviewPanel(QWidget):
         )
         self._compositing_panel.alignment_requested.connect(
             self.alignment_requested.emit
+        )
+        self._compositing_panel.frame_size_requested.connect(
+            self.frame_size_requested.emit
         )
         self._compositing_panel.parameter_draft_previewed.connect(
             self.parameter_draft_previewed.emit

@@ -278,7 +278,10 @@ from movix.app.batch_transform import (
     BATCH_TRANSFORM_POSITION_OUT_OF_RANGE,
     BATCH_TRANSFORM_SCALE_OUT_OF_RANGE,
     BATCH_TRANSFORM_TRACK_LOCKED,
+    BatchFitGesture,
     BatchTransformPlan,
+    ClipFitMode,
+    plan_batch_transform,
 )
 from movix.app.canvas_selection import build_canvas_selection_projection
 from movix.app.clip_compositing import build_clip_compositing_projection
@@ -5245,6 +5248,11 @@ class WorkspaceWindow(QMainWindow):
                 self._on_canvas_alignment_requested(owned, alignment)
             )
         )
+        preview_panel.frame_size_requested.connect(
+            lambda mode, owned=runtime: (
+                self._on_frame_size_requested(owned, mode)
+            )
+        )
         preview_panel.animation_preset_requested.connect(
             lambda clip_id, preset, frames, owned=runtime: (
                 self._on_animation_preset_requested(
@@ -7786,6 +7794,65 @@ class WorkspaceWindow(QMainWindow):
             AnimatableParameter.POSITION,
             PositionValue(target.position_x, target.position_y),
         )
+
+    def _on_frame_size_requested(
+        self,
+        runtime: _TabRuntime,
+        mode: object,
+    ) -> WorkspaceCommandResult | None:
+        """Fit or fill the selected video Clip's picture to the canvas.
+
+        This is an explicit absolute frame-size operation on the Clip its own
+        Inspector owns, so it reuses the existing batch Transform command and
+        its policy instead of inventing a second command: one atomic
+        submission, one history entry, one Undo. The basis is the object's
+        visible box on the current Program frame (the same Crop-aware,
+        rotation-aware geometry the canvas draws); rotation, Crop, effects,
+        opacity, mirror and existing keyframes are preserved, and an animated
+        parameter is only rewritten through a keyframe that already sits on
+        this frame.
+        """
+
+        if not isinstance(mode, ClipFitMode):
+            return None
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            self.statusBar().showMessage(
+                self.tr("Select one video Clip to fit it to the frame."),
+                5_000,
+            )
+            return None
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is None:
+            return None
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return None
+        selection = build_canvas_selection_projection(
+            project,
+            selected_clip_ids=(clip_id,),
+            primary_clip_id=clip_id,
+            program_time=self._playhead_for_tab(tab),
+            project_revision=tab.project_revision,
+        )
+        plan = plan_batch_transform(selection, BatchFitGesture(mode))
+        if isinstance(plan, str):
+            self.statusBar().showMessage(
+                self._batch_transform_reason_text(plan), 5_000
+            )
+            return None
+        result = self._dispatch_batch_transform(runtime, plan)
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Fitted the clip to the frame.")
+                if mode is ClipFitMode.FIT
+                else self.tr("Filled the frame with the clip."),
+                5_000,
+            )
+        return result
 
     def _clip_alignment_reason_text(self, reason: str) -> str:
         """Translate one alignment refusal reason into explicit user text."""

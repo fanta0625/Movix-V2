@@ -1363,6 +1363,9 @@ def resolve_media_drop_plan(
     tracks: Iterable[TargetTrackView],
     target_track_id: str | None,
     at: Time,
+    asset: object | None = None,
+    canvas: object | None = None,
+    observation: object | None = None,
 ) -> MediaDropEvaluation:
     """Resolve one direct-manipulation Media Panel drop into a placement plan.
 
@@ -1381,6 +1384,15 @@ def resolve_media_drop_plan(
     (``TE-REQ-113``); with any existing Track it is the explicit new-Track
     canvas outside every real lane and the plan takes the exact pointer time
     (``TE-REQ-117``).
+
+    ``asset``, ``canvas`` and ``observation`` are the facts the placement-time
+    frame-size default needs: the Asset whose video source participates, the
+    Sequence canvas and (when the drop flow has one) the fresh media
+    observation. The default is resolved once, here, through
+    :func:`movix.app.placement.placement_video_transform` and frozen into the
+    plan's video component, so the ghost, command and commit share one
+    composition and one history entry. Omitting them means no frame-size
+    default was requested and the identity Transform is used.
     """
     if not isinstance(availability, SourceAvailability):
         raise TypeError("availability must be a SourceAvailability")
@@ -1424,6 +1436,9 @@ def resolve_media_drop_plan(
             at=at,
             participants=participants,
             blockers=blockers,
+            asset=asset,
+            canvas=canvas,
+            observation=observation,
         )
 
     drop_track = track_by_id.get(target_track_id)
@@ -1452,6 +1467,9 @@ def resolve_media_drop_plan(
         at=at,
         participants=participants,
         blockers=blockers,
+        asset=asset,
+        canvas=canvas,
+        observation=observation,
     )
 
 
@@ -1464,6 +1482,9 @@ def _resolve_composite_drop(
     at: Time,
     participants: tuple[SourceComponent, ...],
     blockers: list[TargetPatchBlocker],
+    asset: object | None = None,
+    canvas: object | None = None,
+    observation: object | None = None,
 ) -> MediaDropEvaluation:
     """One composite drop on one ``MEDIA`` lane (ADR-0008).
 
@@ -1496,6 +1517,50 @@ def _resolve_composite_drop(
         if any(item.code is code and item.component is component for item in blockers):
             return
         blockers.append(TargetPatchBlocker.build(code, component=component))
+
+    from .placement import placement_video_transform
+
+    video_transform = None
+    video_participant = next(
+        (
+            item
+            for item in participants
+            if item.component is PatchComponent.VIDEO
+        ),
+        None,
+    )
+    if (
+        video_participant is not None
+        and video_participant.resolved_stream_id is not None
+        and asset is not None
+        and canvas is not None
+    ):
+        try:
+            from movix.core import VideoStream
+
+            video_stream = asset.get_stream(  # type: ignore[attr-defined]
+                video_participant.resolved_stream_id
+            )
+            assert isinstance(video_stream, VideoStream)
+            video_transform = placement_video_transform(
+                canvas=canvas,  # type: ignore[arg-type]
+                asset=asset,  # type: ignore[arg-type]
+                stream=video_stream,
+                observation=observation,
+            )
+        except CoreError as error:
+            # The drop cannot promise a composition for a source whose display
+            # size is not admitted; report it through the existing blocker
+            # mechanism instead of placing an un-fitted picture.
+            add(
+                TargetPatchBlockerCode.SOURCE_NOT_READY,
+                PatchComponent.VIDEO,
+            )
+            return MediaDropEvaluation(
+                asset_id=asset_id,
+                plan=None,
+                blockers=tuple(blockers),
+            )
 
     if drop_track is not None and drop_track.locked:
         add(TargetPatchBlockerCode.TARGET_LOCKED)
@@ -1559,6 +1624,9 @@ def _resolve_composite_drop(
             source_range,
             presentation_offset=window.start,
             stream_duration=window.end - window.start,
+            video_transform=(
+                video_transform if kind is ElementKind.VIDEO else None
+            ),
         )
 
     components: list[PlacementComponent] = []

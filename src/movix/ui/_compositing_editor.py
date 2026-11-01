@@ -36,6 +36,10 @@ from movix.core import (
     TimeRange,
     VideoDisplayTransform,
 )
+from movix.core import (
+    canvas_display_extent as _core_canvas_display_extent,
+    source_display_extent as _core_source_display_extent,
+)
 
 __all__ = [
     "CLIP_ALIGNMENT_NOT_VISIBLE",
@@ -417,44 +421,30 @@ def source_display_extent(
 ) -> tuple[Fraction, Fraction]:
     """Return the source display ``(width, height)`` in square display pixels.
 
-    Mirrors the shared compositor geometry (Contract §6.4): the Core display
-    transform is applied first (its 90/270 quarter turn swaps the raster axes),
-    then the source PAR applies exactly once to the pre-rotation horizontal
-    axis, which is the display height after a quarter turn.
+    The exact conversion is owned by ``movix.core`` so the placement default,
+    the explicit frame-size operations and this editor geometry cannot drift:
+    display transform first (90/270 swaps the raster axes), then the source PAR
+    once on the pre-rotation horizontal axis.
     """
 
-    for value, name in (
-        (coded_width_pixels, "coded_width_pixels"),
-        (coded_height_pixels, "coded_height_pixels"),
-    ):
-        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            raise ValueError(f"{name} must be a positive integer")
-    if (
-        not isinstance(pixel_aspect_ratio, Fraction)
-        or pixel_aspect_ratio <= 0
-    ):
-        raise ValueError("pixel_aspect_ratio must be a positive Fraction")
-    if not isinstance(display_transform, VideoDisplayTransform):
-        raise TypeError("display_transform must be a VideoDisplayTransform")
-    quarter_turn = display_transform.rotation_degrees_cw in (90, 270)
-    width = Fraction(coded_width_pixels)
-    height = Fraction(coded_height_pixels)
-    if quarter_turn:
-        # After the quarter turn the raster is H x W; PAR scales the original
-        # horizontal axis, now the display height.
-        return height, width * pixel_aspect_ratio
-    return width * pixel_aspect_ratio, height
+    return _core_source_display_extent(
+        coded_width_pixels,
+        coded_height_pixels,
+        pixel_aspect_ratio,
+        display_transform,
+    )
 
 
 def canvas_display_extent(canvas: ProgramCanvas) -> tuple[Fraction, Fraction]:
-    """Return the canvas display ``(width, height)`` in square pixels."""
+    """Return the canvas display ``(width, height)`` in square display pixels.
 
-    if not isinstance(canvas, ProgramCanvas):
-        raise TypeError("canvas must be a ProgramCanvas")
-    return (
-        Fraction(canvas.width_pixels) * canvas.pixel_aspect_ratio,
-        Fraction(canvas.height_pixels),
-    )
+    Owned by ``movix.core``: the canvas display grid is
+    ``(width_pixels × pixel_aspect_ratio) × height_pixels`` and is the unit of
+    every Clip Transform position, so the editor and the persisted values use
+    exactly one definition.
+    """
+
+    return _core_canvas_display_extent(canvas)
 
 
 def _clip_rotation(degrees: float) -> tuple[float, float]:

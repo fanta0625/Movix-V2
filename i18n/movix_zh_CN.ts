@@ -3156,6 +3156,10 @@ Replace this exact file?
     <message><source>Zoom</source><translation>监看缩放</translation></message>
     <message><source>Monitor zoom</source><translation>监看视图缩放</translation></message>
     <message><source>Reset Transform</source><translation>重置变换</translation></message>
+    <message><source>Fit to Frame</source><translation>完整显示</translation></message>
+    <message><source>Fill Frame</source><translation>铺满画布</translation></message>
+    <message><source>Scale the whole picture to fit inside the canvas, keeping every visible part and centering it. Rotation, Crop, effects and keyframes are preserved.</source><translation>等比缩放整个画面，使可见部分完整显示在画布内并居中。旋转、裁剪、特效与关键帧均保留。</translation></message>
+    <message><source>Scale the picture to cover the canvas; the overflow is cropped. Rotation, Crop, effects and keyframes are preserved.</source><translation>等比放大画面铺满画布，超出的部分会被裁切。旋转、裁剪、特效与关键帧均保留。</translation></message>
     <message><source>Reset Clip Opacity</source><translation>重置片段不透明度</translation></message>
     <message><source>Restore position, scale, rotation and mirror; keep opacity.</source><translation>恢复默认位置、缩放、旋转和镜像，保留不透明度。</translation></message>
     <message><source>Mirror</source><translation>镜像</translation></message>
@@ -6088,7 +6092,19 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
  <context>
     <name>WorkspaceWindow</name>
     <message><source>The failed output target could not be observed.</source><translation>无法观察失败的输出目标。</translation></message>
- </context>
+     <message>
+        <source>Select one video Clip to fit it to the frame.</source>
+        <translation>请选择一个视频片段再做画布适配。</translation>
+    </message>
+    <message>
+        <source>Fitted the clip to the frame.</source>
+        <translation>已让片段完整显示在画布内。</translation>
+    </message>
+    <message>
+        <source>Filled the frame with the clip.</source>
+        <translation>已让片段铺满画布。</translation>
+    </message>
+</context>
   <context>
     <name>_RecordRangeBar</name>
     <message>

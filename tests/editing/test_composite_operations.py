@@ -13,6 +13,8 @@ from fractions import Fraction
 import pytest
 
 from movix.core import (
+    ContainerStreamBinding,
+    StreamKind,
     AudioStream,
     CoreError,
     ErrorCode,
@@ -34,7 +36,10 @@ from movix.editing._operations import (
     overwrite_clip,
     place_clip,
 )
-from tests.core.support import local_media_target
+from tests.core.support import (
+    local_media_target,
+    video_baseline_for,
+)
 
 _EDIT_RATE = FrameRate(25)
 _VIDEO_OFFSET = Time.seconds(1)
@@ -62,12 +67,19 @@ def _project(*, locked: bool = False, second_track: bool = False) -> Project:
         asset_id="asset-1",
         name="Camera",
         semantic_media_target=local_media_target("media/camera.mov"),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=_VIDEO_OFFSET,
+            frame_rate=_EDIT_RATE,
+            container_stream_index=0,
+        ),
         streams=(
             VideoStream(
                 "stream-v",
                 Time.seconds(20),
                 frame_rate=_EDIT_RATE,
                 presentation_offset=_VIDEO_OFFSET,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
             ),
             AudioStream(
                 "stream-a1",

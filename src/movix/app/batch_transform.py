@@ -26,12 +26,31 @@ Policy (Effects Contract §9.5):
 * a member that is animated with a point on this frame updates that point, and
   its static value is left untouched;
 * an out-of-range candidate is refused before construction, never clamped.
+
+A :class:`BatchFitGesture` (explicit "fit picture" / "fill frame") is an
+absolute form of the same submission: it reuses this plan, the same policy and
+the same one-transaction command so there is no second batch path. It writes
+only scale and position and keeps rotation, Crop, effects, opacity, blend mode
+and the existing keyframe policy.
+
+Its basis is the object's current **visible picture** on this frame - the same
+Crop-aware, rotation-aware, mirrored and source-display-oriented quad the
+Program Monitor draws:
+
+* ``FIT``: the axis-aligned bound of that quad must land inside the canvas, so
+  the whole visible picture stays visible;
+* ``FILL``: the actual quad must **contain the canvas**. The axis-aligned bound
+  is not a valid basis here: a rotated rectangle whose bound covers the canvas
+  still leaves the canvas corners outside the picture. The factor is therefore
+  derived from the quad's own edge lengths and orientation so that every canvas
+  corner lies inside the transformed picture.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import Enum
 from fractions import Fraction
 
 from movix.core import (
@@ -46,9 +65,11 @@ from movix.core import (
 from movix.ui._compositing_editor import (
     CanvasObject,
     CanvasSelectionProjection,
+    canvas_display_extent,
     canvas_object_bounds,
     display_delta_to_fraction,
     source_center_display,
+    visible_quad_display,
 )
 
 __all__ = [
@@ -59,6 +80,7 @@ __all__ = [
     "BATCH_TRANSFORM_POSITION_OUT_OF_RANGE",
     "BATCH_TRANSFORM_SCALE_OUT_OF_RANGE",
     "BATCH_TRANSFORM_TRACK_LOCKED",
+    "BatchFitGesture",
     "BatchRotateGesture",
     "BatchScaleGesture",
     "BatchTransformGesture",
@@ -66,6 +88,7 @@ __all__ = [
     "BatchTransformMemberPlan",
     "BatchTransformPlan",
     "BatchTranslateGesture",
+    "ClipFitMode",
     "plan_batch_transform",
 ]
 
@@ -136,6 +159,38 @@ class BatchRotateGesture:
 BatchTransformGesture = (
     BatchTranslateGesture | BatchScaleGesture | BatchRotateGesture
 )
+
+
+class ClipFitMode(str, Enum):
+    """Closed frame-size intent of one explicit fit/fill operation.
+
+    ``FIT`` shows the whole visible picture inside the canvas (letterbox or
+    pillarbox); ``FILL`` covers the canvas and lets the overflow be cropped.
+    Both are uniform, so neither stretches the picture or changes its rotation,
+    Crop, effects or opacity.
+    """
+
+    FIT = "fit"
+    FILL = "fill"
+
+
+@dataclass(frozen=True, slots=True)
+class BatchFitGesture:
+    """Frame one object's visible picture to the Program canvas.
+
+    Unlike the pointer gestures this is an absolute request: the submitted
+    Transform is the one that makes the object's current **visible** box
+    (Crop-aware and rotation-aware, the same box the canvas draws) exactly fit
+    or cover the canvas, centered. Rotation, Crop, effects, opacity and the
+    horizontal mirror are preserved; only scale and position are written.
+    """
+
+    mode: ClipFitMode
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.mode, ClipFitMode):
+            raise TypeError("mode must be a ClipFitMode")
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,7 +302,12 @@ def plan_batch_transform(
         raise TypeError("selection must be a CanvasSelectionProjection")
     if not isinstance(
         gesture,
-        (BatchTranslateGesture, BatchScaleGesture, BatchRotateGesture),
+        (
+            BatchTranslateGesture,
+            BatchScaleGesture,
+            BatchRotateGesture,
+            BatchFitGesture,
+        ),
     ):
         raise TypeError("gesture must be a closed batch gesture value")
     if selection.inactive_selected_clip_ids:
@@ -291,11 +351,13 @@ def plan_batch_transform(
 
 def _mapped_transform(
     member: CanvasObject,
-    gesture: BatchTransformGesture,
+    gesture: BatchTransformGesture | BatchFitGesture,
     pivot: tuple[float, float],
 ) -> ClipTransform | str:
     """Return one member's mapped visual Transform, or a refusal token."""
 
+    if isinstance(gesture, BatchFitGesture):
+        return _frame_size_candidate(member, gesture.mode)
     transform = member.transform
     if isinstance(gesture, BatchTranslateGesture):
         position_x = transform.position_x + gesture.delta_x
@@ -346,6 +408,183 @@ def _mapped_transform(
         rotation_degrees_cw=rotation,
         # A batch gesture never changes the Clip's horizontal mirror; carrying
         # it through keeps the candidate the exact picture the user sees.
+        mirror_horizontal=transform.mirror_horizontal,
+    )
+
+
+_RATIO_GRID = 1_000_000
+"""The bounded exact-Fraction grid every display ratio is expressed on."""
+
+
+def _covering_ratio(value: float) -> Fraction:
+    """Round one display ratio up onto the bounded Fraction grid.
+
+    ``FILL`` must cover the canvas, so a rounded-down ratio could leave a
+    sub-pixel gap at a canvas corner. A ratio that is already representable on
+    the 1e-6 grid (every axis-aligned case, e.g. ``16/9`` for a quarter-turned
+    16:9 picture) is returned exactly; any other ratio is rounded up on that
+    same grid, which is at most 1e-6 larger — far below one display pixel on any
+    canvas.
+    """
+
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError("a covering ratio must be finite and positive")
+    exact = Fraction(value).limit_denominator(_RATIO_GRID)
+    if abs(float(exact) - value) <= 1e-12:
+        return exact
+    return Fraction(math.ceil(value * _RATIO_GRID), _RATIO_GRID)
+
+
+def _fit_ratio_and_center(
+    member: CanvasObject,
+) -> tuple[Fraction, float, float] | str:
+    """Ratio and center that keep the whole visible picture inside the canvas.
+
+    The axis-aligned bound of the transformed quad is the correct basis here:
+    the quad lies inside the canvas rectangle exactly when its bound does.
+    """
+
+    bounds = canvas_object_bounds(member)
+    if bounds is None:
+        return BATCH_TRANSFORM_MEMBER_NOT_VISIBLE
+    width = bounds[2] - bounds[0]
+    height = bounds[3] - bounds[1]
+    if width <= 0.0 or height <= 0.0:
+        return BATCH_TRANSFORM_DEGENERATE_GESTURE
+    canvas_width, canvas_height = canvas_display_extent(
+        member.projection.canvas
+    )
+    factor = min(
+        float(canvas_width) / width,
+        float(canvas_height) / height,
+    )
+    if not math.isfinite(factor) or factor <= 0.0:
+        return BATCH_TRANSFORM_DEGENERATE_GESTURE
+    return (
+        display_delta_to_fraction(factor),
+        (bounds[0] + bounds[2]) / 2.0,
+        (bounds[1] + bounds[3]) / 2.0,
+    )
+
+
+def _fill_ratio_and_center(
+    member: CanvasObject,
+) -> tuple[Fraction, float, float] | str:
+    """Ratio and center that make the visible picture cover the whole canvas.
+
+    A rotated picture's axis-aligned bound can cover the canvas while all four
+    canvas corners stay outside the picture, so the factor is solved on the quad
+    itself. In the quad's own frame the canvas is a rotated rectangle; the
+    uniform factor that contains it is
+
+    ``max((W|c| + H|s|) / quad_width, (W|s| + H|c|) / quad_height)``
+
+    where ``(c, s)`` is the quad's unit edge direction and ``(W, H)`` the canvas
+    display extent. Centering is optimal for two centrally symmetric convex
+    shapes, so the picture center is moved onto the canvas center.
+    """
+
+    points = visible_quad_display(
+        member.projection, local_time=member.local_time
+    )
+    if not points:
+        return BATCH_TRANSFORM_MEMBER_NOT_VISIBLE
+    center_x = sum(point[0] for point in points) / len(points)
+    center_y = sum(point[1] for point in points) / len(points)
+    edge_x = (
+        points[1][0] - points[0][0],
+        points[1][1] - points[0][1],
+    )
+    edge_y = (
+        points[3][0] - points[0][0],
+        points[3][1] - points[0][1],
+    )
+    length_x = math.hypot(*edge_x)
+    length_y = math.hypot(*edge_y)
+    if (
+        not math.isfinite(length_x)
+        or not math.isfinite(length_y)
+        or length_x <= 0.0
+        or length_y <= 0.0
+    ):
+        return BATCH_TRANSFORM_DEGENERATE_GESTURE
+    # Absolute direction components: the same factor serves the mirrored quad,
+    # because a reflection only flips the edge direction, never its angle to
+    # the canvas axes.
+    cosine = abs(edge_x[0]) / length_x
+    sine = abs(edge_x[1]) / length_x
+    canvas_width, canvas_height = canvas_display_extent(
+        member.projection.canvas
+    )
+    width = float(canvas_width)
+    height = float(canvas_height)
+    factor = max(
+        (width * cosine + height * sine) / length_x,
+        (width * sine + height * cosine) / length_y,
+    )
+    if not math.isfinite(factor) or factor <= 0.0:
+        return BATCH_TRANSFORM_DEGENERATE_GESTURE
+    return _covering_ratio(factor), center_x, center_y
+
+
+def _frame_size_candidate(
+    member: CanvasObject,
+    mode: ClipFitMode,
+) -> ClipTransform | str:
+    """Return the Transform that fits or fills one member's visible picture.
+
+    ``FIT`` keeps the whole visible picture inside the canvas; ``FILL`` makes
+    the visible picture contain the whole canvas (cropping the overflow). Both
+    keep the source anchor, rotation and mirror and only resolve ``scale`` and
+    ``position``: scaling around the visible picture center and then moving that
+    center onto the canvas center is expressed by
+    ``position' = ratio * (canvas_center + position - picture_center)``.
+    ``position`` therefore stays in the existing canvas-center-offset unit and
+    is never written as half the canvas size.
+    """
+
+    resolved = (
+        _fill_ratio_and_center(member)
+        if mode is ClipFitMode.FILL
+        else _fit_ratio_and_center(member)
+    )
+    if isinstance(resolved, str):
+        return resolved
+    ratio, center_x, center_y = resolved
+    transform = member.transform
+    scale = transform.scale * ratio
+    if scale < CLIP_TRANSFORM_SCALE_MIN or scale > CLIP_TRANSFORM_SCALE_MAX:
+        return BATCH_TRANSFORM_SCALE_OUT_OF_RANGE
+    canvas_width, canvas_height = canvas_display_extent(
+        member.projection.canvas
+    )
+    factor = float(ratio)
+    position_x = display_delta_to_fraction(
+        factor
+        * (
+            float(canvas_width) / 2.0
+            + float(transform.position_x)
+            - center_x
+        )
+    )
+    position_y = display_delta_to_fraction(
+        factor
+        * (
+            float(canvas_height) / 2.0
+            + float(transform.position_y)
+            - center_y
+        )
+    )
+    if (
+        abs(position_x) > CLIP_TRANSFORM_POSITION_LIMIT
+        or abs(position_y) > CLIP_TRANSFORM_POSITION_LIMIT
+    ):
+        return BATCH_TRANSFORM_POSITION_OUT_OF_RANGE
+    return ClipTransform(
+        position_x=position_x,
+        position_y=position_y,
+        scale=scale,
+        rotation_degrees_cw=transform.rotation_degrees_cw,
         mirror_horizontal=transform.mirror_horizontal,
     )
 

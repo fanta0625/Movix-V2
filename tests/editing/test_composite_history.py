@@ -13,6 +13,8 @@ from __future__ import annotations
 from fractions import Fraction
 
 from movix.core import (
+    ContainerStreamBinding,
+    StreamKind,
     AudioStream,
     FrameRate,
     ProgramCanvas,
@@ -42,7 +44,10 @@ from movix.editing._project_history import (
 )
 from movix.editing._project_history_engine import prepare_project_execute
 from movix.editing.project_history import ProjectMutationOrigin
-from tests.core.support import local_media_target
+from tests.core.support import (
+    local_media_target,
+    video_baseline_for,
+)
 from tests.editing.composite_support import execute, fresh_state, redo, undo
 
 _EDIT_RATE = FrameRate(25)
@@ -73,12 +78,19 @@ def _project() -> Project:
         asset_id="asset-1",
         name="Camera",
         semantic_media_target=local_media_target("media/camera.mov"),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=_VIDEO_OFFSET,
+            frame_rate=_EDIT_RATE,
+            container_stream_index=0,
+        ),
         streams=(
             VideoStream(
                 "stream-v",
                 Time.seconds(20),
                 frame_rate=_EDIT_RATE,
                 presentation_offset=_VIDEO_OFFSET,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
             ),
             AudioStream(
                 "stream-a1",

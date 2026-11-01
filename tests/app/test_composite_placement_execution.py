@@ -24,11 +24,13 @@ from movix.app.target_patch import (
 from movix.core import (
     Asset,
     AudioStream,
+    ContainerStreamBinding,
     CoreError,
     ErrorCode,
     FrameRate,
     ProgramCanvas,
     ProgramSettings,
+    StreamKind,
     Time,
     TimeRange,
     VideoStream,
@@ -40,7 +42,7 @@ from movix.core._project_snapshot import (
 )
 from movix.editing._edits import PlaceClipsEdit
 from movix.editing._project_history import ProjectEditStatus
-from tests.core.support import local_media_target
+from tests.core.support import local_media_target, video_baseline_for
 from tests.editing.composite_support import (
     CompositeEngineState,
     execute,
@@ -71,6 +73,7 @@ def _streams():
             Time.seconds(60),
             frame_rate=_EDIT_RATE,
             presentation_offset=Time.zero(),
+            binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
         ),
         AudioStream(
             "stream-a1", Time.seconds(60), 48000, presentation_offset=Time.seconds(1)
@@ -87,6 +90,10 @@ def _asset() -> Asset:
         "Camera",
         local_media_target("media/camera.mov"),
         _streams(),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(60),
+            frame_rate=_EDIT_RATE,
+        ),
         confirmed_stream_ids=("stream-v", "stream-a1", "stream-a2"),
     )
 
@@ -148,6 +155,10 @@ def _project() -> Project:
         name="Camera",
         semantic_media_target=local_media_target("media/camera.mov"),
         streams=_streams(),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(60),
+            frame_rate=_EDIT_RATE,
+        ),
         confirmed_stream_ids=("stream-v", "stream-a1", "stream-a2"),
     )
     editor = project.edit_timeline("timeline-1")

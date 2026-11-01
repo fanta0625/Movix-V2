@@ -58,7 +58,7 @@ mirror_horizontal:   bool       # Clip-owned 水平镜像；默认 false
 - **`mirror_horizontal` 是显式几何开关，不是负 `scale`、不是 `scale` 的一部分，也不是可动画参数**：它表示把 display-oriented 画面围绕源显示矩形中心水平翻转，应用顺序固定在 effect stack 之后、用户 `scale`/`rotation`/`position` 之前（§6.4）。动画参数的 closed 集合（position/scale/rotation/opacity，§3.7）不因它扩大；它不进入关键帧轨道，也不写入或合并进 `VideoDisplayTransform`。
 - **单位**：`position` 是相对**画布显示坐标**中心的正方形显示像素；画布显示坐标为 `(CW * CP) × CH`（`CW/CH = canvas.width_pixels/height_pixels`，`CP = canvas.pixel_aspect_ratio`），x 向右、y 向下、单位 1 = 1 个正方形显示像素。非方形 Canvas PAR 因此被显式归一为正方形象素单位，`position` 不随 Canvas PAR 或窗口/DPI/zoom 改变。源像素宽高比（source PAR）是 admission 资源事实，只影响源显示尺寸，不改变 `position` 单位。
 - **旋转与源 metadata 旋转不是同一个值**：`VideoStream.display_transform`（Core 持久，mirror + 90° 步进 rotation）先执行；`ClipTransform.rotation_degrees_cw` 是用户 Transform 的连续角度，在 display transform **之后**、围绕源显示矩形中心应用。两者不得互相写入或合并为单一持久字段。
-- **默认不是自动 fit**：`scale = 1` 保持 display transform / PAR 后的原始显示尺寸；小素材不上采样放大，大素材不下采样缩小，超出 Canvas 的部分由 Canvas 裁切。
+- **持久值默认是 identity，placement 默认是“完整显示”**：`ClipTransform()` 本身仍是 `scale = 1`（保持 display transform / PAR 后的原始显示尺寸、居中、超出 Canvas 由 Canvas 裁切），因此 Core 构造、读写与既有工程恢复都不会隐式缩放。**新加入时间线的视频片段**使用 placement-time 的 frame-size 默认（§3.4.1）：按已准入的源显示尺寸与当前 Sequence Canvas 计算一次等比的“完整显示”构图并作为该 Clip 的持久 Transform 写入。它不是窗口/DPI/监视器 zoom 的效果，也不能由 decoder 或 compositor 重新推导。
 
 ### 3.2 `ClipCompositing`（新增）
 
@@ -103,12 +103,39 @@ compositing 是 Clip-owned 固定内容，不因时间编辑改变；以下为�
 | overwrite residues（`split_clip_residues`） | 每个 residue 按其保留的元素集合：含视频则复制原 compositing，否则 `None` |
 | copy / duplicate | 含视频的复制 Clip 复制原 compositing 值；新 Clip 获得新 `clip.id`，compositing 随宿主身份 |
 | detach（部分/全部） | 每个结果 Clip 按“是否含视频 Element”决定：含视频的结果复制原 compositing，不含视频的结果为 `None`。分离出的视频 Clip 复制该值，纯音频/纯字幕结果不得带 compositing |
-| placement / overwrite / insert / append / 新建工程 | 含视频的新 Clip 使用 `ClipCompositing()` 默认值（identity / opacity 1 / normal） |
-| compiler（Simple Plan） | 同默认值 |
+| placement / overwrite / insert / append | 含视频的新 Clip 使用 placement-time frame-size 默认（§3.4.1）：`ClipCompositing(transform=placement_video_transform(...))`，opacity 1、normal、无 effects/动画；与插入本身同一事务。无法证明源显示尺寸时整条 placement 拒绝（`placement_source_display_size_unknown`），不以 identity 冒充适配 |
+| 新建工程 | 无 Clip，不涉及 |
+| compiler（Simple Plan） | 仍写显式 `ClipCompositing()`（identity）：Simple Plan 是确定性编译/交换输入，不携带准入事实，也不重新测量；Formal 入口的默认构图只由 §3.4.1 的 placement owner 产生 |
 | Remove video element（经由 detach/overwrite 使结果无视频） | 结果 Clip 的 compositing 被丢弃（`None`）；不得保留孤儿字段 |
 | Undo/Redo | 逐值恢复 compositing（含默认与 `None`） |
 
 实现必须在所有重建路径（`_clip_edit._rebuild`、`slip_clip`、`_detach._single_element_clip`、`_placement`、`_timeline_editor`、`app.timeline_editing`、compiler）显式传递或按上表清除该字段；不得依赖 dataclass 默认值静默丢失。水平镜像属于 `ClipTransform` 值本身，因此上述路径复制 Transform 时一并保留；任何只重建四个数值字段的路径（批量变换、单对象对齐、Inspector 数值提交、草稿）必须显式带上当前 `mirror_horizontal`，否则即为静默丢失镜像。
+
+### 3.4.1 放置时 frame-size 默认（“Set to Frame Size”，2026-11-04 交付）
+
+新加入时间线的视频片段必须一次落地即具备可用构图，不得先插入再补一次缩放提交。
+
+- **owner**：`movix.app.placement.placement_video_transform`（唯一计算者）。`resolve_placement_plan`
+  （Source 的 Append/Insert/Overwrite/Place 与 Media Panel drop 共用）和
+  `target_patch.resolve_media_drop_plan`（Media Panel 直拖）在**同一 placement 计划**内调用它，并把结果冻结进
+  `PlacementComponent.video_transform`；Core `assemble_clip` 只原样把它写进新 Clip 的 `ClipCompositing`。
+  Core `Clip` 构造、通用 decoder、compositor、reader 与 compiler 都不参与该计算。
+- **计算依据**：已准入的源显示尺寸 —— `PhysicalStreamSignature.coded_width/height` + `pixel_aspect_ratio`
+  + Core `VideoDisplayTransform`，经 `movix.core.physical_video_display_extent` 换算为正方形象素显示尺寸；
+  优先级为**本次 placement 的 fresh media observation**（即 Preview/Export 实际消费的同一事实），
+  其次为工程持久 `ExpectedMediaBaseline`。低清预览帧、缩略图栅格、监视器尺寸、窗口尺寸与 DPI 一律不参与；
+  容器 width/height 的猜测、默认 square pixel 或 `scale = 1` 都不得冒充结论。
+- **比例**：`fit = min(canvas_display_width / source_display_width, canvas_display_height / source_display_height)`，
+  其中 `canvas_display = (width_pixels × pixel_aspect_ratio) × height_pixels`。值保持精确 `Fraction`
+  （`160×96` 源与 `1920×1080` 画布精确得到 `45/4`，同比例源精确得到 `1`）。结果超出
+  `CLIP_TRANSFORM_SCALE_MIN..MAX` 时以 `placement_frame_size_out_of_range` 拒绝，不钳制。
+- **居中**：`position = 0`，即既有“源显示矩形中心 + 画布中心偏移”锚点本身已表示居中；不得把 position
+  写成画布宽高的一半。`rotation_degrees_cw = 0`、`mirror_horizontal = false`、无 effects、无动画。
+- **范围**：只影响新加入的视频片段；打开既有工程、播放、seek、窗口缩放、切标签、切换监视器 Fit/zoom
+  或修改项目 Canvas 都不重算。Copy/Paste、Duplicate、split/trim/detach 与 Save/Reopen 沿用被复制/恢复的值。
+- **复合 Clip**：只有视频构图改变，音频 Element、源窗口、片段时长、时间位置与轨道都不变。
+- **缺失事实**：源显示尺寸无法证明时，Source 路径以 `CoreError(INVALID_ASSET, reason=placement_source_display_size_unknown)`
+  走既有 blocker 反馈，Media drop 以既有 `SOURCE_NOT_READY` blocker 拒绝整次放置；不会插入 identity 构图的片段。
 
 ### 3.5 Timeline-owned transition
 
@@ -938,6 +965,53 @@ effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
   像素、草稿 Intensity、Undo、保存）、`tests/export/test_chroma_key_export_backend.py`（真实 PyAV 导出）、
   `tests/ui/test_qt_translation.py`（zh_CN）。
 
+### 9.8 显式“完整显示 / 铺满画布”（2026-11-04 交付）
+
+自动默认只发生一次；用户随后仍需能显式重排构图。本增量在既有 Transform Inspector 增加两个显式操作：
+
+- **入口**：`_ClipCompositingPanel` 的 `Fit to Frame`（中文 `完整显示`）与 `Fill Frame`（中文 `铺满画布`），
+  objectName 为 `movix-preview-frame-size-fit` / `movix-preview-frame-size-fill`；随已有 Inspector 启用/
+  锁轨状态一起禁用。它们属于 **Clip 构图**，与监视器自身的 Fit/zoom 是两个职责，后者仍只改观察方式。
+- **命令路径复用**：一个操作发出一个 `ClipFitMode` intent，Workspace 用
+  `build_canvas_selection_projection(selected_clip_ids=(clip_id,))` + `plan_batch_transform(…, BatchFitGesture(mode))`
+  取得同一个 `BatchTransformPlan`，再经既有 `SetClipsTransformCommandPayload` → `SetClipTransformEdit` /
+  `UpdateClipKeyframeEdit` 提交。**没有第二批量命令、没有第二 writer**：一次操作一个事务、一个 history entry、一次 Undo。
+  目标 Clip 是 Inspector 所绑定的显式单选 Clip，绝不由选区猜测。
+- **基准 = 当前可见画面**：与 §9.5 画布批量几何、§3.7.2 六向对齐使用同一条前向/逆映射
+  （`visible_quad_display` / `canvas_object_bounds`），因此自动包含 `VideoDisplayTransform`、非方形 PAR、
+  Crop 参与区间、镜像、scale 与 rotation。两种模式的判据不同：
+  - `FIT`（完整可见）以外接框为准：`factor = min(canvas_w / bound_w, canvas_h / bound_h)`。四边形落在画布矩形内
+    当且仅当它的轴对齐外接框落在画布内，因此该基准对任意旋转都成立。
+  - `FILL`（覆盖画布）**不得**以外接框为准：旋转矩形即使外接框覆盖画布，画布四角仍可能落在画面外
+    （例如 1920×1080 源、1920×1080 画布、`rotation = 45°` 时外接框基准给出 `scale ≈ 0.905`，四个画布角全在
+    画面之外，露出背景）。因此 `FILL` 在可见四边形自身的坐标系内求解：设该四边形当前边长 `(Lx, Ly)`、单位边
+    方向 `(c, s)`（`|c| = |edge_x.x| / Lx`、`|s| = |edge_x.y| / Lx`），画布显示尺寸 `(W, H)`，则
+    `factor = max((W|c| + H|s|) / Lx, (W|s| + H|c|) / Ly)`。该值使**每一个画布角点**都落入变换后的可见画面，
+    且对两个中心对称凸形而言居中即最优。`FILL` 允许超出画布的部分被 Canvas 裁切。
+  - 两种模式都以比例网格表示结果：`FIT` 用既有的 `display_delta_to_fraction`；`FILL` 必须“覆盖”，所以比例
+    在同一个 `1e-6` 有界有理数网格上**向上取整**（`_covering_ratio`；已能在该网格精确表示的轴对齐比例如
+    `16/9` 仍返回精确值），避免向下取整在画布角点留下亚像素缺口。
+  - 位置仍为“画布中心偏移”：缩放围绕可见画面中心，再把该中心移到画布中心，等价于
+    `position' = factor × (canvas_center + position − picture_center)`；`picture_center` 是可见四边形四角均值。
+    不写 `画布宽/2`，也从不把旋转改写为 0。
+- **写入规则**：只写 `scale` 与 `position`；`rotation_degrees_cw`、`mirror_horizontal`、Crop、整个 effect stack、
+  opacity、blend mode 与时间域都保持原值。旋转不会被重置：`FIT` 保证旋转后的可见画面完整落在画布内，
+  `FILL` 保证旋转后的可见画面覆盖画布（以画布四角位于可见画面内为验收依据，不以轴对齐外接框为准）。
+  裁剪不会被删除：`FIT/FILL` 都以裁剪后的可见画面为准，Crop entry 逐值不变。
+- **动画**：`scale`/`position` 已有动画轨且当前帧有点时更新该点（静态值不动）；有动画轨但当前帧无点、
+  锁轨、当前帧不绘制（`inactive_selected_clip_ids`）、候选越界时整组拒绝并给出既有稳定 reason
+  （`batch_transform_animated_without_keyframe` / `batch_transform_track_locked` /
+  `batch_transform_member_not_visible` / `batch_transform_scale_out_of_range` / `batch_transform_position_out_of_range`）。
+  不自动建点、不静默删除关键帧、不钳制越界值。
+- **范围**：至少覆盖单选视频片段；plan 本身接受多成员（每个成员各自 fit/fill 到画布），但当前只有单选入口。
+  音频、Graphics/Caption 对象不是本操作目标。
+- **验收入口**：`tests/app/test_frame_size_fit.py`（基准、旋转/Crop/镜像、动画写入与拒绝矩阵、多成员）、
+  `tests/app/test_placement_frame_size.py`（placement 默认的几何矩阵、一次事务、Save/Reopen 与不重算）、
+  `tests/core/test_display_geometry.py`（源/画布显示尺寸与精确比例）、
+  `tests/ui/test_qt_frame_size_fit_semantic.py`（真实 Workspace：Media drop/卡片 Add/既有工程/显式 Fit+Fill/
+  Canvas 修改/Copy-Paste-Duplicate/Save-Reopen）、
+  `tests/ui/test_qt_frame_size_pixels.py`（真实媒体 + 共享 compositor + 真实 PyAV Export 的同一构图）。
+
 ## 10. 用户可见结果矩阵
 
 | 情况 | Project | history / dirty | Program | 新 Export |
@@ -960,7 +1034,13 @@ effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
 | stale revision / 取消 / 迟到结果 | 不变 | 不变 | 丢弃旧结果，不回退 Project | active job 不受影响 |
 | 任一层 decode/composite 失败 | 不变 | 不变 | 整帧稳定错误 + 失败层 identity，无“无效果成功” | 阻止新任务 |
 | active Export 后继续编辑 | 当前 Project 改变 | 正常记录 | 当前 Project fresh 结果 | active job 仍用冻结输入 |
-| 单层 Normal identity Transform opacity = 1 | 不变（若本来就是） | unchanged | 按新默认原尺寸/裁切构图 | 同一构图语义；不以旧自动 fit 作逐像素 oracle |
+| 单层 Normal identity Transform opacity = 1 | 不变（若本来就是） | unchanged | 按 identity 原尺寸/裁切构图（既有工程与 compiler 路径） | 同一构图语义；不以旧自动 fit 作逐像素 oracle |
+| 新视频 Clip 加入时间线且源显示尺寸可证明 | 新 Clip 携带 placement-time 完整显示构图（§3.4.1） | 与插入同一事务、一次 Undo | fresh 已接受结果 | 使用同一 Program/共享 compositor 结果 |
+| 新视频 Clip 的源显示尺寸无法证明 | 不插入（Source 走 blocker / Media drop 走 `source_not_ready`），不以 identity 冒充 | 不变 | 不变 | 不变 |
+| 显式 `完整显示`/`铺满画布` 成功 | 只改 scale/position，其余构图与效果保留（§9.8） | 一个事务、一次 Undo、no-op 不产生 entry | fresh 已接受结果 | 使用同一结果 |
+| 显式 fit/fill 被锁轨/不可见/动画无点/越界拒绝 | 不变 | 不变 | 恢复已接受结果 | 不变 |
+| 打开既有工程、播放、seek、窗口缩放、切标签或修改 Canvas | 不变（不重算既有构图） | 不变 | 按文档值合成 | 按文档值导出 |
+| Copy/Paste、Duplicate、split/trim/detach、Save/Reopen | 沿用被复制/恢复的 Transform 值，不重新适配 | 各自既有规则 | 按持久值合成 | 按持久值导出 |
 | Add/参数/Enabled/Move effect | 成功后按 new value 改变 | 一个事务 / dirty 按 baseline | fresh 按新 stack 顺序执行 | 使用同一 Program/共享 compositor 结果 |
 | Reset Effect / Reset Mask | 只恢复明确范围，mask/effect 另一侧保留 | 一个事务；no-op 不增 history/dirty | fresh 恢复默认结果 | 同一结果 |
 | Delete Mask | 只移除 mask，effect/参数/enabled/顺序保留 | 一个事务 / 可能 dirty | fresh 无 mask 的 effect | 同一结果 |
@@ -994,7 +1074,15 @@ effect entry、不新增轨道、不通过负 `scale` 绕过 Core 范围。
 12. **转场 admission 与保护**：fresh 媒体事实与精确 handle 极值帧 decode 在可取消后台 owner 执行；请求携带 observation revision/evidence/baseline 身份，解码前后复核文件 revision；native cancel token 可中断 I/O 且工作线程释放，token 初始化失败直接 typed 终态且不打开 session；命令提交前严格比较 admission、expected 与当前 session/revision/scope 并复核同一身份；不足或变化整体拒绝；move/trim 拒绝或确认后同事务删除；locked/stale/cancel/failure/媒体替换零副作用；取消后控件恢复并可直接重试；active Export 冻结；确认摘要完整，既有中文 TS/QM 覆盖新文案。
 13. **effect stack / mask 闭环**：Core 参数/范围/身份/存在规则与 JSON round-trip；editing 单事务/零副作用/Undo/Redo/dirty/no-op；move/trim/split/detach/copy 的身份与内容规则；Crop/Blur/Sharpen 的可观察像素、顺序真实改变结果、Rectangle/Ellipse/feather/invert 边界；Reset Effect/Reset Mask/Delete Mask/Delete Effect 的独立语义；bypass 不改 Project/Export；正式 Workspace 真实控件、Save/Reopen、多标签；Preview 与 Export 共享同一 effect 实现。
 14. **blend mode 闭环**：四个 closed token 的 Core 构造/读取/写回与 unknown token typed 拒绝；editing 单事务、no-op、locked/stale/audio-only 零副作用；split/detach/residue/move/trim/slip/ripple/roll/slide 保留或清除；Program 有序层与 `VIDEO_LAYER_COMPOSITE` capability；Preview native 与 Export backend 的中间帧像素与共享 compositor 对齐且不是 Normal fallback；真实 Workspace 控件、锁定禁用、多选隐藏、Save/Reopen/Save As、i18n 与 Undo/Redo。
-15. **水平镜像闭环**：`ClipTransform.mirror_horizontal` 的 Core 构造/布尔校验/规范化、codec 往返与省略默认值、editing 单事务/no-op/locked/stale/audio-only 零副作用、结构编辑与 split/copy 传播、Program capability 身份（同源两 Clip 仅镜像不同不得去重）、共享 compositor 的“effect stack → 镜像 → scale/rotation”顺序与 PAR/源 display 旋转组合、构图几何/命中/Crop 手柄/批量变换与数值提交保留镜像、真实 Preview 像素、真实 Export 像素、Reset 清除镜像与 Save/Reopen。
+15. **放置默认与显式 frame-size 闭环**：源/画布显示尺寸的精确换算（display transform 先执行、PAR 只作用于
+    显示轴、Canvas PAR 进入显示栅格）；`fit = min(...)` 与 `fill = max(...)` 的精确 `Fraction` 结果；placement
+    默认在 Source 的四种 placement 与 Media Panel 两种入口得到同一构图、与插入同事务、一次 Undo/Redo；
+    源显示尺寸缺失时的结构化拒绝与零副作用；rotation/Crop/镜像/动画下的显式 fit/fill 写入与拒绝矩阵
+    （`FILL` 的验收判据是**画布四个角点都位于变换后的可见画面内**，含 30°/45° 等非直角旋转与 Crop 组合，
+    不得只断言轴对齐外接框覆盖画布或只检查画面中央一行）；
+    复制/粘贴、副本、既有工程、Canvas 修改与 Save/Reopen 不重算；真实 Workspace 控件值、画布构图框与真实
+    Preview 像素；真实 PyAV Export 与 Preview 的同一构图（不是只断言 scale 数值）。
+16. **水平镜像闭环**：`ClipTransform.mirror_horizontal` 的 Core 构造/布尔校验/规范化、codec 往返与省略默认值、editing 单事务/no-op/locked/stale/audio-only 零副作用、结构编辑与 split/copy 传播、Program capability 身份（同源两 Clip 仅镜像不同不得去重）、共享 compositor 的“effect stack → 镜像 → scale/rotation”顺序与 PAR/源 display 旋转组合、构图几何/命中/Crop 手柄/批量变换与数值提交保留镜像、真实 Preview 像素、真实 Export 像素、Reset 清除镜像与 Save/Reopen。
 
 ## 12. 反向检查
 

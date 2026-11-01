@@ -63,7 +63,7 @@ from movix.core import (
 )
 from movix.core._placement import PlacementComponent
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import insert_caption_track
+from tests.core.support import insert_caption_track, video_baseline_for
 
 
 def _placement_request(
@@ -142,6 +142,10 @@ def _make_project(
         semantic_media_target=LocalSemanticMediaTarget(
             MediaPathFlavor.POSIX,
             "/media/app.mov",
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=media_duration,
+            frame_rate=video_rate,
         ),
         streams=(
             VideoStream(

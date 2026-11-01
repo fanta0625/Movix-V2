@@ -37,7 +37,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
-from movix.core import CoreError, ErrorCode, Time, TimeRange
+from movix.core import (
+    CLIP_TRANSFORM_SCALE_MAX,
+    CLIP_TRANSFORM_SCALE_MIN,
+    ClipTransform,
+    CoreError,
+    ErrorCode,
+    ProgramCanvas,
+    Time,
+    TimeRange,
+    frame_fit_scale,
+    physical_video_display_extent,
+    video_source_display_extent,
+)
 from movix.core._validation import validate_entity_id
 from movix.core._clip import ElementKind
 from movix.core._placement import PlacementComponent
@@ -56,8 +68,13 @@ __all__ = (
     "AudioSelectionState",
     "PlacementPlan",
     "PlacementRequest",
+    "PLACEMENT_SOURCE_DISPLAY_SIZE_UNKNOWN",
+    "PLACEMENT_FRAME_SIZE_OUT_OF_RANGE",
     "build_placement_plan",
+    "observed_video_display_extent",
     "placement_audio_selection",
+    "placement_video_display_extent",
+    "placement_video_transform",
     "plan_source_placement",
     "plan_source_placement_request",
     "presentation_ranges_for_asset",
@@ -70,6 +87,128 @@ __all__ = (
 )
 
 _ZERO = Time.zero()
+
+#: Stable reason: the video source's display size cannot be proven from the
+#: fresh media observation or the persisted admitted baseline.
+PLACEMENT_SOURCE_DISPLAY_SIZE_UNKNOWN = "placement_source_display_size_unknown"
+#: Stable reason: the resolved frame-size scale leaves the Core Transform range.
+PLACEMENT_FRAME_SIZE_OUT_OF_RANGE = "placement_frame_size_out_of_range"
+
+
+def observed_video_display_extent(
+    observation: object,
+    stream: VideoStream,
+) -> tuple[Fraction, Fraction] | None:
+    """Return the display extent one fresh media observation proves, or ``None``.
+
+    ``observation`` is the app/media observation value carrying the observed
+    ``revision_signature`` (the same ``ExpectedMediaBaseline`` shape the project
+    persists). It is read only; a missing observation, a stream without a
+    container binding or a physical stream without a readable coded raster all
+    yield ``None`` instead of a guess.
+    """
+
+    if not isinstance(stream, VideoStream):
+        raise TypeError("stream must be a VideoStream")
+    signature = getattr(observation, "revision_signature", None)
+    binding = stream.binding
+    if signature is None or binding is None:
+        return None
+    physical = next(
+        (
+            candidate
+            for candidate in signature.physical_streams
+            if candidate.container_stream_index
+            == binding.container_stream_index
+        ),
+        None,
+    )
+    if physical is None:
+        return None
+    return physical_video_display_extent(physical, stream)
+
+
+def placement_video_display_extent(
+    asset: Asset,
+    stream: VideoStream,
+    *,
+    observation: object | None = None,
+) -> tuple[Fraction, Fraction] | None:
+    """Display extent for a new placement: fresh observation, else baseline.
+
+    The placement default must agree with the picture Preview/Export would draw,
+    so a fresh media observation wins when the placement flow has one; the
+    project's persisted admitted baseline is the fallback for a Project whose
+    Assets were imported earlier. Neither source is ever approximated.
+    """
+
+    if not isinstance(asset, Asset):
+        raise TypeError("asset must be an Asset")
+    if not isinstance(stream, VideoStream):
+        raise TypeError("stream must be a VideoStream")
+    if observation is not None:
+        extent = observed_video_display_extent(observation, stream)
+        if extent is not None:
+            return extent
+    return video_source_display_extent(asset, stream)
+
+
+def placement_video_transform(
+    *,
+    canvas: ProgramCanvas,
+    asset: Asset,
+    stream: VideoStream,
+    observation: object | None = None,
+) -> ClipTransform:
+    """Resolve the frame-size default of one newly placed video Clip.
+
+    This is the single placement-time "set to frame size" owner ([Effects
+    Contract §3.4]): the uniform scale that shows the whole admitted source
+    picture inside the Sequence canvas, centered by the existing Transform
+    anchor (``position = 0``). The result is frozen into the placement request,
+    so the insertion, its retry and Undo/Redo replay share one composition and
+    one history entry.
+
+    A source whose display size cannot be proven is a structured rejection with
+    ``placement_source_display_size_unknown`` instead of a silent
+    ``scale = 1``; a scale outside the Core Transform range is refused with
+    ``placement_frame_size_out_of_range`` and never clamped.
+    """
+
+    if not isinstance(canvas, ProgramCanvas):
+        raise TypeError("canvas must be a ProgramCanvas")
+    if not isinstance(asset, Asset):
+        raise TypeError("asset must be an Asset")
+    if not isinstance(stream, VideoStream):
+        raise TypeError("stream must be a VideoStream")
+    extent = placement_video_display_extent(
+        asset, stream, observation=observation
+    )
+    if extent is None:
+        raise CoreError(
+            ErrorCode.INVALID_ASSET,
+            "Placement video source display size cannot be confirmed",
+            entity_id=asset.id,
+            path=f"assets.{asset.id}.expected_media_baseline",
+            details={
+                "reason": PLACEMENT_SOURCE_DISPLAY_SIZE_UNKNOWN,
+                "stream_id": stream.id,
+            },
+        )
+    scale = frame_fit_scale(canvas, extent)
+    if scale < CLIP_TRANSFORM_SCALE_MIN or scale > CLIP_TRANSFORM_SCALE_MAX:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Placement frame-size scale is outside the supported Transform range",
+            entity_id=asset.id,
+            path=f"assets.{asset.id}",
+            details={
+                "reason": PLACEMENT_FRAME_SIZE_OUT_OF_RANGE,
+                "stream_id": stream.id,
+                "scale": f"{scale.numerator}/{scale.denominator}",
+            },
+        )
+    return ClipTransform(scale=scale)
 
 
 def stable_audio_candidates(asset: Asset) -> tuple[str, ...]:
@@ -307,6 +446,7 @@ def build_placement_plan(
     default_range: TimeRange | None = None,
     per_stream_ranges: Mapping[tuple[str, str], TimeRange] | None = None,
     name: str = "",
+    video_transform: ClipTransform | None = None,
 ) -> PlacementPlan:
     """Resolve one placement into ordered frozen components.
 
@@ -317,6 +457,11 @@ def build_placement_plan(
     rather than replaced by the default. ``audio_element_ids`` must supply one
     *distinct* Element ID per participating stream; IDs come from the app's
     identity owner and are never derived from ``stream_id``.
+
+    ``video_transform`` is the frozen frame-size default the caller resolved
+    through :func:`placement_video_transform`; it is attached to the video
+    component so the transaction, retries and Undo/Redo replay reuse exactly
+    that composition. ``None`` keeps the identity Transform.
     """
 
     if not isinstance(asset, Asset):
@@ -378,6 +523,7 @@ def build_placement_plan(
                 _component_range(stream.id),
                 presentation_offset=stream.presentation_offset,
                 stream_duration=stream.duration,
+                video_transform=video_transform,
             )
         )
 
@@ -590,6 +736,8 @@ def resolve_placement_plan(
     video_element_id: str | None,
     audio_element_ids: Mapping[str, str],
     name: str = "",
+    canvas: ProgramCanvas | None = None,
+    observation: object | None = None,
 ) -> PlacementPlan:
     """Resolve one session-driven composite placement, or reject it whole.
 
@@ -609,6 +757,19 @@ def resolve_placement_plan(
         raise CoreError(ErrorCode.INVALID_ASSET, "Placement plan requires an Asset")
     selection = placement_audio_selection(session, asset.id, availability)
     video_stream_id = _placement_video_stream_id(session, asset.id, availability)
+    video_transform: ClipTransform | None = None
+    if canvas is not None and video_stream_id is not None:
+        # The frame-size default is resolved here, once, from the same admitted
+        # facts the picture uses: the caller's fresh observation when the
+        # placement flow has one, else the project's persisted baseline.
+        video_stream = asset.get_stream(video_stream_id)
+        assert isinstance(video_stream, VideoStream)
+        video_transform = placement_video_transform(
+            canvas=canvas,
+            asset=asset,
+            stream=video_stream,
+            observation=observation,
+        )
     participants: list[str] = []
     if video_stream_id is not None:
         participants.append(video_stream_id)
@@ -653,6 +814,7 @@ def resolve_placement_plan(
         default_range=default_range,
         per_stream_ranges=per_stream_ranges,
         name=name,
+        video_transform=video_transform,
     )
 
 
@@ -780,6 +942,8 @@ def plan_source_placement(
     range_session: SourceRangeSession,
     at: Time,
     name: str = "",
+    canvas: ProgramCanvas | None = None,
+    observation: object | None = None,
 ) -> PlacementPlan:
     """Resolve one Source-driven placement and freeze its identity.
 
@@ -825,6 +989,8 @@ def plan_source_placement(
             for stream_id in stable_audio_candidates(asset)
         },
         name=name,
+        canvas=canvas,
+        observation=observation,
     )
 
 
@@ -836,8 +1002,16 @@ def plan_source_placement_request(
     range_session: SourceRangeSession,
     at: Time,
     name: str = "",
+    canvas: ProgramCanvas | None = None,
+    observation: object | None = None,
 ) -> PlacementRequest:
-    """Frozen payload form of :func:`plan_source_placement`."""
+    """Frozen payload form of :func:`plan_source_placement`.
+
+    ``canvas`` and ``observation`` are the two facts the frame-size default
+    needs; the formal Source Monitor entry passes the Sequence canvas and its
+    fresh media observation so a new video Clip is composed in the same
+    transaction as its placement.
+    """
 
     return PlacementRequest.from_plan(
         plan_source_placement(
@@ -847,5 +1021,7 @@ def plan_source_placement_request(
             range_session=range_session,
             at=at,
             name=name,
+            canvas=canvas,
+            observation=observation,
         )
     )

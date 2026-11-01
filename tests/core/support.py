@@ -20,7 +20,9 @@ from movix.core import (
     CoreError,
     ElementKind,
     ErrorCode,
+    ExpectedMediaBaseline,
     FrameRate,
+    PhysicalStreamSignature,
     PlacementComponent,
     ProgramCanvas,
     ProgramSettings,
@@ -33,6 +35,8 @@ from movix.core import (
     TimelineEditor,
     Track,
     TrackKind,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
     VideoStream,
     assemble_clip,
 )
@@ -290,6 +294,100 @@ class AvClipElements:
     @property
     def id(self) -> str:
         return self.clip.id
+
+
+def video_baseline(
+    stream: VideoStream,
+    *,
+    width: int = 1_920,
+    height: int = 1_080,
+    pixel_aspect_ratio: Fraction = Fraction(1, 1),
+    display_transform: VideoDisplayTransform | None = None,
+    container_stream_index: int | None = None,
+    format_stream_id: int = 1,
+) -> ExpectedMediaBaseline:
+    """Standard admitted baseline for one synthetic test video stream.
+
+    A placed video Clip derives its default composition from admitted media
+    facts, so a placement fixture must declare the source geometry it claims.
+    The default is the shared scenario canvas (1920×1080, square pixels, no
+    display rotation), which makes the documented placement default resolve to
+    an exact ``scale = 1`` and keeps older expectations meaningful.
+    """
+
+    if not isinstance(stream, VideoStream):
+        raise TypeError("video_baseline requires a VideoStream")
+    index = (
+        stream.binding.container_stream_index
+        if container_stream_index is None and stream.binding is not None
+        else (0 if container_stream_index is None else container_stream_index)
+    )
+    return video_baseline_for(
+        duration=stream.duration,
+        presentation_offset=stream.presentation_offset,
+        frame_rate=stream.frame_rate,
+        frame_rate_mode=stream.frame_rate_mode,
+        width=width,
+        height=height,
+        pixel_aspect_ratio=pixel_aspect_ratio,
+        display_transform=(
+            stream.display_transform
+            if display_transform is None
+            else display_transform
+        ),
+        container_stream_index=index,
+        format_stream_id=format_stream_id,
+    )
+
+
+def video_baseline_for(
+    *,
+    duration: Time | None = None,
+    presentation_offset: Time = Time.zero(),
+    frame_rate: FrameRate | None = None,
+    frame_rate_mode: VideoFrameRateMode | None = None,
+    width: int = 1_920,
+    height: int = 1_080,
+    pixel_aspect_ratio: Fraction = Fraction(1, 1),
+    display_transform: VideoDisplayTransform | None = None,
+    container_stream_index: int = 0,
+    format_stream_id: int = 1,
+) -> ExpectedMediaBaseline:
+    """Declared admission facts for one synthetic test video stream."""
+
+    resolved_mode = frame_rate_mode or (
+        VideoFrameRateMode.CONSTANT
+        if frame_rate is not None
+        else VideoFrameRateMode.UNKNOWN
+    )
+    return ExpectedMediaBaseline(
+        "lightweight_file_stream.v0.1",
+        "inode:1",
+        10,
+        20,
+        (
+            PhysicalStreamSignature(
+                container_stream_index,
+                format_stream_id,
+                StreamKind.VIDEO,
+                Fraction(1, 90_000),
+                Time.zero(),
+                presentation_offset,
+                duration,
+                resolved_mode,
+                frame_rate,
+                (
+                    VideoDisplayTransform()
+                    if display_transform is None
+                    else display_transform
+                ),
+                width,
+                height,
+                pixel_aspect_ratio,
+                None,
+            ),
+        ),
+    )
 
 
 def make_empty_project(

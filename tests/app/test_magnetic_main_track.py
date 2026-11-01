@@ -36,7 +36,11 @@ from movix.core import (
     VideoStream,
 )
 from movix.editing import DeleteClipEdit, MoveClipEdit, MoveClipsEdit
-from tests.core.support import insert_caption_track, insert_media_clip
+from tests.core.support import (
+    insert_caption_track,
+    insert_media_clip,
+    video_baseline_for,
+)
 
 
 RATE = FrameRate(30, 1)
@@ -62,6 +66,9 @@ def _make_project() -> Project:
         semantic_media_target=LocalSemanticMediaTarget(
             MediaPathFlavor.POSIX,
             "/media/magnetic.mov",
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=_seconds(60),
         ),
         streams=(
             VideoStream(
@@ -391,6 +398,9 @@ def test_empty_timeline_drop_designates_main_track_in_one_transaction() -> None:
             MediaPathFlavor.POSIX,
             "/media/magnetic.mov",
         ),
+        expected_media_baseline=video_baseline_for(
+            duration=_seconds(60),
+        ),
         streams=(
             VideoStream(
                 id="video-0",
@@ -459,6 +469,9 @@ def test_magnetic_delete_of_all_main_clips_clears_tracks_in_one_transaction() ->
         semantic_media_target=LocalSemanticMediaTarget(
             MediaPathFlavor.POSIX,
             "/media/magnetic.mov",
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=_seconds(60),
         ),
         streams=(
             VideoStream(

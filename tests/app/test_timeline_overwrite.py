@@ -40,6 +40,7 @@ from movix.core import (
 from movix.core._placement import PlacementComponent
 from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
+from tests.core.support import video_baseline_for
 
 
 def _open_project(router: WorkspaceCommandRouter, project: Project, path: Path) -> None:
@@ -91,6 +92,10 @@ def _make_project(name: str = "Overwrite App Project") -> Project:
         semantic_media_target=LocalSemanticMediaTarget(
             MediaPathFlavor.POSIX,
             "/media/app.mov",
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(30),
+            frame_rate=FrameRate(30, 1),
         ),
         streams=(
             VideoStream(

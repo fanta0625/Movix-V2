@@ -19,10 +19,13 @@ from movix.app.project_session import (
     _stage_project_session,
 )
 from movix.core import (
-    PROJECT_JSON_SCHEMA,    AudioStream,
+    PROJECT_JSON_SCHEMA,
+    AudioStream,
+    ContainerStreamBinding,
     FrameRate,
     ProgramCanvas,
     ProgramSettings,
+    StreamKind,
     Time,
     TimeRange,
     TrackKind,
@@ -41,7 +44,7 @@ from movix.editing._edits import (
 )
 from movix.editing.project_edits import ProjectEditRequest
 from movix.editing.project_result import ProjectEditStatus
-from tests.core.support import local_media_target
+from tests.core.support import local_media_target, video_baseline_for
 
 _EDIT_RATE = FrameRate(25)
 _VIDEO_OFFSET = Time.seconds(1)
@@ -69,12 +72,18 @@ def _project() -> Project:
         asset_id="asset-1",
         name="Camera",
         semantic_media_target=local_media_target("media/camera.mov"),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=_VIDEO_OFFSET,
+            frame_rate=_EDIT_RATE,
+        ),
         streams=(
             VideoStream(
                 "stream-v",
                 Time.seconds(20),
                 frame_rate=_EDIT_RATE,
                 presentation_offset=_VIDEO_OFFSET,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
             ),
             AudioStream(
                 "stream-a1",

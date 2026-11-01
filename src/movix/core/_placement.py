@@ -54,6 +54,7 @@ from ._clip import (
     ClipColorAdjustments,
     ClipCompositing,
     ClipElement,
+    ClipTransform,
     VideoElement,
 )
 from ._source_mapping import local_source_range
@@ -92,6 +93,7 @@ class PlacementComponent:
     stream_duration: Time | None = None
     conform: ConformPolicy = ConformPolicy.NONE
     muted: bool = False
+    video_transform: ClipTransform | None = None
 
     def __post_init__(self) -> None:
         validate_entity_id(self.element_id)
@@ -160,6 +162,24 @@ class PlacementComponent:
                 "Only audio elements carry muted",
                 entity_id=self.element_id,
             )
+        if self.video_transform is not None:
+            if not isinstance(self.video_transform, ClipTransform):
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Placement video_transform must be a ClipTransform or None",
+                    entity_id=self.element_id,
+                    path="compositing.transform",
+                    details={
+                        "value_type": type(self.video_transform).__name__,
+                    },
+                )
+            if self.kind is not ElementKind.VIDEO:
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Only a video placement component carries a video_transform",
+                    entity_id=self.element_id,
+                    path="compositing.transform",
+                )
 
 
 def assemble_clip(
@@ -178,6 +198,13 @@ def assemble_clip(
     own ``clip_range`` offset and its own stream-local ``source_range``.
     ``primary_element_id`` (optional) must name exactly one component's
     ``element_id``; otherwise the first component is primary.
+
+    The initial composition of a placement that contains a video component is
+    carried by that component's ``video_transform`` ([Effects Contract §3.4]):
+    the app placement owner resolves it once from admitted media facts, so a
+    placement and its frame-size default stay one edit. ``None`` means the
+    identity Transform; this function never derives it from media facts and
+    never starts a second transaction.
 
     Frame/stream validation is intentionally out of scope beyond the source
     bound check: pass the result to
@@ -287,10 +314,25 @@ def assemble_clip(
         primary = requested
 
     compositing: ClipCompositing | None = None
-    if any(component.kind is ElementKind.VIDEO for component in component_values):
-        # Placement/insert/append/new project default (Contract §3.4):
-        # identity transform, opacity 1, normal blend.
-        compositing = ClipCompositing()
+    video_component = next(
+        (
+            component
+            for component in component_values
+            if component.kind is ElementKind.VIDEO
+        ),
+        None,
+    )
+    if video_component is not None:
+        # Placement/insert/append default (Contract §3.4): the placement-time
+        # composition the app resolved for this video component, or the
+        # identity Transform when no frame-size default was resolved.
+        compositing = ClipCompositing(
+            transform=(
+                ClipTransform()
+                if video_component.video_transform is None
+                else video_component.video_transform
+            )
+        )
     return Clip(
         id=clip_id,
         name=name,

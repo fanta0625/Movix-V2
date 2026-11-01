@@ -33,6 +33,7 @@ from .document_child_lifecycle import (
     DocumentPreviewLifecyclePort,
 )
 from .batch_transform import (
+    BatchFitGesture,
     BatchRotateGesture,
     BatchScaleGesture,
     BatchTransformGesture,
@@ -40,6 +41,7 @@ from .batch_transform import (
     BatchTransformMemberPlan,
     BatchTransformPlan,
     BatchTranslateGesture,
+    ClipFitMode,
     plan_batch_transform,
 )
 from .canvas_selection import build_canvas_selection_projection
@@ -552,8 +554,10 @@ __all__ = [
     "BatchTransformGesture",
     "BatchTransformKeyframePlan",
     "BatchTransformMemberPlan",
+    "BatchFitGesture",
     "BatchTransformPlan",
     "BatchTranslateGesture",
+    "ClipFitMode",
     "COVER_FRAME_STORE_SCHEMA",
     "CoverFrameError",
     "CoverFrameErrorCode",

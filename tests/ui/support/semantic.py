@@ -7404,10 +7404,42 @@ class PreviewDriver(QtSemanticDriver):
             raise AssertionError(f"missing composition reset button: {name}")
         self._click_widget(button, description=name)
 
+    def _frame_size_button(self, mode: Any) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        from movix.app import ClipFitMode
+
+        if not isinstance(mode, ClipFitMode):
+            raise TypeError("frame size mode must be a ClipFitMode")
+        name = f"movix-preview-frame-size-{mode.value}"
+        button = self._inspector_child(QPushButton, name)
+        if button is None:
+            raise AssertionError(f"missing frame size button: {name}")
+        return button
+
+    def frame_size_enabled(self, mode: Any) -> bool:
+        """True when the real Inspector frame-size entry accepts a click."""
+
+        return bool(self._frame_size_button(mode).isEnabled())
+
+    def click_frame_size(self, mode: Any) -> None:
+        """Click one real Inspector frame-size entry (Fit or Fill)."""
+
+        button = self._frame_size_button(mode)
+        if not button.isEnabled():
+            raise AssertionError(f"frame size entry is disabled: {mode}")
+        self._click_widget(button, description=button.objectName())
+        self.process_events()
+
     def compositing_panel(self) -> Any:
         """Return the real Inspector Transform/Opacity panel widget."""
 
         return self.root.compositing_panel()
+
+    def compositing_scale_text(self) -> str:
+        """Return the projected Scale value of the real Inspector field."""
+
+        return self.compositing_field_text("movix-preview-transform-scale")
 
     def compositing_field(self, object_name: str) -> Any:
         """Return one visible Inspector numeric editor by object name."""

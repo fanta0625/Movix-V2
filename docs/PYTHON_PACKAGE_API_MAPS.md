@@ -22,7 +22,7 @@
 | `movix.preflight` | 51 | §6 |
 | `movix.media` | 151 | §7 |
 | `movix.export` | 171 | §8 |
-| `movix.app` | 368 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 406 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 24 | §10.1 |
 | `movix.ui.viewmodel` | 8 | §10.2 |
 | `movix.ui.qt` | 19 | §10.3 |
@@ -60,6 +60,7 @@
 | Caption Track / cue / 样式 / `movix.core._caption` | `CaptionTrack`, `CaptionCue`, `CaptionStyle`, `CaptionFont`, `CaptionLanguage`, `CaptionColor`, `CaptionAlignment`, `CaptionOutline`, `CaptionShadow`, `CaptionBackground`, `CaptionPosition`, `CAPTION_SIZE_FRACTION_MIN`, `CAPTION_SIZE_FRACTION_MAX`, `CAPTION_OUTLINE_WIDTH_FRACTION_MAX`, `CAPTION_SHADOW_OFFSET_FRACTION_MAX`, `CAPTION_BACKGROUND_PADDING_FRACTION_MAX`, `CAPTION_MAX_WIDTH_FRACTION_MIN`, `CAPTION_MAX_WIDTH_FRACTION_MAX`, `CAPTION_TEXT_MAX_CHARACTERS`, `CAPTION_WEIGHTS`, `caption_frame_for_milliseconds`, `caption_time_for_frame`, `caption_milliseconds_for_time`, `validate_caption_cues_against_program` | [Caption Contract](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)、[ADR-0012](adr/0012-caption-text-layout-and-shared-rasterizer.md)，`tests/core/test_caption_model.py` |
 | Clip keyframe animation / `movix.core._animation` | `AnimatableParameter`, `ClipAnimation`, `Keyframe`, `KeyframeInterpolation`, `ParameterTrack`, `PositionKeyframe`, `PositionValue`, `ScalarKeyframe`, `evaluate_track_value`, `interpolation_progress` | [Effects / Compositing Contract §3.7](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_clip_animation.py`、`tests/core/test_clip_animation_structure.py` |
 | 复合placement装配 / `movix.core._placement` | `PlacementComponent`, `assemble_clip` | [Workspace Lifecycle §29.8](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/core/test_composite_placement.py` |
+| 源/画布显示几何 / `movix.core._display_geometry` | `canvas_display_extent`, `source_display_extent`, `physical_video_display_extent`, `video_source_display_extent`, `frame_fit_scale`, `frame_fill_scale` | [Effects Contract §3.4.1/§6.4](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[§9.8](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#98-显式完整显示--铺满画布2026-11-04-交付)，`tests/core/test_display_geometry.py`、`tests/app/test_placement_frame_size.py` |
 | Clip 内容复制 / `movix.core._clip_edit` | `copy_clip` | [Unified History §19](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[Workspace Lifecycle §30](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/core/test_clip_copy.py` |
 | Detach / `movix.core._detach` | `DetachResult`, `OriginalIdOwner`, `detach_clip_elements` | [Timeline Requirements §26](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087)，`tests/core/test_composite_detach.py` |
 | Element取样 / `movix.core._sampling` | `ResolvedElementSample`, `resolve_element_audio_sample`, `resolve_element_video_sample` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/core/test_composite_sampling.py` |

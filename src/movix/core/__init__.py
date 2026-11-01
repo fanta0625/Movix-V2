@@ -236,6 +236,14 @@ from ._media_organization import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._clip_edit import copy_clip
 from ._placement import PlacementComponent, assemble_clip
+from ._display_geometry import (
+    canvas_display_extent,
+    frame_fill_scale,
+    frame_fit_scale,
+    physical_video_display_extent,
+    source_display_extent,
+    video_source_display_extent,
+)
 from ._cover_frame import SEQUENCE_COVER_FRAME_MAX_IMAGE_EDGE, SequenceCoverFrame
 from ._project import Project, Sequence
 from ._project_codec import (
@@ -555,6 +563,12 @@ __all__ = [
     "create_cover_content_digest",
     "create_project_semantic_snapshot",
     "crossing_insert_track_ids",
+    "canvas_display_extent",
+    "frame_fill_scale",
+    "frame_fit_scale",
+    "physical_video_display_extent",
+    "source_display_extent",
+    "video_source_display_extent",
     "decode_local_media_locator",
     "default_effect_params",
     "detach_clip_elements",

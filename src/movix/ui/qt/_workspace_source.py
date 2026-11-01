@@ -792,6 +792,14 @@ class _WorkspaceSourceRuntime(QObject):
                 range_session=self._range_session,
                 at=at,
                 name=asset.name,
+                # The placement-time frame-size default is resolved from the
+                # Sequence canvas and this Asset's fresh observation (falling
+                # back to its admitted baseline), so a new video Clip lands
+                # composed in the same transaction. A source whose display size
+                # cannot be confirmed is a structured rejection, not a silent
+                # scale of 1.
+                canvas=self._project.sequence.program_settings.canvas,
+                observation=self._current_observation,
             )
         except CoreError as error:
             self.show_blocker_hint(self._blocker_for_placement_error(error))
@@ -1518,6 +1526,9 @@ class _WorkspaceSourceRuntime(QObject):
             tracks=self._target_track_views(),
             target_track_id=token.target_track_id,
             at=token.at,
+            asset=asset,
+            canvas=self._project.sequence.program_settings.canvas,
+            observation=observation,
         )
         self.drop_admission.emit(token, evaluation)
 
