@@ -779,9 +779,12 @@ def test_sub_pixel_caption_cue_uses_the_shared_minimum_hit_lane(
     """The minimum timed-rectangle lane also serves the original cue family.
 
     Caption cues, Graphics objects, effect bars and transitions resolve through
-    one hit loop, so the lane is proved here on a cue whose drawn rectangle is
-    far narrower than the lane: a press two logical pixels outside the
-    rectangle selects it, and a press outside the lane does not.
+    one hit loop, so the lane's bounds are proved here on a cue whose drawn
+    rectangle is far narrower than the lane: a press outside the lane does not
+    select it, and a press inside the lane but outside the drawn rectangle
+    selects it. This is a **reachability** case only; the visible-border trim
+    and visible-centre move are proved from the painted rectangle by
+    ``test_short_cue_visible_borders_trim_and_its_centre_moves``.
     """
 
     from math import floor
@@ -792,6 +795,7 @@ def test_sub_pixel_caption_cue_uses_the_shared_minimum_hit_lane(
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._timeline_quick_adapter import (
         _MIN_TIMED_RECT_HIT_WIDTH,
+        _TIMED_RECT_GRIP_REACH,
     )
 
     window = WorkspaceWindow()
@@ -813,7 +817,10 @@ def test_sub_pixel_caption_cue_uses_the_shared_minimum_hit_lane(
             float(left), float(top), float(width), float(height),
         )
         assert width < float(_MIN_TIMED_RECT_HIT_WIDTH), width
-        grow = (float(_MIN_TIMED_RECT_HIT_WIDTH) - width) / 2
+        grow = max(
+            float(_TIMED_RECT_GRIP_REACH),
+            (float(_MIN_TIMED_RECT_HIT_WIDTH) - width) / 2,
+        )
         assert grow >= 2.0
         lane_left = left - grow
 
@@ -847,6 +854,206 @@ def test_sub_pixel_caption_cue_uses_the_shared_minimum_hit_lane(
         assert _cue_of(session, "cue-narrow").timeline_range == (
             baseline.project.timeline.get_track(_CAPTION_TRACK_ID)
             .get_caption_cue("cue-narrow").timeline_range
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def _short_cue_project(path: Path) -> Path:
+    """One Caption Track holding a single two-frame cue.
+
+    Two frames at 25 fps are 0.08 s, so at the 1x editing density the cue paints
+    eight logical pixels: narrower than the shared minimum pointer lane. Both
+    visible borders and the visible centre are therefore inside the widened
+    lane, which is exactly the case where a lane-derived mode used to turn the
+    painted borders into body drags.
+    """
+
+    project = _base_project()
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
+    editor.set_main_media_track("track-m1")
+    editor.add_track(
+        track_id=_CAPTION_TRACK_ID,
+        name="S1",
+        kind=TrackKind.CAPTION,
+        caption=CaptionTrack(
+            CaptionLanguage("en"),
+            CaptionStyle.default(font_family="Inter"),
+            (_cue("cue-short", "Now", 50, 52),),
+        ),
+    )
+    return _write(path, project)
+
+
+def test_short_cue_visible_borders_trim_and_its_centre_moves(
+    qt_application: object, tmp_path: Path,
+) -> None:
+    """The painted border is a trim and the painted centre is the body.
+
+    The cue is narrower than the widened lane, so the press points can only be
+    the real QML rectangle: its left border trims, its centre moves, and each
+    gesture publishes a live draft and exactly one transaction.
+    """
+
+    from math import ceil
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._timeline_quick_adapter import (
+        _MIN_TIMED_RECT_HIT_WIDTH,
+    )
+
+    window = WorkspaceWindow()
+    try:
+        path = _short_cue_project(tmp_path / "short-cue.movix")
+        driver, timeline, session = _open(window, qt_application, path)
+        key = _cue_key(timeline, "cue-short")
+        rendered = timeline.caption_cue_rendered_window_rect(key)
+        assert rendered["visible"] is True
+        assert float(rendered["width"]) < float(_MIN_TIMED_RECT_HIT_WIDTH)
+        left = float(rendered["x"])
+        top = float(rendered["y"])
+        width = float(rendered["width"])
+        height = float(rendered["height"])
+        lane_y = round(top + height / 2)
+        content_width = float(
+            next(
+                item for item in timeline.rendered_caption_cues()
+                if item.visual_key == key
+            ).geometry.width
+        )
+        dx = round(_frame_pixels(timeline, 3))
+        baseline_history = (
+            session.observe().editing.history.entry_count
+        )
+
+        def _drag_from(point: QPoint) -> None:
+            QTest.mousePress(
+                timeline.quick_view,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                point,
+            )
+            driver.process_events()
+            QTest.mouseMove(
+                timeline.quick_view, QPoint(point.x() + dx, point.y()),
+            )
+            driver.process_events()
+            assert timeline.active_caption_cue_drag() is True
+            QTest.mouseRelease(
+                timeline.quick_view,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                QPoint(point.x() + dx, point.y()),
+            )
+            driver.process_events()
+
+        # 1. The painted start border trims the start by three frames.
+        border = QPoint(int(ceil(left)), lane_y)
+        assert left <= float(border.x()) < left + 1.0
+        QTest.mousePress(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            border,
+        )
+        driver.process_events()
+        assert timeline.caption_cue_pointer_visual()["edge"] == "trim_start"
+        QTest.mouseRelease(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            border,
+        )
+        driver.process_events()
+        _drag_from(border)
+        driver.wait_for(
+            lambda: _cue_of(session, "cue-short").timeline_range.start
+            == Time.frames(51, _EDIT_RATE),
+            description="the painted start border to trim one frame",
+            observe=lambda: _cue_of(session, "cue-short").timeline_range,
+        )
+        assert _cue_of(session, "cue-short").timeline_range.duration == (
+            Time.frames(1, _EDIT_RATE)
+        )
+        assert session.observe().editing.history.entry_count == (
+            baseline_history + 1
+        )
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: _cue_of(session, "cue-short").timeline_range.start
+            == Time.frames(50, _EDIT_RATE),
+            description="Undo to restore the cue start",
+            observe=lambda: _cue_of(session, "cue-short").timeline_range,
+        )
+        driver.wait_for(
+            lambda: abs(
+                timeline.caption_cue_rendered_window_rect(key)["x"] - left
+            ) < 0.6,
+            description="the painted rectangle to return to its start",
+            observe=lambda: timeline.caption_cue_rendered_window_rect(key),
+        )
+
+        # 2. The painted centre moves the whole cue and keeps its duration.
+        centre = QPoint(round(left + width / 2), lane_y)
+        assert left <= float(centre.x()) < left + width
+        QTest.mousePress(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            centre,
+        )
+        driver.process_events()
+        assert timeline.caption_cue_pointer_visual()["edge"] == ""
+        QTest.mouseRelease(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            centre,
+        )
+        driver.process_events()
+        QTest.mousePress(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            centre,
+        )
+        driver.process_events()
+        QTest.mouseMove(
+            timeline.quick_view, QPoint(centre.x() + dx, centre.y()),
+        )
+        driver.process_events()
+        draft = timeline.caption_cue_drag_visual()
+        assert draft["mode"] == "move"
+        assert float(draft["width"]) == pytest.approx(content_width, abs=0.01)
+        QTest.mouseRelease(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(centre.x() + dx, centre.y()),
+        )
+        driver.process_events()
+        driver.wait_for(
+            lambda: _cue_of(session, "cue-short").timeline_range.start
+            == Time.frames(53, _EDIT_RATE),
+            description="the painted centre to move the cue three frames",
+            observe=lambda: _cue_of(session, "cue-short").timeline_range,
+        )
+        assert _cue_of(session, "cue-short").timeline_range.duration == (
+            Time.frames(2, _EDIT_RATE)
+        )
+        assert session.observe().editing.history.entry_count == (
+            baseline_history + 1
+        )
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: _cue_of(session, "cue-short").timeline_range.start
+            == Time.frames(50, _EDIT_RATE),
+            description="Undo to restore the cue move",
+            observe=lambda: _cue_of(session, "cue-short").timeline_range,
         )
     finally:
         _dispose(window, qt_application)

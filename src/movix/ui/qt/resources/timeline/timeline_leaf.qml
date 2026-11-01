@@ -94,16 +94,20 @@ Item {
             OverlayHatch {
                 anchors.fill: parent
                 visible: parent.accepted
-                stripeOpacity: 0.3
+                stripeToken: "timeline_background"
+                stripeOpacity: 0.26
             }
 
             TransitionSeamMarker {
                 objectName: "timelineTransitionDropSeamMarker"
                 visible: parent.accepted && parent.width >= 14
                 anchors.centerIn: parent
-                markerColor: root.themeColor("playhead")
-                armLength: parent.width >= 34 ? 8 : 3.5
-                gap: parent.width >= 34 ? 2 : 0.5
+                markerColor: root.themeColor("text_primary")
+                outlineColor: "#B3000000"
+                outlineWidth: 2
+                markerHeight: parent.width >= 90 ? 16
+                    : parent.width >= 44 ? 12
+                    : parent.width >= 18 ? 8 : 6
             }
 
             Rectangle {
@@ -262,8 +266,13 @@ Item {
     // and the committed block never look like two different things.
     component OverlayHatch: Item {
         id: hatch
-        property real step: 10
-        property real stripeOpacity: 0.18
+        // A fine, dense diagonal texture: the covered frames stay readable
+        // through the wash while the block still reads as "not a Clip".
+        property real step: 5
+        property real stripeOpacity: 0.22
+        // Over a light seam wash the texture reads as darker diagonal lines,
+        // exactly like the reference block; a dark wash keeps light stripes.
+        property string stripeToken: "text_secondary"
         clip: true
         readonly property int stripeCount: Math.max(
             0,
@@ -281,66 +290,103 @@ Item {
                 y: -hatch.height * 0.5
                 rotation: 45
                 transformOrigin: Item.Center
-                color: root.themeColor("text_secondary")
+                color: root.themeColor(hatch.stripeToken)
                 opacity: hatch.stripeOpacity
             }
         }
     }
 
-    // Inward chevrons mark where a placed transition actually sits on the seam.
-    // The pair reads as one symbol around the cut, and a short seam keeps the
-    // same symbol with a smaller arm instead of being widened. Nothing here
-    // changes the drawn or hit geometry of the block.
+    // The placed-transition glyph: two inward arrow heads around a thin centre
+    // divider, the "seam" symbol the reference editor draws. The outline and
+    // the fill are painted by the same item, so the white fill always wins over
+    // its own outline and the glyph stays readable on bright and dark frames.
     component TransitionSeamMarker: Item {
         id: seamMarker
         property color markerColor: "white"
-        property real armLength: 6
-        property real armThickness: 1.6
-        property real gap: 1.5
-        implicitWidth: armLength * 2 + gap * 2
-        implicitHeight: armLength * 2
+        property color outlineColor: "transparent"
+        property real markerHeight: 14
+        property real outlineWidth: 2
+        property real dividerGap: 1.5
+        property real dividerWidth: 1
+        readonly property real armLength: markerHeight / 2
+        readonly property real lineWidth: Math.max(2.2, markerHeight / 4)
+        readonly property real centreY: markerHeight / 2
+        implicitWidth: armLength * 2 + dividerGap + dividerWidth
+        implicitHeight: markerHeight
 
-        // Left chevron: point on the right, arms opening left (points at seam).
-        Rectangle {
-            x: seamMarker.width / 2 - seamMarker.gap - seamMarker.armLength
-            y: seamMarker.height / 2 - seamMarker.armThickness / 2
-            width: seamMarker.armLength
-            height: seamMarker.armThickness
-            radius: seamMarker.armThickness / 2
-            color: seamMarker.markerColor
-            transformOrigin: Item.Right
-            rotation: 45
+        // --- outline pass, drawn first and slightly larger in every direction
+        Repeater {
+            model: [
+                { x: seamMarker.width / 2 - seamMarker.dividerGap
+                        - seamMarker.armLength,
+                  origin: Item.Right, rotation: 45 },
+                { x: seamMarker.width / 2 - seamMarker.dividerGap
+                        - seamMarker.armLength,
+                  origin: Item.Right, rotation: -45 },
+                { x: seamMarker.width / 2 + seamMarker.dividerGap,
+                  origin: Item.Left, rotation: 45 },
+                { x: seamMarker.width / 2 + seamMarker.dividerGap,
+                  origin: Item.Left, rotation: -45 }
+            ]
+            delegate: Rectangle {
+                required property var modelData
+                objectName: "timelineTransitionSeamOutlineArm"
+                x: modelData.x
+                y: seamMarker.centreY - (seamMarker.lineWidth / 2
+                    + seamMarker.outlineWidth / 2)
+                width: seamMarker.armLength + seamMarker.outlineWidth
+                height: seamMarker.lineWidth + seamMarker.outlineWidth
+                radius: (seamMarker.lineWidth + seamMarker.outlineWidth) / 2
+                color: seamMarker.outlineColor
+                transformOrigin: modelData.origin
+                rotation: modelData.rotation
+            }
         }
         Rectangle {
-            x: seamMarker.width / 2 - seamMarker.gap - seamMarker.armLength
-            y: seamMarker.height / 2 - seamMarker.armThickness / 2
-            width: seamMarker.armLength
-            height: seamMarker.armThickness
-            radius: seamMarker.armThickness / 2
-            color: seamMarker.markerColor
-            transformOrigin: Item.Right
-            rotation: -45
+            objectName: "timelineTransitionSeamDividerOutline"
+            x: (seamMarker.width - seamMarker.dividerWidth) / 2
+                - seamMarker.outlineWidth / 2
+            y: seamMarker.centreY - seamMarker.markerHeight * 0.39
+                - seamMarker.outlineWidth / 2
+            width: seamMarker.dividerWidth + seamMarker.outlineWidth
+            height: seamMarker.markerHeight * 0.78 + seamMarker.outlineWidth
+            color: seamMarker.outlineColor
         }
-        // Right chevron: point on the left, arms opening right.
-        Rectangle {
-            x: seamMarker.width / 2 + seamMarker.gap
-            y: seamMarker.height / 2 - seamMarker.armThickness / 2
-            width: seamMarker.armLength
-            height: seamMarker.armThickness
-            radius: seamMarker.armThickness / 2
-            color: seamMarker.markerColor
-            transformOrigin: Item.Left
-            rotation: 45
+
+        // --- fill pass
+        Repeater {
+            model: [
+                { x: seamMarker.width / 2 - seamMarker.dividerGap
+                        - seamMarker.armLength,
+                  origin: Item.Right, rotation: 45 },
+                { x: seamMarker.width / 2 - seamMarker.dividerGap
+                        - seamMarker.armLength,
+                  origin: Item.Right, rotation: -45 },
+                { x: seamMarker.width / 2 + seamMarker.dividerGap,
+                  origin: Item.Left, rotation: 45 },
+                { x: seamMarker.width / 2 + seamMarker.dividerGap,
+                  origin: Item.Left, rotation: -45 }
+            ]
+            delegate: Rectangle {
+                required property var modelData
+                objectName: "timelineTransitionSeamArm"
+                x: modelData.x
+                y: seamMarker.centreY - seamMarker.lineWidth / 2
+                width: seamMarker.armLength
+                height: seamMarker.lineWidth
+                radius: seamMarker.lineWidth / 2
+                color: seamMarker.markerColor
+                transformOrigin: modelData.origin
+                rotation: modelData.rotation
+            }
         }
         Rectangle {
-            x: seamMarker.width / 2 + seamMarker.gap
-            y: seamMarker.height / 2 - seamMarker.armThickness / 2
-            width: seamMarker.armLength
-            height: seamMarker.armThickness
-            radius: seamMarker.armThickness / 2
+            objectName: "timelineTransitionSeamDivider"
+            x: (seamMarker.width - seamMarker.dividerWidth) / 2
+            y: seamMarker.centreY - seamMarker.markerHeight * 0.39
+            width: seamMarker.dividerWidth
+            height: seamMarker.markerHeight * 0.78
             color: seamMarker.markerColor
-            transformOrigin: Item.Left
-            rotation: -45
         }
     }
 
@@ -1888,10 +1934,12 @@ Item {
                     )
                     height: Math.max(1, captionCue.geometry.height)
                     z: modelData.layerZ
+                    // The reference block reads as one family for every
+                    // transition kind: a light wash, a fine diagonal texture, a
+                    // white seam glyph and a white rounded outline that becomes
+                    // solid and 2 px when the block is pointed at or selected.
                     readonly property color transitionBorder:
-                        captionCue.selected
-                            ? root.themeColor("accent_violet")
-                            : captionCue.hovered
+                        captionCue.selected || captionCue.hovered
                             ? root.themeColor("text_primary")
                             : root.themeColor("text_secondary")
                     // Marker, label and duration chip are pure functions of the
@@ -1899,27 +1947,27 @@ Item {
                     // block re-derives them without a new projection.
                     readonly property bool transitionWide: width >= 30
                     readonly property bool transitionNarrow: width >= 7
-                    readonly property bool transitionLabelFits: width >= 44
                     readonly property bool transitionDurationFits:
                         width >= 110 && height >= 24
+                    // The glyph grows with the block: the reference symbol is
+                    // clearly larger than a 1 s seam at the default density.
+                    readonly property real transitionGlyphHeight:
+                        width >= 90 ? 16
+                        : width >= 44 ? 12
+                        : width >= 18 ? 8
+                        : Math.max(4, width * 0.62)
                     readonly property bool transitionEmphasis:
                         hovered || selected
                     readonly property bool transitionDurationVisible:
                         captionCue.isTransition
                         && captionCue.transitionEmphasis
                         && captionCue.transitionDurationFits
-                    // The duration text sits in the same top row as the name
-                    // chip, so the chip gives it exactly that much room and the
-                    // two never overlap.
-                    readonly property real transitionDurationReserve:
-                        captionCue.transitionDurationVisible
-                        ? transitionDurationLabel.implicitWidth + 8
-                        : 0
+
 
                     Rectangle {
                         id: captionCueBody
                         anchors.fill: parent
-                        radius: captionCue.isTransition ? 3 : 2
+                        radius: captionCue.isTransition ? 4 : 2
                         // A placed transition is a light seam wash: the covered
                         // frames stay recognizable underneath instead of a dark
                         // scrim, and the hatch plus border carry the identity.
@@ -1930,7 +1978,7 @@ Item {
                         opacity: captionCue.locked
                             ? 0.55
                             : (captionCue.isTransition
-                                ? (captionCue.transitionEmphasis ? 0.26 : 0.18)
+                                ? (captionCue.transitionEmphasis ? 0.20 : 0.14)
                                 : (captionCue.isEffect ? 0.62 : 0.85))
                     }
 
@@ -1938,7 +1986,8 @@ Item {
                         objectName: "timelineTransitionHatch"
                         anchors.fill: parent
                         visible: captionCue.isTransition
-                        stripeOpacity: captionCue.hovered ? 0.34 : 0.24
+                        stripeToken: "timeline_background"
+                        stripeOpacity: captionCue.transitionEmphasis ? 0.30 : 0.24
                     }
 
                     // The border is its own item so hover/selection never fade
@@ -1959,21 +2008,27 @@ Item {
                                 : root.themeColor("border"))
                     }
 
+                    // The outline is part of the glyph itself, so the white
+                    // symbol stays readable over both bright and dark frames.
                     TransitionSeamMarker {
                         objectName: "timelineTransitionSeamMarker"
                         visible: captionCue.isTransition
                             && captionCue.transitionNarrow
                         anchors.centerIn: parent
-                        markerColor: captionCue.transitionBorder
-                        armLength: captionCue.transitionWide ? 7 : 3.5
-                        armThickness: captionCue.transitionWide ? 2 : 1.4
-                        gap: captionCue.transitionWide ? 1.25 : 0.5
-                        z: 3
+                        markerColor: root.themeColor("text_primary")
+                        // A glyph on a sliver narrower than the symbol itself
+                        // must not spill outside the honest block width, so the
+                        // outline is dropped there and the fill is capped.
+                        outlineColor: "#B3000000"
+                        outlineWidth: captionCue.width >= 18 ? 1.6 : 0
+                        markerHeight: captionCue.transitionGlyphHeight
                     }
 
-                    // The exact persisted duration sits in the same top row as
-                    // the name chip, so it never covers the centred seam marker
-                    // or the lower body. Both texts come from accepted values.
+                    // The exact persisted duration is the only in-block text, so
+                    // it can never collide with the centred glyph. A placed
+                    // transition never repeats its name inside the block: the
+                    // Editor names it in the Inspector and the glyph is its
+                    // Timeline identity.
                     Text {
                         id: transitionDurationLabel
                         objectName: "timelineTransitionDurationLabel"
@@ -1988,48 +2043,6 @@ Item {
                         style: Text.Outline
                         styleColor: "#CC000000"
                         z: 4
-                    }
-
-                    // The seam name is a compact chip, exactly like the drag
-                    // candidate's label, so it stays readable over both a light
-                    // wash and a bright frame underneath.
-                    Rectangle {
-                        objectName: "timelineTransitionLabelChip"
-                        visible: captionCue.isTransition
-                            && captionCue.transitionLabelFits
-                        x: 3
-                        y: 2
-                        width: Math.max(
-                            1,
-                            Math.min(
-                                Math.max(
-                                    1,
-                                    captionCue.width - 6
-                                        - captionCue.transitionDurationReserve
-                                ),
-                                transitionTransitionLabel.implicitWidth + 10
-                            )
-                        )
-                        height: 13
-                        radius: 2
-                        color: root.themeColor("timeline_background")
-                        opacity: 0.82
-                        z: 4
-
-                        Text {
-                            id: transitionTransitionLabel
-                            anchors.fill: parent
-                            anchors.leftMargin: 5
-                            anchors.rightMargin: 5
-                            verticalAlignment: Text.AlignVCenter
-                            text: root.localizedProjectionLabel(
-                                modelData.label || ""
-                            )
-                            color: root.themeColor("text_primary")
-                            font.pixelSize: 9
-                            font.bold: true
-                            elide: Text.ElideRight
-                        }
                     }
 
                     Text {
@@ -2055,11 +2068,13 @@ Item {
                         elide: Text.ElideRight
                     }
 
-                    // The visible grips only appear while a gesture is pressed;
-                    // they never widen the logical-pixel edge hit lanes the
-                    // adapter resolves. A placed transition keeps both ends
-                    // visible on hover/selection so the duration is
-                    // discoverable.
+                    // The visible grips appear while a gesture is pressed and,
+                    // for a placed transition, on hover/selection. The adapter
+                    // reaches out by this bar's half width so every visible grip
+                    // pixel is that border's trim target; the reach never widens
+                    // the drawn rectangle and never resolves to a body move.
+                    // A placed transition keeps both ends visible on
+                    // hover/selection so the duration is discoverable.
                     Rectangle {
                         objectName: "timelineCaptionCueGripStart"
                         visible: captionCue.pointerPressed

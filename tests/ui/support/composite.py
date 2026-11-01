@@ -10,7 +10,9 @@ This module is test support only; it is never imported from ``src``.
 
 from __future__ import annotations
 
-from movix.core import ClipCompositing, Time, TimeRange
+from collections.abc import Sequence
+
+from movix.core import ClipCompositing, ClipEffect, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
@@ -134,6 +136,7 @@ def av_clip(
     source_start: Time = Time.zero(),
     name: str | None = None,
     mute_audio: bool = False,
+    effects: Sequence[ClipEffect] = (),
 ) -> Clip:
     video = video_element(
         f"{clip_id}-video",
@@ -157,4 +160,5 @@ def av_clip(
         elements=(video, audio),
         primary_element_id=video.id,
         compositing=ClipCompositing(),
+        effects=tuple(effects),
     )

@@ -255,12 +255,20 @@ _PLAYHEAD_LINE_HIT_HALF_WIDTH: Final[Fraction] = Fraction(5, 1)
 # narrower than both lanes resolves to its body at the exact center, exactly
 # like a narrow Clip card.
 _CAPTION_CUE_EDGE_LANE_WIDTH: Final[Fraction] = Fraction(8, 1)
-# A very short timed rectangle (a one-second transition at low zoom is only a
-# few logical pixels wide) stays hittable by widening the *hit lane* alone to
-# this minimum, centered on the accepted geometry. The drawn rectangle keeps
-# its exact duration-derived width, so the pointer target never claims a
-# duration the Program does not have.
-_MIN_TIMED_RECT_HIT_WIDTH: Final[Fraction] = Fraction(10, 1)
+# A very short timed rectangle (a one-second transition in the default
+# viewport is only a few logical pixels wide) stays reachable by widening the
+# *hit lane* alone to this minimum, centered on the accepted geometry. The
+# width only decides reachability: the pointer mode always resolves from the
+# drawn rectangle (``_timed_rect_hit_mode``), so a widened lane can never turn
+# a visible trim border into a body move. The drawn rectangle keeps its exact
+# duration-derived width, so the pointer target never claims a duration the
+# Program does not have.
+_MIN_TIMED_RECT_HIT_WIDTH: Final[Fraction] = Fraction(16, 1)
+# The leaf paints each trim grip as a 4 logical-pixel bar centred on the border,
+# so half of it sits outside the drawn rectangle. The hit lane reaches out by
+# that half width on both sides; otherwise half of the visible grip would be a
+# dead pixel. This only ever resolves to that side's trim, never to the body.
+_TIMED_RECT_GRIP_REACH: Final[Fraction] = Fraction(2, 1)
 # Vertical press tolerance of one Clip volume line. The line is a 1 px target,
 # so the tolerance is what makes it grabbable with a real pointer; it is wider
 # than the drawn line and narrower than half an audio lane. Volume lines also
@@ -5859,57 +5867,92 @@ class _TimelineQuickAdapter(QWidget):
 
         current_x = _fraction_from_float(window_pos.x())
         current_y = _fraction_from_float(window_pos.y())
-        for cue in reversed(envelope.snapshot.caption_cues):
+        # Several timed rectangles can overlap at low zoom (a fade to colour and
+        # a centred dissolve share the same cut). The rectangle the user can
+        # actually see under the pointer wins over one that is only reachable
+        # through its widened lane, and otherwise the nearest drawn centre wins;
+        # iteration order only breaks exact ties.
+        best_cue: object | None = None
+        best_rank: tuple[int, float] | None = None
+        hit_drawn: tuple[float, float] | None = None
+        for cue in envelope.snapshot.caption_cues:
             left, top, width, height = self._caption_cue_window_geometry(
                 cue,
                 envelope,
             )
             if not (0 <= current_y - top <= height):
                 continue
+            drawn_left = left
+            drawn_width = width
             # A rectangle narrower than the minimum hit lane accepts the
             # pointer inside a centered lane of that width instead of only
-            # inside its own drawn pixels. The candidate geometry, the coverage
-            # and the committed duration are never widened; only the target is.
+            # inside its own drawn pixels. A wider rectangle still accepts the
+            # pointer over the visible grip it paints on each border. The
+            # candidate geometry, the coverage and the committed duration are
+            # never widened; only the target is.
+            grow = _TIMED_RECT_GRIP_REACH
             if width < _MIN_TIMED_RECT_HIT_WIDTH:
-                grow = (_MIN_TIMED_RECT_HIT_WIDTH - width) / 2
-                left = left - grow
-                width = _MIN_TIMED_RECT_HIT_WIDTH
+                grow = max(
+                    grow,
+                    (_MIN_TIMED_RECT_HIT_WIDTH - width) / 2,
+                )
+            left = left - grow
+            width = width + 2 * grow
             if not (left <= current_x <= left + width):
                 continue
-            start_distance = abs(current_x - left)
-            end_distance = abs(current_x - (left + width))
-            mode = "move"
-            if (
-                start_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2
-                and end_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2
-            ):
-                # ``TE-REQ-042``/§5.4a: overlapping lanes on a narrow rectangle
-                # resolve to the nearest precise edge, and an equidistant
-                # center stays the body so the cue remains movable.
-                if abs(start_distance - end_distance) > (
-                    _NARROW_CARD_CENTER_TOLERANCE
-                ):
-                    mode = (
-                        "trim_start" if start_distance < end_distance
-                        else "trim_end"
-                    )
-            elif start_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2:
-                mode = "trim_start"
-            elif end_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2:
-                mode = "trim_end"
-            target = self._caption_cue_target(cue.visual_key)
-            if target is None:
-                continue
-            return _CaptionCueHit(
-                visual_key=cue.visual_key,
-                track_id=str(target.track_id),
-                cue_id=str(target.cue_id),
-                mode=mode,
-                geometry=cue.geometry,
-                locked=cue.locked,
-                kind=getattr(target, "kind", "caption_cue"),
-            )
-        return None
+            inside_drawn = drawn_left <= current_x <= drawn_left + drawn_width
+            distance = abs(current_x - (drawn_left + drawn_width / 2))
+            rank = (0 if inside_drawn else 1, distance)
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_cue = cue
+                hit_drawn = (drawn_left, drawn_width)
+        if best_cue is None or hit_drawn is None:
+            return None
+        cue = best_cue
+        mode = self._timed_rect_hit_mode(current_x, *hit_drawn)
+        target = self._caption_cue_target(cue.visual_key)
+        if target is None:
+            return None
+        return _CaptionCueHit(
+            visual_key=cue.visual_key,
+            track_id=str(target.track_id),
+            cue_id=str(target.cue_id),
+            mode=mode,
+            geometry=cue.geometry,
+            locked=cue.locked,
+            kind=getattr(target, "kind", "caption_cue"),
+        )
+
+    @staticmethod
+    def _timed_rect_hit_mode(
+        current_x: Fraction,
+        left: float,
+        width: float,
+    ) -> str:
+        """Resolve one timed-rectangle press into body or edge.
+
+        The widened hit lane only decides *reachability*: a pointer outside the
+        drawn rectangle but inside the lane always belongs to the nearest
+        visible edge, so a visible border (and the grip painted on it) can
+        never become a body move. Inside the drawn rectangle the two edge lanes
+        keep their fixed ``_CAPTION_CUE_EDGE_LANE_WIDTH``, but they may never
+        eat the whole block: on a short block each band is capped at a third of
+        the drawn width, which keeps the visible centre movable while both
+        visible borders stay trim handles. A third equals half the edge lane at
+        three lane halves, so wide rectangles keep the fixed lanes unchanged.
+        """
+
+        if current_x < left:
+            return "trim_start"
+        if current_x > left + width:
+            return "trim_end"
+        band = min(float(_CAPTION_CUE_EDGE_LANE_WIDTH) / 2, width / 3)
+        if current_x - left <= band:
+            return "trim_start"
+        if left + width - current_x <= band:
+            return "trim_end"
+        return "move"
 
     def _caption_cue_correlation(
         self,
@@ -5978,6 +6021,17 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return True
+        if hit.kind in ("clip_effect", "transition"):
+            bounds = self._overlay_bounds.get(hit.cue_id)
+            # A one-sided Fade is anchored to its Clip edge: its body is
+            # selectable but never a free move, so no drag gesture is armed.
+            # Both fades and dissolves keep their two edge lanes for duration.
+            if bounds is not None and not bounds[3] and hit.mode == "move":
+                self._hover_hit = None
+                self._hover_caption_cue_key = hit.visual_key
+                self._set_pointer_visual()
+                self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+                return True
         envelope = self._input_envelope()
         if envelope is None:
             return True

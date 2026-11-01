@@ -6332,6 +6332,49 @@ class TimelineDriver(QtSemanticDriver):
             f"timelineCaptionCue-{visual_key}",
         )
 
+    def caption_cue_rendered_window_rect(
+        self, visual_key: str,
+    ) -> dict[str, Any]:
+        """Observe one rendered cue rectangle in timeline window coordinates.
+
+        The QML item is the rectangle the leaf really paints. Mapping its origin
+        to the root item gives the same space ``QTest`` pointer positions use,
+        so a test never has to re-derive the painted left edge from projection
+        math or from a hit lane.
+        """
+
+        return self._quick_item_window_rect(
+            self._rendered_repeater_item(
+                "timelineCaptionCues",
+                f"timelineCaptionCue-{visual_key}",
+            )
+        )
+
+    def caption_cue_grip_rendered_window_rect(
+        self, visual_key: str, *, edge: str,
+    ) -> dict[str, Any]:
+        """Observe one visible cue grip in timeline window coordinates."""
+
+        from PySide6.QtQuick import QQuickItem
+
+        if edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
+        name = (
+            "timelineCaptionCueGripStart"
+            if edge == "start"
+            else "timelineCaptionCueGripEnd"
+        )
+        delegate = self._rendered_repeater_item(
+            "timelineCaptionCues",
+            f"timelineCaptionCue-{visual_key}",
+        )
+        grip = delegate.findChild(QQuickItem, name)
+        if grip is None:
+            raise AssertionError(
+                f"Timeline cue {visual_key!r} has no rendered {name}"
+            )
+        return self._quick_item_window_rect(grip)
+
     def lane_rendered_geometry(self, track_visual_key: str) -> dict[str, Any]:
         """Observe one rendered Track lane in the same layer as the cues."""
 
@@ -6340,11 +6383,11 @@ class TimelineDriver(QtSemanticDriver):
             f"timelineTrackLane-{track_visual_key}",
         )
 
-    def _rendered_repeater_item_geometry(
+    def _rendered_repeater_item(
         self,
         repeater_name: str,
         object_name: str,
-    ) -> dict[str, Any]:
+    ) -> Any:
         from PySide6.QtCore import QObject
 
         repeater = self.qml_root.findChild(QObject, repeater_name)
@@ -6362,16 +6405,36 @@ class TimelineDriver(QtSemanticDriver):
             if candidate is None:
                 continue
             if str(candidate.objectName()) == object_name:
-                return {
-                    "x": float(candidate.x()),
-                    "y": float(candidate.y()),
-                    "width": float(candidate.width()),
-                    "height": float(candidate.height()),
-                    "visible": bool(candidate.isVisible()),
-                }
+                return candidate
         raise AssertionError(
             f"Timeline has no rendered item {object_name!r}"
         )
+
+    def _quick_item_window_rect(self, item: Any) -> dict[str, Any]:
+        from PySide6.QtCore import QPointF
+
+        top_left = item.mapToItem(self.qml_root, QPointF(0.0, 0.0))
+        return {
+            "x": float(top_left.x()),
+            "y": float(top_left.y()),
+            "width": float(item.width()),
+            "height": float(item.height()),
+            "visible": bool(item.isVisible()),
+        }
+
+    def _rendered_repeater_item_geometry(
+        self,
+        repeater_name: str,
+        object_name: str,
+    ) -> dict[str, Any]:
+        item = self._rendered_repeater_item(repeater_name, object_name)
+        return {
+            "x": float(item.x()),
+            "y": float(item.y()),
+            "width": float(item.width()),
+            "height": float(item.height()),
+            "visible": bool(item.isVisible()),
+        }
 
     def caption_cue_window_point(
         self,

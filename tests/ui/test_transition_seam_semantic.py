@@ -199,13 +199,16 @@ def test_placed_seam_block_geometry_and_value_follow_the_exact_duration(
 def test_one_frame_seam_is_reachable_only_inside_the_widened_hit_lane(
     qt_application, tmp_path: Path,
 ) -> None:
-    """A sub-10 px seam resolves presses in its hit lane and never wider.
+    """A sub-pixel seam is reachable inside its hit lane and never wider.
 
     The block keeps the width its duration really maps to, so at the reference
-    editing density one frame is far below one logical pixel. The pointer
-    target is the only thing that widens: a press two logical pixels outside
-    the drawn rectangle (inside the centred minimum lane) selects the seam, and
-    a press outside that lane does not.
+    editing density one frame is far below one logical pixel. This case proves
+    **reachability only**: a press outside the drawn rectangle but inside the
+    centred minimum lane selects the seam, and a press outside that lane does
+    not. It deliberately presses outside the block, so it says nothing about
+    which operation the visible border resolves to; that is proved from the
+    painted rectangle and grips on a one-second block by
+    ``test_transition_block_manipulation_semantic.py``.
     """
 
     from math import floor
@@ -216,6 +219,7 @@ def test_one_frame_seam_is_reachable_only_inside_the_widened_hit_lane(
 
     from movix.ui.qt._timeline_quick_adapter import (
         _MIN_TIMED_RECT_HIT_WIDTH,
+        _TIMED_RECT_GRIP_REACH,
     )
 
     window, driver, timeline = _open(
@@ -252,7 +256,10 @@ def test_one_frame_seam_is_reachable_only_inside_the_widened_hit_lane(
             max(1.0, drawn_width), abs=0.01,
         )
         assert painted["width"] < _MIN_TIMED_RECT_HIT_WIDTH
-        grow = (_MIN_TIMED_RECT_HIT_WIDTH - drawn_width) / 2
+        grow = max(
+            float(_TIMED_RECT_GRIP_REACH),
+            (_MIN_TIMED_RECT_HIT_WIDTH - drawn_width) / 2,
+        )
         # At least two whole logical pixels of lane exist on each side, so the
         # outside press below cannot be dismissed as rounding.
         assert grow >= 2.0

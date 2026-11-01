@@ -58,6 +58,8 @@ PYTHONPATH=$PWD/src:$PWD QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR=C:/Windows/Fon
 
 ## `10` 逻辑 px 最小命中通道的实测（本轮返修，2026-11-02）
 
+> 历史记录：本节数值属于 2026-11-02 的 10 逻辑 px 命中层。当前语义（16 px 最小通道、宽块两侧各外扩 2 px 覆盖可见抓手、按实绘矩形解析裁剪/移动）见 [2026-11-03 统一转场块](../2026-11-03-transition-block/README.md) 与 [Effects Contract](../../../docs/effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。以下用例只证明扩展通道的可达性上下界，不证明可见边框的裁剪语义。
+
 上面那张 3 帧截图在 2× 缩放下实绘约 24 px，属于宽块路径，**不能**用来说明“块外仍命中”。
 最小命中通道由以下两个手势测试单独证明（数值为该次运行的真实投影/实绘值）：
 

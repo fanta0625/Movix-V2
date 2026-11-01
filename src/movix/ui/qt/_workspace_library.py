@@ -301,6 +301,7 @@ class _WorkspaceLibrary(QWidget):
         self.add_button.clicked.connect(self._request_add)
         self.buttons["media"].setChecked(True)
         self._drop_feedback = ""
+        self._rejection_message = ""
         self._refresh_add_action()
 
     def select_section(self, section: str) -> None:
@@ -310,6 +311,7 @@ class _WorkspaceLibrary(QWidget):
         if changed:
             self.grid.cancel_drag()
             self._drop_feedback = ""
+            self._rejection_message = ""
             self.grid.viewport().unsetCursor()
         self.grid.drag_enabled = section in ("effects", "transitions", "text")
         self._section = section
@@ -350,6 +352,7 @@ class _WorkspaceLibrary(QWidget):
         if allowed is None:
             self.grid.viewport().unsetCursor()
             self._drop_feedback = ""
+            self._rejection_message = ""
             self._refresh_hint()
             return
         self.grid.viewport().setCursor(
@@ -357,7 +360,36 @@ class _WorkspaceLibrary(QWidget):
             else Qt.CursorShape.ForbiddenCursor
         )
         self._drop_feedback = "allowed" if allowed else "refused"
+        self._rejection_message = ""
         self._refresh_hint()
+
+    def show_drop_rejected(self, reason: str = "") -> None:
+        """Keep the concrete reason a finished drop was refused.
+
+        A refused release has no Timeline or Inspector surface of its own, so
+        the library states the reason and holds it until the next gesture or
+        section change. Nothing here claims an edit happened.
+        """
+
+        self._drop_feedback = "rejected"
+        self._rejection_message = self._rejection_hint(reason)
+        self.grid.viewport().unsetCursor()
+        self._refresh_hint()
+
+    def _rejection_hint(self, reason: str) -> str:
+        return {
+            "locked_track": self.tr(
+                "The target Track is locked; unlock it to drop here."
+            ),
+            "no_adjacent_clip": self.tr(
+                "A Cross Dissolve needs two touching video clips; this edge "
+                "has no neighbour."
+            ),
+            "not_on_cut": self.tr(
+                "Drop a transition on the cut between two video clips."
+            ),
+            "not_on_clip": self.tr("Drop this item on a video clip."),
+        }.get(reason, self.tr("This position cannot take this item."))
 
     def clear_drop_feedback(self) -> None:
         """Return the library to its resting pointer and hint state."""
@@ -371,6 +403,8 @@ class _WorkspaceLibrary(QWidget):
             self.hint.setText(self._release_hint())
         elif self._drop_feedback == "refused":
             self.hint.setText(self.tr("This target cannot take this item."))
+        elif self._drop_feedback == "rejected" and self._rejection_message:
+            self.hint.setText(self._rejection_message)
         elif self.grid.count() == 0:
             self.hint.setText(self.tr("No matching tools"))
         else:

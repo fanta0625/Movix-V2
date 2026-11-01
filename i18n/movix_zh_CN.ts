@@ -4871,6 +4871,26 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Release on a clip to apply the effect.</source>
         <translation>松开即可把特效应用到该片段。</translation>
     </message>
+    <message>
+        <source>The target Track is locked; unlock it to drop here.</source>
+        <translation>目标轨道已锁定，解锁后才能放置。</translation>
+    </message>
+    <message>
+        <source>A Cross Dissolve needs two touching video clips; this edge has no neighbour.</source>
+        <translation>交叉溶解需要两个首尾相接的视频片段，该边缘没有相邻片段。</translation>
+    </message>
+    <message>
+        <source>Drop a transition on the cut between two video clips.</source>
+        <translation>请把转场放到两个视频片段之间的接缝上。</translation>
+    </message>
+    <message>
+        <source>Drop this item on a video clip.</source>
+        <translation>请把该项目放到视频片段上。</translation>
+    </message>
+    <message>
+        <source>This position cannot take this item.</source>
+        <translation>此位置无法接收该项目。</translation>
+    </message>
 </context>
   <context>
     <name>_WorkspaceInspector</name>

@@ -586,3 +586,140 @@ def test_inspector_delete_removes_the_timeline_object_in_one_history_entry(
         assert _history_count(session) == history_before + 1
     finally:
         _dispose(window, qt_application)
+
+def test_narrow_object_visible_borders_trim_and_its_centre_moves(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A graphics object narrower than the hit lane keeps honest handles.
+
+    Two frames at the 1x editing density paint eight logical pixels, so the
+    visible borders and the visible centre all sit inside the widened lane. The
+    press points come from the real QML rectangle: the border trims, the centre
+    moves, each gesture shows a live draft and commits exactly once.
+    """
+
+    from math import ceil
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._timeline_quick_adapter import (
+        _MIN_TIMED_RECT_HIT_WIDTH,
+    )
+
+    window = WorkspaceWindow()
+    try:
+        driver, timeline, session = _open(
+            window,
+            qt_application,
+            _project(tmp_path, objects=(_graphics_object(duration=2),)),
+        )
+        key = timeline.caption_cue_visual_key(GRAPHIC_ID)
+        rendered = timeline.caption_cue_rendered_window_rect(key)
+        assert rendered["visible"] is True
+        assert float(rendered["width"]) < float(_MIN_TIMED_RECT_HIT_WIDTH)
+        left = float(rendered["x"])
+        top = float(rendered["y"])
+        width = float(rendered["width"])
+        height = float(rendered["height"])
+        lane_y = round(top + height / 2)
+        content_width = float(
+            next(
+                item for item in timeline.rendered_caption_cues()
+                if item.visual_key == key
+            ).geometry.width
+        )
+        dx = round(_frame_pixels(timeline, 3))
+        start_before, end_before = _range(session)
+        history_before = _history_count(session)
+
+        # 1. The painted start border trims the object down to one frame.
+        border = QPoint(int(ceil(left)), lane_y)
+        assert left <= float(border.x()) < left + 1.0
+        QTest.mousePress(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            border,
+        )
+        driver.process_events()
+        assert timeline.caption_cue_pointer_visual()["edge"] == "trim_start"
+        QTest.mouseMove(
+            timeline.quick_view, QPoint(border.x() + dx, border.y()),
+        )
+        driver.process_events()
+        draft = timeline.caption_cue_drag_visual()
+        assert draft["mode"] == "trim_start"
+        QTest.mouseRelease(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(border.x() + dx, border.y()),
+        )
+        driver.process_events()
+        driver.wait_for(
+            lambda: _range(session)[0] == end_before - Time.frames(1, _EDIT_RATE),
+            description="the painted start border to trim one frame",
+            observe=lambda: _range(session),
+        )
+        assert _range(session)[1] == end_before
+        assert _history_count(session) == history_before + 1
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: _range(session)[0] == start_before,
+            description="Undo to restore the object start",
+            observe=lambda: _range(session),
+        )
+        driver.wait_for(
+            lambda: abs(
+                timeline.caption_cue_rendered_window_rect(key)["x"] - left
+            ) < 0.6,
+            description="the painted rectangle to return to its start",
+            observe=lambda: timeline.caption_cue_rendered_window_rect(key),
+        )
+
+        # 2. The painted centre moves the whole object and keeps its duration.
+        centre = QPoint(round(left + width / 2), lane_y)
+        assert left <= float(centre.x()) < left + width
+        QTest.mousePress(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            centre,
+        )
+        driver.process_events()
+        assert timeline.caption_cue_pointer_visual()["edge"] == ""
+        QTest.mouseMove(
+            timeline.quick_view, QPoint(centre.x() + dx, centre.y()),
+        )
+        driver.process_events()
+        draft = timeline.caption_cue_drag_visual()
+        assert draft["mode"] == "move"
+        assert float(draft["width"]) == pytest.approx(content_width, abs=0.01)
+        QTest.mouseRelease(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(centre.x() + dx, centre.y()),
+        )
+        driver.process_events()
+        driver.wait_for(
+            lambda: _range(session)[0]
+            == start_before + Time.frames(3, _EDIT_RATE),
+            description="the painted centre to move the object three frames",
+            observe=lambda: _range(session),
+        )
+        assert _range(session)[1] - _range(session)[0] == (
+            end_before - start_before
+        )
+        assert _history_count(session) == history_before + 1
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: _range(session)[0] == start_before,
+            description="Undo to restore the object move",
+            observe=lambda: _range(session),
+        )
+    finally:
+        _dispose(window, qt_application)

@@ -298,11 +298,19 @@ start/end精确edge各有一个全卡高、宽`14` logical-px的edge hit lane；
 手势，不在拖动中重新选择相邻Clip。snapshot replacement、owner revoke、cancel与leave清除临时进入侧状态。
 
 卡内的 timed rectangle（Caption cue、Graphics 对象、Clip 特效条与转场块）使用同一套 `8` logical-px
-两端裁剪通道；当绘制宽度小于 `10` logical-px 时，只有**命中层**以同一几何中心扩展到 `10`
-logical-px，绘制宽度、候选范围与提交时长不变（2026-11-02）。扩展严格以该矩形中心为界，通道外
-按下不命中，因此低缩放下的一帧转场仍可点击而视觉宽度不伪造时长。证据：
-`tests/ui/test_transition_seam_semantic.py`（1 帧转场，实绘 1 logical px）与
-`tests/ui/test_qt_caption_timeline_semantic.py`（1 帧 caption cue，实绘 4 logical px）。
+两端裁剪通道（每端最宽为自定义矩形宽的 `1/3`）；绘制宽度小于 `16` logical-px 时只有**命中层**以
+同一几何中心扩展到 `16` logical-px，宽矩形也向两侧各外扩 `2` logical-px 以覆盖可见的 4 px 抓手
+（2026-11-02 建立，2026-11-03 修正）。命中层只决定**可达性**：指针在绘制矩形之外时一律解析为
+最近一端的裁剪（因此可见边框、可见抓手和块外扩展区都不会变成主体移动），在绘制矩形内则按两端
+通道解析，绘制宽度、候选范围与提交时长不变。扩展严格以该矩形中心为界，通道外按下不命中，因此
+低缩放下的一帧转场仍可点击而视觉宽度不伪造时长。多个矩形重叠时，指针落在其绘制矩形内的那个
+优先，其次取绘制中心最近者。证据：`tests/ui/test_transition_block_manipulation_semantic.py`
+（默认密度实绘 7.95 logical px 的三种转场：实绘边框/抓手裁剪、实绘中心移动、Fade 锚定边不动、
+拖手中实时草稿、释放一次事务、Undo 与宿主 Clip 不变，并证明可见块不被邻居扩展通道抢走）、
+`tests/ui/test_qt_caption_timeline_semantic.py` 与 `tests/ui/test_qt_timeline_graphics_semantic.py`
+（同一规则在短 caption cue 与短 Graphics 对象上）；`tests/ui/test_transition_seam_semantic.py`
+与 `tests/ui/test_qt_caption_timeline_semantic.py` 的最小通道用例只证明扩展通道的可达性上下界，
+不证明可见边框的裁剪语义。
 
 | 状态 | 单卡可见表达 | cursor与作用 |
 | --- | --- | --- |

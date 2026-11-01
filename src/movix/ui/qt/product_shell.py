@@ -1157,6 +1157,15 @@ class _ProjectPathStatusLabel(QLabel):
         self.setText(elided)
 
 
+# Closed reasons a functional-library drop can be refused. They are the only
+# vocabulary the library's rejection line uses, so a refused drop always names
+# something concrete instead of leaving the gesture silently empty.
+_DROP_REASON_LOCKED_TRACK = "locked_track"
+_DROP_REASON_NO_ADJACENT_CLIP = "no_adjacent_clip"
+_DROP_REASON_NOT_ON_CUT = "not_on_cut"
+_DROP_REASON_NOT_ON_CLIP = "not_on_clip"
+
+
 @dataclass(frozen=True, slots=True)
 class _LibraryDropTarget:
     """One resolved functional-library drop target.
@@ -1165,11 +1174,13 @@ class _LibraryDropTarget:
     one-sided Fade, the bound left/right pair for a Cross Dissolve).
     ``rejected_clip_id`` is set when the pointer is over a real Clip the drop
     must refuse, so the Timeline can show that refusal instead of nothing.
+    ``reason`` is the closed refusal token the library reports on release.
     """
 
     clip_ids: tuple[str, ...] = ()
     rejected_clip_id: str | None = None
     edge: str = ""
+    reason: str = ""
 
 
 @dataclass(slots=True)
@@ -8083,7 +8094,10 @@ class WorkspaceWindow(QMainWindow):
                 if start_distance < 0 or end_distance > 0:
                     continue
                 if track.locked:
-                    return _LibraryDropTarget(rejected_clip_id=clip_id)
+                    return _LibraryDropTarget(
+                        rejected_clip_id=clip_id,
+                        reason=_DROP_REASON_LOCKED_TRACK,
+                    )
                 return _LibraryDropTarget(clip_ids=(clip_id,))
             if section != "transitions":
                 continue
@@ -8098,13 +8112,21 @@ class WorkspaceWindow(QMainWindow):
                     else "end"
                 )
             # Adjacent Clips share the aimed-at cut, so several cards can match
-            # the same pointer: the nearest Clip edge decides which side (and
-            # therefore which direction) reports. An exact tie means the
-            # pointer sits on the shared cut, where the outgoing side wins.
-            reach = (
-                min(abs(start_distance), abs(end_distance)),
-                0 if edge == "end" else 1,
-            )
+            # the same pointer. A one-sided Fade has one fixed edge, so it ranks
+            # by the distance to *that* edge only (start for Fade In, end for
+            # Fade Out): on a shared cut the neighbouring Clip's other edge must
+            # never win the tie and flip the Fade to the wrong Clip. A Cross
+            # Dissolve keeps the cut resolution: nearest edge, and an exact tie
+            # means the outgoing side wins.
+            if tool == "fade_from_color":
+                reach = (abs(start_distance), 0)
+            elif tool == "fade_to_color":
+                reach = (abs(end_distance), 0)
+            else:
+                reach = (
+                    min(abs(start_distance), abs(end_distance)),
+                    0 if edge == "end" else 1,
+                )
             if best is not None and reach >= best[0]:
                 continue
             if tool == "cross_dissolve":
@@ -8127,6 +8149,7 @@ class WorkspaceWindow(QMainWindow):
                 if left is None or right is None:
                     best = (reach, _LibraryDropTarget(
                         rejected_clip_id=clip_id, edge=edge,
+                        reason=_DROP_REASON_NO_ADJACENT_CLIP,
                     ))
                     continue
                 clip_ids = (left.id, right.id)
@@ -8135,10 +8158,20 @@ class WorkspaceWindow(QMainWindow):
             if track.locked:
                 best = (reach, _LibraryDropTarget(
                     rejected_clip_id=clip_id, edge=edge,
+                    reason=_DROP_REASON_LOCKED_TRACK,
                 ))
                 continue
             best = (reach, _LibraryDropTarget(clip_ids=clip_ids, edge=edge))
-        return _LibraryDropTarget() if best is None else best[1]
+        if best is None:
+            gesture_section = gesture[2]
+            return _LibraryDropTarget(
+                reason=(
+                    _DROP_REASON_NOT_ON_CUT
+                    if gesture_section == "transitions"
+                    else _DROP_REASON_NOT_ON_CLIP
+                ),
+            )
+        return best[1]
 
     def _transition_drop_candidate(
         self,
@@ -8307,8 +8340,14 @@ class WorkspaceWindow(QMainWindow):
             return
         target = self._library_drop_target(runtime, position)
         selected = target.clip_ids
+        reason = target.reason
         self._cancel_library_drag(runtime)
-        if gesture is None or not selected:
+        if gesture is None:
+            return
+        if not selected:
+            # A refused drop always names what was wrong: a legal-looking hover
+            # must never end in "nothing happened".
+            runtime.workspace_layout.library.show_drop_rejected(reason)
             return
         _, _, section, tool = gesture
         self._publish_timeline_selection(runtime, selected)
