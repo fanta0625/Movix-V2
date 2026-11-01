@@ -282,6 +282,38 @@ class QtAVPreviewController(QObject):
                 pass
         self._panel_transport_connected = False
 
+    def _attach_audio_ports(
+        self,
+        *,
+        audio_decoder: PyAVAudioDecoderAdapter,
+        audio_device: QtAudioDeviceAdapter | None,
+    ) -> None:
+        """Wire the audio ports a Program gained after this controller opened.
+
+        The controller, its timer and the panel transport stay the same owner;
+        only the audio decoder signals that were missing are connected once. A
+        later close therefore disconnects and releases exactly the ports the
+        coordinator also owns, with no duplicate connections.
+        """
+
+        if self._closed:
+            raise RuntimeError("AV preview controller is closed")
+        if self._audio_decoder is not None or self._audio_device is not None:
+            raise RuntimeError("AV preview controller already owns audio ports")
+        if audio_decoder is None:
+            raise ValueError("audio_decoder must be provided")
+        if not isinstance(audio_decoder, PyAVAudioDecoderAdapter):
+            raise TypeError("audio_decoder must be PyAVAudioDecoderAdapter")
+        if audio_device is not None and not isinstance(
+            audio_device, QtAudioDeviceAdapter
+        ):
+            raise TypeError("audio_device must be QtAudioDeviceAdapter or None")
+        self._audio_decoder = audio_decoder
+        self._audio_device = audio_device
+        audio_decoder.pcm_buffered.connect(self.accept_pcm_buffered)
+        audio_decoder.error_ready.connect(self._accept_audio_error)
+        audio_decoder.worker_finished.connect(self.accept_worker_finished)
+
     def close(self) -> None:
         if self._closed:
             return

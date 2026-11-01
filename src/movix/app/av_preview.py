@@ -255,6 +255,36 @@ class AVPreviewCoordinator:
             self._pending_playback_failure = None
             self._deliver_playback_failure(*pending)
 
+    def _attach_audio_ports(
+        self,
+        *,
+        audio_device: AudioDevicePort | None,
+        audio_decoder: AudioDecoderPort,
+    ) -> None:
+        """Bind the audio ports a Program gained after this owner was opened.
+
+        A composition builds the ports from the first admitted Program, so a
+        Program without audio opens without them. A later refresh can still
+        introduce the first audio contribution (for example placing the first
+        A/V clip on an empty Timeline); Play then needs the same device and
+        decoder an audio Program would have opened with. The ports are attached
+        to this existing owner exactly once, so generation, device epoch,
+        position, transport intent and stale-result acceptance keep their
+        single monotonic identity instead of being reset by a replacement
+        stack. A genuinely unavailable device stays ``None`` and keeps the
+        later typed ``audio_output_device_missing`` failure; no silent or
+        monotonic fallback is introduced here.
+        """
+
+        if self._closing or self._closed:
+            raise RuntimeError("AV preview coordinator is closed")
+        if self._audio_device is not None or self._audio_decoder is not None:
+            raise RuntimeError("AV preview coordinator already owns audio ports")
+        if audio_decoder is None:
+            raise ValueError("audio_decoder must be provided")
+        self._audio_device = audio_device
+        self._audio_decoder = audio_decoder
+
     @property
     def tuning(self) -> AVPlaybackTuning:
         return self._tuning

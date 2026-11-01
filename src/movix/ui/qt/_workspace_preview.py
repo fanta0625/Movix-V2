@@ -1647,7 +1647,16 @@ class _WorkspacePreviewRuntime(QObject):
             else self._coordinator.state.position
         )
         self._blocked_state = None
-        self._configure_program(program)
+        has_audio = self._configure_program(program)
+        # A Program can gain its first audio contribution after this stack was
+        # composed from an audio-free Program (for example the first A/V clip
+        # placed on an empty Timeline). Complete the audio chain on the same
+        # coordinator/controller before the refreshed Program is accepted, so
+        # Play uses the real device instead of reporting a missing one. A
+        # repeated refresh finds the ports already bound and creates nothing.
+        startup_audio_error = self._attach_audio_ports_for_program(
+            has_audio=has_audio,
+        )
         state = self._coordinator._complete_refresh(
             program,
             position=target_position,
@@ -1657,6 +1666,10 @@ class _WorkspacePreviewRuntime(QObject):
             source_revisions=source_revisions,
             source_pixel_aspect_ratios=source_pixel_aspect_ratios,
         )
+        if startup_audio_error is not None:
+            reported = self._report_startup_audio_error(startup_audio_error)
+            if reported is not None:
+                state = reported
         self._controller.display_state(state)
 
         if self._playback_arbiter is not None:
@@ -1678,8 +1691,10 @@ class _WorkspacePreviewRuntime(QObject):
                     )
         self._forward_observation()
 
-    def _configure_program(self, program: object) -> None:
-        edit_rate, duration, _has_audio = AVPreviewCoordinator.describe_program(program)
+    def _configure_program(self, program: object) -> bool:
+        edit_rate, duration, has_audio = AVPreviewCoordinator.describe_program(
+            program
+        )
         self._edit_rate = edit_rate
         self._duration = duration
         self._record_range_session.set_edit_rate(edit_rate)
@@ -1695,6 +1710,7 @@ class _WorkspacePreviewRuntime(QObject):
             duration=duration,
         )
         self._publish_record_range()
+        return has_audio
 
     def record_range(self) -> RecordRange:
         """Exact session-only record In/Out marks for Insert/Overwrite dispatch."""
@@ -1737,6 +1753,95 @@ class _WorkspacePreviewRuntime(QObject):
             out_time=marks.out_time,
         )
 
+    def _create_audio_ports(
+        self,
+    ) -> tuple[
+        PyAVAudioDecoderAdapter,
+        QtAudioDeviceAdapter | None,
+        PlaybackPortFailure | None,
+    ]:
+        """Create the one audio decoder/device pair an audio Program needs.
+
+        A genuinely unavailable output device keeps the adapter's own typed
+        ``PlaybackPortFailure`` and a ``None`` device port; it is never replaced
+        by a silent or monotonic-only playback path.
+        """
+
+        audio_decoder = PyAVAudioDecoderAdapter(self._owner)
+        try:
+            audio_device = QtAudioDeviceAdapter(self._owner)
+        except PlaybackPortFailure as error:
+            return audio_decoder, None, error
+        return audio_decoder, audio_device, None
+
+    def _attach_audio_ports_for_program(
+        self,
+        *,
+        has_audio: bool,
+    ) -> PlaybackPortFailure | None:
+        """Complete the audio chain when an open Program gains its first audio.
+
+        The stack is composed from the admitted Program at open time, so a
+        video-only Program has no audio ports. A refreshed Program that now
+        has audio (first A/V clip placed on an empty Timeline) must use the
+        same output device an audio Program would have opened with, without a
+        save/reopen. Only the missing ports are attached once to the existing
+        coordinator/controller, so position, transport intent, generation,
+        device epoch, stale delivery and playback mutual exclusion keep their
+        single owner and the controller keeps its one timer and panel wiring.
+        """
+
+        coordinator = self._coordinator
+        controller = self._controller
+        if coordinator is None or controller is None:
+            return None
+        if self._audio_decoder is not None:
+            return None
+        if not has_audio:
+            return None
+        audio_decoder, audio_device, startup_audio_error = (
+            self._create_audio_ports()
+        )
+        coordinator._attach_audio_ports(
+            audio_device=audio_device,
+            audio_decoder=audio_decoder,
+        )
+        controller._attach_audio_ports(
+            audio_decoder=audio_decoder,
+            audio_device=audio_device,
+        )
+        self._audio_decoder = audio_decoder
+        return startup_audio_error
+
+    def _report_startup_audio_error(
+        self,
+        startup_audio_error: PlaybackPortFailure,
+    ) -> AVPreviewState | None:
+        """Publish the port's own typed failure for an unusable audio chain."""
+
+        coordinator = self._coordinator
+        if coordinator is None:
+            return None
+        return coordinator._accept_error_from_source(
+            PlaybackError(
+                generation=coordinator.state.generation,
+                device_epoch=coordinator.state.device_epoch,
+                kind=startup_audio_error.kind,
+                code=startup_audio_error.code,
+                message=startup_audio_error.message,
+            ),
+            "port",
+            _caught_exception=(
+                startup_audio_error
+                if (
+                    startup_audio_error.kind,
+                    startup_audio_error.code,
+                )
+                not in _PREVIEW_PLAYBACK_PORT_TYPED_CODES
+                else None
+            ),
+        )
+
     def _start_stack(
         self,
         program: object,
@@ -1748,11 +1853,9 @@ class _WorkspacePreviewRuntime(QObject):
         audio_device = None
         startup_audio_error: PlaybackPortFailure | None = None
         if AVPreviewCoordinator.describe_program(program)[2]:
-            audio_decoder = PyAVAudioDecoderAdapter(self._owner)
-            try:
-                audio_device = QtAudioDeviceAdapter(self._owner)
-            except PlaybackPortFailure as error:
-                startup_audio_error = error
+            audio_decoder, audio_device, startup_audio_error = (
+                self._create_audio_ports()
+            )
         target_position = (
             self._blocked_state.position
             if self._blocked_state is not None
@@ -1793,26 +1896,9 @@ class _WorkspacePreviewRuntime(QObject):
         self._audio_decoder = audio_decoder
         self._configure_program(program)
         if startup_audio_error is not None:
-            coordinator._accept_error_from_source(
-                PlaybackError(
-                    generation=coordinator.state.generation,
-                    device_epoch=coordinator.state.device_epoch,
-                    kind=startup_audio_error.kind,
-                    code=startup_audio_error.code,
-                    message=startup_audio_error.message,
-                ),
-                "port",
-                _caught_exception=(
-                    startup_audio_error
-                    if (
-                        startup_audio_error.kind,
-                        startup_audio_error.code,
-                    )
-                    not in _PREVIEW_PLAYBACK_PORT_TYPED_CODES
-                    else None
-                ),
-            )
-            controller.display_state(coordinator.state)
+            reported = self._report_startup_audio_error(startup_audio_error)
+            if reported is not None:
+                controller.display_state(reported)
         self._forward_observation()
 
     def _observe_preview_playback_failure(

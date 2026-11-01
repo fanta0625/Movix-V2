@@ -1420,6 +1420,91 @@ def test_refresh_preserves_error_without_retry_until_explicit_retry_on_fresh_pro
     assert harness.video_decoder.pending_request.generation == retried.generation
 
 
+def test_attach_audio_ports_completes_first_audio_refresh() -> None:
+    """An empty stack that gains its first A/V clip plays without a reopen."""
+    coordinator, video_decoder, audio_program, source_revisions = (
+        _first_audio_refresh_scenario()
+    )
+    initial_generation = coordinator.state.generation
+    assert coordinator.state.clock_kind is PlaybackClockKind.MONOTONIC
+
+    pending = coordinator._begin_refresh()
+    device = FakeAudioDevice()
+    audio_decoder = FakeAudioDecoder()
+    coordinator._attach_audio_ports(
+        audio_device=device,
+        audio_decoder=audio_decoder,
+    )
+    state = coordinator._complete_refresh(
+        audio_program,
+        source_revisions=source_revisions,
+    )
+
+    # The accepted owner keeps its monotonic identity; no replacement stack and
+    # no reset generation/device epoch.
+    assert state.generation > initial_generation
+    assert state.generation > pending.generation
+    assert state.device_epoch == pending.device_epoch == 0
+    assert state.clock_kind is PlaybackClockKind.AUDIO_DEVICE
+    assert state.error is None
+    assert coordinator._audio_device is device
+    assert coordinator._audio_decoder is audio_decoder
+
+    buffering = coordinator.play()
+    assert buffering.error is None
+    assert buffering.playback_status is PlaybackStatus.BUFFERING
+    assert len(audio_decoder.requests) == 1
+
+    coordinator.accept_video_frame(video_decoder.complete_next())
+    playing = coordinator.accept_pcm_buffered(audio_decoder.complete_next())
+    assert playing.error is None
+    assert playing.playback_status is PlaybackStatus.PLAYING
+    assert ("start", playing.device_epoch) in device.effects
+
+    advanced = coordinator.accept_audio_device_observation(
+        device.advance_frames(4_800)
+    )
+    assert advanced.error is None
+    assert advanced.position == Time(4_800, 48_000)
+
+    # Attaching is one-shot: a repeated refresh can never create a second
+    # device or a second worker binding.
+    with pytest.raises(RuntimeError, match="already owns audio ports"):
+        coordinator._attach_audio_ports(
+            audio_device=FakeAudioDevice(),
+            audio_decoder=FakeAudioDecoder(),
+        )
+
+    coordinator.close()
+    assert device.effects[-1][0] == "close"
+
+
+def test_attach_audio_ports_without_device_keeps_device_error() -> None:
+    """A missing output device is never replaced by silent playback."""
+    coordinator, _video_decoder, audio_program, source_revisions = (
+        _first_audio_refresh_scenario()
+    )
+
+    coordinator._begin_refresh()
+    coordinator._attach_audio_ports(
+        audio_device=None,
+        audio_decoder=FakeAudioDecoder(),
+    )
+    state = coordinator._complete_refresh(
+        audio_program,
+        source_revisions=source_revisions,
+    )
+    assert state.clock_kind is PlaybackClockKind.AUDIO_DEVICE
+    assert state.error is None
+
+    failed = coordinator.play()
+
+    assert failed.playback_status is PlaybackStatus.ERROR
+    assert failed.error is not None
+    assert failed.error.kind is PlaybackErrorKind.AUDIO_DEVICE
+    assert failed.error.code == "audio_output_device_missing"
+
+
 def test_retry_during_refresh_pending_cancelled_by_pause_keeps_error() -> None:
     """Pause during refresh pending revokes queued retry: ERROR is retained, paused is kept, and no decode dispatched."""
     harness = _linked_harness()
@@ -1899,6 +1984,68 @@ def _harness(
         audio_decoder=audio_decoder,
         video_decoder=video_decoder,
     )
+
+
+def _first_audio_refresh_scenario() -> tuple[
+    AVPreviewCoordinator,
+    FakeVideoDecoder,
+    ProgramEvaluationSuccess,
+    dict[str, int],
+]:
+    """Open an empty Program without audio ports, then add its A/V clip."""
+    scenario = make_composite_av_clip_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        video_presentation_offset=Time.zero(),
+        duration=Time.seconds(1),
+    )
+    scenario.editor.remove_clip("clip-video-left")
+    empty_program = _evaluated_program(scenario.project)
+    assert AVPreviewCoordinator.describe_program(empty_program)[2] is False
+    video_decoder = FakeVideoDecoder()
+    coordinator = AVPreviewCoordinator(
+        program=empty_program,
+        clock=FakePlaybackClock(),
+        video_decoder=video_decoder,
+    )
+    assert coordinator.state.playback_status is PlaybackStatus.ENDED
+    insert_av_clip(
+        scenario.editor,
+        video_track_id=scenario.video_track.id,
+        audio_track_id=scenario.audio_track.id,
+        asset_id=scenario.asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        video_clip_id="clip-video-first",
+        audio_clip_id="clip-audio-first",
+        link_id="link-first",
+    )
+    audio_program = _evaluated_program(scenario.project)
+    assert AVPreviewCoordinator.describe_program(audio_program)[2] is True
+    source_revisions = {
+        dependency.source.asset_id: 1
+        for dependency in audio_program.source_dependencies
+    }
+    return coordinator, video_decoder, audio_program, source_revisions
+
+
+def _evaluated_program(project) -> ProgramEvaluationSuccess:
+    program = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "session-preview-test",
+            project.id,
+            project.sequence.id,
+            project.timeline.id,
+            0,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    assert isinstance(program, ProgramEvaluationSuccess)
+    return program
 
 
 def _prime_audio_playback(harness: _Harness) -> None:
