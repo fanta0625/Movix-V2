@@ -48,6 +48,14 @@ class _LibraryCard:
     description: str
 
 
+# One library card is a 16:9 preview frame plus its name, sized so the grid
+# stays dense at the narrowest supported pane and never claims a bigger surface
+# than the tool it describes.
+_LIBRARY_CARD_THUMBNAIL = QSize(112, 63)
+_LIBRARY_GRID_CELL = QSize(120, 96)
+_LIBRARY_ITEM_SIZE = QSize(120, 96)
+
+
 class _LibraryCardGrid(QListWidget):
     """Library pointer gestures, including moves over the native Quick leaf."""
 
@@ -256,8 +264,11 @@ class _WorkspaceLibrary(QWidget):
         self.grid.setResizeMode(QListView.ResizeMode.Adjust)
         self.grid.setMovement(QListView.Movement.Static)
         self.grid.setWrapping(True)
-        self.grid.setIconSize(QSize(100, 70))
-        self.grid.setGridSize(QSize(116, 106))
+        # One 16:9 preview frame per card with the tool name underneath, the
+        # same proportion the reference editor library uses, so a card reads as
+        # "what it does" instead of an abstract icon.
+        self.grid.setIconSize(_LIBRARY_CARD_THUMBNAIL)
+        self.grid.setGridSize(_LIBRARY_GRID_CELL)
         self.grid.setSpacing(4)
         self.grid.setWordWrap(True)
         self.grid.setSelectionMode(
@@ -289,6 +300,7 @@ class _WorkspaceLibrary(QWidget):
         self.grid.itemActivated.connect(self._open_card)
         self.add_button.clicked.connect(self._request_add)
         self.buttons["media"].setChecked(True)
+        self._drop_feedback = ""
         self._refresh_add_action()
 
     def select_section(self, section: str) -> None:
@@ -297,6 +309,8 @@ class _WorkspaceLibrary(QWidget):
         changed = self._section != section
         if changed:
             self.grid.cancel_drag()
+            self._drop_feedback = ""
+            self.grid.viewport().unsetCursor()
         self.grid.drag_enabled = section in ("effects", "transitions", "text")
         self._section = section
         self.buttons[section].setChecked(True)
@@ -324,12 +338,50 @@ class _WorkspaceLibrary(QWidget):
         """Return the already translated card label for the held gesture."""
         return next((card.title for card in self._cards if card.key == key), "")
 
-    def set_drop_allowed(self, allowed: bool) -> None:
-        """Reflect the current target without claiming editing ownership."""
+    def set_drop_allowed(self, allowed: bool | None) -> None:
+        """Reflect the live drop target without claiming editing ownership.
+
+        ``None`` restores the resting state after a gesture ends, so a finished
+        or cancelled drag never leaves a copy/forbidden cursor behind. The hint
+        line names the same state the cursor shows; it never asserts that a
+        placement happened.
+        """
+
+        if allowed is None:
+            self.grid.viewport().unsetCursor()
+            self._drop_feedback = ""
+            self._refresh_hint()
+            return
         self.grid.viewport().setCursor(
             Qt.CursorShape.DragCopyCursor if allowed
             else Qt.CursorShape.ForbiddenCursor
         )
+        self._drop_feedback = "allowed" if allowed else "refused"
+        self._refresh_hint()
+
+    def clear_drop_feedback(self) -> None:
+        """Return the library to its resting pointer and hint state."""
+
+        self.set_drop_allowed(None)
+
+    def _refresh_hint(self) -> None:
+        """Show the one hint that matches the current browse/drag state."""
+
+        if self._drop_feedback == "allowed":
+            self.hint.setText(self._release_hint())
+        elif self._drop_feedback == "refused":
+            self.hint.setText(self.tr("This target cannot take this item."))
+        elif self.grid.count() == 0:
+            self.hint.setText(self.tr("No matching tools"))
+        else:
+            self.hint.setText(self._section_hint())
+
+    def _release_hint(self) -> str:
+        if self._section == "transitions":
+            return self.tr("Release on the cut to place the transition.")
+        if self._section == "text":
+            return self.tr("Release to create the object here.")
+        return self.tr("Release on a clip to apply the effect.")
 
     def _section_cards(self, section: str) -> tuple[_LibraryCard, ...]:
         """Discovery labels for implemented tools, not an effect catalogue."""
@@ -411,7 +463,7 @@ class _WorkspaceLibrary(QWidget):
             item = QListWidgetItem(self._card_icon(card), card.title)
             item.setData(Qt.ItemDataRole.UserRole, card.key)
             item.setToolTip(card.description)
-            item.setSizeHint(QSize(116, 106))
+            item.setSizeHint(_LIBRARY_ITEM_SIZE)
             self.grid.addItem(item)
             if card.key == self._selected_key:
                 retained_row = self.grid.count() - 1
@@ -429,10 +481,7 @@ class _WorkspaceLibrary(QWidget):
                 self._selected_key = None
         finally:
             self.grid.blockSignals(False)
-        if self.grid.count() == 0:
-            self.hint.setText(self.tr("No matching tools"))
-        else:
-            self.hint.setText(self._section_hint())
+        self._refresh_hint()
         self._refresh_add_action()
 
     def _request_add(self) -> None:
@@ -486,41 +535,94 @@ class _WorkspaceLibrary(QWidget):
     def _open_card(self, item: QListWidgetItem) -> None:
         self._selected_key = item.data(Qt.ItemDataRole.UserRole)
         self._refresh_add_action()
-        self.hint.setText(self._section_hint())
+        self._refresh_hint()
         self.tool_requested.emit(self._section, self._selected_key)
 
     def show_clip_required(self) -> None:
         self.hint.setText(self.tr("Select a video clip on the Timeline first."))
 
     def _card_icon(self, card: _LibraryCard) -> QIcon:
-        """Draw lightweight tool illustrations using the application palette."""
-        image = QPixmap(200, 140)
-        image.fill(self.palette().color(QPalette.ColorRole.Base))
+        """Draw one 16:9 tool frame using only application palette colours.
+
+        The illustration describes what the tool does to a frame; it is not a
+        catalogue thumbnail and it never pretends to be a rendered preview of
+        the user's own media.
+        """
+
+        scale = 2
+        image = QPixmap(
+            _LIBRARY_CARD_THUMBNAIL.width() * scale,
+            _LIBRARY_CARD_THUMBNAIL.height() * scale,
+        )
+        image.fill(Qt.GlobalColor.transparent)
         painter = QPainter(image)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         accent = self.palette().color(QPalette.ColorRole.Highlight)
         text = self.palette().color(QPalette.ColorRole.Text)
+        muted = self.palette().color(QPalette.ColorRole.Mid)
+        width = image.width()
+        height = image.height()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(accent)
-        painter.drawRoundedRect(20, 22, 100, 78, 8, 8)
-        painter.setOpacity(0.65)
-        painter.setBrush(text)
-        painter.drawRoundedRect(80, 42, 100, 78, 8, 8)
-        painter.setOpacity(1)
-        painter.setPen(QPen(text, 3))
+        painter.setBrush(accent.darker(300))
+        painter.drawRoundedRect(0, 0, width, height, 6, 6)
+        # A quiet horizon inside the frame reads as "a picture", so each tool
+        # glyph sits on something recognisable as a frame.
+        painter.setBrush(accent.darker(190))
+        painter.drawRect(0, height // 2, width, height // 2)
+        painter.setPen(QPen(accent, 2 * scale))
         if card.key == "fade_from_color":
-            painter.fillRect(20, 22, 50, 78, image.toImage().pixelColor(0, 0))
+            painter.setBrush(text)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(0, 0, width // 2, height)
         elif card.key == "fade_to_color":
-            painter.fillRect(130, 42, 50, 78, image.toImage().pixelColor(0, 0))
+            painter.setBrush(text)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(width // 2, 0, width // 2, height)
+        elif card.key == "cross_dissolve":
+            painter.setBrush(accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for index, alpha in enumerate((60, 120, 180, 235)):
+                accent.setAlpha(alpha)
+                painter.setBrush(accent)
+                band = width // 8
+                painter.drawRect(
+                    width // 2 - band * 2 + index * band, 0, band, height,
+                )
         elif card.key in ("title", "lower_third", "edit", "srt"):
-            painter.drawLine(52, 60, 145, 60)
-            painter.drawLine(52, 78, 120, 78)
+            painter.setPen(QPen(text, 3 * scale))
+            painter.drawLine(18 * scale, 26 * scale, (width - 18 * scale), 26 * scale)
+            painter.drawLine(
+                18 * scale, 36 * scale,
+                width - 34 * scale, 36 * scale,
+            )
         elif card.key == "crop":
-            painter.drawRect(50, 35, 95, 70)
+            painter.setPen(QPen(text, 2 * scale, Qt.PenStyle.DashLine))
+            painter.drawRect(22 * scale, 12 * scale, width - 44 * scale, height - 24 * scale)
+        elif card.key in ("blur",):
+            painter.setBrush(muted)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(
+                int(width * 0.30), int(height * 0.24),
+                int(width * 0.40), int(height * 0.44),
+            )
+        elif card.key in ("sharpen", "chroma_key"):
+            painter.setPen(QPen(text, 2 * scale))
+            painter.drawLine(
+                int(0.34 * width), int(0.70 * height),
+                int(0.58 * width), int(0.30 * height),
+            )
+            painter.drawLine(
+                int(0.58 * width), int(0.30 * height),
+                int(0.70 * width), int(0.54 * height),
+            )
         elif card.key in ("import", "mix"):
-            for index, height in enumerate((24, 44, 66, 38, 54)):
-                x = 65 + index * 16
-                painter.drawLine(x, 70 - height // 2, x, 70 + height // 2)
+            painter.setPen(QPen(text, 2 * scale))
+            for index, bar in enumerate((10, 20, 30, 18, 24)):
+                x = int(width * 0.24) + index * 9 * scale
+                painter.drawLine(
+                    x, int(height * 0.5) - bar,
+                    x, int(height * 0.5) + bar,
+                )
         painter.end()
         return QIcon(image)
 

@@ -790,6 +790,24 @@ def _format_time_label(time: Time) -> str:
     return f"{seconds.numerator}/{seconds.denominator}s"
 
 
+def _format_decimal_seconds_label(time: Time) -> str:
+    """Render one exact duration as the shortest exact decimal seconds text.
+
+    A Timeline overlay chip and the Inspector must show the same text for the
+    same exact ``Time``, so both call this single formatter. Only values whose
+    exact fraction is a finite three-decimal number are rendered as a decimal
+    (``15/30`` frames -> ``0.5s``); anything else falls back to the exact
+    fraction form so a label never rounds a duration away from its frames.
+    """
+
+    seconds = time.to_fraction()
+    scaled = seconds * 1000
+    if scaled.denominator != 1:
+        return _format_time_label(time)
+    text = f"{int(seconds * 1000) / 1000:.3f}".rstrip("0").rstrip(".")
+    return f"{text or '0'}s"
+
+
 __all__ = [
     "CaptionCueView",
     "ClipElementView",

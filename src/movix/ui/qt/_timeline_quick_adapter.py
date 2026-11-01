@@ -61,6 +61,7 @@ from movix.ui import (
 )
 from movix.ui.viewmodel.timeline import (
     _card_overlay_band,
+    _format_decimal_seconds_label,
     _format_time_label,
 )
 from movix.ui.viewmodel._timeline_render_projection import (
@@ -254,6 +255,12 @@ _PLAYHEAD_LINE_HIT_HALF_WIDTH: Final[Fraction] = Fraction(5, 1)
 # narrower than both lanes resolves to its body at the exact center, exactly
 # like a narrow Clip card.
 _CAPTION_CUE_EDGE_LANE_WIDTH: Final[Fraction] = Fraction(8, 1)
+# A very short timed rectangle (a one-second transition at low zoom is only a
+# few logical pixels wide) stays hittable by widening the *hit lane* alone to
+# this minimum, centered on the accepted geometry. The drawn rectangle keeps
+# its exact duration-derived width, so the pointer target never claims a
+# duration the Program does not have.
+_MIN_TIMED_RECT_HIT_WIDTH: Final[Fraction] = Fraction(10, 1)
 # Vertical press tolerance of one Clip volume line. The line is a 1 px target,
 # so the tolerance is what makes it grabbable with a real pointer; it is wider
 # than the drawn line and narrower than half an audio lane. Volume lines also
@@ -5859,6 +5866,14 @@ class _TimelineQuickAdapter(QWidget):
             )
             if not (0 <= current_y - top <= height):
                 continue
+            # A rectangle narrower than the minimum hit lane accepts the
+            # pointer inside a centered lane of that width instead of only
+            # inside its own drawn pixels. The candidate geometry, the coverage
+            # and the committed duration are never widened; only the target is.
+            if width < _MIN_TIMED_RECT_HIT_WIDTH:
+                grow = (_MIN_TIMED_RECT_HIT_WIDTH - width) / 2
+                left = left - grow
+                width = _MIN_TIMED_RECT_HIT_WIDTH
             if not (left <= current_x <= left + width):
                 continue
             start_distance = abs(current_x - left)
@@ -10620,6 +10635,13 @@ def _qml_caption_cues(
                     "fade_to_color": "Fade To Color",
                 }.get(cue.label, cue.label))
                 if cue.kind in ("clip_effect", "transition") else cue.label
+            ),
+            # The seam block reports the exact persisted duration the same way
+            # the Inspector does. It is a value, not a new source of truth: the
+            # text comes from the accepted cue ``Time``.
+            "durationLabel": (
+                _format_decimal_seconds_label(cue.duration)
+                if cue.kind == "transition" else ""
             ),
             "x": float(cue.geometry.x),
             "y": float(cue.geometry.y),

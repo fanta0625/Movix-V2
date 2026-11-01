@@ -3364,6 +3364,14 @@ Declared duration limit: %3 frames</source>
         <source>Transition was not saved. Check the Track lock, media state and project revision.</source>
         <translation>转场未保存。请检查轨道锁定、媒体状态与工程修订。</translation>
     </message>
+    <message>
+        <source>Length</source>
+        <translation>时长</translation>
+    </message>
+    <message>
+        <source>Longest possible: %1</source>
+        <translation>最长 %1</translation>
+    </message>
 </context>
   <context>
     <name>_ClipEffectsPanel</name>
@@ -4847,6 +4855,22 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
     <message><source>Record narration from a microphone.</source><translation>使用麦克风录制旁白。</translation></message>
     <message><source>Record voiceover</source><translation>录制旁白</translation></message>
+    <message>
+        <source>This target cannot take this item.</source>
+        <translation>该位置无法接收此项目。</translation>
+    </message>
+    <message>
+        <source>Release on the cut to place the transition.</source>
+        <translation>松开即可在该剪切点放置转场。</translation>
+    </message>
+    <message>
+        <source>Release to create the object here.</source>
+        <translation>松开即可在此创建对象。</translation>
+    </message>
+    <message>
+        <source>Release on a clip to apply the effect.</source>
+        <translation>松开即可把特效应用到该片段。</translation>
+    </message>
 </context>
   <context>
     <name>_WorkspaceInspector</name>

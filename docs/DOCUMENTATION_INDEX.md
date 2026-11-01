@@ -186,6 +186,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [2026-10-21 Clip 复制 / 粘贴 / 副本](../tests/manual_smoke/2026-10-21-clip-copy-paste.md) | Timeline Clip Copy / Paste / Duplicate 的自动证据范围（Core/editing/Router/真实 Workspace/真实 Export/i18n）、未覆盖边界与正式入口人工验收清单 |
 | [2026-10-29 Lottie 渲染选型](../tests/manual_smoke/2026-10-29-lottie-renderer-selection.md) | 动态贴纸受控渲染接口选型的实测证据：当前 Git 版 `dotlottie-rs` 的版本/构建/接口复核、与生产 `thorvg-sys` 路线的同条件逐字节比较、引擎静默忽略特性的更正、并发崩溃矩阵、受控边界（`file-io` 可关断性）与未覆盖边界 |
 | [2026-10-31 Timeline Clip 交互与显示对照图](../tests/manual_smoke/2026-10-31-timeline-clip-interaction/README.md) | 特效合法/拒绝落点、转场普通/选中/拖动、复合 Clip 音量线的真实 Workspace 改造前后截图（HEAD `9e9e143` 源码快照 vs 当前工作树，同一窗口/缩放/裁切）与复现脚本；offscreen 不替代物理窗口/DPI/声音证据 |
+| [2026-11-02 剪映录屏对齐对照图](../tests/manual_smoke/2026-11-02-jianying-ui-align/README.md) | 功能库卡片比例/拖动反馈、转场 seam block 几何与中心标识、窄块命中、Inspector 时长滑杆的真实 Workspace 改造前后截图（HEAD `5a73d76` 源码快照 vs 当前工作树，同一窗口/缩放/裁切/字体目录）与复现脚本 |
 | [2026-10-29 动态贴纸与卡片试听验收](../tests/manual_smoke/2026-10-29-animation-stickers.md) | TGC-UC-003 与 MA-UC-002 的交付证据：受控 Lottie 资源/真实帧预览/Program/Preview/Export、三态失效与卡片试听互斥；正式物理 DPI/音箱/性能仍 `DEFERRED` |
 | [2026-10-23 Project Recovery](../tests/manual_smoke/2026-10-23-project-recovery.md) | 恢复保护的产品闭环自动证据（存储/调度/真实 Workspace/跨进程异常退出/i18n）、失败注入结果与未覆盖的物理环境边界 |
 | [2026-10-22 Titles / Graphics 首次 P1](../tests/manual_smoke/2026-10-22-titles-graphics.md) | Title/Lower Third/Graphic 的 Core/codec/editing/Program/共享渲染/Export 自动证据范围与未覆盖边界 |

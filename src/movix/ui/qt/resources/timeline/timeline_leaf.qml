@@ -76,13 +76,15 @@ Item {
             readonly property bool accepted:
                 root.transitionDropCandidate.accepted === true
 
+            // Same light seam wash as a committed transition: the candidate
+            // prefigures the block instead of looking like another object. The
+            // accepted/refused border and the cut line stay the only
+            // difference between preview and result.
             Rectangle {
                 anchors.fill: parent
-                radius: 2
-                color: parent.accepted
-                    ? root.themeColor("accent_violet")
-                    : root.themeColor("error")
-                opacity: parent.accepted ? 0.35 : 0.18
+                radius: 3
+                color: root.themeColor("text_primary")
+                opacity: parent.accepted ? 0.18 : 0.12
                 border.width: 2
                 border.color: parent.accepted
                     ? root.themeColor("playhead")
@@ -93,6 +95,15 @@ Item {
                 anchors.fill: parent
                 visible: parent.accepted
                 stripeOpacity: 0.3
+            }
+
+            TransitionSeamMarker {
+                objectName: "timelineTransitionDropSeamMarker"
+                visible: parent.accepted && parent.width >= 14
+                anchors.centerIn: parent
+                markerColor: root.themeColor("playhead")
+                armLength: parent.width >= 34 ? 8 : 3.5
+                gap: parent.width >= 34 ? 2 : 0.5
             }
 
             Rectangle {
@@ -273,6 +284,63 @@ Item {
                 color: root.themeColor("text_secondary")
                 opacity: hatch.stripeOpacity
             }
+        }
+    }
+
+    // Inward chevrons mark where a placed transition actually sits on the seam.
+    // The pair reads as one symbol around the cut, and a short seam keeps the
+    // same symbol with a smaller arm instead of being widened. Nothing here
+    // changes the drawn or hit geometry of the block.
+    component TransitionSeamMarker: Item {
+        id: seamMarker
+        property color markerColor: "white"
+        property real armLength: 6
+        property real armThickness: 1.6
+        property real gap: 1.5
+        implicitWidth: armLength * 2 + gap * 2
+        implicitHeight: armLength * 2
+
+        // Left chevron: point on the right, arms opening left (points at seam).
+        Rectangle {
+            x: seamMarker.width / 2 - seamMarker.gap - seamMarker.armLength
+            y: seamMarker.height / 2 - seamMarker.armThickness / 2
+            width: seamMarker.armLength
+            height: seamMarker.armThickness
+            radius: seamMarker.armThickness / 2
+            color: seamMarker.markerColor
+            transformOrigin: Item.Right
+            rotation: 45
+        }
+        Rectangle {
+            x: seamMarker.width / 2 - seamMarker.gap - seamMarker.armLength
+            y: seamMarker.height / 2 - seamMarker.armThickness / 2
+            width: seamMarker.armLength
+            height: seamMarker.armThickness
+            radius: seamMarker.armThickness / 2
+            color: seamMarker.markerColor
+            transformOrigin: Item.Right
+            rotation: -45
+        }
+        // Right chevron: point on the left, arms opening right.
+        Rectangle {
+            x: seamMarker.width / 2 + seamMarker.gap
+            y: seamMarker.height / 2 - seamMarker.armThickness / 2
+            width: seamMarker.armLength
+            height: seamMarker.armThickness
+            radius: seamMarker.armThickness / 2
+            color: seamMarker.markerColor
+            transformOrigin: Item.Left
+            rotation: 45
+        }
+        Rectangle {
+            x: seamMarker.width / 2 + seamMarker.gap
+            y: seamMarker.height / 2 - seamMarker.armThickness / 2
+            width: seamMarker.armLength
+            height: seamMarker.armThickness
+            radius: seamMarker.armThickness / 2
+            color: seamMarker.markerColor
+            transformOrigin: Item.Left
+            rotation: -45
         }
     }
 
@@ -1803,6 +1871,11 @@ Item {
                     // name in a chip instead of pretending to be a Clip.
                     readonly property bool isTransition:
                         modelData.kind === "transition"
+                    // A Clip-owned effect bar reports the effect's own active
+                    // range, so it stays translucent over real frames while its
+                    // label keeps a text outline instead of hiding the picture.
+                    readonly property bool isEffect:
+                        modelData.kind === "clip_effect"
                     objectName: "timelineCaptionCue-" + modelData.cueKey
                     x: captionCue.geometry.x
                         * root.projectionViewport.scaleX
@@ -1821,29 +1894,44 @@ Item {
                             : captionCue.hovered
                             ? root.themeColor("text_primary")
                             : root.themeColor("text_secondary")
+                    // Marker, label and duration chip are pure functions of the
+                    // drawn size, so zooming from a 1-frame seam to a readable
+                    // block re-derives them without a new projection.
+                    readonly property bool transitionWide: width >= 30
+                    readonly property bool transitionNarrow: width >= 7
+                    readonly property bool transitionLabelFits: width >= 44
+                    readonly property bool transitionDurationFits:
+                        width >= 110 && height >= 24
+                    readonly property bool transitionEmphasis:
+                        hovered || selected
+                    readonly property bool transitionDurationVisible:
+                        captionCue.isTransition
+                        && captionCue.transitionEmphasis
+                        && captionCue.transitionDurationFits
+                    // The duration text sits in the same top row as the name
+                    // chip, so the chip gives it exactly that much room and the
+                    // two never overlap.
+                    readonly property real transitionDurationReserve:
+                        captionCue.transitionDurationVisible
+                        ? transitionDurationLabel.implicitWidth + 8
+                        : 0
 
                     Rectangle {
                         id: captionCueBody
                         anchors.fill: parent
-                        radius: 2
+                        radius: captionCue.isTransition ? 3 : 2
+                        // A placed transition is a light seam wash: the covered
+                        // frames stay recognizable underneath instead of a dark
+                        // scrim, and the hatch plus border carry the identity.
+                        // Other overlays stay opaque chips.
                         color: captionCue.isTransition
-                            ? root.themeColor("timeline_background")
+                            ? root.themeColor("text_primary")
                             : root.themeColor(modelData.themeToken)
-                        // A transition scrim dims the covered body but keeps
-                        // the Clip recognizable underneath, like FilmCraft's
-                        // black-alpha block; other overlays stay opaque chips.
                         opacity: captionCue.locked
                             ? 0.55
-                            : (captionCue.isTransition ? 0.5 : 0.85)
-                        border.width: captionCue.isTransition
-                            ? (captionCue.selected || captionCue.hovered
-                                ? 2 : 1)
-                            : (captionCue.selected ? 2 : 1)
-                        border.color: captionCue.isTransition
-                            ? captionCue.transitionBorder
-                            : (captionCue.selected
-                                ? root.themeColor("accent_violet")
-                                : root.themeColor("border"))
+                            : (captionCue.isTransition
+                                ? (captionCue.transitionEmphasis ? 0.26 : 0.18)
+                                : (captionCue.isEffect ? 0.62 : 0.85))
                     }
 
                     OverlayHatch {
@@ -1853,26 +1941,116 @@ Item {
                         stripeOpacity: captionCue.hovered ? 0.34 : 0.24
                     }
 
+                    // The border is its own item so hover/selection never fade
+                    // together with the seam wash behind it.
+                    Rectangle {
+                        objectName: "timelineCaptionCueBorder-"
+                            + modelData.cueKey
+                        anchors.fill: parent
+                        radius: captionCueBody.radius
+                        color: "transparent"
+                        border.width: captionCue.isTransition
+                            ? (captionCue.transitionEmphasis ? 2 : 1)
+                            : (captionCue.selected ? 2 : 1)
+                        border.color: captionCue.isTransition
+                            ? captionCue.transitionBorder
+                            : (captionCue.selected
+                                ? root.themeColor("accent_violet")
+                                : root.themeColor("border"))
+                    }
+
+                    TransitionSeamMarker {
+                        objectName: "timelineTransitionSeamMarker"
+                        visible: captionCue.isTransition
+                            && captionCue.transitionNarrow
+                        anchors.centerIn: parent
+                        markerColor: captionCue.transitionBorder
+                        armLength: captionCue.transitionWide ? 7 : 3.5
+                        armThickness: captionCue.transitionWide ? 2 : 1.4
+                        gap: captionCue.transitionWide ? 1.25 : 0.5
+                        z: 3
+                    }
+
+                    // The exact persisted duration sits in the same top row as
+                    // the name chip, so it never covers the centred seam marker
+                    // or the lower body. Both texts come from accepted values.
+                    Text {
+                        id: transitionDurationLabel
+                        objectName: "timelineTransitionDurationLabel"
+                        visible: captionCue.transitionDurationVisible
+                        anchors.right: parent.right
+                        anchors.rightMargin: 4
+                        y: 2
+                        text: modelData.durationLabel || ""
+                        color: root.themeColor("text_primary")
+                        font.pixelSize: 9
+                        font.bold: true
+                        style: Text.Outline
+                        styleColor: "#CC000000"
+                        z: 4
+                    }
+
+                    // The seam name is a compact chip, exactly like the drag
+                    // candidate's label, so it stays readable over both a light
+                    // wash and a bright frame underneath.
+                    Rectangle {
+                        objectName: "timelineTransitionLabelChip"
+                        visible: captionCue.isTransition
+                            && captionCue.transitionLabelFits
+                        x: 3
+                        y: 2
+                        width: Math.max(
+                            1,
+                            Math.min(
+                                Math.max(
+                                    1,
+                                    captionCue.width - 6
+                                        - captionCue.transitionDurationReserve
+                                ),
+                                transitionTransitionLabel.implicitWidth + 10
+                            )
+                        )
+                        height: 13
+                        radius: 2
+                        color: root.themeColor("timeline_background")
+                        opacity: 0.82
+                        z: 4
+
+                        Text {
+                            id: transitionTransitionLabel
+                            anchors.fill: parent
+                            anchors.leftMargin: 5
+                            anchors.rightMargin: 5
+                            verticalAlignment: Text.AlignVCenter
+                            text: root.localizedProjectionLabel(
+                                modelData.label || ""
+                            )
+                            color: root.themeColor("text_primary")
+                            font.pixelSize: 9
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                    }
+
                     Text {
                         objectName: "timelineCaptionCueLabel-"
                             + modelData.cueKey
+                        // A placed transition owns its name through the chip
+                        // above, so the general label never paints it twice.
+                        visible: !captionCue.isTransition
                         x: 4
-                        y: captionCue.isTransition ? 2 : 0
+                        y: 0
                         width: Math.max(1, captionCue.width - 8)
-                        height: captionCue.isTransition
-                            ? Math.min(13, Math.max(1, captionCue.height))
-                            : captionCue.height
-                        verticalAlignment: captionCue.isTransition
-                            ? Text.AlignTop
-                            : Text.AlignVCenter
+                        height: captionCue.height
+                        verticalAlignment: Text.AlignVCenter
                         text: root.localizedProjectionLabel(
                             modelData.label || ""
                         )
                         color: root.themeColor("text_primary")
-                        font.pixelSize: captionCue.isTransition ? 9 : 10
-                        font.bold: captionCue.isTransition
-                        style: captionCue.isTransition
-                            ? Text.Outline : Text.Normal
+                        font.pixelSize: 10
+                        // An effect bar stays translucent so real frames show
+                        // through, which needs the same outline as the chip.
+                        style: captionCue.isEffect ? Text.Outline : Text.Normal
                         styleColor: "#CC000000"
                         elide: Text.ElideRight
                     }

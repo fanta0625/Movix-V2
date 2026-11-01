@@ -8271,6 +8271,10 @@ class WorkspaceWindow(QMainWindow):
         runtime.timeline.update_library_drag_pointer(None)
         runtime.timeline.show_library_drop_target(None)
         runtime.timeline.show_transition_drop_candidate(None)
+        # A finished, refused or cancelled gesture always returns the library's
+        # pointer and hint to their resting state instead of leaving the last
+        # in-flight target state behind.
+        runtime.workspace_layout.library.clear_drop_feedback()
 
     def _graphics_drop_placement(
         self, runtime: _TabRuntime, position: QPointF,

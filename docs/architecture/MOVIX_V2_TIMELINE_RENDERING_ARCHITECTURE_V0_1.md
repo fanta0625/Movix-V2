@@ -297,6 +297,13 @@ start/end精确edge各有一个全卡高、宽`14` logical-px的edge hit lane；
 无进入侧证据时按body/no-edge处理。selection不参与判定；press后以冻结的visual key与drag mode完成当前
 手势，不在拖动中重新选择相邻Clip。snapshot replacement、owner revoke、cancel与leave清除临时进入侧状态。
 
+卡内的 timed rectangle（Caption cue、Graphics 对象、Clip 特效条与转场块）使用同一套 `8` logical-px
+两端裁剪通道；当绘制宽度小于 `10` logical-px 时，只有**命中层**以同一几何中心扩展到 `10`
+logical-px，绘制宽度、候选范围与提交时长不变（2026-11-02）。扩展严格以该矩形中心为界，通道外
+按下不命中，因此低缩放下的一帧转场仍可点击而视觉宽度不伪造时长。证据：
+`tests/ui/test_transition_seam_semantic.py`（1 帧转场，实绘 1 logical px）与
+`tests/ui/test_qt_caption_timeline_semantic.py`（1 帧 caption cue，实绘 4 logical px）。
+
 | 状态 | 单卡可见表达 | cursor与作用 |
 | --- | --- | --- |
 | normal | 一张稳定card、linked标记和轻量边界；重型视觉抓手隐藏，但两侧14px全卡高hit lane仍可命中。 | arrow；不改变编辑语义 |

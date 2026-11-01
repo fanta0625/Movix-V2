@@ -218,3 +218,24 @@ class TimelineViewModelContractTests(TestCase):
         )
         self.assertEqual(view_model.duration, Time.seconds(4))
         self.assertEqual(view_model.content_width, Fraction(100, 1))
+
+
+def test_decimal_seconds_label_is_exact_or_falls_back_to_the_fraction() -> None:
+    """One duration text for the seam block and the Inspector.
+
+    The label is a presentation of an exact ``Time``: a duration that is a
+    finite decimal is shown as seconds (``15/30`` frames -> ``0.5s``) and
+    anything else keeps the exact fraction form instead of rounding a frame
+    away.
+    """
+
+    from movix.core import FrameRate, Time
+    from movix.ui.viewmodel.timeline import _format_decimal_seconds_label
+
+    assert _format_decimal_seconds_label(Time.frames(15, FrameRate(30))) == "0.5s"
+    assert _format_decimal_seconds_label(Time.frames(12, FrameRate(25))) == "0.48s"
+    assert _format_decimal_seconds_label(Time.frames(75, FrameRate(30))) == "2.5s"
+    assert _format_decimal_seconds_label(Time.frames(1, FrameRate(30))) == (
+        "1/30s"
+    )
+    assert _format_decimal_seconds_label(Time.frames(3, FrameRate(25))) == "0.12s"

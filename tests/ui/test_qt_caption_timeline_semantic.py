@@ -746,3 +746,107 @@ def test_zoom_and_scroll_keep_the_cue_hit_area_on_the_drawn_rectangle(
             _assert_cue_rect_matches_projection(timeline, key)
     finally:
         _dispose(window, qt_application)
+
+
+def _narrow_cue_project(path: Path) -> Path:
+    """One Caption Track holding a single one-frame cue.
+
+    One frame at 25 fps is 0.04 s, so at the 1x editing density a cue paints
+    four logical pixels wide: narrower than the shared minimum pointer lane and
+    therefore the exact case where the hit target is wider than the rectangle.
+    """
+
+    project = _base_project()
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
+    editor.set_main_media_track("track-m1")
+    editor.add_track(
+        track_id=_CAPTION_TRACK_ID,
+        name="S1",
+        kind=TrackKind.CAPTION,
+        caption=CaptionTrack(
+            CaptionLanguage("en"),
+            CaptionStyle.default(font_family="Inter"),
+            (_cue("cue-narrow", "Now", 50, 51),),
+        ),
+    )
+    return _write(path, project)
+
+
+def test_sub_pixel_caption_cue_uses_the_shared_minimum_hit_lane(
+    qt_application: object, tmp_path: Path,
+) -> None:
+    """The minimum timed-rectangle lane also serves the original cue family.
+
+    Caption cues, Graphics objects, effect bars and transitions resolve through
+    one hit loop, so the lane is proved here on a cue whose drawn rectangle is
+    far narrower than the lane: a press two logical pixels outside the
+    rectangle selects it, and a press outside the lane does not.
+    """
+
+    from math import floor
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._timeline_quick_adapter import (
+        _MIN_TIMED_RECT_HIT_WIDTH,
+    )
+
+    window = WorkspaceWindow()
+    try:
+        path = _narrow_cue_project(tmp_path / "narrow-cue.movix")
+        driver, timeline, session = _open(window, qt_application, path)
+        key = _cue_key(timeline, "cue-narrow")
+        baseline = session.observe()
+        envelope = timeline.root._input_envelope()
+        cue = next(
+            item
+            for item in envelope.snapshot.caption_cues
+            if item.visual_key == key
+        )
+        left, top, width, height = (
+            timeline.root._caption_cue_window_geometry(cue, envelope)
+        )
+        left, top, width, height = (
+            float(left), float(top), float(width), float(height),
+        )
+        assert width < float(_MIN_TIMED_RECT_HIT_WIDTH), width
+        grow = (float(_MIN_TIMED_RECT_HIT_WIDTH) - width) / 2
+        assert grow >= 2.0
+        lane_left = left - grow
+
+        # The lane is bounded, so a press outside it never selects the cue.
+        beyond_x = floor(lane_left) - 3
+        assert beyond_x < lane_left
+        QTest.mouseClick(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(beyond_x, round(top + height / 2)),
+        )
+        driver.process_events()
+        assert timeline.selected_caption_cue_visual_key() is None
+        assert session.observe().state == baseline.state
+
+        outside_x = floor(left) - 1
+        assert outside_x < left
+        assert lane_left <= outside_x
+        QTest.mouseClick(
+            timeline.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(outside_x), round(top + height / 2)),
+        )
+        driver.process_events()
+        assert timeline.selected_caption_cue_visual_key() == key
+        after = session.observe()
+        assert after.state == baseline.state
+        assert after.editing == baseline.editing
+        assert _cue_of(session, "cue-narrow").timeline_range == (
+            baseline.project.timeline.get_track(_CAPTION_TRACK_ID)
+            .get_caption_cue("cue-narrow").timeline_range
+        )
+    finally:
+        _dispose(window, qt_application)

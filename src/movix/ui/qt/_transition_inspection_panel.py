@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QHideEvent
 from PySide6.QtWidgets import (
     QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from movix.app import ProjectSession
@@ -35,9 +35,10 @@ from movix.app._transition_media_inspection import (
 )
 from movix.app.clip_copy_admission import transition_media_revisions
 from movix.core import (
-    Project, Transition, TransitionAlignment, TransitionColor, TransitionKind,
-    transition_required_handles,
+    Project, Time, Transition, TransitionAlignment, TransitionColor,
+    TransitionKind, transition_required_handles,
 )
+from movix.ui.viewmodel.timeline import _format_decimal_seconds_label
 from movix.media import (
     AssetObservedMedia,
     MediaObservationBatchDelivery, MediaObservationBatchSubscription,
@@ -153,6 +154,26 @@ class _TransitionInspectionPanel(QGroupBox):
         self.duration.setRange(1, 2_147_483_647)
         self.duration.setValue(25)
         self.duration.setKeyboardTracking(False)
+        # The slider is the coarse entry for the same exact frame value the spin
+        # box commits: it is bounded by the duration the accepted handles can
+        # really cover, so dragging can never propose an impossible seam. The
+        # exact frame editor keeps its own range and its own rejection text.
+        self.duration_slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.duration_slider.setObjectName("transitionInspectionDurationSlider")
+        self.duration_slider.setAccessibleName(self.tr("Length"))
+        self.duration_slider.setRange(1, 1)
+        self.duration_slider.setSingleStep(1)
+        self.duration_slider.setPageStep(1)
+        self.duration_seconds = QLabel(self)
+        self.duration_seconds.setObjectName("transitionInspectionDurationSeconds")
+        self.duration_seconds.setMinimumWidth(96)
+        duration_row = QWidget(self)
+        duration_layout = QHBoxLayout(duration_row)
+        duration_layout.setContentsMargins(0, 0, 0, 0)
+        duration_layout.setSpacing(6)
+        duration_layout.addWidget(self.duration_slider, 1)
+        duration_layout.addWidget(self.duration_seconds)
+        self._legal_maximum_frames: int | None = None
         color_row = QWidget(self)
         color_layout = QHBoxLayout(color_row)
         color_layout.setContentsMargins(0, 0, 0, 0)
@@ -169,6 +190,7 @@ class _TransitionInspectionPanel(QGroupBox):
         form.addRow(self.tr("Type"), self.kind)
         form.addRow(self.tr("Alignment"), self.alignment)
         form.addRow(self.tr("Duration (frames)"), self.duration)
+        form.addRow(self.tr("Length"), duration_row)
         form.addRow(self.tr("Fade color"), color_row)
         layout.addLayout(form)
         self.details = QLabel(self)
@@ -204,6 +226,8 @@ class _TransitionInspectionPanel(QGroupBox):
         self.kind.currentIndexChanged.connect(self._target_changed)
         self.alignment.currentIndexChanged.connect(self._refresh)
         self.duration.valueChanged.connect(self._refresh)
+        self.duration.valueChanged.connect(self._sync_duration_slider)
+        self.duration_slider.valueChanged.connect(self._slider_changed)
         self.color.textChanged.connect(self._color_changed)
         self.apply_button.clicked.connect(self._apply)
         self.delete_button.clicked.connect(self._delete)
@@ -355,6 +379,59 @@ class _TransitionInspectionPanel(QGroupBox):
         )
         self._refresh()
 
+    # -- duration entry ----------------------------------------------------
+
+    def _slider_changed(self, value: int) -> None:
+        """Publish one coarse duration candidate through the exact editor."""
+
+        if self._loading or value == self.duration.value():
+            return
+        self.duration.setValue(value)
+
+    def _sync_duration_slider(self, value: int) -> None:
+        """Keep the coarse entry on the exact value the spin box holds."""
+
+        maximum = self._legal_maximum_frames
+        self.duration_slider.blockSignals(True)
+        try:
+            if maximum is not None and maximum >= 1:
+                self.duration_slider.setRange(1, maximum)
+                self.duration_slider.setValue(min(value, maximum))
+            else:
+                self.duration_slider.setRange(1, max(1, value))
+                self.duration_slider.setValue(max(1, value))
+        finally:
+            self.duration_slider.blockSignals(False)
+        self._refresh_duration_text()
+
+    def _apply_duration_scope(self, maximum: int | None) -> None:
+        """Adopt the duration the accepted handles can really cover."""
+
+        self._legal_maximum_frames = maximum
+        self.duration_slider.setEnabled(maximum is not None and maximum >= 1)
+        self._sync_duration_slider(self.duration.value())
+
+    def _refresh_duration_text(self) -> None:
+        """Show the same exact seconds text the Timeline seam block shows."""
+
+        if self._project is None:
+            self.duration_seconds.clear()
+            return
+        rate = self._project.sequence.program_settings.edit_rate
+        text = _format_decimal_seconds_label(
+            Time.frames(self.duration.value(), rate)
+        )
+        maximum = self._legal_maximum_frames
+        if maximum is None:
+            self.duration_seconds.setText(text)
+            self.duration_seconds.setToolTip("")
+            return
+        limit = _format_decimal_seconds_label(Time.frames(maximum, rate))
+        self.duration_seconds.setText(text)
+        self.duration_seconds.setToolTip(
+            self.tr("Longest possible: %1").replace("%1", limit)
+        )
+
     # -- projection / estimate ---------------------------------------------
 
     def _refresh(self) -> None:
@@ -382,6 +459,7 @@ class _TransitionInspectionPanel(QGroupBox):
             self.status.setText(self.tr(
                 "Select a video clip or two adjacent clips."
             ))
+            self._apply_duration_scope(None)
             return
         kind = self._kind()
         fade = kind is not TransitionKind.CROSS_DISSOLVE
@@ -394,6 +472,10 @@ class _TransitionInspectionPanel(QGroupBox):
         )
         existing = self._existing_transition()
         self._existing = existing
+        # The candidate range and the coarse slider are the same number the
+        # frame estimate just proved, so the visible value, the legal range and
+        # the committed duration can never disagree.
+        self._apply_duration_scope(result.maximum_frames)
         if result.left_clip_id is not None:
             if result.right_name:
                 self.target.setText(

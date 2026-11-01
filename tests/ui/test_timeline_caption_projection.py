@@ -431,9 +431,14 @@ def test_qml_caption_cue_payload_is_leaf_safe() -> None:
         # The shared leaf rectangle channel now carries an explicit object kind
         # so a graphics object and a caption cue stay distinguishable.
         "kind",
+        # A placed transition additionally reports the exact persisted duration
+        # the Inspector shows; every other overlay leaves it empty.
+        "durationLabel",
     }
     assert payload[0]["selected"] is False
     assert payload[1]["selected"] is True
+    # A caption cue carries no seam duration.
+    assert {entry["durationLabel"] for entry in payload} == {""}
     # Caption lane payloads identify themselves as caption cues.
     assert {entry["kind"] for entry in payload} == {"caption_cue"}
     # Only opaque keys, geometry and closed tokens reach QML.
