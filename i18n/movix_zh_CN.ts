@@ -494,6 +494,14 @@ This project has an active task. Closing it has these available effects:
         <translation>&amp;静音/取消静音音频片段</translation>
     </message>
     <message>
+        <source>Add &amp;Video Track</source>
+        <translation>添加视频轨道</translation>
+    </message>
+    <message>
+        <source>Add Audio &amp;Track</source>
+        <translation>添加音频轨道</translation>
+    </message>
+    <message>
         <source>Audio clip muted</source>
         <translation>音频片段已静音</translation>
     </message>

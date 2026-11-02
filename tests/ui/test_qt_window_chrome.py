@@ -293,6 +293,8 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
                 "split",
                 "detach",
                 "mute_audio",
+                "add_video_track",
+                "add_audio_track",
             )
         ]
         for menu, keys in (

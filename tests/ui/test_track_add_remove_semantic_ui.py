@@ -256,3 +256,237 @@ def test_semantic_timeline_delete_non_empty_track_rejected_with_feedback_and_loc
         assert adapter.selected_clip_id == "clip-s1-001"
     finally:
         _dispose(window, qt_application)
+
+
+_FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+def _empty_audio_project(tmp_path: Path) -> Path:
+    """A Project with no Tracks at all that owns one audio-only Asset.
+
+    The formal Track Add entry has to work before any Track header exists, so
+    the fixture starts from a complete ``movix.project.v0.18`` document whose
+    Track list is empty and whose only Asset exposes a single Audio Stream.
+    """
+
+    import json
+    import shutil
+
+    shutil.copy2(
+        (_FIXTURES / "av_sync_preview.mp4").resolve(),
+        tmp_path / "av_sync_preview.mp4",
+    )
+    with open(
+        _FIXTURES / "audio_only_project.movix.json",
+        "r",
+        encoding="utf-8",
+    ) as handle:
+        data = json.load(handle)
+    data["timeline"]["tracks"] = []
+    data["sequence"]["main_media_track_id"] = None
+    target = tmp_path / "audio_track_add.movix.json"
+    with open(target, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    return target
+
+
+def test_semantic_product_menu_audio_track_add_places_audio_end_to_end(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-016``: the formal Audio Track Add entry closes the whole loop.
+
+    An empty Timeline has no Track header to open, so the Product > Edit entry
+    is the only formal path to the first lane. The created lane is one
+    ``MEDIA`` Track (``ADR-0008``) with the existing default name, it joins the
+    existing Rename/Lock/Delete semantics, a locked lane rejects the placement
+    with zero side effects, the Audio Element lands in one history entry,
+    Program/Export consume it, and Save/Reopen preserves Track and Clip.
+    """
+
+    import json
+
+    from movix.core._project_snapshot import create_project_semantic_snapshot
+    from movix.export import ExportPresetId, build_export_plan
+    from movix.program import (
+        ProgramEvaluationSuccess,
+        ProgramInputCorrelation,
+        evaluate_full_program,
+    )
+    from movix.ui.qt import WorkspaceWindow
+    from tests.ui.support import WorkspaceDriver
+
+    project_file = _empty_audio_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        opened = window.open_project(project_file)
+        assert opened is not None
+        window.show()
+        qt_application.processEvents()
+
+        workspace = WorkspaceDriver(window, application=qt_application)
+        timeline = workspace.timeline()
+        media = workspace.media_panel()
+        session = _current_session(window)
+        workspace.wait_for(
+            lambda: timeline.track_count() == 0,
+            description="empty Timeline renders no Track before Track Add",
+            observe=timeline.track_count,
+        )
+        assert session.observe().project.timeline.tracks == ()
+        assert not session.observe().state.is_dirty
+
+        # 1. Product > Edit > Add Audio Track: real menu pointer activation.
+        timeline.open_product_edit_menu()
+        timeline.click_edit_menu_action("add_audio_track")
+        timeline.dismiss_product_menu()
+        workspace.wait_for(
+            lambda: timeline.track_count() == 1,
+            description="the Audio Track Add entry to create one lane",
+            observe=timeline.track_count,
+        )
+        added = session.observe()
+        tracks = added.project.timeline.tracks
+        assert [track.name for track in tracks] == ["M1"]
+        assert tracks[0].kind is TrackKind.MEDIA
+        assert not tracks[0].locked
+        assert added.editing.history.entry_count == 1
+        assert added.editing.history.cursor == 1
+        assert added.state.is_dirty
+        track_id = tracks[0].id
+
+        # 2. Exactly one history entry: Undo removes, Redo restores the lane.
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: timeline.track_count() == 0,
+            description="one Undo to remove the added Track",
+            observe=timeline.track_count,
+        )
+        assert not session.observe().state.is_dirty
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: timeline.track_count() == 1,
+            description="one Redo to restore the added Track",
+            observe=timeline.track_count,
+        )
+
+        # 3. The created lane joins the existing Track management semantics.
+        timeline.rename_track(0, "Dialogue")
+        workspace.wait_for(
+            lambda: timeline.track_labels() == ["Dialogue"],
+            description="the added Track to be renamed",
+            observe=timeline.track_labels,
+        )
+        assert session.observe().editing.history.entry_count == 2
+
+        # 4. A locked lane rejects the placement with zero side effects.
+        asset_id = media.root.projections[0].asset_id
+        timeline.toggle_track_lock(0)
+        assert timeline.track_lock_active(0)
+        before_rejection = session.observe()
+        locked_lane = timeline.lane_global_point(0, Time.seconds(1))
+        workspace.drag_media_asset_over_timeline(asset_id, locked_lane)
+        locked_ghost = timeline.placement_ghost()
+        assert locked_ghost["valid"] is False
+        assert locked_ghost["blockerCode"] == "target_locked"
+        workspace.release_media_drag_at(locked_lane)
+        workspace.process_events()
+        assert timeline.rendered_card_keys() == ()
+        rejected = session.observe()
+        assert rejected.editing.history.entry_count == (
+            before_rejection.editing.history.entry_count
+        )
+        assert (
+            rejected.state.project_revision
+            == before_rejection.state.project_revision
+        )
+        assert rejected.project.timeline.tracks[0].items == ()
+        timeline.toggle_track_lock(0)
+        assert not timeline.track_lock_active(0)
+
+        # 5. The Audio Element lands on the explicit lane in one transaction.
+        before_placement = session.observe()
+        workspace.media_panel().drag_asset_to(
+            asset_id,
+            timeline.lane_global_point(0, Time.seconds(1)),
+        )
+        workspace.wait_for(
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="the audio-only Clip to be placed on the added Track",
+            observe=lambda: len(timeline.rendered_card_keys()),
+        )
+        placed = session.observe()
+        items = placed.project.timeline.get_track(track_id).items
+        assert len(items) == 1
+        clip = items[0]
+        assert {element.kind.value for element in clip.elements} == {"audio"}
+        # The pointer lands on the exact frame under it, so the placed Audio
+        # Clip starts at the hovered second within one edit frame of it.
+        assert Time.seconds(1) <= clip.timeline_range.start < Time.seconds(2)
+        assert placed.editing.history.entry_count == (
+            before_placement.editing.history.entry_count + 1
+        )
+        assert placed.state.is_dirty
+
+        # 6. Program evaluation carries the Audio Element, so the shared Export
+        #    plan and Preview describe the same program audio.
+        program = evaluate_full_program(
+            placed.project,
+            correlation=ProgramInputCorrelation(
+                placed.state.session_id,
+                placed.project.id,
+                placed.project.sequence.id,
+                placed.project.timeline.id,
+                placed.state.project_revision,
+                create_project_semantic_snapshot(placed.project),
+            ),
+        )
+        assert isinstance(program, ProgramEvaluationSuccess)
+        plan = build_export_plan(program, ExportPresetId.LANDSCAPE_1080P_V0_1)
+        contributions = [
+            contribution
+            for segment in plan.segments
+            for contribution in segment.audio_contributions
+        ]
+        assert contributions
+        assert {
+            str(contribution.clip_id) for contribution in contributions
+        } == {clip.id}
+
+        # 7. Save writes the lane and its Audio Clip; Reopen reads them back.
+        workspace.save_current_project()
+        workspace.wait_for(
+            lambda: not session.observe().state.is_dirty,
+            description="the saved Project to become clean",
+            observe=lambda: session.observe().state.is_dirty,
+        )
+        stored = json.loads(Path(project_file).read_text(encoding="utf-8"))
+        stored_tracks = stored["timeline"]["tracks"]
+        assert [track["name"] for track in stored_tracks] == ["Dialogue"]
+        assert [track["kind"] for track in stored_tracks] == ["media"]
+        assert len(stored_tracks[0]["items"]) == 1
+    finally:
+        _dispose(window, qt_application)
+
+    reopened = WorkspaceWindow()
+    try:
+        assert reopened.open_project(project_file) is not None
+        reopened.show()
+        qt_application.processEvents()
+        reopened_driver = WorkspaceDriver(reopened, application=qt_application)
+        reopened_timeline = reopened_driver.timeline()
+        reopened_driver.wait_for(
+            lambda: reopened_timeline.track_count() == 1,
+            description="the reopened Project to show its Track",
+            observe=reopened_timeline.track_count,
+        )
+        reopened_state = _current_session(reopened).observe()
+        assert not reopened_state.state.is_dirty
+        assert reopened_state.editing.history.entry_count == 0
+        reopened_items = reopened_state.project.timeline.tracks[0].items
+        assert len(reopened_items) == 1
+        assert {
+            element.kind.value for element in reopened_items[0].elements
+        } == {"audio"}
+    finally:
+        _dispose(reopened, qt_application)

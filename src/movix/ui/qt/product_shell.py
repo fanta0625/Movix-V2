@@ -3741,6 +3741,20 @@ class WorkspaceWindow(QMainWindow):
                 self._delete_current,
             ),
             (
+                "add_video_track",
+                CommandId.EDIT_ADD_TRACK,
+                self.tr("Add &Video Track"),
+                QKeySequence(),
+                self._add_video_track_current,
+            ),
+            (
+                "add_audio_track",
+                CommandId.EDIT_ADD_TRACK,
+                self.tr("Add Audio &Track"),
+                QKeySequence(),
+                self._add_audio_track_current,
+            ),
+            (
                 "export",
                 CommandId.EXPORT_OPEN_PANEL,
                 self.tr("&Export…"),
@@ -13833,6 +13847,81 @@ class WorkspaceWindow(QMainWindow):
                         )
                 except (CoreError, KeyError, IndexError):
                     pass
+        return result
+
+    # -- formal Timeline Track Add entries ---------------------------------
+    #
+    # ``TE-REQ-016``: the user can create Video/Audio lanes at any time. The
+    # Track-header menu only exists once a Track does, so an empty Timeline has
+    # no entry at all; these two Product > Edit commands are the always
+    # available path to the first Track. ``ADR-0008`` leaves ``MEDIA`` as the
+    # only Track kind that hosts Video and Audio Elements, so both entries
+    # request it: the labels name the lane intent (a lane for Audio Elements),
+    # not a second persistent kind, default naming rule, target, owner or
+    # history route. Adding is never blocked by a locked Track because it
+    # creates a new one; a locked or colliding *placement* target stays the
+    # existing structured rejection of ``EDIT_PLACE``.
+
+    def _add_video_track_current(self) -> WorkspaceCommandResult | None:
+        """Create one Media Track for Video content (``TE-REQ-016``)."""
+
+        return self._dispatch_track_add()
+
+    def _add_audio_track_current(self) -> WorkspaceCommandResult | None:
+        """Create one Media Track to host Audio Elements (``TE-REQ-016``)."""
+
+        return self._dispatch_track_add()
+
+    def _dispatch_track_add(self) -> WorkspaceCommandResult | None:
+        """Commit one Track Add through the unique Router.
+
+        Both Product > Edit entries reuse the one ``EDIT_ADD_TRACK`` command
+        owner: the Router re-validates the live tab, project lifecycle and
+        interaction gates, the coordinator allocates the default name and one
+        ``ProjectSession`` transaction produces one history entry, one dirty
+        transition and one revision advance. A rejected command leaves the
+        Project, history, dirty state and revision untouched and reports the
+        structured reason in the status bar.
+        """
+
+        self._publish_qt_interaction()
+        runtime = self._current_runtime()
+        if runtime is None:
+            return None
+        tab = self._live_command_tab(runtime)
+        if tab is None:
+            return None
+        snapshot = self._command_router.snapshot()
+        target = self._target_for_tab(tab)
+        target_snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if target_snapshot is None:
+            return None
+        state = target_snapshot.state_for(CommandId.EDIT_ADD_TRACK)
+        if not state.enabled:
+            if state.reason_code is not None:
+                self.statusBar().showMessage(
+                    QCoreApplication.translate(
+                        "WorkspaceWindow",
+                        _COMMAND_REASON_USER_TEXT[state.reason_code],
+                    ),
+                    5_000,
+                )
+            return None
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-track-add-{uuid4().hex}",
+                CommandId.EDIT_ADD_TRACK,
+                snapshot.workspace_revision,
+                target=target,
+                payload=AddTrackCommandPayload(kind=TrackKind.MEDIA),
+            )
+        )
+        self._accept_command_result(result)
         return result
 
     def _live_command_tab(

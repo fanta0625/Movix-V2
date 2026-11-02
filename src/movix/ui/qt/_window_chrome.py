@@ -220,6 +220,8 @@ class _WindowTitleBar(QFrame):
             "split",
             "detach",
             "mute_audio",
+            "add_video_track",
+            "add_audio_track",
         ):
             self._edit_menu.addAction(actions[key])
         # The submenu is reached through its own menu action: holding a second

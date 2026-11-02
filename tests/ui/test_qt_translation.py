@@ -1735,3 +1735,49 @@ def test_zh_cn_task_layouts_failure_attention_and_export_canvas_labels(
         ) == "试听"
     finally:
         owner.close()
+
+
+def test_zh_cn_track_add_entries_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    """``TE-REQ-016``: both Track Add entries are real, translated commands."""
+
+    from movix.app import CommandId
+    from movix.ui.qt import WorkspaceWindow
+
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "tests"
+        / "fixtures"
+        / "media"
+        / "linked_av_project.movix.json"
+    )
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    window = WorkspaceWindow()
+    try:
+        assert window.open_project(fixture) is not None
+        window.show()
+        qt_application.processEvents()
+        actions = window._actions
+        assert actions["add_video_track"].text() == "添加视频轨道"
+        assert actions["add_audio_track"].text() == "添加音频轨道"
+        # The entries are reachable from the Product > Edit menu and reuse the
+        # one Track Add command owner instead of a second Track route.
+        menu_texts = {
+            str(action.text())
+            for action in window._window_chrome.edit_menu.actions()
+        }
+        assert "添加视频轨道" in menu_texts
+        assert "添加音频轨道" in menu_texts
+        for key in ("add_video_track", "add_audio_track"):
+            assert (
+                window._action_commands[key] is CommandId.EDIT_ADD_TRACK
+            )
+            assert actions[key].property("movixCommandId") == (
+                CommandId.EDIT_ADD_TRACK.value
+            )
+    finally:
+        window.hide()
+        window.deleteLater()
+        qt_application.processEvents()
+        owner.close()
