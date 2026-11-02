@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
@@ -18,12 +19,24 @@ from movix.app._transition_admission import (
     transition_handle_samples,
 )
 from movix.core import (
+    Clip,
+    ClipCompositing,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    ProgramCanvas,
+    ProgramSettings,
+    Project,
     Time,
+    TimeRange,
     Timeline,
+    TrackKind,
     Transition,
     TransitionAlignment,
+    TransitionColor,
     TransitionKind,
+    VideoElement,
+    VideoStream,
     create_project_semantic_snapshot,
 )
 from movix.editing import ProjectEditVersion
@@ -109,6 +122,86 @@ def test_handle_samples_follow_cut_and_alignment() -> None:
     assert [sample.side for sample in samples] == ["left", "right"]
     assert samples[0].source_time == Time.frames(62, rate)
     assert samples[1].source_time == Time.frames(18, rate)
+
+
+def _speed_fade_project() -> tuple[Project, Transition]:
+    """One 120-frame source Clip at 2x with a centered fade-to-color."""
+
+    rate = FrameRate(25)
+    project = Project.create(
+        name="Transition admission",
+        timeline_name="Timeline",
+        sequence_name="Sequence",
+        program_settings=ProgramSettings(
+            edit_rate=rate,
+            canvas=ProgramCanvas(1_920, 1_080, Fraction(1)),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track", name="V1", kind=TrackKind.MEDIA)
+    project.add_asset(
+        asset_id="asset-0",
+        name="asset-0",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/transition/asset-0.mov"
+        ),
+        streams=(
+            VideoStream(
+                id="video",
+                frame_rate=rate,
+                duration=Time.frames(120, rate),
+            ),
+        ),
+    )
+    element = VideoElement(
+        "video-0",
+        "asset-0",
+        "video",
+        TimeRange(Time.zero(), Time.frames(120, rate)),
+        TimeRange(Time.zero(), Time.frames(120, rate)),
+    )
+    editor.insert_clip(
+        "track",
+        Clip(
+            id="clip-0",
+            name="<Clip 0>",
+            timeline_range=TimeRange(Time.zero(), Time.frames(120, rate)),
+            elements=(element,),
+            primary_element_id=element.id,
+            compositing=ClipCompositing(),
+        ),
+    )
+    editor.set_clip_speed("clip-0", Fraction(2))
+    timeline = project.timeline
+    transition = Transition(
+        "fade",
+        TransitionKind.FADE_TO_COLOR,
+        "track",
+        "clip-0",
+        10,
+        TransitionAlignment.CENTER,
+        color=TransitionColor(10, 20, 30),
+    )
+    project._replace_timeline(
+        Timeline(
+            timeline.id,
+            timeline.name,
+            timeline.tracks,
+            timeline.metadata,
+            transitions=(transition,),
+        )
+    )
+    return project, transition
+
+
+def test_handle_samples_use_the_clip_time_map() -> None:
+    """The proved handle frame is the time-mapped frame, not the 1x frame."""
+
+    project, transition = _speed_fade_project()
+    samples = transition_handle_samples(project, transition)
+    # 120 source frames at 2x play 60 Program frames; the fade covers
+    # Program frames 50..59, so the last frame maps to source frame 118.
+    assert samples[0].source_time == Time.frames(118, FrameRate(25))
 
 
 def test_missing_media_is_typed_async_failure_without_mutation() -> None:

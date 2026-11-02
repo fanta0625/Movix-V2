@@ -10,12 +10,23 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from movix.core import FrameRate, Time, TimeRange, TrackKind
+from movix.core import (
+    FrameRate,
+    Time,
+    TimeRange,
+    Timeline,
+    TrackKind,
+    Transition,
+    TransitionAlignment,
+    TransitionColor,
+    TransitionKind,
+)
 from movix.program import (
     ProgramEvaluationSuccess,
     ProgramExecutionWindow,
     compile_program_execution_window,
     evaluate_full_program,
+    evaluate_program_at,
 )
 
 from tests.program._evaluation_support import (
@@ -210,3 +221,101 @@ def test_program_eos_follows_the_ripple_inserted_freeze() -> None:
 
     program = _program(project)
     assert program.semantics.segments[-1].timeline_range.end == _frames(125)
+
+
+def test_speed_audio_instant_uses_the_window_mapping() -> None:
+    """One Program instant must not report an unmapped 1x audio source time."""
+
+    project = _speed_project(Fraction(2))
+    correlation = make_correlation(project)
+    instant = evaluate_program_at(
+        project,
+        correlation=correlation,
+        at=_frames(10),
+    )
+    audio = instant.semantics.audio_contributions[0]
+    # Source window starts at 25 frames; ten Program frames at 2x play 20.
+    assert audio.source_time == _frames(45)
+
+    window = _window(
+        _program(project),
+        window_range=TimeRange(Time.zero(), _frames(50)),
+    )
+    segment = window.audio_segment_at(_frames(10))
+    contribution = segment.contributions[0]
+    mapped = contribution.source_range.start + Time.seconds(
+        (_frames(10) - segment.timeline_range.start).to_fraction()
+        * contribution.speed
+    )
+    assert mapped == audio.source_time
+
+
+def _fade_project(speed: Fraction, *, source_frames: int = 100):
+    project = make_project()
+    add_asset(project, asset_id="av", video_id="v")
+    add_track(project, "v1", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="av",
+        stream_id="v",
+        clip_id="clip-v",
+        at=Time.zero(),
+        duration=_frames(source_frames),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.set_clip_speed("clip-v", speed)
+    timeline = project.timeline
+    transition = Transition(
+        "fade",
+        TransitionKind.FADE_TO_COLOR,
+        "v1",
+        "clip-v",
+        10,
+        TransitionAlignment.CENTER,
+        color=TransitionColor(10, 20, 30),
+    )
+    project._replace_timeline(
+        Timeline(
+            timeline.id,
+            timeline.name,
+            timeline.tracks,
+            timeline.metadata,
+            transitions=(transition,),
+        )
+    )
+    return project
+
+
+def test_speed_clip_maps_its_fade_transition_layers() -> None:
+    """A transition-annotated layer must use the Clip time map, not 1x."""
+
+    project = _fade_project(Fraction(2))
+    program = _program(project)
+    window = _window(program)
+
+    transitioned = [
+        segment
+        for segment in program.semantics.segments
+        if any(
+            layer.transition_id == "fade" for layer in segment.video_layers
+        )
+    ]
+    assert len(transitioned) == 10
+    first = transitioned[0]
+    layer = first.video_layers[0]
+    # The 100-frame source window plays 50 Program frames at 2x, and the
+    # centered fade covers Program frames 40..49.
+    assert first.timeline_range.start == _frames(40)
+    assert layer.speed == 2
+    assert layer.hold is False
+    assert layer.source_range == TimeRange(_frames(80), _frames(2))
+    sample = window.video_samples_at(first.timeline_range.start)[0]
+    assert sample.source_time == _frames(80)
+    assert sample.sample_time == _frames(80)
+
+    last = transitioned[-1]
+    last_layer = last.video_layers[0]
+    assert last_layer.source_range == TimeRange(_frames(98), _frames(2))
+    last_sample = window.video_samples_at(last.timeline_range.start)[0]
+    assert last_sample.source_time == _frames(98)

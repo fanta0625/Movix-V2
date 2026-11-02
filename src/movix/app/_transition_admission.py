@@ -278,10 +278,10 @@ def transition_handle_samples(
         left_absolute = absolute_element_range(left, left_video)
         right_absolute = absolute_element_range(right, right_video)
         transition_range = transition_program_range(project, transition)
-        left_time = left_video.source_range.start + (
+        left_time = left_video.source_range.start + left.source_offset_at(
             transition_range.end - frame - left_absolute.start
         )
-        right_time = right_video.source_range.start + (
+        right_time = right_video.source_range.start + right.source_offset_at(
             transition_range.start - right_absolute.start
         )
         samples.extend((
@@ -306,11 +306,11 @@ def transition_handle_samples(
     absolute = absolute_element_range(clip, video)
     transition_range = transition_program_range(project, transition)
     if transition.kind is TransitionKind.FADE_FROM_COLOR:
-        source_time = video.source_range.start + (
+        source_time = video.source_range.start + clip.source_offset_at(
             transition_range.start - absolute.start
         )
     else:
-        source_time = video.source_range.start + (
+        source_time = video.source_range.start + clip.source_offset_at(
             transition_range.end - frame - absolute.start
         )
     return (

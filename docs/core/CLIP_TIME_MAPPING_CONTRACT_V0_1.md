@@ -63,7 +63,7 @@ ClipFreeze：clip_source_offset 恒为 0，即整段节目时间映射到同一�
 需要「播放到哪里」的消费者（转场手柄、取样窗口）使用 `element_played_source_range(clip, element)` 或 `clip_played_source_duration`，不得直接读 `source_range.end`；需要「保留了什么」的消费者（媒体重定位/重选流/可用余量）继续读 `source_range`。
 
 - `filmstrip`/`waveform`/构图与几何命中都通过 `ResolvedElementSample.source_time` 取得同一个映射；缓存身份因此含真实源时间，速度变化自然失效旧样本。
-- `ProgramExecutionWindowVideo.source_time_at` 是 Preview/Export 唯一的逐帧源时刻来源；`ProgramVideoLayer.speed/hold` 与 `ProgramAudioSpan.speed` 是节目语义层唯一的映射事实。
+- `ProgramExecutionWindowVideo.source_time_at` 是 Preview/Export 唯一的逐帧源时刻来源；`ProgramVideoLayer.speed/hold` 与 `ProgramAudioSpan.speed` 是节目语义层唯一的映射事实。转场标注层（`transition_id`/`mix_weight`/`fade_color`）仍是同一 `ProgramVideoLayer`，必须携带所属 Clip 的 `speed`/`hold`，其 `source_range.start` 由同一个 `clip_source_offset` 得出；`ProgramInstantAudio.source_time` 与 `ProgramAudioSpan` 使用同一映射（1× 时退化为 `source_range.start + (at - 绝对节目起点)`）。
 - 速度 ≠ 1 或定格时，源时刻可能落在两个源帧之间，逐帧取样一律按「最近源帧（半数向上）」解析；这与 `conform=nearest_frame` 使用同一规则，不改变已持久化的 `conform` 声明。
 
 ## 5. 变速事务政策
@@ -98,12 +98,12 @@ ClipFreeze：clip_source_offset 恒为 0，即整段节目时间映射到同一�
 
 | 消费者 | 契约要求 |
 | --- | --- |
-| Program | `ProgramVideoLayer`/`ProgramAudioSpan` 携带 `speed`；定格层 `hold=True` 且 `source_range` 为一帧；`timeline.duration × speed == source.duration`（hold 除外） |
+| Program | `ProgramVideoLayer`/`ProgramAudioSpan` 携带 `speed`；定格层 `hold=True` 且 `source_range` 为一帧；`timeline.duration × speed == source.duration`（hold 除外）；转场标注层与 `ProgramInstantAudio.source_time` 使用同一映射 |
 | Preview 视频 | 每帧经 `source_time_at`；hold 恒定取持帧 |
 | Preview/Export 音频 | 同一 `speed` 传给 `NativeAudioMixer`；保调变速、长度精确、按 Program 窗口网格分块 |
 | Export 视频 | `VideoRenderSource.speed/hold`；`conform=none` 在速度 ≠ 1 时按最近源帧取样，解码目标帧与 Preview 一致 |
 | filmstrip / waveform | 经 `ResolvedElementSample`；同一源时刻只产生一个样本身份 |
-| 转场手柄 | 出发侧从 `element_played_source_range(...).end` 计算可用余量，并按 `speed` 折算成节目帧后校验 |
+| 转场手柄 | 出发侧从 `element_played_source_range(...).end` 计算可用余量，并按 `speed` 折算成节目帧后校验；`transition_handle_samples` 的取样源时刻经 `clip_source_offset` 映射，不按 1× 偏移证明句柄 |
 | Inspector 速度字段 | 接受值与失焦回投一律使用共享精确文本 owner（`movix.ui._numeric_text`）：`1/3` 显示与回解析都是 `1/3`，不做「四舍五入显示再解析」；未编辑失焦与重复确认零事务；输入候选时只在面板内立即预告节目时长/源范围（不写 Project/history/dirty/revision），非法/空白/超范围/不足一帧给出对应原因，Escape 回到接受状态 |
 | 媒体重定位/重选流 | 校验**保留**源窗口落在新 Stream 内（保留即真实素材） |
 | 结构编辑 | split/trim/slip/detach/move/copy/duplicate 逐个传 `time_map` 并按映射换算源窗口；漏传会因 §3.1 不变量立即报错而不是静默退化 |
@@ -143,3 +143,4 @@ reverse、speed ramp/曲线、varispeed、可选音高策略、关键帧/automat
 | 正式 Workspace 控件（预告时长/源范围、Apply、1×、非法值、同值、锁轨、Undo/Redo、Save/Reopen、zh_CN） | `tests/ui/test_qt_clip_time_map_semantic.py` |
 | 真实 Preview 像素（2×/0.5×/1× 映射、定格持帧） | `tests/ui/test_qt_clip_time_map_semantic.py` |
 | 真实 Export 像素/PCM（进度条帧映射、A/V 同步与音高、定格持帧+静音、速度+Cross Dissolve） | `tests/export/test_time_map_export_backend.py` |
+| 转场标注层、转场句柄取样与 Preview 音频的变速映射（2026-11-05 集成复审） | `tests/program/test_program_time_map.py`、`tests/app/test_transition_admission.py`、`tests/app/test_preview_audio.py`、`tests/export/test_time_map_export_backend.py` |

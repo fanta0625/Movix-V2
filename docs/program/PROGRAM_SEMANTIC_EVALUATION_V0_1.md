@@ -369,7 +369,7 @@ Program不做像素合成、不决定某层是否覆盖某画布像素：层外�
 1. 只查找以该exact video Clip为video member的`AVClipLink`；
 2. link存在时，选择其exact audio Clip、Track、Asset和AudioStream；
 3. audio Clip必须在Audio Track、与video Clip引用同一Asset、`conform == NONE`，并与video Clip具有相同Timeline range和相同未量化Asset presentation range；否则是`invalid`；
-4. audio source mapping按exact Program time连续计算：`audio_source_time(t) = audio_clip.source_range.start + (t - audio_clip.timeline_range.start)`；`ProgramAudioSpan.source_range`是其exact裁剪range，`ProgramInstantAudio.source_time`就是该函数在原始`at`的值，不使用video `frame_time`；
+4. audio source mapping按exact Program time连续计算：`audio_source_time(t) = audio_element.source_range.start + clip_source_offset(audio_clip.time_map, t - element绝对节目起点)`（1× 时即 `source_range.start + (t - timeline_range.start)`）；`ClipConstantSpeed` 按精确 `speed` 缩放，`ClipFreeze` 区间没有音频贡献，映射完整规则由 [Clip 时间映射契约](../core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) 拥有；`ProgramAudioSpan.source_range`是其exact裁剪range，`ProgramInstantAudio.source_time`就是该函数在原始`at`的值，不使用video `frame_time`；
 5. audio Asset presentation time固定为`audio_stream.presentation_offset + audio_source_time(t)`；Core link不变量保证它在同一exact `t`等于video的未量化Asset presentation time，video sample conform不改变共同Program clock；
 6. sample grid、物理PTS和resampler phase属于media/backend执行；evaluator不量化audio source range，也不从文件观察反写它；
 7. link/binding/source identity逐值进入semantics/dependency，binding为`None`也不改变Program选择。

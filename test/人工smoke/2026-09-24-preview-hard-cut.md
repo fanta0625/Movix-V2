@@ -113,7 +113,7 @@ movix tests\fixtures\media\preview_project.movix.json
 
 ## 累计人工验收清单
 
-本节是 Preview 首个里程碑的累计人工验收入口：把“能力 × 版本 × 证据边界”集中记录一次，详细步骤仍由各单项 smoke 拥有，不重复复制。当前为本地 Windows 物理 console 环境（非 SSH）；正式可见窗口、真实声音、物理输入、DPI/RHI 与设备采样可执行，不得用 offscreen、临时 GUI harness 或 tests/examples 窗口替代正式 `movix`。物理 present interval 与音频设备物理延迟在无可用测量方法时标记 `NOT-MEASURED`，不得重新标成 SSH `DEFERRED`。本节只记录清单与状态，不伪造人工结果；已有用户确认保留在其版本下，不因本轮返修重置为从未验证。涉及 Save/Reopen 或修改媒体字节的用例必须使用本任务 `tests/.tmp/<task-id>/` 下的工程/媒体副本或 `Save As`，不得直接改写已提交 fixture 或受保护用户工程。
+本节是 Preview 首个里程碑的累计人工验收入口：把“能力 × 版本 × 证据边界”集中记录一次，详细步骤仍由各单项 smoke 拥有，不重复复制。本节记录的物理证据必须在本地 Windows 物理 console 执行；正式可见窗口、真实声音、物理输入、DPI/RHI 与设备采样不得用 offscreen、临时 GUI harness 或 tests/examples 窗口替代正式 `movix`。物理 present interval 与音频设备物理延迟在无可用测量方法时标记 `NOT-MEASURED`。2026-11-05 最终集成复审在无目视/听音确认的会话中完成，只补自动证据；各物理项状态不变，新增待验收项见下节。本节只记录清单与状态，不伪造人工结果；已有用户确认保留在其版本下，不因本轮返修重置为从未验证。涉及 Save/Reopen 或修改媒体字节的用例必须使用本任务 `tests/.tmp/<task-id>/` 下的工程/媒体副本或 `Save As`，不得直接改写已提交 fixture 或受保护用户工程。
 
 ### 版本与状态图例
 
@@ -123,9 +123,10 @@ movix tests\fixtures\media\preview_project.movix.json
 | V-audio | `68c8a17` 音频 DSP 工作树（落为 `8c4d0af`）/`d9a3cb2`（音频调度） | 用户确认（[音频复验](2026-09-13-program-audio-mixer.md#共享-rust-音频-dsp-切换复验)） |
 | V-canvas | `ee4fde4` + `f9a085b`（Rust 最终帧 + `ProgramCanvasIntent` 原生画布构图，2026-09-28） | 用户 2026-09-28 确认（本轮） |
 | V-changed | `0c016d8`（changed media 的 filmstrip/waveform 撤销与恢复，2026-09-28） | 用户 2026-09-28 确认（本轮） |
-| HEAD | `723028d`（`integration/preview-engine`，**集成未完成，不得合并或发布**；`4e0d9f7`/`723028d` 均未触及 Preview 执行代码） | — |
+| V-milestone | `723028d`（2026-09-29 区域级可见更新代理短采的代码态；历史 `integration/preview-engine` 中间态） | 代理短采用户未目视；功能视听沿用 2026-09-28 确认（仅当时范围） |
+| 当前 main | `0f83fdd` + 2026-11-05 最终集成复审工作树（转场变速/句柄与 Program instant 音频映射修复未提交） | 自动证据；物理项 `DEFERRED`（见下节） |
 
-状态词：`CONFIRMED` 用户经正式入口观察到；`PENDING` 当前代码态需复验；`NOT-MEASURED` 尚未采集的物理指标；`DEFERRED` 环境确实不可执行（当前本地 Windows 物理 console 下一般不适用）；`OUT-OF-SCOPE` 后续范围。
+状态词：`CONFIRMED` 用户经正式入口观察到；`PENDING` 当前代码态需复验；`NOT-MEASURED` 尚未采集的物理指标；`DEFERRED` 环境确实不可执行或本轮无物理观察条件；`OUT-OF-SCOPE` 后续范围。
 
 ### 清单总表
 
@@ -138,6 +139,18 @@ movix tests\fixtures\media\preview_project.movix.json
 | C05 | play/pause/resume、seek/scrub、编辑刷新、标签切换与 close | V-hardcut | CONFIRMED（基线 2026-09-25；生命周期 2026-09-28） |
 | C06 | changed 媒体字节变化、fresh observation、旧 filmstrip/waveform 撤销与恢复 | V-changed | CONFIRMED（2026-09-28） |
 | C07 | 物理 present、声音/A-V sync、设备与资源观察 | V-hardcut/V-audio | CONFIRMED（声音/A-V sync/资源）；DXGI 捕获经返修为 Timeline `QQuickView` 表面，Preview present 未证实；区域级可见更新 cadence 代理形式短采已执行（2026-09-29）；设备延迟 NOT-MEASURED |
+
+### 2026-11-05 最终集成复审（自动验收；物理项 DEFERRED）
+
+- 能力：首个生产里程碑的最终集成复审——已交付编辑能力在 Program Preview、Save/Reopen 与真实 PyAV Export 之间语义一致；transport/生命周期、generation/stale/latest-wins、切标签/close/互斥与单一 native 执行器/共享 compositor 接线；本轮修复两处 time-map 集成缺陷（转场标注层/句柄取样、Program instant 音频）。
+- 证据：`tests/program`、`tests/app`、`tests/media`、`tests/preflight`、`tests/export`、`tests/core`、`tests/editing` 及 Preview/transport/transition 语义 Driver/teardown 聚焦回归；修复项回归入口见 [Clip 时间映射契约](../../docs/core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) 与 [AV Preview §27.5](../../docs/app/AV_PREVIEW_COORDINATION_V0_1.md#275-首个生产闭环集成未完成不得合并或发布)。
+- 未取得：本轮无目视/听音物理观察，未重跑 `tools/perf/preview_pixel_proxy`；严格 Preview present、最新 GUI 物理复验、物理声音/DPI 与性能均 `DEFERRED`。按 [ADR-0011 阶段限定](../../docs/adr/0011-independent-contribution-program-preview-engine.md#stage-qualification-of-the-physical-gate-2026-09-29)，严格 present 不属于首个里程碑关闭必要门。
+- 后续正式入口待验收（`DEFERRED`，环境：本地 Windows 物理 console、默认音频设备、固定窗口/DPI）：
+  1. 慢速/快速拖动播放头与连续播放（C01–C05 场景），确认画面持续更新、声音连续、Pause/Resume/seek/close 可响应、控制台无 traceback；fixture 与精确步骤复用 C01–C05。
+  2. 双源硬切切点（`movix tests/fixtures/media/preview_hard_cut_project.movix.json`）从上层结束前约 1 秒开始播放并重复穿过退出重叠边界：上层立即消失、下层继续；已预热切点不闪「加载中」、无旧残影、声音连续。
+  3. 变速 + 转场：`movix` 打开 `tests/fixtures/media/av_sync_preview_project.movix.json`（或 `Save As` 到 `tests/.tmp/` 的副本），对含视频 Clip 在 Inspector「速度」设 `2x` 并 Apply，拖动 Fade To Color 到该 Clip 尾部并 Apply；从淡出前约 1 秒连续播放。预期：淡出区仍按 2× 源映射播放（白闪节奏与淡出前一致，不退回 1×），淡出色与结尾正确；Export 同一工程后回放应与 Preview 一致。控制台无 traceback，Project JSON 只含 `time_map`/`transitions`，无派生数据。
+  4. 同工程 `movix` 导出 MP4 后回放：切点、构图、变速区音高/时长与 Preview 一致；导出目标无 `.tmp` 半成品。
+- 边界：以上物理步骤未在本轮执行；自动证据不冒充物理 present、声音、DPI 或性能，也不扩大为完整 Preview 产品或发布资格。
 
 ### C01 Canvas 横竖比例、source/canvas PAR、旋转和镜像
 
@@ -523,7 +536,7 @@ python tools/perf/etw_composition_attribution/analyze.py <task>/composition.xml 
 
 - 音频设备端物理延迟、DPI/RHI backend、外部光学 present 仍 `NOT-MEASURED`；sound/A-V sync 沿用 2026-09-25/28 主观确认。
 - 正式进程内部 `loading/drop/rebuffer/underrun` 计数未取：正式入口自身诊断经 `--debug` 固定写受保护 `movix-debug.log`。如需正式入口自身诊断，须在不修改生产代码、不写受保护文件的前提下提供独立诊断消费路径（属新增能力，需授权）。
-- Preview 呈现 cadence 仍缺物理证据：DXGI PresentMon 在本次配置下只捕获到 Timeline `QQuickView` 表面（见返修节），未取得可归属 Preview 的呈现事件；Preview 的 `QLabel.setPixmap` 经 Qt Windows 平台插件用 GDI `BitBlt` 提交，不产生 DXGI `Present()`。返修的清洁播放段只给出 Timeline 表面 cadence（p50≈38ms），不是 Preview 视频呈现。当前无 Accepted 数值 SLA，`PPC-REQ-145` 的“节目 cadence”对 Preview 仍未量化；但本阶段接受的像素代理**最小方案已经完成并在正式 `movix` 入口采样**（工具 `tools/perf/preview_pixel_proxy/`，见上节“2026-09-29 收口”与“正式短采执行”），此前所需的“最小可行方案”因此已履行，不再列为未完成项。**（2026-09-29 实测收窄）** 非提权 ETW 已验证到 movix 窗口 GDI 表面的窗口级 cadence（`DirtyRectUpdate` p50≈19ms，工具 `tools/perf/etw_composition_attribution/`），但**无法分离 Preview 子区域**（98% 脏区为整窗）、也缺 `hLogicalSurface`↔`surfaceLuid` 桥接，因此仍不是 Preview 呈现 cadence。**（2026-09-29 像素代理试采）** Preview 屏幕矩形的像素采样代理已验证可观察区域级可见更新（~24/s，25fps 素材）并与 Media 面板对照区区分；它是有界采样代理、非 present interval，其测量含义已由本阶段产品雏形接受为最小 Preview 物理播放证据（见上节“2026-09-29 收口”），正式工具短采已于 2026-09-29 在正式入口执行（见上节“正式短采执行”）；**本轮 agent 没有独立目视画面或听取声音**，功能视听证据基于路径、native 二进制、设备与环境不变条件**复用** 2026-09-28 用户正式入口确认，本轮 video-only fixture **不新增声音/A-V sync 断言**，因此**不重新要求重复视听验收**。严格 Preview present/surface interval 仍按 [ADR-0011 `Stage qualification`](../../docs/adr/0011-independent-contribution-program-preview-engine.md#stage-qualification-of-the-physical-gate-2026-09-29) 延期，该严格门当前如何处置由统一集成复审决定。**Preview 最小物理播放证据子门已履行；首个里程碑整体仍未关闭，除非最终集成复审明确接受其阶段状态；严格 present 门未关闭；父线仍为“integration incomplete; do not merge or release”，直到最终门通过。** 该像素代理不得称为 present interval、Preview FPS、DWM cadence 或光学 scanout。
+- Preview 呈现 cadence 仍缺物理证据：DXGI PresentMon 在本次配置下只捕获到 Timeline `QQuickView` 表面（见返修节），未取得可归属 Preview 的呈现事件；Preview 的 `QLabel.setPixmap` 经 Qt Windows 平台插件用 GDI `BitBlt` 提交，不产生 DXGI `Present()`。返修的清洁播放段只给出 Timeline 表面 cadence（p50≈38ms），不是 Preview 视频呈现。当前无 Accepted 数值 SLA，`PPC-REQ-145` 的“节目 cadence”对 Preview 仍未量化；但本阶段接受的像素代理**最小方案已经完成并在正式 `movix` 入口采样**（工具 `tools/perf/preview_pixel_proxy/`，见上节“2026-09-29 收口”与“正式短采执行”），此前所需的“最小可行方案”因此已履行，不再列为未完成项。**（2026-09-29 实测收窄）** 非提权 ETW 已验证到 movix 窗口 GDI 表面的窗口级 cadence（`DirtyRectUpdate` p50≈19ms，工具 `tools/perf/etw_composition_attribution/`），但**无法分离 Preview 子区域**（98% 脏区为整窗）、也缺 `hLogicalSurface`↔`surfaceLuid` 桥接，因此仍不是 Preview 呈现 cadence。**（2026-09-29 像素代理试采）** Preview 屏幕矩形的像素采样代理已验证可观察区域级可见更新（~24/s，25fps 素材）并与 Media 面板对照区区分；它是有界采样代理、非 present interval，其测量含义已由本阶段产品雏形接受为最小 Preview 物理播放证据（见上节“2026-09-29 收口”），正式工具短采已于 2026-09-29 在正式入口执行（见上节“正式短采执行”）；**本轮 agent 没有独立目视画面或听取声音**，功能视听证据基于路径、native 二进制、设备与环境不变条件**复用** 2026-09-28 用户正式入口确认，本轮 video-only fixture **不新增声音/A-V sync 断言**，因此**不重新要求重复视听验收**。严格 Preview present/surface interval 仍按 [ADR-0011 `Stage qualification`](../../docs/adr/0011-independent-contribution-program-preview-engine.md#stage-qualification-of-the-physical-gate-2026-09-29) 延期，该严格门当前如何处置由统一集成复审决定。**Preview 最小物理播放证据子门已履行；首个里程碑整体在 2026-09-29 当时仍未关闭，除非最终集成复审明确接受其阶段状态；严格 present 门未关闭；父线当时仍为“integration incomplete; do not merge or release”，直到最终门通过。**（2026-11-05 最终集成复审已接受该阶段状态并关闭首个里程碑；严格 present 仍按 ADR-0011 延期。） 该像素代理不得称为 present interval、Preview FPS、DWM cadence 或光学 scanout。
 - ADR-0011 物理门条款与 §27.4 保持有效，本轮**不**修改、不弱化；不把“已有测量方法”当作“性能达标”。
 
 ### 后续范围（不属于首个里程碑关闭条件）

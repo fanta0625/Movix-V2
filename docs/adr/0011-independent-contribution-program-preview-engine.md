@@ -62,9 +62,17 @@ documents link here instead of restating it.
 - **Milestone vs merge**: this discharges the first milestone's minimal Preview
   physical-playback sub-gate. It does **not** close this ADR's strict physical
   performance gate. The single undecided point is how the parent integration
-  review dispositions that strict gate before `main`. The parent branch remains
+  review dispositions that strict gate before `main`. The parent branch remained
   "integration incomplete; do not merge or release" until the final integration
-  review passes. No other open decision is introduced here.
+  review passed. No other open decision is introduced here.
+- **Parent review disposition (2026-11-05)**: the final Program Preview
+  integration review accepted this stage qualification as sufficient for the
+  first milestone, closed that milestone on semantic/owner/Preview-Export-Save
+  consistency evidence, and left the strict present/surface gate open and
+  `DEFERRED` under the reopen condition above. Closing the milestone is not a
+  strict-gate closure, a performance claim, or release qualification. The
+  current-binary physical proxy was not re-sampled in that review; the deferred
+  item remains in the cumulative manual list.
 
 ## Alternatives And Consequences
 

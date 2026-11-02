@@ -25,12 +25,14 @@ import pytest
 from movix.core import (
     ClipCompositing,
     FrameRate,
+    Project,
     Time,
     TimeRange,
     Timeline,
     TrackKind,
     Transition,
     TransitionAlignment,
+    TransitionColor,
     TransitionKind,
 )
 from movix.core._clip import Clip, VideoElement
@@ -490,3 +492,69 @@ def test_speed_clip_participates_in_a_cross_dissolve_export(
         high = max(outgoing[channel], incoming[channel])
         assert low - 12 <= one_x_mid[channel] <= high + 12
         assert low - 12 <= two_x_mid[channel] <= high + 12
+
+
+def _fade_speed_project() -> tuple[Project, str]:
+    """One 100-frame source Clip at 2x plus a centered fade-to-color."""
+
+    project, timeline_id = make_backend_project(
+        media_name="export_bt709_multistream.mp4",
+        audio_index=None,
+        duration=_frames(100),
+        speed=Fraction(2),
+    )
+    timeline = project.timeline
+    transition = Transition(
+        "fade-speed",
+        TransitionKind.FADE_TO_COLOR,
+        "v1",
+        "video-left",
+        10,
+        TransitionAlignment.CENTER,
+        color=TransitionColor(10, 20, 30),
+    )
+    project._replace_timeline(
+        Timeline(
+            timeline.id,
+            timeline.name,
+            timeline.tracks,
+            timeline.metadata,
+            transitions=(transition,),
+        )
+    )
+    return project, timeline_id
+
+
+def test_speed_clip_maps_fade_transition_frames_in_the_real_export(
+    tmp_path: Path,
+) -> None:
+    """A fade layer must show the time-mapped source frame, not the 1x frame."""
+
+    plain = _decode_frames(
+        _export(
+            tmp_path / "fade_plain_2x.mp4",
+            media_name="export_bt709_multistream.mp4",
+            duration=_frames(100),
+            speed=Fraction(2),
+        )
+    )
+    assert len(plain) == 50
+
+    project, timeline_id = _fade_speed_project()
+    faded = _decode_frames(
+        export_with_pyav(
+            make_backend_request(
+                project, timeline_id, tmp_path / "fade_speed_2x.mp4"
+            )
+        ).target_path
+    )
+    assert len(faded) == 50
+
+    # The first fade frame carries the full picture weight, so it must show the
+    # same 2x source frame as the un-transitioned export at that Program time.
+    # The previous 1x mapping showed the source frame at Program frame 20.
+    mapped = _picture_luma(plain[40])
+    transitioned = _picture_luma(faded[40])
+    unmapped = _picture_luma(plain[20])
+    assert abs(transitioned - mapped) <= 3.0
+    assert abs(transitioned - unmapped) > 10.0

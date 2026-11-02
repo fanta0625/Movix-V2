@@ -459,7 +459,19 @@ def _transition_video_layer(
             entity_id=clip.id,
         )
     absolute = absolute_element_range(clip, video)
-    source_start = video.source_range.start + (timeline_range.start - absolute.start)
+    if clip.is_freeze:
+        # A freeze layer always shows its single held source frame, whatever
+        # virtual handle the transition asks for.
+        source_range = TimeRange(
+            video.source_range.start,
+            video.source_range.duration,
+        )
+    else:
+        source_range = TimeRange(
+            video.source_range.start
+            + clip.source_offset_at(timeline_range.start - absolute.start),
+            Time.seconds(timeline_range.duration.to_fraction() * clip.speed),
+        )
     return ProgramVideoLayer(
         track_id=project.timeline.tracks[track_index].id,
         clip_id=clip.id,
@@ -470,7 +482,7 @@ def _transition_video_layer(
             kind=StreamKind.VIDEO,
         ),
         timeline_range=timeline_range,
-        source_range=TimeRange(source_start, timeline_range.duration),
+        source_range=source_range,
         conform=video.conform,
         transform=compositing.transform,
         opacity=compositing.opacity,
@@ -488,6 +500,8 @@ def _transition_video_layer(
         transition_id=transition_id,
         mix_weight=mix_weight,
         fade_color=fade_color,
+        speed=clip.speed,
+        hold=clip.is_freeze,
     )
 
 
@@ -731,7 +745,8 @@ def _select_instant_audio(
                         effects=element.mix.active_effects,
                         program_time=at,
                         source_time=(
-                            element.source_range.start + (at - absolute.start)
+                            element.source_range.start
+                            + item.source_offset_at(at - absolute.start)
                         ),
                     )
                 )

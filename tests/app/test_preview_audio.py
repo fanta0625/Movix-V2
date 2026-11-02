@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from fractions import Fraction
+
 import pytest
 
 from movix.core import Time, TimeRange, TrackKind
@@ -124,3 +126,29 @@ def test_preview_projection_resolves_ordered_multi_contribution_mix() -> None:
             timeline_range=mix.timeline_range,
             contributions=mix.contributions[:1],
         )
+
+
+def test_preview_audio_maps_program_time_through_clip_speed() -> None:
+    """Preview audio must not resolve a speed Clip at its 1x source time."""
+
+    project = make_project()
+    add_asset(project, asset_id="audio", audio_id="stream")
+    add_track(project, "a1", TrackKind.MEDIA)
+    insert_audio(
+        project,
+        track_id="a1",
+        asset_id="audio",
+        stream_id="stream",
+        clip_id="clip",
+        at=Time.zero(),
+        duration=Time.seconds(2),
+        source_start=Time.seconds(4),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.set_clip_speed("clip", Fraction(2))
+
+    result = resolve_preview_audio_at(_program(project), Time(1, 4))
+    assert isinstance(result, ResolvedPreviewAudioContent)
+    assert result.speed == 2
+    assert result.source_range.start == Time.seconds(4) + Time(1, 2)
+    assert result.source_range.duration == Time(3, 2)

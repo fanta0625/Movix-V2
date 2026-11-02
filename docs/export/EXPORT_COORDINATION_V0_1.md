@@ -279,7 +279,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 
 ### 10.1 方案A返修与正式入口验收
 
-本记录对应 `feature/export-target-stale-protection` 上基于 `fb7f785` 的方案A返修 checkpoint。Core observation 纯值、唯一 Start/Retry 授权链、已有目标全平台 fail-closed、新目标 no-clobber、typed publication/cleanup 面板显示及捕获失败的无 I/O 错误传递已接线；本批没有待接消费者。父线 Preview 最终集成门仍未关闭：**集成未完成，不得合并或发布**。
+本记录对应 `feature/export-target-stale-protection` 上基于 `fb7f785` 的方案A返修 checkpoint。Core observation 纯值、唯一 Start/Retry 授权链、已有目标全平台 fail-closed、新目标 no-clobber、typed publication/cleanup 面板显示及捕获失败的无 I/O 错误传递已接线；本批没有待接消费者。父线 Preview 最终集成门当时仍未关闭：**集成未完成，不得合并或发布**（2026-11-05 最终集成复审已关闭首个里程碑，见 [AV Preview §27.5](../app/AV_PREVIEW_COORDINATION_V0_1.md#275-首个生产闭环集成未完成不得合并或发布)）。
 
 自动证据来自实施交付并经聚焦代码复审：末轮真实 PySide6 offscreen Workspace 模块 `182 passed`；target protection 与 Workspace Export runtime `46 passed`；相关 app payload/Start 筛选 `6 passed`。选择器回归在临时恢复旧 `path.resolve()` 后按预期失败，随后恢复修复。此前 report、异常清理、Retry、公共导入与依赖验证证据沿用；本批没有因提交重复运行全量测试。
 
