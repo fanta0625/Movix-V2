@@ -6044,16 +6044,22 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
 </context>
 <context>
     <name>_NewProjectDialog</name>
+    <message><source>Start with the project essentials</source><translation>先设置工程基础信息</translation></message>
+    <message><source>Choose where the project will be saved, then set the canvas and edit rate. You can refine exact values when needed.</source><translation>先选择工程保存位置，再设置画布和帧率；需要时可在高级设置中修改精确值。</translation></message>
     <message><source>Project name</source><translation>工程名称</translation></message>
     <message><source>Name</source><translation>名称</translation></message>
     <message><source>Project location</source><translation>工程位置</translation></message>
     <message><source>Browse…</source><translation>浏览…</translation></message>
     <message><source>Location</source><translation>位置</translation></message>
-    <message><source>Frame</source><translation>画幅</translation></message>
+    <message><source>Project</source><translation>工程</translation></message>
+    <message><source>Canvas</source><translation>画布</translation></message>
+    <message><source>Canvas is the output frame. It does not change the source media.</source><translation>画布是最终输出画面，不会改变源素材。</translation></message>
     <message><source>Landscape (1920 × 1080)</source><translation>横屏（1920 × 1080）</translation></message>
     <message><source>Portrait (1080 × 1920)</source><translation>竖屏（1080 × 1920）</translation></message>
     <message><source>Custom frame</source><translation>自定义画幅</translation></message>
     <message><source>Edit rate</source><translation>帧率</translation></message>
+    <message><source>Timing</source><translation>时间设置</translation></message>
+    <message><source>Edit rate is the exact frame grid used by the Timeline.</source><translation>帧率决定 Timeline 使用的精确帧网格。</translation></message>
     <message><source>Custom exact rate…</source><translation>自定义精确帧率…</translation></message>
     <message><source>Advanced exact settings</source><translation>高级精确设置</translation></message>
     <message><source>Create</source><translation>创建</translation></message>
@@ -6067,6 +6073,7 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>The chosen folder does not exist.</source><translation>所选文件夹不存在。</translation></message>
     <message><source>The chosen folder cannot be inspected.</source><translation>无法检查所选文件夹。</translation></message>
     <message><source>Create the project with these settings.</source><translation>按这些设置创建工程。</translation></message>
+    <message><source>Project file: {path}</source><translation>工程文件：{path}</translation></message>
     <message><source>New Project</source><translation>新建工程</translation></message>
     <message><source>The project name must be more than the .movix extension.</source><translation>工程名称不能只有 .movix 扩展名。</translation></message>
 </context>

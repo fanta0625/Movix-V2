@@ -7,6 +7,61 @@ QMainWindow, QDialog {
     background: {{window}};
 }
 
+QDialog#movix-new-project-dialog {
+    background: {{window}};
+}
+
+QLabel#new-project-heading {
+    color: {{text_primary}};
+    font-size: 22px;
+    font-weight: 600;
+}
+
+QLabel#new-project-intro,
+QLabel#new-project-section-hint {
+    color: {{text_secondary}};
+    line-height: 1.35;
+}
+
+QGroupBox#new-project-identity,
+QGroupBox#new-project-aspect,
+QGroupBox#new-project-timing {
+    background: {{panel}};
+    border: 1px solid {{border}};
+    border-radius: 8px;
+    margin-top: 12px;
+    padding-top: 10px;
+}
+
+QGroupBox#new-project-identity::title,
+QGroupBox#new-project-aspect::title,
+QGroupBox#new-project-timing::title {
+    color: {{text_primary}};
+    font-weight: 600;
+    padding: 0 6px;
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+}
+
+QLabel#new-project-summary {
+    background: {{surface}};
+    border: 1px solid {{border}};
+    border-radius: 6px;
+    color: {{text_primary}};
+    padding: 10px 12px;
+}
+
+QLabel#new-project-target-preview {
+    color: {{text_secondary}};
+    font-size: 12px;
+    padding: 0 2px;
+}
+
+QLabel#new-project-feedback {
+    color: {{error}};
+    padding: 2px;
+}
+
 QLabel {
     background: transparent;
 }

@@ -76,6 +76,8 @@ class _NewProjectDialog(QDialog):
         self.setObjectName("movix-new-project-dialog")
         self.setWindowTitle(self.tr("New Project") if title is None else title)
         self.setModal(True)
+        self.setMinimumSize(560, 620)
+        self.resize(620, 720)
         self._create_enabled = False
         self._rate_custom = False
 
@@ -89,10 +91,27 @@ class _NewProjectDialog(QDialog):
         content = QWidget(self._scroll_area)
         content.setObjectName("new-project-dialog-scroll-content")
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(14)
 
-        details = QFormLayout()
+        heading = QLabel(self.tr("Start with the project essentials"), content)
+        heading.setObjectName("new-project-heading")
+        layout.addWidget(heading)
+        intro = QLabel(
+            self.tr(
+                "Choose where the project will be saved, then set the canvas "
+                "and edit rate. You can refine exact values when needed."
+            ),
+            content,
+        )
+        intro.setObjectName("new-project-intro")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        identity = QGroupBox(self.tr("Project"), content)
+        identity.setObjectName("new-project-identity")
+        details = QFormLayout(identity)
+        details.setContentsMargins(14, 14, 14, 14)
         details.setContentsMargins(0, 0, 0, 0)
         details.setHorizontalSpacing(8)
         details.setVerticalSpacing(6)
@@ -116,13 +135,20 @@ class _NewProjectDialog(QDialog):
         location_row.addWidget(self.location, 1)
         location_row.addWidget(self.location_browse, 0)
         details.addRow(self.tr("Location"), location_row)
-        layout.addLayout(details)
+        layout.addWidget(identity)
 
-        self.aspect_group = QGroupBox(self.tr("Frame"), content)
+        self.aspect_group = QGroupBox(self.tr("Canvas"), content)
         self.aspect_group.setObjectName("new-project-aspect")
         aspect_layout = QVBoxLayout(self.aspect_group)
-        aspect_layout.setContentsMargins(8, 6, 8, 6)
-        aspect_layout.setSpacing(2)
+        aspect_layout.setContentsMargins(14, 14, 14, 14)
+        aspect_layout.setSpacing(6)
+        canvas_hint = QLabel(
+            self.tr("Canvas is the output frame. It does not change the source media."),
+            self.aspect_group,
+        )
+        canvas_hint.setObjectName("new-project-section-hint")
+        canvas_hint.setWordWrap(True)
+        aspect_layout.addWidget(canvas_hint)
         self.landscape = QRadioButton(
             self.tr("Landscape (1920 × 1080)"), self.aspect_group
         )
@@ -137,6 +163,18 @@ class _NewProjectDialog(QDialog):
             aspect_layout.addWidget(button)
         layout.addWidget(self.aspect_group)
 
+        timing = QGroupBox(self.tr("Timing"), content)
+        timing.setObjectName("new-project-timing")
+        timing_layout = QVBoxLayout(timing)
+        timing_layout.setContentsMargins(14, 14, 14, 14)
+        timing_layout.setSpacing(8)
+        timing_hint = QLabel(
+            self.tr("Edit rate is the exact frame grid used by the Timeline."),
+            timing,
+        )
+        timing_hint.setObjectName("new-project-section-hint")
+        timing_hint.setWordWrap(True)
+        timing_layout.addWidget(timing_hint)
         rate_row = QFormLayout()
         rate_row.setContentsMargins(0, 0, 0, 0)
         rate_row.setHorizontalSpacing(8)
@@ -155,7 +193,8 @@ class _NewProjectDialog(QDialog):
             )
         self.frame_rate.addItem(self.tr("Custom exact rate…"), None)
         rate_row.addRow(self.tr("Edit rate"), self.frame_rate)
-        layout.addLayout(rate_row)
+        timing_layout.addLayout(rate_row)
+        layout.addWidget(timing)
 
         self.advanced_toggle = QCheckBox(self.tr("Advanced exact settings"), content)
         self.advanced_toggle.setObjectName("new-project-advanced-toggle")
@@ -174,6 +213,11 @@ class _NewProjectDialog(QDialog):
         self.summary.setObjectName("new-project-summary")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
+
+        self.target_preview = QLabel("", content)
+        self.target_preview.setObjectName("new-project-target-preview")
+        self.target_preview.setWordWrap(True)
+        layout.addWidget(self.target_preview)
 
         self.feedback = QLabel("", content)
         self.feedback.setObjectName("new-project-feedback")
@@ -468,6 +512,12 @@ class _NewProjectDialog(QDialog):
         self.create_button.setEnabled(self._create_enabled)
         self.feedback.setText("" if error is None else error)
         self.summary.setText("" if settings is None else _summary_text(settings))
+        if self._name_error() is None and self._location_error() is None:
+            self.target_preview.setText(
+                self.tr("Project file: {path}").format(path=self.project_path())
+            )
+        else:
+            self.target_preview.clear()
         self.create_button.setToolTip(
             self.tr("Create the project with these settings.")
             if self._create_enabled

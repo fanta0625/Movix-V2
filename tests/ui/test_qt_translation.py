@@ -1606,7 +1606,7 @@ def test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue(
         dialog = product_shell._NewProjectDialog()
         assert dialog.windowTitle() == "新建工程"
         assert dialog.create_button.text() == "创建"
-        assert dialog.aspect_group.title() == "画幅"
+        assert dialog.aspect_group.title() == "画布"
         assert dialog.feedback.text() == "请输入工程名称。"
         dialog.name.setText(".movix")
         assert dialog.feedback.text() == "工程名称不能只有 .movix 扩展名。"
