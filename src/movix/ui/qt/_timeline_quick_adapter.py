@@ -916,6 +916,16 @@ class _TimelineQuickAdapter(QWidget):
         self._quick_view: QQuickView | None = None
         self._qml_component: QQmlComponent | None = None
         self._container: QWidget | None = None
+        # ``QWidget.createWindowContainer`` hands the ``QQuickView`` window to a
+        # Qt-owned ``QWindowContainer``, but that C++-side reparenting is
+        # invisible to PySide: ``Shiboken.ownedByPython(view)`` still reports
+        # ``True``.  Dropping the last Python reference therefore destroys the
+        # window while the container still holds the pointer, and the next
+        # widget reparent walk dereferences freed memory (measured SIGSEGV in
+        # ``QWindowContainer::parentWasMoved`` -> ``QWindow::parent`` during tab
+        # removal under PySide6/Qt 6.8).  Retired windows are kept here until Qt
+        # actually destroys their container.
+        self._retired_quick_views: list[QQuickView] = []
         self._horizontal_scrollbar = QScrollBar(
             Qt.Orientation.Horizontal,
             self,
@@ -10051,6 +10061,11 @@ class _TimelineQuickAdapter(QWidget):
         quick_view = self._quick_view
         self._container = None
         self._quick_view = None
+        if container is not None and quick_view is not None:
+            # The container owns the window from Qt's point of view, so the
+            # Python reference has to outlive it (see ``_retired_quick_views``).
+            self._retired_quick_views.append(quick_view)
+            container.destroyed.connect(self._release_retired_quick_view)
         if container is not None:
             try:
                 container.removeEventFilter(self)
@@ -10089,6 +10104,15 @@ class _TimelineQuickAdapter(QWidget):
                 quick_view.deleteLater()
             except RuntimeError:
                 pass
+
+    def _release_retired_quick_view(self, *_args: object) -> None:
+        """Drop one retired window after Qt destroyed its container."""
+
+        if self._retired_quick_views:
+            # Teardown retires containers in order and each emits ``destroyed``
+            # exactly once, so the oldest entry belongs to the signal that
+            # arrived.
+            self._retired_quick_views.pop(0)
 
     def _suspend_renderer(self) -> None:
         if self._closed:
