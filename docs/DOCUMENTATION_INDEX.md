@@ -96,6 +96,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | `movix.editing`公开行为、transaction/history及ProjectSession commit边界 |
 | [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | expected baseline、observation/comparison、batch与Media mutation；§18起为v0.4-only reset边界 |
 | [TIMELINE_FILMSTRIP_SAMPLING_V0_1.md](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md) | Timeline Video Clip filmstrip 的取样映射、样本身份/缓存、有界调度、投影与失效语义 |
+| [MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md](media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md) | 视频导入快速可用、FULL_SCAN 后台校验、Timeline filmstrip 优先级/缓存/取消优化方案与实施提示词 |
 | [TIMELINE_WAVEFORM_SAMPLING_V0_1.md](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) | Timeline 音频波形峰值取样、声道/振幅政策、artifact identity/缓存、有界调度、单边/双边 leaf 投影与失效语义 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | probe/import、cadence、display、binding与Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | sample grid、PTS、resampler phase与§13 source-independent decoder |

@@ -110,6 +110,8 @@ display_width_pixels, display_height_pixels, implementation_revision
 - seek 只用于**定位**；如果请求落在关键帧之间，返回的是覆盖请求时刻的帧（通常为前一帧），
   绝不把所有请求吸附到附近 I-frame 或 GOP 起始（`MA-SC-052`）。
 - 不假设开放 GOP 可独立解码；始终从 seek 点顺序解码到目标帧。
+- 前向连续请求默认**继续当前解码游程**而不重新 seek：当请求不早于上一次接受时刻，且按已知帧率（或已观测帧间隔均值）估算的跳过帧数不超过上一次 seek 实测解码帧数时，直接在打开的 decode 游程上继续；否则 seek。
+  选帧语义与 seek 路径逐值相同（同一帧时刻、同一 RGB），因此该策略只影响解码成本，不影响样本身份、覆盖时刻或 leaf 结果。缺少帧率与帧间隔证据时保守走 seek。
 - 每帧解码、缩放后、发布前都必须重验当前文件 revision（`ensure_revision_current`）；解码期间文件变化时该样本不能作为当前证据发布。
 - display transform（rotation/mirror）与 pixel aspect ratio 在 RGB 转换后应用；色彩 metadata 的解释留给 Color 范围，
   本层不猜测。
@@ -121,7 +123,8 @@ display_width_pixels, display_height_pixels, implementation_revision
 - `TimelineFilmstripOwner`（Workspace 唯一，跨标签共享）持有 `ThreadPoolExecutor(max_workers=1..2)` 与
   一个 `RLock`；所有 work/cache/subscriber 状态在同一临界区内变更。
 - `subscribe_batch(requests, continuation)` 把同一 stream/offset/transform 组的 miss 合并为**一个 work**，
-  一个 decoder 顺序解码；cache 命中立即以 `READY` 交付（fire-and-forget，不阻塞订阅方）。
+  一个 decoder 顺序解码；cache 命中立即以 `READY` 交付（fire-and-forget，不阻塞订阅方）。一个 work 内的 identity 按 `source_presentation_time` 升序解码，使前向解码游程可以继续；交付仍逐 subscription 绑定各自 identity 与接受权，与订阅顺序无关。
+- 暖 decoder 复用：owner 保留最多 `max_idle_decoders`（默认 2，可配置为 0 关闭）个已完成 work 的已打开 decoder，按 `VideoSampleSource`（target/binding/revision signature/offset/display transform）索引。下一次同源 work 取用前在该 worker 线程重新验证当前文件 revision 并重绑当前 work 的 cancel port；验证失败或取消中的项直接关闭并新建 decoder，不使 work 失败、不继承上一 work 的取消。owner `close` 关闭全部保留的 decoder。复用不改变样本身份、缓存键或接受权，只减少容器打开与流事实校验次数。
 - work 按 identity 去重：同一 identity 已在飞行且尚未解码时，新订阅者附着在同一 work 上；已解码则命中 cache。
 - 协作取消：`cancel`/`mark_stale`/`close_scope`/`close` 从 work 移除订阅者并**立即撤销接受权**（`_works`/`_inflight`）。
   执行槽只在 wrapper 真正退出时释放：仍在本 owner **等待 deque** 的 work 直接移除；**已经提交给 executor 的 callable 保留槽位**，
@@ -162,7 +165,7 @@ display_width_pixels, display_height_pixels, implementation_revision
   绝不把旧图当成当前证据交付（`MA-SC-053`）。缓存命中**不在调用线程同步校验**：它进入一个“verify+serve”work，
   文件 I/O 只在有界后台线程执行，交付前仍逐值校验接受权；Qt 规划/滚动线程因此不做文件 I/O。
 - 本轮**没有磁盘缓存**：不写用户目录、不建立持久 artifact、不跨重启复用。重开工程按需重建（`TE-REQ-085`、
-  `TE-REQ-123`、`PPC-REQ-063`/`PPC-REQ-065`）。
+  `TE-REQ-123`、`PPC-REQ-063`/`PPC-REQ-065`）。进程内的已打开 decoder 同理只是有界预热（默认 2 个），不是派生物或工程真相。
 - Qt 侧驻留：runtime 把已接受样本转成 `QImage`，通过 `_TimelineFilmstripImageProvider`（注册在唯一
   `QQuickView` engine 上）以 opaque token 暴露给 QML `Image`。每次 publication 只保留当前 leaf 实际引用的 token，
   其余从 provider 删除；`revoke`/`close`/切标签清空全部图片并取消 work。
@@ -227,6 +230,9 @@ display_width_pixels, display_height_pixels, implementation_revision
   rotation display transform、批量与独立取样一致、跨 scope cache 复用（单次解码）、byte/entry 有界、单条目超预算淘汰、
   revision 变化报 `CHANGED`、缓存命中期间文件变化失效、解码期间 revision 变化不发布、反序混合缓存
   （未缓存+已缓存）仍按请求顺序返回且逐订阅绑定自身 identity、多 Stream 绑定正确、`close_scope`/`cancel` 无迟到 ready、
+  **前向解码游程继续**（密集前向采样的 seek 次数少于样本数、同一批次的交付仍逐 subscription 绑定）、
+  **继续游程与独立 decoder 逐值一致**（时刻与 RGB 相同）、**暖 decoder 跨 work 复用**（同源第二 work 不新开 decoder）、
+  **work 内 identity 按源时刻升序交付**、
   **未运行即取消后可立即重新请求**、取消正在运行的 work 不释放其执行槽且不增长 executor 队列、完成通知阶段未退出时连续提交/取消仍不增长 executor 队列、提交队列容量背压可重试且超过全部重试窗口后仍由容量通知恢复、
   缓存 freshness 校验不在调用/GUI 线程执行、逐样本渐进交付（第二条受阻时第一条已交付）。
 - 投影：`tests/ui/test_timeline_filmstrip_projection.py` 覆盖只规划可见 video card、滚动稳定、zoom 重采样、

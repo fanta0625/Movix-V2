@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from threading import Event
 import importlib.util
@@ -942,4 +943,144 @@ def test_cancel_during_completion_notification_keeps_queue_bounded() -> None:
         deadline = time.monotonic() + 15
         while owner.executor_queue_depth > 0 and time.monotonic() < deadline:
             time.sleep(0.01)
+        _close_filmstrip_owner(owner)
+
+
+def test_forward_samples_continue_the_open_decode_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forward plan samples reuse the open decode run instead of re-seeking."""
+
+    import movix.media._frame_sampling as sampling_module
+
+    seek_offsets: list[object] = []
+    real_open = sampling_module._open_input
+
+    class _CountingContainer:
+        def __init__(self, container) -> None:
+            self._container = container
+
+        def __getattr__(self, name):
+            return getattr(self._container, name)
+
+        def seek(self, offset, *args, **kwargs):
+            seek_offsets.append(offset)
+            return self._container.seek(offset, *args, **kwargs)
+
+        def close(self) -> None:
+            self._container.close()
+
+    def counting_open(av, path):
+        return _CountingContainer(real_open(av, path))
+
+    monkeypatch.setattr(sampling_module, "_open_input", counting_open)
+    identity_times = tuple(
+        Time.seconds(Fraction(index, 10)) for index in range(8)
+    )
+    owner = TimelineFilmstripOwner()
+    try:
+        identities = [
+            _identity_for_fixture(
+                "av_sync_preview.mp4", 0, source_time=value
+            )
+            for value in identity_times
+        ]
+        _, deliveries = _await_samples(
+            owner,
+            tuple(_request(identity) for identity in identities),
+        )
+        assert all(
+            deliveries[value].lifecycle is MediaSampleLifecycle.READY
+            for value in identity_times
+        )
+        # The batch is planned in source order, so a dense forward plan needs
+        # fewer seeks than samples instead of one seek per sample.
+        assert len(seek_offsets) < len(identity_times)
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_forward_decode_matches_independent_decoders() -> None:
+    """Continuing a decode run selects exactly the same frames and pixels."""
+
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    identity = _identity_for_fixture("av_sync_preview.mp4", 0)
+    source = identity.source
+    times = tuple(Time.seconds(Fraction(index, 10)) for index in range(6))
+    sequential = VideoSampleDecoder(source, Event())
+    try:
+        forward = [sequential.decode_at(value) for value in times]
+    finally:
+        sequential.close()
+    for value, expected in zip(times, forward):
+        independent = VideoSampleDecoder(source, Event())
+        try:
+            actual = independent.decode_at(value)
+        finally:
+            independent.close()
+        assert (
+            actual.source_presentation_time
+            == expected.source_presentation_time
+        )
+        assert actual.rgb_bytes == expected.rgb_bytes
+
+
+def test_work_identities_are_decoded_in_source_order() -> None:
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        later = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(3, 5)
+        )
+        earlier = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        order: list[object] = []
+        owner.subscribe_batch(
+            (_request(later), _request(earlier)),
+            lambda delivery: order.append(
+                delivery.request.identity.source_presentation_time
+            ),
+        )
+        deadline = time.monotonic() + 15
+        while len(order) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert order == [Time.zero(), Time(3, 5)]
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_warm_decoder_is_reused_by_a_later_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    instances = 0
+
+    class CountingDecoder(VideoSampleDecoder):
+        def __init__(self, *args, **kwargs) -> None:
+            nonlocal instances
+            instances += 1
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        filmstrip_module, "VideoSampleDecoder", CountingDecoder
+    )
+    owner = TimelineFilmstripOwner()
+    try:
+        first = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        _await_samples(owner, (_request(first),))
+        assert instances == 1
+        # A different sample of the same unchanged bound stream must not
+        # re-open the container.
+        second = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        _, deliveries = _await_samples(owner, (_request(second),))
+        assert deliveries[Time(1, 5)].lifecycle is MediaSampleLifecycle.READY
+        assert instances == 1
+    finally:
         _close_filmstrip_owner(owner)

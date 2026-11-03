@@ -58,6 +58,7 @@ TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION = 1
 _DEFAULT_CACHE_ENTRIES = 2_048
 _DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
 _DEFAULT_PENDING_WORKS = 128
+_DEFAULT_IDLE_DECODERS = 2
 _QUEUE_FULL_FAILURE_CODE = "media_filmstrip_queue_full"
 
 
@@ -305,6 +306,7 @@ class TimelineFilmstripOwner:
         max_pending_works: int = _DEFAULT_PENDING_WORKS,
         max_cache_entries: int = _DEFAULT_CACHE_ENTRIES,
         max_cache_bytes: int = _DEFAULT_CACHE_BYTES,
+        max_idle_decoders: int = _DEFAULT_IDLE_DECODERS,
     ) -> None:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer")
@@ -328,6 +330,14 @@ class TimelineFilmstripOwner:
             or max_cache_bytes < 1
         ):
             raise ValueError("max_cache_bytes must be a positive integer")
+        if (
+            isinstance(max_idle_decoders, bool)
+            or not isinstance(max_idle_decoders, int)
+            or max_idle_decoders < 0
+        ):
+            raise ValueError(
+                "max_idle_decoders must be a non-negative integer"
+            )
         self._lock = RLock()
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
@@ -337,6 +347,14 @@ class TimelineFilmstripOwner:
         self._max_pending_works = max_pending_works
         self._max_cache_entries = max_cache_entries
         self._max_cache_bytes = max_cache_bytes
+        self._max_idle_decoders = max_idle_decoders
+        # Open containers kept warm for the same bound stream. Timeline
+        # scrolling and deferred plan completion reuse them instead of
+        # re-opening and re-validating the container per work.
+        self._idle_decoders: OrderedDict[
+            VideoSampleSource,
+            VideoSampleDecoder,
+        ] = OrderedDict()
         self._cache: OrderedDict[
             TimelineFilmstripSampleIdentity,
             TimelineFilmstripSampleArtifact,
@@ -498,8 +516,18 @@ class TimelineFilmstripOwner:
                     continue
                 first = grouped[0]
                 source = first.request.identity.source
+                # One decoder serves this work sequentially, so plan the
+                # identities in source order: forward decoding then continues
+                # the open run instead of seeking back per sample.
                 identities = tuple(
-                    dict.fromkeys(item.request.identity for item in grouped)
+                    sorted(
+                        dict.fromkeys(
+                            item.request.identity for item in grouped
+                        ),
+                        key=lambda identity: (
+                            identity.source_presentation_time.to_fraction()
+                        ),
+                    )
                 )
                 work = _Work(
                     token=f"media-filmstrip-work-{uuid4().hex}",
@@ -656,10 +684,15 @@ class TimelineFilmstripOwner:
             self._subscribers.clear()
             self._cache.clear()
             self._cache_bytes = 0
+            idle_decoders = tuple(self._idle_decoders.values())
+            self._idle_decoders.clear()
             self._executor.shutdown(wait=False, cancel_futures=True)
+        for decoder in idle_decoders:
+            decoder.close()
 
     def _run_work_and_finish(self, work: _Work) -> None:
         decoder: VideoSampleDecoder | None = None
+        decoder_is_reusable = False
         failure_code: str | None = None
         try:
             for identity in work.identities:
@@ -677,7 +710,10 @@ class TimelineFilmstripOwner:
                         continue
                     self._drop_cached(identity)
                 if decoder is None:
-                    decoder = VideoSampleDecoder(work.source, work.cancel_event)
+                    decoder = self._acquire_decoder(
+                        work.source,
+                        work.cancel_event,
+                    )
                 try:
                     sample = decoder.decode_at(identity.source_presentation_time)
                 except (SampleDecodeCancelled, CancelledError):
@@ -701,15 +737,78 @@ class TimelineFilmstripOwner:
                     work, identity, artifact
                 ):
                     _invoke_callback(callback, delivery)
+            decoder_is_reusable = failure_code is None
         except MediaError as error:
             failure_code = error.code
         except (SampleDecodeCancelled, CancelledError):
             pass
         finally:
             if decoder is not None:
-                decoder.close()
+                self._release_decoder(
+                    work.source,
+                    decoder,
+                    reusable=decoder_is_reusable,
+                )
             for callback, delivery in self._finish_work(work, failure_code):
                 _invoke_callback(callback, delivery)
+
+    def _acquire_decoder(
+        self,
+        source: VideoSampleSource,
+        cancel_event: Event,
+    ) -> VideoSampleDecoder:
+        """Take the warm decoder for this bound stream or open a new one.
+
+        A retained decoder is only reused after its file revision is re-proven
+        on this worker thread; a stale or unreadable one is closed and replaced
+        instead of failing the work. The work's own cancel event is rebound so
+        reuse can never inherit an earlier work's cancellation.
+        """
+
+        with self._lock:
+            decoder = self._idle_decoders.pop(source, None)
+        if decoder is not None:
+            try:
+                if decoder.cancel_event is not cancel_event:
+                    decoder.use_cancel_event(cancel_event)
+                decoder.ensure_revision_current()
+            except Exception:
+                decoder.close()
+                decoder = None
+        if decoder is None:
+            return VideoSampleDecoder(source, cancel_event)
+        return decoder
+
+    def _release_decoder(
+        self,
+        source: VideoSampleSource,
+        decoder: VideoSampleDecoder,
+        *,
+        reusable: bool,
+    ) -> None:
+        """Return a healthy decoder to the bounded warm pool or close it."""
+
+        evicted: list[VideoSampleDecoder] = []
+        with self._lock:
+            if (
+                not reusable
+                or self._closed
+                or self._max_idle_decoders <= 0
+            ):
+                keep = False
+            else:
+                existing = self._idle_decoders.pop(source, None)
+                if existing is not None:
+                    evicted.append(existing)
+                self._idle_decoders[source] = decoder
+                while len(self._idle_decoders) > self._max_idle_decoders:
+                    _key, oldest = self._idle_decoders.popitem(last=False)
+                    evicted.append(oldest)
+                keep = True
+        if not keep:
+            decoder.close()
+        for stale in evicted:
+            stale.close()
 
     def _peek_cached(
         self,

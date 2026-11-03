@@ -82,6 +82,13 @@ class VideoSampleDecoder:
     observation signature once, then resolves each requested source time to the
     frame that actually covers it (never silently snapping to a nearby I-frame
     or GOP start). Callers own the cancel event and must close the decoder.
+
+    Requests that continue forward from the current decode position are served
+    by continuing the same decode run instead of seeking again, but only while
+    the estimated frames to skip stay within the measured cost of the previous
+    seek. That keeps short-GOP media on the cheaper seek path while long-GOP
+    media no longer re-decodes a whole GOP per sample. Whichever path runs, the
+    selected frame is the same one the seek path would return.
     """
 
     def __init__(
@@ -100,6 +107,16 @@ class VideoSampleDecoder:
         self._signature: Any | None = None
         self._header: Any | None = None
         self._closed = False
+        # Forward-continuation state. See ``decode_at`` for the exact policy.
+        self._frames: Any | None = None
+        self._pending: tuple[Any, Time] | None = None
+        self._previous: tuple[Any, Time] | None = None
+        self._last_target: Time | None = None
+        self._frames_since_seek = 0
+        self._seek_cost_frames: int | None = None
+        self._exhausted = False
+        self._mean_frame_interval: Fraction | None = None
+        self._last_decoded_time: Fraction | None = None
         path = _path_from_target(source.target)
         _check_cancelled(cancel_event)
         before = _stat_regular_file(path)
@@ -144,6 +161,18 @@ class VideoSampleDecoder:
     def source(self) -> VideoSampleSource:
         return self._source
 
+    def use_cancel_event(self, cancel_event: Event) -> None:
+        """Rebind the cooperative cancel port of a single-owner decoder.
+
+        A decoder is only ever used by one work at a time; rebinding lets a
+        caller-owned pool hand the same open container to a later work without
+        inheriting the previous work's cancellation.
+        """
+
+        if not isinstance(cancel_event, Event):
+            raise TypeError("cancel_event must be an Event")
+        self._cancel_event = cancel_event
+
     @property
     def coded_width_pixels(self) -> int:
         return int(self._signature.coded_width_pixels)
@@ -168,11 +197,103 @@ class VideoSampleDecoder:
         if not isinstance(source_time, Time) or source_time < Time.zero():
             raise ValueError("source_time must be a non-negative Time")
         signature = self._signature
+        cancel_event = self._cancel_event
+        _check_cancelled(cancel_event)
+        if not self._continues_forward(source_time):
+            self._seek_to(source_time)
+        selected_frame, selected_time = self._select_frame(source_time)
+        if selected_frame is None or selected_time is None:
+            raise _media_error(
+                "media_frame_unavailable",
+                "Bound video stream has no frame at the requested time",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            )
+        self._last_target = source_time
+        rgb_bytes, width, height = _frame_to_rgb_bytes(selected_frame)
+        if (
+            width != signature.coded_width_pixels
+            or height != signature.coded_height_pixels
+        ):
+            raise _media_error(
+                "media_stream_fact_changed",
+                "Decoded video dimensions differ from fresh observation",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            )
+        transformed, transformed_width, transformed_height = _transform_rgb(
+            rgb_bytes,
+            width,
+            height,
+            self._source.display_transform,
+            cancel_event,
+        )
+        return DecodedVideoSample(
+            source_presentation_time=selected_time,
+            width_pixels=transformed_width,
+            height_pixels=transformed_height,
+            rgb_bytes=transformed,
+        )
+
+    def _continues_forward(self, source_time: Time) -> bool:
+        """Whether the current decode run can serve this request in place.
+
+        Continuing never changes which frame is selected; it only avoids
+        re-decoding a GOP. It is used when the request is not behind the current
+        position and the estimated frames to skip stay within the measured cost
+        of the previous seek. Without a frame-rate or timing estimate the
+        decoder keeps the conservative seek path.
+        """
+
+        if self._frames is None or self._exhausted:
+            return False
+        if self._last_target is None or source_time < self._last_target:
+            return False
+        position = self._position_time()
+        if position is None:
+            return False
+        gap = source_time.to_fraction() - position.to_fraction()
+        if gap <= 0:
+            return True
+        seconds_per_frame = self._seconds_per_frame()
+        if seconds_per_frame is None or seconds_per_frame <= 0:
+            return False
+        frames_to_skip = gap / seconds_per_frame
+        seek_cost = self._seek_cost_frames
+        if seek_cost is None:
+            return False
+        return frames_to_skip <= seek_cost
+
+    def _position_time(self) -> Time | None:
+        """Latest source time already decoded by the current decode run."""
+
+        pending = self._pending
+        previous = self._previous
+        if pending is not None and previous is not None:
+            return pending[1] if pending[1] >= previous[1] else previous[1]
+        if pending is not None:
+            return pending[1]
+        if previous is not None:
+            return previous[1]
+        return None
+
+    def _seconds_per_frame(self) -> Fraction | None:
+        """Best available source seconds per frame for a skip estimate."""
+
+        frame_rate = self._signature.frame_rate
+        if frame_rate is not None:
+            return frame_rate.frame_duration.to_fraction()
+        return self._mean_frame_interval
+
+    def _seek_to(self, source_time: Time) -> None:
+        """Start a new decode run at the seek point covering ``source_time``."""
+
+        signature = self._signature
         header = self._header
         container = self._container
         stream = self._stream
-        cancel_event = self._cancel_event
-        _check_cancelled(cancel_event)
         first_presentation = signature.first_presentation_time.to_fraction()
         target_physical_time = (
             first_presentation
@@ -205,36 +326,81 @@ class VideoSampleDecoder:
                     self._source.binding.container_stream_index
                 ),
             ) from error
+        self._frames = container.decode(stream)
+        self._pending = None
+        self._previous = None
+        self._frames_since_seek = 0
+        self._seek_cost_frames = None
+        self._exhausted = False
 
-        selected_frame: Any | None = None
-        selected_time: Time | None = None
-        previous_frame: Any | None = None
-        previous_time: Time | None = None
+    def _select_frame(
+        self,
+        source_time: Time,
+    ) -> tuple[Any | None, Time | None]:
+        """Select the frame covering ``source_time`` from the current run.
+
+        Selection semantics are identical to a fresh ``seek`` + forward decode:
+        the result is the last frame whose presentation time is at or before the
+        request, or the first frame after it when no such frame exists.
+        """
+
+        cancel_event = self._cancel_event
+        first_presentation = (
+            self._signature.first_presentation_time.to_fraction()
+        )
+        offset = self._source.presentation_offset.to_fraction()
+        previous = self._previous
+        pending = self._pending
+        selected: tuple[Any, Time] | None = None
+        if (
+            previous is not None
+            and previous[1] == source_time
+            and pending is None
+        ):
+            # Already decoded and nothing later has been read yet.
+            self._record_seek_cost()
+            return previous
+        if pending is not None and pending[1] == source_time:
+            self._previous = pending
+            self._pending = None
+            self._record_seek_cost()
+            return pending
+        if pending is not None:
+            if pending[1] > source_time:
+                if previous is not None and previous[1] <= source_time:
+                    self._record_seek_cost()
+                    return previous
+                # The lookahead frame is the first frame at or after the
+                # request: it is selected exactly like a seek would select it.
+                self._record_seek_cost()
+                return pending
+            previous = pending
+            self._pending = None
+        assert self._frames is not None
         try:
-            for frame in container.decode(stream):
+            for frame in self._frames:
                 _check_cancelled(cancel_event)
+                self._frames_since_seek += 1
                 physical_time = _frame_presentation_time(frame)
                 if physical_time is None:
                     continue
                 frame_source_time = Time.seconds(
-                    physical_time
-                    - first_presentation
-                    + self._source.presentation_offset.to_fraction()
+                    physical_time - first_presentation + offset
                 )
-                if frame_source_time <= source_time:
-                    previous_frame = frame
-                    previous_time = frame_source_time
-                if frame_source_time >= source_time:
-                    if (
-                        frame_source_time == source_time
-                        or previous_frame is None
-                    ):
-                        selected_frame = frame
-                        selected_time = frame_source_time
-                    else:
-                        selected_frame = previous_frame
-                        selected_time = previous_time
-                    break
+                self._record_frame_interval(physical_time, offset)
+                if frame_source_time < source_time:
+                    previous = (frame, frame_source_time)
+                    continue
+                if frame_source_time == source_time:
+                    selected = (frame, frame_source_time)
+                    previous = selected
+                elif previous is not None:
+                    selected = previous
+                    self._pending = (frame, frame_source_time)
+                else:
+                    selected = (frame, frame_source_time)
+                    self._pending = (frame, frame_source_time)
+                break
         except (OSError, self._av.error.FFmpegError) as error:
             raise _media_error(
                 "media_decode_failed",
@@ -243,41 +409,43 @@ class VideoSampleDecoder:
                     self._source.binding.container_stream_index
                 ),
             ) from error
-        if selected_frame is None and previous_frame is not None:
-            selected_frame = previous_frame
-            selected_time = previous_time
-        if selected_frame is None or selected_time is None:
-            raise _media_error(
-                "media_frame_unavailable",
-                "Bound video stream has no frame at the requested time",
-                container_stream_index=(
-                    self._source.binding.container_stream_index
-                ),
-            )
-        rgb_bytes, width, height = _frame_to_rgb_bytes(selected_frame)
-        if (
-            width != signature.coded_width_pixels
-            or height != signature.coded_height_pixels
-        ):
-            raise _media_error(
-                "media_stream_fact_changed",
-                "Decoded video dimensions differ from fresh observation",
-                container_stream_index=(
-                    self._source.binding.container_stream_index
-                ),
-            )
-        transformed, transformed_width, transformed_height = _transform_rgb(
-            rgb_bytes,
-            width,
-            height,
-            self._source.display_transform,
-            cancel_event,
-        )
-        return DecodedVideoSample(
-            source_presentation_time=selected_time,
-            width_pixels=transformed_width,
-            height_pixels=transformed_height,
-            rgb_bytes=transformed,
+        else:
+            if selected is None:
+                self._exhausted = True
+                # The last frame at or before the request covers it; the
+                # previous code path folded any lookahead frame into
+                # ``previous`` already.
+                selected = previous
+        self._previous = previous
+        self._record_seek_cost()
+        if selected is None:
+            return (None, None)
+        return selected
+
+    def _record_seek_cost(self) -> None:
+        """Freeze the frame cost of the seek that started this decode run."""
+
+        if self._seek_cost_frames is None:
+            self._seek_cost_frames = max(self._frames_since_seek, 1)
+
+    def _record_frame_interval(
+        self,
+        physical_time: Fraction,
+        offset: Fraction,
+    ) -> None:
+        """Track a running source-frame interval for unknown cadence."""
+
+        current = physical_time + offset
+        last = self._last_decoded_time
+        self._last_decoded_time = current
+        if last is None:
+            return
+        delta = current - last
+        if delta <= 0:
+            return
+        mean = self._mean_frame_interval
+        self._mean_frame_interval = (
+            delta if mean is None else (mean + delta) / 2
         )
 
     def ensure_revision_current(self) -> None:
@@ -294,6 +462,9 @@ class VideoSampleDecoder:
         if self._closed:
             return
         self._closed = True
+        self._frames = None
+        self._pending = None
+        self._previous = None
         container = self._container
         self._container = None
         if container is not None:
@@ -329,6 +500,12 @@ class VideoSampleDecoder:
             self._signature,
             self._source.binding,
         )
+        # The first-frame probe consumed the decoder's first output, so any
+        # later positional request must start from a fresh seek.
+        self._frames = None
+        self._pending = None
+        self._previous = None
+        self._exhausted = False
 
     def __enter__(self) -> VideoSampleDecoder:
         return self
