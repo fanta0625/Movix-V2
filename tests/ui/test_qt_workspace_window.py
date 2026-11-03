@@ -8,6 +8,7 @@ from movix.core import (
 )
 from tests.core.support import local_media_target, project_document_context
 from tests.preflight.expected_media_support import expected_media_baseline
+from tests.ui.support.semantic import _qml_property
 
 import copy
 import importlib.util
@@ -1451,7 +1452,7 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
         upper_handle.width() // 2,
         upper_handle.height() // 2,
     )
-    assert upper_handle.property("movixWorkspaceHover") == "true"
+    assert _qml_property(upper_handle, "movixWorkspaceHover") == "true"
     assert normal_color != hover_color
     assert root_handle.geometry() == root_geometry
     assert upper_handle.geometry() == upper_geometry
@@ -1967,7 +1968,7 @@ def test_workspace_splitter_opacity_motion_keeps_state_and_geometry(
         True,
     )
     upper_motion = layout._handle_motion[upper_handle]
-    assert upper_handle.property("movixWorkspaceHover") == "true"
+    assert _qml_property(upper_handle, "movixWorkspaceHover") == "true"
     assert upper_motion.animation.duration() == 120
     assert upper_motion.animation.state() is QAbstractAnimation.State.Running
     assert layout._layout_sizes() == upper_sizes
@@ -2018,7 +2019,7 @@ def test_workspace_splitter_opacity_motion_reduced_and_drag_are_immediate(
         "movixWorkspaceHover",
         True,
     )
-    assert upper_handle.property("movixWorkspaceHover") == "true"
+    assert _qml_property(upper_handle, "movixWorkspaceHover") == "true"
     assert motion.animation.duration() == 0
     assert motion.animation.state() is QAbstractAnimation.State.Stopped
     assert motion.effect.opacity() == pytest.approx(
@@ -2052,13 +2053,13 @@ def test_workspace_splitter_opacity_motion_reduced_and_drag_are_immediate(
     )
     app.processEvents()
     assert layout._splitter_drag_active
-    assert upper_handle.property("movixWorkspacePressed") == "true"
-    assert upper_handle.property("movixWorkspaceDragging") == "false"
+    assert _qml_property(upper_handle, "movixWorkspacePressed") == "true"
+    assert _qml_property(upper_handle, "movixWorkspaceDragging") == "false"
     assert motion.animation.state() is QAbstractAnimation.State.Stopped
     QTest.mouseMove(upper_handle, press_point, 20)
     app.processEvents()
-    assert upper_handle.property("movixWorkspacePressed") == "true"
-    assert upper_handle.property("movixWorkspaceDragging") == "true"
+    assert _qml_property(upper_handle, "movixWorkspacePressed") == "true"
+    assert _qml_property(upper_handle, "movixWorkspaceDragging") == "true"
     assert motion.animation.state() is QAbstractAnimation.State.Stopped
     QTest.mouseRelease(
         upper_handle,
@@ -2068,8 +2069,8 @@ def test_workspace_splitter_opacity_motion_reduced_and_drag_are_immediate(
     )
     app.processEvents()
     assert not layout._splitter_drag_active
-    assert upper_handle.property("movixWorkspacePressed") == "false"
-    assert upper_handle.property("movixWorkspaceDragging") == "false"
+    assert _qml_property(upper_handle, "movixWorkspacePressed") == "false"
+    assert _qml_property(upper_handle, "movixWorkspaceDragging") == "false"
     assert motion.animation.state() is QAbstractAnimation.State.Stopped
     _dispose_window(window, app)
 
@@ -2358,7 +2359,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
     before_preferences = _workspace_layout_preferences_scope.read()
     export_action = window._actions["export"]
     action_identity = id(export_action)
-    assert export_action.property("movixCommandId") == (
+    assert _qml_property(export_action, "movixCommandId") == (
         CommandId.EXPORT_OPEN_PANEL.value
     )
     assert layout.export_return_button.defaultAction() is export_action
@@ -5483,7 +5484,7 @@ def test_timeline_render_projects_router_playhead_without_project_mutation(
     assert envelope.snapshot.playhead.temporal_token == "after_eos"
     root = runtime.timeline._quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedPlayheadX") == float(
+    assert _qml_property(root, "renderedPlayheadX") == float(
         envelope.snapshot.playhead.line_geometry.x
     )
 
@@ -5591,7 +5592,7 @@ def test_preview_seek_callback_projects_accepted_video_time_to_timeline(
     assert envelope.snapshot.playhead.label == "1s"
     root = runtime_a.timeline._quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedPlayheadX") == float(
+    assert _qml_property(root, "renderedPlayheadX") == float(
         envelope.snapshot.playhead.line_geometry.x
     )
 
@@ -6108,11 +6109,11 @@ def test_timeline_typed_rejection_projects_opaque_feedback_to_quick_leaf(
     window._apply_intent(runtime, MoveClipIntent("clip-v1-001", Time.zero()))
     root = runtime.timeline._quick_view.rootObject()
     assert root is not None
-    rejection = root.property("rejectionVisual")
+    rejection = _qml_property(root, "rejectionVisual")
     assert rejection["visualKey"] == "clip-00000000"
     assert rejection["code"] == "timeline_drag_origin_stale"
     runtime.timeline._clear_timeline_rejection_feedback()
-    assert root.property("rejectionVisual") == {}
+    assert _qml_property(root, "rejectionVisual") == {}
     _dispose_window(window, _app())
 
 
@@ -6550,7 +6551,7 @@ def test_timeline_viewport_resize_and_zoom_use_accepted_scalar_envelopes(
     assert runtime.timeline._applied_viewport_visual is zoomed.viewport_visual
     root = runtime.timeline._quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedViewportScale") == float(
+    assert _qml_property(root, "renderedViewportScale") == float(
         zoomed.viewport.horizontal_scale
     )
     _dispose_window(window, app)

@@ -31,6 +31,24 @@ def _process_events(application: Any) -> None:
     )
 
 
+def _qml_property(item: Any, name: str, default: Any = None) -> Any:
+    """Read a QML property as a plain Python value.
+
+    ``QQuickItem.property`` returns a ``QJSValue`` for object and array valued
+    properties on PySide6 6.8, while 6.11 hands the Python object back directly.
+    Unwrapping keeps one driver behaviour across the supported Qt versions;
+    scalar properties are already plain Python values and pass through
+    unchanged, so the helper is a no-op on 6.11.
+    """
+
+    value = item.property(name)
+    from PySide6.QtQml import QJSValue
+
+    if isinstance(value, QJSValue):
+        value = value.toVariant()
+    return default if value is None else value
+
+
 def _observed_value(observe: Callable[[], Any] | None) -> Any:
     if observe is None:
         return None
@@ -715,7 +733,7 @@ class QtSemanticDriver:
         ancestor = widget
         key = None
         while ancestor is not None:
-            key = key or ancestor.property("inspectorPage")
+            key = key or _qml_property(ancestor, "inspectorPage")
             if ancestor.objectName() == "movix-context-inspector":
                 if key is None:
                     return
@@ -3039,7 +3057,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineTrackHeaders")
         if repeater is None:
             raise AssertionError("Timeline has no track header repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         if isinstance(count, bool) or not isinstance(count, int):
             raise AssertionError(
                 "Timeline track header count is not an integer"
@@ -3117,9 +3135,9 @@ class TimelineDriver(QtSemanticDriver):
             description=f"track {index} actions button",
         )
         self.wait_for(
-            lambda: self.qml_root.property("trackActionMenuKey") != "",
+            lambda: _qml_property(self.qml_root, "trackActionMenuKey") != "",
             description=f"track {index} action menu to open",
-            observe=lambda: self.qml_root.property("trackActionMenuKey"),
+            observe=lambda: _qml_property(self.qml_root, "trackActionMenuKey"),
         )
         menu = self._quick_item("timelineTrackActionsMenu")
         self.wait_for(
@@ -3151,7 +3169,7 @@ class TimelineDriver(QtSemanticDriver):
         """Return whether one action menu has more rows than it can show."""
 
         flickable = self._quick_item(self._menu_object_names(menu)[1])
-        return float(flickable.property("contentHeight")) > float(
+        return float(_qml_property(flickable, "contentHeight")) > float(
             flickable.height()
         )
 
@@ -3159,7 +3177,7 @@ class TimelineDriver(QtSemanticDriver):
         """Return the action menu Flickable's accepted contentY."""
 
         flickable = self._quick_item(self._menu_object_names(menu)[1])
-        return float(flickable.property("contentY") or 0.0)
+        return float(_qml_property(flickable, "contentY") or 0.0)
 
     def dismiss_action_menus(self) -> None:
         """Click outside open action menus exactly like the user."""
@@ -3180,8 +3198,8 @@ class TimelineDriver(QtSemanticDriver):
         )
         self.process_events()
         self.wait_for(
-            lambda: self.qml_root.property("trackActionMenuKey") == ""
-            and self.qml_root.property("markerActionMenuKey") == "",
+            lambda: _qml_property(self.qml_root, "trackActionMenuKey") == ""
+            and _qml_property(self.qml_root, "markerActionMenuKey") == "",
             description="open action menus to close",
         )
 
@@ -3254,7 +3272,7 @@ class TimelineDriver(QtSemanticDriver):
         )
         if repeater is None:
             raise AssertionError("track action menu has no action repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         target_name = f"timelineTrackAction-{action_name}"
         row = None
         for i in range(count):
@@ -3271,7 +3289,7 @@ class TimelineDriver(QtSemanticDriver):
             row_y = float(row.y())
             row_height = float(row.height())
             flick_height = float(flickable.height())
-            content_y = float(flickable.property("contentY") or 0)
+            content_y = float(_qml_property(flickable, "contentY") or 0)
             if (
                 row_y < content_y
                 or (row_y + row_height) > (content_y + flick_height)
@@ -3283,7 +3301,7 @@ class TimelineDriver(QtSemanticDriver):
                 cx = round(center.x())
                 cy = round(center.y())
                 for _ in range(30):
-                    cur_content_y = float(flickable.property("contentY") or 0)
+                    cur_content_y = float(_qml_property(flickable, "contentY") or 0)
                     if (
                         cur_content_y <= row_y
                         and (row_y + row_height)
@@ -3328,12 +3346,12 @@ class TimelineDriver(QtSemanticDriver):
 
             self.wait_for(
                 lambda: (
-                    not flickable.property("moving")
-                    and not flickable.property("dragging")
+                    not _qml_property(flickable, "moving")
+                    and not _qml_property(flickable, "dragging")
                 ),
                 description=f"flickable to finish moving for {action_name}",
             )
-            final_content_y = float(flickable.property("contentY") or 0)
+            final_content_y = float(_qml_property(flickable, "contentY") or 0)
             assert (
                 final_content_y <= row_y
                 and (row_y + row_height) <= (final_content_y + flick_height)
@@ -3344,9 +3362,9 @@ class TimelineDriver(QtSemanticDriver):
             )
         self._click_quick_item(row, description=f"track action {action_name}")
         self.wait_for(
-            lambda: self.qml_root.property("trackActionMenuKey") == "",
+            lambda: _qml_property(self.qml_root, "trackActionMenuKey") == "",
             description=f"track action {action_name} menu to close",
-            observe=lambda: self.qml_root.property("trackActionMenuKey"),
+            observe=lambda: _qml_property(self.qml_root, "trackActionMenuKey"),
         )
 
     def _click_rename_action(self) -> None:
@@ -3450,7 +3468,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackLock-",
                 "lock",
-                lambda button: button.property("lockActive"),
+                lambda button: _qml_property(button, "lockActive"),
             )
         )
 
@@ -3460,7 +3478,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackSyncLock-",
                 "sync lock",
-                lambda button: button.property("syncLockActive"),
+                lambda button: _qml_property(button, "syncLockActive"),
             )
         )
 
@@ -3540,7 +3558,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackMainBadge-",
                 "main badge",
-                lambda badge: badge.property("text"),
+                lambda badge: _qml_property(badge, "text"),
             )
         )
 
@@ -3575,12 +3593,12 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackMagnetic-",
                 "magnetic toggle",
-                lambda button: button.property("magneticActive"),
+                lambda button: _qml_property(button, "magneticActive"),
             )
         )
 
     def magnetic_enabled(self) -> bool:
-        return bool(self.qml_root.property("magneticEnabled"))
+        return bool(_qml_property(self.qml_root, "magneticEnabled"))
 
     def track_lock_accessible_name(self, index: int) -> str:
         return str(
@@ -3588,7 +3606,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackLock-",
                 "lock",
-                lambda button: button.property("accessibleName"),
+                lambda button: _qml_property(button, "accessibleName"),
             )
         )
 
@@ -3598,7 +3616,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackSyncLock-",
                 "sync lock",
-                lambda button: button.property("accessibleName"),
+                lambda button: _qml_property(button, "accessibleName"),
             )
         )
 
@@ -3614,7 +3632,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackLock-",
                 "lock",
-                lambda button: button.property("tooltipText"),
+                lambda button: _qml_property(button, "tooltipText"),
             )
         )
 
@@ -3624,7 +3642,7 @@ class TimelineDriver(QtSemanticDriver):
                 index,
                 "timelineTrackSyncLock-",
                 "sync lock",
-                lambda button: button.property("tooltipText"),
+                lambda button: _qml_property(button, "tooltipText"),
             )
         )
 
@@ -3633,7 +3651,7 @@ class TimelineDriver(QtSemanticDriver):
 
     def _track_model_data(self, index: int) -> dict[str, Any]:
         header = self._track_header(index)
-        model_data = header.property("modelData")
+        model_data = _qml_property(header, "modelData")
         if not isinstance(model_data, dict):
             raise AssertionError(
                 f"track {index} has no dict modelData: {model_data!r}"
@@ -3687,7 +3705,7 @@ class TimelineDriver(QtSemanticDriver):
         """Open the real Track action menu and list its action identifiers."""
 
         self._open_track_menu(index)
-        raw_rows = self.qml_root.property("trackActionRows") or []
+        raw_rows = _qml_property(self.qml_root, "trackActionRows") or []
         rows = raw_rows.toVariant() if hasattr(raw_rows, "toVariant") else raw_rows
         names = tuple(
             str(row.get("action"))
@@ -3744,14 +3762,14 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineCards")
         if repeater is None:
             raise AssertionError("Timeline has no rendered card repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         for index in range(count):
             item = self._repeater_item(repeater, index)
             if item is None:
                 continue
             if str(item.objectName()) != f"timelineCard-{visual_key}":
                 continue
-            visual = item.property("visual")
+            visual = _qml_property(item, "visual")
             if isinstance(visual, dict):
                 return bool(visual.get("muted"))
             raise AssertionError(
@@ -3775,7 +3793,7 @@ class TimelineDriver(QtSemanticDriver):
                 if item.objectName().startswith("timelineTrackHeaderLabel-")
             ]
             if text_items:
-                labels.append(str(text_items[0].property("text")))
+                labels.append(str(_qml_property(text_items[0], "text")))
             else:
                 labels.append("")
         return labels
@@ -4345,7 +4363,7 @@ class TimelineDriver(QtSemanticDriver):
         return bool(self.root.blade_enabled)
 
     def blade_razor_visual(self) -> dict[str, Any]:
-        return dict(self.qml_root.property("bladeVisual") or {})
+        return dict(_qml_property(self.qml_root, "bladeVisual") or {})
 
     def _card_window_box(
         self,
@@ -4633,7 +4651,7 @@ class TimelineDriver(QtSemanticDriver):
     def placement_ghost(self) -> dict[str, Any]:
         """Return the current placement ghost projection, if any."""
 
-        return dict(self.qml_root.property("placementVisual") or {})
+        return dict(_qml_property(self.qml_root, "placementVisual") or {})
 
     def placement_ghost_geometry(self) -> dict[str, Any]:
         """Observe the single rendered placement ghost QML item."""
@@ -4645,9 +4663,9 @@ class TimelineDriver(QtSemanticDriver):
             "width": float(item.width()),
             "height": float(item.height()),
             "visible": bool(item.isVisible()),
-            "valid": bool(item.property("ghostValid")),
-            "linked": bool(item.property("ghostLinked")),
-            "themeToken": str(item.property("ghostThemeToken") or ""),
+            "valid": bool(_qml_property(item, "ghostValid")),
+            "linked": bool(_qml_property(item, "ghostLinked")),
+            "themeToken": str(_qml_property(item, "ghostThemeToken") or ""),
         }
 
     def placement_ghost_count(self) -> int:
@@ -4678,7 +4696,7 @@ class TimelineDriver(QtSemanticDriver):
         )
         if repeater is None:
             return False
-        for index in range(repeater.property("count")):
+        for index in range(_qml_property(repeater, "count")):
             overlay = self._repeater_item(repeater, index)
             if overlay is None:
                 continue
@@ -4696,11 +4714,11 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(
             QObject, "timelineDragPlacementPreviews"
         )
-        for index in range(repeater.property("count")):
+        for index in range(_qml_property(repeater, "count")):
             frame = self._repeater_item(repeater, index)
             hint = frame.findChild(QQuickItem, "timelineDragNewTrackHint")
             if hint is not None and hint.isVisible():
-                return str(hint.property("text") or "")
+                return str(_qml_property(hint, "text") or "")
         return ""
 
 
@@ -4923,7 +4941,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineCards")
         if repeater is None:
             raise AssertionError("Timeline has no rendered card repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         if isinstance(count, bool) or not isinstance(count, int):
             raise AssertionError("Timeline card count is not an integer")
         item = None
@@ -5401,7 +5419,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineMarkers")
         if repeater is None:
             return ()
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         if isinstance(count, bool) or not isinstance(count, int):
             raise AssertionError("Timeline marker count is not an integer")
         ids: list[str] = []
@@ -5414,11 +5432,11 @@ class TimelineDriver(QtSemanticDriver):
         return tuple(ids)
 
     def marker_summary(self) -> str:
-        value = self.qml_root.property("renderedMarkerSummary")
+        value = _qml_property(self.qml_root, "renderedMarkerSummary")
         return "" if value is None else str(value)
 
     def marker_color_token(self, marker_id: str) -> str:
-        projection = self.qml_root.property("projection")
+        projection = _qml_property(self.qml_root, "projection")
         if not isinstance(projection, dict):
             return ""
         for marker in projection.get("markers", []):
@@ -5432,7 +5450,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineMarkers")
         if repeater is None:
             raise AssertionError("Timeline has no marker repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         for index in range(count):
             item = self._repeater_item(repeater, index)
             if item is not None and item.objectName() == f"timelineMarker-{marker_id}":
@@ -5482,11 +5500,11 @@ class TimelineDriver(QtSemanticDriver):
         self.release_drag_pointer(dx=dx, dy=0.0)
 
     def selected_marker_id(self) -> str:
-        value = self.qml_root.property("markerSelectionId")
+        value = _qml_property(self.qml_root, "markerSelectionId")
         return "" if value is None else str(value)
 
     def marker_drag_active(self) -> bool:
-        drag = self.qml_root.property("markerDrag")
+        drag = _qml_property(self.qml_root, "markerDrag")
         return isinstance(drag, dict) and drag.get("active") is True
 
     def open_marker_menu(self, marker_id: str) -> None:
@@ -5507,7 +5525,7 @@ class TimelineDriver(QtSemanticDriver):
 
         area = self._quick_item("timelineRulerMarkerMenuArea")
         scale = float(
-            self.qml_root.property("projectionViewport")["scaleX"]
+            _qml_property(self.qml_root, "projectionViewport")["scaleX"]
         )
         point = area.mapToItem(
             self.qml_root,
@@ -5528,14 +5546,14 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineMarkerActionRows")
         if repeater is None:
             return ()
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         labels: list[str] = []
         for index in range(count):
             row = self._repeater_item(repeater, index)
             if row is None:
                 continue
             for child in row.findChildren(QQuickItem):
-                text = child.property("text")
+                text = _qml_property(child, "text")
                 if isinstance(text, str) and text:
                     labels.append(text)
                     break
@@ -5548,7 +5566,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = menu.findChild(QObject, "timelineMarkerActionRows")
         if repeater is None:
             raise AssertionError("marker action menu has no action repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         target_name = f"timelineMarkerAction-{action}"
         row = None
         for index in range(count):
@@ -5876,7 +5894,7 @@ class TimelineDriver(QtSemanticDriver):
     def move_placement_previews(self) -> tuple[dict[str, Any], ...]:
         """Read the final drop frames presented by the real QML leaf."""
 
-        raw = self.quick_view.rootObject().property("dragPlacementPreview")
+        raw = _qml_property(self.quick_view.rootObject(), "dragPlacementPreview")
         rows = raw.toVariant() if hasattr(raw, "toVariant") else raw
         return tuple(rows or ())
 
@@ -5911,14 +5929,14 @@ class TimelineDriver(QtSemanticDriver):
         """Return whether the QML leaf is drawing the scrub feedback."""
 
         return bool(
-            self.qml_root.property("renderedScrubPlayheadActive")
+            _qml_property(self.qml_root, "renderedScrubPlayheadActive")
         )
 
     def rendered_scrub_playhead_scene_x(self) -> float:
         """Return the QML-drawn scrub feedback scene x (0 when inactive)."""
 
         return float(
-            self.qml_root.property("renderedScrubPlayheadSceneX")
+            _qml_property(self.qml_root, "renderedScrubPlayheadSceneX")
         )
 
     def authoritative_playhead_visible(self) -> bool:
@@ -6049,13 +6067,13 @@ class TimelineDriver(QtSemanticDriver):
     def library_drop_target_visual(self) -> dict[str, Any]:
         """Return the effect-drop outline currently published to the leaf."""
 
-        value = self.qml_root.property("libraryDropTarget")
+        value = _qml_property(self.qml_root, "libraryDropTarget")
         return dict(value) if isinstance(value, dict) else {}
 
     def transition_drop_candidate_visual(self) -> dict[str, Any]:
         """Return the transition drop candidate currently drawn."""
 
-        value = self.qml_root.property("transitionDropCandidate")
+        value = _qml_property(self.qml_root, "transitionDropCandidate")
         return dict(value) if isinstance(value, dict) else {}
 
     # -- Clip volume lines -----------------------------------------------
@@ -6072,7 +6090,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineCards")
         if repeater is None:
             raise AssertionError("Timeline has no rendered card repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         if isinstance(count, bool) or not isinstance(count, int):
             raise AssertionError("Timeline card count is not an integer")
         target = f"timelineCard-{self.card_visual_key(clip_id)}"
@@ -6089,7 +6107,7 @@ class TimelineDriver(QtSemanticDriver):
         """Return the projected volume lines of one Clip card."""
 
         visual_key = self.card_visual_key(clip_id)
-        visuals = self.qml_root.property("cardVisuals")
+        visuals = _qml_property(self.qml_root, "cardVisuals")
         visual = visuals.get(visual_key) if isinstance(visuals, dict) else None
         if not isinstance(visual, dict):
             raise AssertionError(
@@ -6125,7 +6143,7 @@ class TimelineDriver(QtSemanticDriver):
     def volume_line_pointer_visual(self) -> dict[str, Any]:
         """Return the hovered/dragged volume-line state the leaf draws."""
 
-        value = self.qml_root.property("audioLevelPointer")
+        value = _qml_property(self.qml_root, "audioLevelPointer")
         return dict(value) if isinstance(value, dict) else {}
 
     def hover_card_volume_line(self, clip_id: str, *, index: int = 0) -> None:
@@ -6224,7 +6242,7 @@ class TimelineDriver(QtSemanticDriver):
         repeater = self.qml_root.findChild(QObject, "timelineCaptionCues")
         if repeater is None:
             raise AssertionError("Timeline has no rendered caption cue repeater")
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         if isinstance(count, bool) or not isinstance(count, int):
             raise AssertionError("Timeline caption cue count is not an integer")
         for index in range(count):
@@ -6282,11 +6300,11 @@ class TimelineDriver(QtSemanticDriver):
         self.process_events()
 
     def snap_feedback(self) -> dict[str, Any]:
-        value = self.qml_root.property("snapFeedback")
+        value = _qml_property(self.qml_root, "snapFeedback")
         return dict(value) if isinstance(value, dict) else {}
 
     def rendered_snap_edge(self) -> str:
-        value = self.qml_root.property("renderedSnapEdge")
+        value = _qml_property(self.qml_root, "renderedSnapEdge")
         return "" if value is None else str(value)
 
     # -- caption cue ---------------------------------------------------
@@ -6395,7 +6413,7 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError(
                 f"Timeline has no rendered repeater {repeater_name!r}"
             )
-        count = repeater.property("count")
+        count = _qml_property(repeater, "count")
         if isinstance(count, bool) or not isinstance(count, int):
             raise AssertionError(
                 f"Timeline {repeater_name} count is not an integer"
@@ -6523,11 +6541,11 @@ class TimelineDriver(QtSemanticDriver):
         return bool(self.root.has_active_caption_cue_drag)
 
     def caption_cue_drag_visual(self) -> dict[str, Any]:
-        value = self.qml_root.property("captionCueDrag")
+        value = _qml_property(self.qml_root, "captionCueDrag")
         return dict(value) if isinstance(value, dict) else {}
 
     def caption_cue_pointer_visual(self) -> dict[str, Any]:
-        value = self.qml_root.property("captionCuePointer")
+        value = _qml_property(self.qml_root, "captionCuePointer")
         return dict(value) if isinstance(value, dict) else {}
 
     def selected_caption_cue_visual_key(self) -> str | None:
@@ -6539,7 +6557,7 @@ class TimelineDriver(QtSemanticDriver):
         return envelope.caption_selection
 
     def caption_cue_rendered_summary(self) -> str:
-        value = self.qml_root.property("renderedCaptionCueSummary")
+        value = _qml_property(self.qml_root, "renderedCaptionCueSummary")
         return "" if value is None else str(value)
 
     def last_caption_cue_request(self) -> Any:
@@ -6740,7 +6758,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtWidgets import QLabel
 
         label = self.find_child(QLabel, "movix-preview-stage-status")
-        return str(label.property("movixPreviewState") or "")
+        return str(_qml_property(label, "movixPreviewState") or "")
 
     @property
     def prev_frame_enabled(self) -> bool:
@@ -7485,7 +7503,7 @@ class PreviewDriver(QtSemanticDriver):
 
     def keyframe_dot_state(self, parameter: str) -> str:
         """Return the entry's projected state token (none/animated/on_keyframe)."""
-        return str(self.keyframe_dot(parameter).property("movixKeyframeState"))
+        return str(_qml_property(self.keyframe_dot(parameter), "movixKeyframeState"))
 
     def keyframe_dot_enabled(self, parameter: str) -> bool:
         return bool(self.keyframe_dot(parameter).isEnabled())

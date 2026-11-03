@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.ui.support.semantic import _qml_property
 from movix.ui.viewmodel._timeline_render_projection import TIMELINE_GUTTER_WIDTH
 
 
@@ -550,24 +551,24 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     envelope = accepted
 
     assert adapter._accepted_envelope is envelope
-    assert root.property("renderedTimelineGutterWidth") == float(
+    assert _qml_property(root, "renderedTimelineGutterWidth") == float(
         TIMELINE_GUTTER_WIDTH
     )
-    assert root.property("renderedCardCount") == len(envelope.snapshot.cards)
-    assert root.property("renderedTrackCount") == len(envelope.snapshot.tracks)
-    assert root.property("renderedTickCount") == len(envelope.snapshot.ticks)
-    assert root.property("renderedSelectionKeys") == (
+    assert _qml_property(root, "renderedCardCount") == len(envelope.snapshot.cards)
+    assert _qml_property(root, "renderedTrackCount") == len(envelope.snapshot.tracks)
+    assert _qml_property(root, "renderedTickCount") == len(envelope.snapshot.ticks)
+    assert _qml_property(root, "renderedSelectionKeys") == (
         "clip-00000000:primary+selected"
     )
-    assert root.property("renderedResourceTokenSummary") == (
+    assert _qml_property(root, "renderedResourceTokenSummary") == (
         "clip-00000000:V:pending"
     )
-    assert root.property("renderedViewportScale") == 1.0
-    assert root.property("renderedViewportScrollX") == 0.0
-    assert root.property("renderedViewportScrollY") == 0.0
-    assert root.property("renderedViewportDpr") == 1.0
-    assert root.property("renderedVisibleSceneX") == 0.0
-    assert root.property("renderedPlayheadX") == 0.0
+    assert _qml_property(root, "renderedViewportScale") == 1.0
+    assert _qml_property(root, "renderedViewportScrollX") == 0.0
+    assert _qml_property(root, "renderedViewportScrollY") == 0.0
+    assert _qml_property(root, "renderedViewportDpr") == 1.0
+    assert _qml_property(root, "renderedVisibleSceneX") == 0.0
+    assert _qml_property(root, "renderedPlayheadX") == 0.0
 
     body_viewport = root.findChild(QObject, "timelineBodyViewport")
     ruler_layer = root.findChild(QObject, "timelineRulerLayer")
@@ -664,8 +665,8 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     assert header.y() == pytest.approx(lane.y())
     assert header.height() == pytest.approx(lane.height())
     assert header.width() == pytest.approx(float(TIMELINE_GUTTER_WIDTH))
-    assert label.property("text") == "V1"
-    assert kind.property("text") == "MEDIA 1"
+    assert _qml_property(label, "text") == "V1"
+    assert _qml_property(kind, "text") == "MEDIA 1"
 
     image = adapter._quick_view.grabWindow()
     assert image.width() == 640
@@ -882,7 +883,7 @@ def test_track_header_action_menu_accepts_real_mouse_clicks(
         QPoint(round(button_center.x()), round(button_center.y())),
     )
     _process_events(qt_application)
-    assert root.property("trackActionMenuKey") == first.visual_key
+    assert _qml_property(root, "trackActionMenuKey") == first.visual_key
 
     intents: list[object] = []
     adapter.track_header_intent_created.connect(intents.append)
@@ -896,7 +897,7 @@ def test_track_header_action_menu_accepts_real_mouse_clicks(
         QPoint(round(rename_center.x()), round(rename_center.y())),
     )
     _process_events(qt_application)
-    assert root.property("trackActionMenuKey") == ""
+    assert _qml_property(root, "trackActionMenuKey") == ""
     assert len(intents) == 1
     assert intents[0].action is _TrackHeaderAction.RENAME
     assert intents[0].track_id == "track-v1"
@@ -1245,17 +1246,17 @@ def test_qquickview_leaf_consumes_owner_resource_drag_and_viewport_updates(
 
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedResourceTokenSummary") == (
+    assert _qml_property(root, "renderedResourceTokenSummary") == (
         "clip-00000000:V:match"
     )
-    assert root.property("renderedDragSummary") == (
+    assert _qml_property(root, "renderedDragSummary") == (
         "clip-00000000:move:active"
     )
-    assert root.property("renderedViewportScale") == 1.5
-    assert root.property("renderedViewportScrollX") == 18.0
-    assert root.property("renderedViewportScrollY") == 8.0
-    assert root.property("renderedViewportDpr") == 1.25
-    assert root.property("renderedVisibleSceneX") == 12.0
+    assert _qml_property(root, "renderedViewportScale") == 1.5
+    assert _qml_property(root, "renderedViewportScrollX") == 18.0
+    assert _qml_property(root, "renderedViewportScrollY") == 8.0
+    assert _qml_property(root, "renderedViewportDpr") == 1.25
+    assert _qml_property(root, "renderedVisibleSceneX") == 12.0
 
     image = adapter._quick_view.grabWindow()
     assert not image.isNull()
@@ -1371,9 +1372,9 @@ def test_qquickview_scenegraph_failure_discards_late_private_payloads(
     assert adapter._accepted_envelope is None
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("rendererState") == "renderer_failed"
-    assert root.property("rendererCapability") == "degraded"
-    assert root.property("rendererFailureCode") is None
+    assert _qml_property(root, "rendererState") == "renderer_failed"
+    assert _qml_property(root, "rendererCapability") == "degraded"
+    assert _qml_property(root, "rendererFailureCode") is None
 
     newer = _publish_new_selection(owner, runtime_revision=1)
     assert newer is not None
@@ -1464,7 +1465,7 @@ def test_qquickview_revoke_discards_late_envelope_resource_frame_and_callback(
     assert owner.render_generation == owner_generation
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedCardCount") == 0
+    assert _qml_property(root, "renderedCardCount") == 0
 
     newer = _publish_new_selection(owner, runtime_revision=1)
     assert newer is not None
@@ -1534,8 +1535,8 @@ def test_qquickview_rebuild_replaces_one_embedding_and_reapplies_latest(
     assert adapter._renderer_state in {"ready", "degraded"}
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedCardCount") == len(latest.snapshot.cards)
-    assert root.property("renderedSelectionKeys") == ""
+    assert _qml_property(root, "renderedCardCount") == len(latest.snapshot.cards)
+    assert _qml_property(root, "renderedSelectionKeys") == ""
     adapter.close()
 
 
@@ -1561,8 +1562,8 @@ def test_qquickview_degraded_capability_keeps_the_same_qquick_embedding(
     assert adapter._set_render_envelope(envelope)
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("rendererState") == "degraded"
-    assert root.property("rendererCapability") == "degraded"
+    assert _qml_property(root, "rendererState") == "degraded"
+    assert _qml_property(root, "rendererCapability") == "degraded"
 
     adapter._set_renderer_capability("unknown")
     assert adapter._renderer_state == "ready"
@@ -1631,7 +1632,7 @@ def test_qquickview_adapter_maps_container_coordinates_and_edge_lanes(
     assert adapter._pointer_state.mode is _PointerMode.TRIM_START
     root = quick_view.rootObject()
     assert root is not None
-    assert root.property("renderedPointerSummary") == (
+    assert _qml_property(root, "renderedPointerSummary") == (
         "clip-00000000:trim_start:pressed"
     )
     assert adapter.handle_mouse_release(
@@ -1782,7 +1783,7 @@ def test_qquickview_snap_state_stays_private_without_editing_state(
 
     _click_snap_toggle(adapter, qt_application)
     assert adapter.snap_enabled is True
-    assert root.property("snapEnabled") is True
+    assert _qml_property(root, "snapEnabled") is True
     assert selection_before == (
         adapter._selected_clip_ids,
         adapter.selected_clip_id,
@@ -1802,7 +1803,7 @@ def test_qquickview_snap_state_stays_private_without_editing_state(
 
     _click_snap_toggle(adapter, qt_application)
     assert adapter.snap_enabled is False
-    assert root.property("snapEnabled") is False
+    assert _qml_property(root, "snapEnabled") is False
     assert selection_before == (
         adapter._selected_clip_ids,
         adapter.selected_clip_id,
@@ -1840,7 +1841,7 @@ def test_qquickview_snap_state_stays_private_without_editing_state(
         delay=20,
     )
     _process_events(qt_application)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     active_envelope = owner.envelope
     assert active_envelope is not None
     assert active_envelope.drag_overlay.clips[0].geometry.x == (
@@ -1980,10 +1981,10 @@ def test_qquickview_adapter_snaps_body_move_to_visible_target(
     point = QPointF(float(x + width / 2), float(y + height / 2))
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("snapEnabled") is False
+    assert _qml_property(root, "snapEnabled") is False
     _click_snap_toggle(adapter, qt_application)
     assert adapter.snap_enabled is True
-    assert root.property("snapEnabled") is True
+    assert _qml_property(root, "snapEnabled") is True
     emitted: list[MoveClipIntent] = []
     adapter.move_intent_created.connect(emitted.append)
 
@@ -2014,10 +2015,10 @@ def test_qquickview_adapter_snaps_body_move_to_visible_target(
     )
     _process_events(qt_application)
 
-    feedback = root.property("snapFeedback")
+    feedback = _qml_property(root, "snapFeedback")
     assert feedback["kind"] == target_kind
     assert feedback["time"] == f"{expected_target_seconds}s"
-    assert root.property("renderedSnapFeedback") == (
+    assert _qml_property(root, "renderedSnapFeedback") == (
         f"{target_kind}:{expected_target_seconds}s"
     )
     active_envelope = owner.envelope
@@ -2037,7 +2038,7 @@ def test_qquickview_adapter_snaps_body_move_to_visible_target(
     assert isinstance(intent, MoveClipIntent)
     assert intent.target_track_id is None
     assert intent.new_start == Time.seconds(expected_start_seconds)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     assert not adapter.has_active_drag
     adapter.close()
 
@@ -2108,8 +2109,8 @@ def test_qquickview_adapter_snap_uses_screen_threshold_and_snap_off_regression(
     assert adapter.handle_mouse_move(QPointF(point.x() + 192, point.y()))
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("snapEnabled") is False
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapEnabled") is False
+    assert _qml_property(root, "snapFeedback") == {}
     overlay = owner.envelope.drag_overlay.clips[0]
     assert overlay.geometry.x == active.geometry.x + Fraction(96)
     adapter.cancel_active_drag()
@@ -2158,14 +2159,14 @@ def test_qquickview_adapter_snap_feedback_clears_on_escape_and_stale(
         delay=20,
     )
     _process_events(qt_application)
-    assert root.property("snapFeedback")["kind"] == "playhead"
+    assert _qml_property(root, "snapFeedback")["kind"] == "playhead"
     QTest.keyClick(
         adapter._quick_view,
         Qt.Key.Key_Escape,
         Qt.KeyboardModifier.NoModifier,
     )
     _process_events(qt_application)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
 
     assert adapter.handle_mouse_press(point)
     assert adapter.handle_mouse_move(QPointF(point.x() + 396, point.y()))
@@ -2185,13 +2186,13 @@ def test_qquickview_adapter_snap_feedback_clears_on_escape_and_stale(
     assert stale is not None
     assert adapter._set_render_envelope(stale)
     assert not adapter.has_active_drag
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     assert adapter.handle_mouse_press(point)
     assert adapter.handle_mouse_move(QPointF(point.x() + 396, point.y()))
-    assert root.property("snapFeedback")["kind"] == "playhead"
+    assert _qml_property(root, "snapFeedback")["kind"] == "playhead"
     adapter.cancel_active_drag()
     assert not adapter.has_active_drag
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     adapter.close()
 
 
@@ -2301,11 +2302,11 @@ def test_qquickview_adapter_snaps_trim_edge_to_visible_target(
     move = QPointF(press.x() + pointer_delta, press.y())
     assert adapter.handle_mouse_move(move)
 
-    feedback = root.property("snapFeedback")
+    feedback = _qml_property(root, "snapFeedback")
     assert feedback["active"] is True
     assert feedback["kind"] == target_kind
     assert feedback["edge"] == f"trim_{edge}"
-    assert root.property("renderedSnapEdge") == f"trim_{edge}"
+    assert _qml_property(root, "renderedSnapEdge") == f"trim_{edge}"
     overlay = owner.envelope.drag_overlay.clips[0]
     expected_x = expected_seconds * 100
     if edge == "start":
@@ -2326,7 +2327,7 @@ def test_qquickview_adapter_snaps_trim_edge_to_visible_target(
     else:
         assert isinstance(intent, TrimClipEndIntent)
         assert intent.new_end == Time.seconds(expected_seconds)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     assert not adapter.has_active_drag
     adapter.close()
 
@@ -2356,7 +2357,7 @@ def test_qquickview_adapter_trim_snap_off_never_follows_target(
     assert adapter.handle_mouse_press(press)
     move = QPointF(press.x() - 45, press.y())
     assert adapter.handle_mouse_move(move)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     overlay = owner.envelope.drag_overlay.clips[0]
     assert overlay.geometry.x + overlay.geometry.width == Fraction(155)
     assert adapter.handle_mouse_release(move) is not None
@@ -2397,7 +2398,7 @@ def test_qquickview_adapter_snap_modifier_inverts_and_releases(
     assert adapter._snap_active() is True
     assert adapter.handle_mouse_press(press)
     assert adapter.handle_mouse_move(move)
-    assert root.property("snapFeedback")["kind"] == "marker"
+    assert _qml_property(root, "snapFeedback")["kind"] == "marker"
     adapter.cancel_active_drag()
     assert adapter.snap_inverted is True
     assert adapter.snap_enabled is False
@@ -2408,7 +2409,7 @@ def test_qquickview_adapter_snap_modifier_inverts_and_releases(
     assert adapter._snap_active() is False
     assert adapter.handle_mouse_press(press)
     assert adapter.handle_mouse_move(move)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     adapter.cancel_active_drag()
 
     # Snap on: holding the modifier inverts it off for this gesture only.
@@ -2418,7 +2419,7 @@ def test_qquickview_adapter_snap_modifier_inverts_and_releases(
     assert adapter._snap_active() is False
     assert adapter.handle_mouse_press(press)
     assert adapter.handle_mouse_move(move)
-    assert root.property("snapFeedback") == {}
+    assert _qml_property(root, "snapFeedback") == {}
     adapter.cancel_active_drag()
 
     QTest.keyRelease(adapter, Qt.Key.Key_Alt)
@@ -2427,7 +2428,7 @@ def test_qquickview_adapter_snap_modifier_inverts_and_releases(
     assert adapter.snap_enabled is True
     assert adapter.handle_mouse_press(press)
     assert adapter.handle_mouse_move(move)
-    assert root.property("snapFeedback")["kind"] == "marker"
+    assert _qml_property(root, "snapFeedback")["kind"] == "marker"
     adapter.cancel_active_drag()
     assert adapter.snap_enabled is True
     adapter.close()
@@ -2482,7 +2483,7 @@ def test_qquickview_adapter_trim_snap_feedback_clears_on_renderer_failure(
     press = _snap_trim_edge_point(adapter, envelope, card, "end")
     assert adapter.handle_mouse_press(press)
     assert adapter.handle_mouse_move(QPointF(press.x() - 45, press.y()))
-    assert root.property("snapFeedback")["kind"] == "marker"
+    assert _qml_property(root, "snapFeedback")["kind"] == "marker"
 
     generation = adapter._renderer_generation
     adapter._mark_renderer_failure(
@@ -2960,7 +2961,7 @@ def test_qquickview_adapter_initial_layout_accepts_framing_and_retries_stale(
 
         root = adapter._quick_view.rootObject()
         assert root is not None
-        assert root.property("renderedViewportFramingInsetX") == 32.0
+        assert _qml_property(root, "renderedViewportFramingInsetX") == 32.0
         card = accepted.snapshot.cards[0]
         left, top, _width, height = adapter._card_window_geometry(
             card,
@@ -3646,9 +3647,9 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
         assert layer is not None
         assert body.height() == 54.0
         assert layer.height() == 64.0
-        assert root.property("renderedRulerY") == 0.0
-        assert root.property("renderedBodyY") == 32.0
-        assert root.property("renderedBodyHeight") == 54.0
+        assert _qml_property(root, "renderedRulerY") == 0.0
+        assert _qml_property(root, "renderedBodyY") == 32.0
+        assert _qml_property(root, "renderedBodyHeight") == 54.0
 
         horizontal = adapter._horizontal_scrollbar
         vertical = adapter._vertical_scrollbar
@@ -3672,7 +3673,7 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
         horizontal.setValue(horizontal.maximum())
         vertical.setValue(vertical.maximum())
         _process_events(qt_application)
-        assert root.property("renderedRulerY") == 0.0
+        assert _qml_property(root, "renderedRulerY") == 0.0
         accepted = adapter._accepted_envelope
         assert accepted is not None
         expected_content_origin = (
@@ -3682,11 +3683,11 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
             expected_content_origin
             - accepted.viewport.offset_x * accepted.viewport.horizontal_scale
         )
-        assert root.property("renderedRulerScrollX") == pytest.approx(
+        assert _qml_property(root, "renderedRulerScrollX") == pytest.approx(
             float(expected_ruler_x)
         )
-        assert root.property("renderedBodyY") == 32.0
-        assert root.property("renderedBodyScrollY") == -10.0
+        assert _qml_property(root, "renderedBodyY") == 32.0
+        assert _qml_property(root, "renderedBodyScrollY") == -10.0
     finally:
         adapter.close()
         _process_events(qt_application)
@@ -3770,11 +3771,11 @@ def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
             - accepted.viewport.offset_x * accepted.viewport.horizontal_scale
         )
         expected_window_x = float(target_window_x)
-        assert root.property("renderedViewportScale") == pytest.approx(
+        assert _qml_property(root, "renderedViewportScale") == pytest.approx(
             float(scale)
         )
-        assert root.property("renderedViewportFramingInsetX") == 32.0
-        assert root.property("renderedViewportDpr") == 2.0
+        assert _qml_property(root, "renderedViewportFramingInsetX") == 32.0
+        assert _qml_property(root, "renderedViewportDpr") == 2.0
         overlay = root.findChild(QObject, "timelinePlayheadBodyOverlay")
         body_viewport = root.findChild(QObject, "timelineBodyViewport")
         assert overlay is not None

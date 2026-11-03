@@ -8,6 +8,8 @@ from dataclasses import fields
 
 import pytest
 
+from tests.ui.support.semantic import _qml_property
+
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
@@ -1429,7 +1431,7 @@ def test_real_timeline_and_preview_sinks_receive_tokens_without_project_change()
     assert adapter._semantic_theme_tokens is owner.tokens
     root = adapter._quick_view.rootObject()
     assert root is not None
-    assert root.property("themeTokens")["timeline_background"] == (
+    assert _qml_property(root, "themeTokens")["timeline_background"] == (
         owner.tokens.timeline_background
     )
     assert panel._semantic_theme_tokens is owner.tokens

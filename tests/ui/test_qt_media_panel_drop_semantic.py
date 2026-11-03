@@ -35,6 +35,7 @@ from movix.core import (
 from movix.core._project_codec import project_from_bytes, project_to_bytes
 from movix.ui.qt import WorkspaceWindow
 
+from tests.ui.support.semantic import _qml_property
 from tests.ui.support.semantic import WorkspaceDriver
 
 
@@ -3082,7 +3083,7 @@ def test_drag_region_switches_pointer_card_and_clip_ghost(
         assert geometry["width"] == pytest.approx(
             float(ghost["width"]) * scale
         )
-        held = dict(timeline.qml_root.property("mediaDragVisual"))
+        held = dict(_qml_property(timeline.qml_root, "mediaDragVisual"))
         assert geometry["x"] == pytest.approx(float(held["x"]) * scale)
         assert geometry["y"] == pytest.approx(float(held["y"]) - ruler_height)
         frame = timeline.move_placement_previews()[0]
