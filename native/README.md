@@ -322,5 +322,40 @@ Differences from the Windows path, all platform facts rather than second routes:
 * `movix.media._native` therefore has nothing to configure on Linux: the DLL
   directory step is Windows-only.
 
+### Linux LoongArch64 build
+
+LoongArch64 has no published LGPL shared FFmpeg provider (BtbN/FFmpeg-Builds
+publishes x86_64 and aarch64 only), so its platform record
+(`platforms["linux-loong64"]`) describes a **source build** instead of a
+downloaded archive:
+
+```bash
+# rustup 1.99.1 for the loongarch64-unknown-linux-gnu host (Rust publishes host
+# tools for this target); Debian/Ubuntu also need build-essential, libclang and
+# its C builtin headers (clang/libclang-dev).
+python tools/native/prepare_native_env.py --download   # downloads + verifies + builds FFmpeg 8.1.3
+python tools/native/check_native_env.py
+python tools/native/build_native.py --release --bundle-runtime
+python tools/native/run_cargo.py test --manifest-path native/movix_native/Cargo.toml
+```
+
+How this differs from the prebuilt-provider platforms:
+
+* `ffmpeg.build.mode = "source"` makes `prepare_native_env.py` verify the
+  pinned `ffmpeg-8.1.3.tar.xz` SHA-256, extract it under `.native-deps/source/`,
+  then run the recorded `configure` flags (into `.native-deps/ffmpeg/ffmpeg-8.1.3`)
+  and `make`/`make install`.  No artefact is fetched that this repository does
+  not pin by hash.
+* The recorded flags include `--optflags=-O2` for a measured reason: GCC 14.2.0
+  on loongarch64 hits an internal compiler error in the GIMPLE dom/VRP pass on
+  `libavfilter/vf_deband.c` at the default `-O3`.
+* `native/movix_native/src/ffmpeg_log.rs` selects the `va_list` spelling that
+  bindgen emitted for the target ABI: `ffi::va_list` on MSVC and on LoongArch64
+  (`__builtin_va_list` is `void *` there), `*mut ffi::__va_list_tag` on the
+  x86-64/aarch64 SysV ABIs.
+* The extension links against the local provider only; PyAV remains a separate
+  provider (on LoongArch64 take the `manylinux_2_38_loongarch64` wheel or build
+  PyAV from source against the same FFmpeg).
+
 The `extension-module` feature is enabled only for the production cdylib; the
 test build links the interpreter so `cargo test` can run.

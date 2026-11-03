@@ -6,11 +6,14 @@ downloads, writes, or mutates the environment on import.  ``prepare_native_env``
 provisions the resources, ``check_native_env`` verifies them, and
 ``build_native``/``run_cargo`` consume :func:`environment` to build and test.
 
-Two platforms are described by ``native/env_manifest.json``: ``windows-x64``
-(MSVC toolchain, BtbN shared DLL provider, PyPI ``libclang``) and ``linux-x64``
-(system Rust/GCC/libclang plus the BtbN shared-library provider).  The module
-selects the current platform's record; a platform without a record is a hard
-failure, never a guess.
+Three platforms are described by ``native/env_manifest.json``: ``windows-x64``
+(MSVC toolchain, BtbN shared DLL provider, PyPI ``libclang``), ``linux-x64``
+(system Rust/GCC/libclang plus the BtbN shared-library provider) and
+``linux-loong64`` (rustup ``loongarch64-unknown-linux-gnu`` toolchain, system
+GCC/libclang, and an FFmpeg provider built from the official release tarball
+because no LoongArch64 shared build is published).  The module selects the
+current platform's record; a platform without a record is a hard failure, never
+a guess.
 
 Environment variables are applied per-process by callers (``subprocess``
 ``env=``) instead of mutating the machine or user environment.
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -32,6 +36,14 @@ MANIFEST_PATH = REPO_ROOT / "native" / "env_manifest.json"
 
 WINDOWS_PLATFORM = "windows-x64"
 LINUX_PLATFORM = "linux-x64"
+LINUX_LOONG64_PLATFORM = "linux-loong64"
+
+_LINUX_MACHINES = {
+    "x86_64": LINUX_PLATFORM,
+    "amd64": LINUX_PLATFORM,
+    "loongarch64": LINUX_LOONG64_PLATFORM,
+    "loong64": LINUX_LOONG64_PLATFORM,
+}
 
 
 def current_platform() -> str:
@@ -40,10 +52,19 @@ def current_platform() -> str:
     if sys.platform == "win32":
         return WINDOWS_PLATFORM
     if sys.platform.startswith("linux"):
-        return LINUX_PLATFORM
+        record = _LINUX_MACHINES.get(platform.machine().lower())
+        if record is not None:
+            return record
+        raise SystemExit(
+            "The native Program Preview build has no record for Linux "
+            f"machine {platform.machine()!r}. Supported platforms are "
+            f"{WINDOWS_PLATFORM}, {LINUX_PLATFORM} and "
+            f"{LINUX_LOONG64_PLATFORM}."
+        )
     raise SystemExit(
         f"The native Program Preview build has no provider for {sys.platform!r}. "
-        f"It is built for {WINDOWS_PLATFORM} and {LINUX_PLATFORM}."
+        f"It is built for {WINDOWS_PLATFORM}, {LINUX_PLATFORM} and "
+        f"{LINUX_LOONG64_PLATFORM}."
     )
 
 
@@ -86,6 +107,16 @@ FFMPEG_ARCHIVE_NAME = str(_FFMPEG["asset"])
 FFMPEG_ARCHIVE = NATIVE_DEPS / FFMPEG_ARCHIVE_NAME
 FFMPEG_URL = str(_FFMPEG["url"])
 FFMPEG_SHA256 = str(_FFMPEG["sha256"])
+
+#: Provider build record for platforms without a published shared provider.
+#: ``None`` means the pinned archive already contains the development provider.
+_FFMPEG_BUILD = _FFMPEG.get("build")
+FFMPEG_BUILD: dict[str, object] | None = (
+    _FFMPEG_BUILD if isinstance(_FFMPEG_BUILD, dict) else None
+)
+FFMPEG_SOURCE_BUILD = (
+    FFMPEG_BUILD is not None and FFMPEG_BUILD.get("mode") == "source"
+)
 
 LIBCLANG_DIR = NATIVE_DEPS / "llvm" / "bin"
 LIBCLANG_LIBRARY = LIBCLANG_DIR / (
@@ -236,11 +267,18 @@ def libclang_dir() -> Path:
     if configured:
         return Path(configured)
     if sys.platform != "win32":
-        library = Path("/usr/lib/x86_64-linux-gnu")
-        if (library / "libclang.so").exists() or list(
-            library.glob("libclang-*.so.*")
-        ):
-            return library
+        # The Debian multiarch directory name carries the architecture, so the
+        # search is not x86-specific.  The historical x86_64 path is checked
+        # first to keep the verified linux-x64 result stable.
+        candidates = [Path("/usr/lib/x86_64-linux-gnu")]
+        candidates.extend(
+            sorted(path for path in Path("/usr/lib").glob("*-linux-gnu*"))
+        )
+        for library in candidates:
+            if (library / "libclang.so").exists() or list(
+                library.glob("libclang-*.so.*")
+            ):
+                return library
     return LIBCLANG_DIR
 
 

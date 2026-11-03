@@ -77,15 +77,18 @@ pub(crate) fn install() {
 /// FFmpeg's `va_list` in the fourth parameter position of `av_log_set_callback`
 /// and `av_log_default_callback`.
 ///
-/// The x86-64 SysV ABI declares `va_list` as a one-element array
-/// (`__va_list_tag[1]`) that decays to a pointer in a parameter list, so
-/// `ffmpeg-sys-next`'s bindgen output takes `*mut __va_list_tag` there.  MSVC
-/// declares `va_list` as `char *`, which is exactly `ffi::va_list`.  Both
-/// spellings are the ABI-correct type for their platform; the callback must use
-/// the one bindgen emitted or it cannot be installed.
-#[cfg(windows)]
+/// The spelling follows the target ABI and therefore what `ffmpeg-sys-next`'s
+/// bindgen output actually declared, so this alias never guesses:
+///
+/// * MSVC declares `va_list` as `char *`, and the LoongArch64 LP64 ABI declares
+///   it as a pointer as well (`__builtin_va_list` is `void *`), which bindgen
+///   both expose as `ffi::va_list`.
+/// * The x86-64/aarch64 SysV ABI declares `va_list` as a one-element array
+///   (`__va_list_tag[1]`) that decays to a pointer in a parameter list, so
+///   bindgen takes `*mut __va_list_tag` there.
+#[cfg(any(windows, target_arch = "loongarch64"))]
 type LogVaList = ffi::va_list;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_arch = "loongarch64")))]
 type LogVaList = *mut ffi::__va_list_tag;
 
 unsafe extern "C" fn log_callback(

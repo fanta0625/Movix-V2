@@ -48,9 +48,11 @@ from native_env import (  # noqa: E402  (path inserted above)
     CARGO_TARGET_DIR,
     FFMPEG_ARCHIVE,
     FFMPEG_ARCHIVE_NAME,
+    FFMPEG_BUILD,
     FFMPEG_DIR,
     FFMPEG_PROVIDER_DIRNAME,
     FFMPEG_SHA256,
+    FFMPEG_SOURCE_BUILD,
     FFMPEG_URL,
     LIBCLANG_DIR,
     LIBCLANG_LIBRARY,
@@ -166,7 +168,73 @@ def _extract_provider(archive_path: Path) -> None:
         archive.extractall(FFMPEG_DIR.parent, filter="data")
 
 
+def _provision_ffmpeg_source(force: bool) -> None:
+    """Build the provider from the pinned release tarball.
+
+    Used by platform records whose ``ffmpeg.build.mode`` is ``source``: no
+    published shared development provider exists for that platform, so the
+    official release tarball is compiled here with the recorded configure
+    flags.  The tarball hash is verified before anything is built, and the
+    provider is installed into the manifest's ``install_dir``.
+    """
+
+    assert FFMPEG_BUILD is not None
+    provider_ready = (FFMPEG_DIR / "include").is_dir() and (FFMPEG_DIR / "lib").is_dir()
+    if provider_ready and not force:
+        print(f"ffmpeg provider already present: {FFMPEG_DIR}")
+        return
+    if not FFMPEG_ARCHIVE.is_file():
+        raise SystemExit(
+            f"{FFMPEG_ARCHIVE} is missing. Pass --download to fetch the pinned "
+            "release tarball."
+        )
+    _verify(FFMPEG_ARCHIVE, FFMPEG_SHA256, FFMPEG_ARCHIVE_NAME)
+    options = [str(option) for option in FFMPEG_BUILD.get("configure", [])]
+    if not options:
+        raise SystemExit(
+            f"{FFMPEG_ARCHIVE_NAME} is built from source but the platform record "
+            "has no 'ffmpeg.build.configure' list"
+        )
+    source_parent = NATIVE_DEPS / "source"
+    source_parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(FFMPEG_ARCHIVE) as archive:
+        archive.extractall(source_parent, filter="data")
+    extracted = source_parent / FFMPEG_ARCHIVE_NAME
+    for suffix in (".tar.xz", ".tar.gz", ".tar.bz2"):
+        if FFMPEG_ARCHIVE_NAME.endswith(suffix):
+            extracted = source_parent / FFMPEG_ARCHIVE_NAME[: -len(suffix)]
+            break
+    if not (extracted / "configure").is_file():
+        raise SystemExit(f"unexpected FFmpeg source layout, missing {extracted}/configure")
+    build_dir = extracted / "movix-build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    print(f"configuring ffmpeg {extracted.name} into {FFMPEG_DIR}")
+    subprocess.run(
+        [str(extracted / "configure"), f"--prefix={FFMPEG_DIR}", *options],
+        cwd=build_dir,
+        check=True,
+    )
+    jobs = str(max(os.cpu_count() or 1, 1))
+    print(f"building ffmpeg with make -j{jobs}")
+    subprocess.run(["make", f"-j{jobs}"], cwd=build_dir, check=True)
+    subprocess.run(["make", "install"], cwd=build_dir, check=True)
+    if not (FFMPEG_DIR / "include").is_dir():
+        raise SystemExit(f"ffmpeg source build did not install a provider into {FFMPEG_DIR}")
+    print(f"installed ffmpeg provider into {FFMPEG_DIR} (source build)")
+
+
 def _provision_ffmpeg(cache: Path | None, download: bool, force: bool) -> None:
+    if FFMPEG_SOURCE_BUILD:
+        if not FFMPEG_ARCHIVE.is_file() and cache is not None:
+            cached_archive = cache / FFMPEG_ARCHIVE_NAME
+            if cached_archive.is_file():
+                FFMPEG_ARCHIVE.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached_archive, FFMPEG_ARCHIVE)
+                print(f"copied {cached_archive} -> {FFMPEG_ARCHIVE}")
+        if not FFMPEG_ARCHIVE.is_file() and download:
+            _download(FFMPEG_URL, FFMPEG_ARCHIVE)
+        _provision_ffmpeg_source(force)
+        return
     provider_ready = (FFMPEG_DIR / "include").is_dir() and (FFMPEG_DIR / "lib").is_dir()
     if provider_ready and not force:
         print(f"ffmpeg provider already present: {FFMPEG_DIR}")

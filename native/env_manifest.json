@@ -123,6 +123,83 @@
         "MOVIX_FFMPEG_DIR": ".native-deps/ffmpeg/ffmpeg-n8.1.3-29-gad3b795b72-linux64-lgpl-shared-8.1",
         "CARGO_TARGET_DIR": ".native-deps/target"
       }
+    },
+    "linux-loong64": {
+      "verification_environment": "Debian GNU/Linux 13 (trixie) loongarch64 (Loongson-3C6000, 16 cores), glibc 2.41, Python 3.13.5, Rust 1.99.1 (loongarch64-unknown-linux-gnu, rustup), GCC 14.2.0, PySide6 6.8.2.1 / Qt 6.8.2 (Debian packages), PyAV 17.1.0 (manylinux_2_38_loongarch64 wheel). No other distribution, LoongArch host or Qt version is verified.",
+      "toolchain": {
+        "required": [
+          "rustup toolchain 1.99.1 for the loongarch64-unknown-linux-gnu host (Rust publishes host tools for this target since 1.99)",
+          "a C/C++ compiler and linker (build-essential) for thorvg-sys and the FFmpeg link step",
+          "libclang plus its C builtin headers (Debian: clang/libclang-dev) for the bindgen build scripts"
+        ]
+      },
+      "rust": {
+        "channel": "1.99.1-loongarch64-unknown-linux-gnu",
+        "rustc": "1.99.1",
+        "cargo": "1.99.1",
+        "rustup_init_url": "https://static.rust-lang.org/rustup/dist/loongarch64-unknown-linux-gnu/rustup-init",
+        "rustup_init_sha256": "e5326b473968a7b0e0958609a13d8f6f1afa8da4c8a2a4c496dfa947bc1f65f0",
+        "crate_versions": {
+          "ffmpeg-next": "8.1.0",
+          "ffmpeg-sys-next": "8.1.0",
+          "pyo3": "0.29.2",
+          "cosmic-text": "0.19.0",
+          "fontdb": "0.23.0",
+          "swash": "0.2.10",
+          "harfrust": "0.5.2",
+          "unicode-linebreak": "0.1.5",
+          "thorvg-sys": "0.4.0+thorvg-1.1.2",
+          "serde_json": "1.0.154",
+          "bindgen": "0.71.1"
+        }
+      },
+      "ffmpeg": {
+        "provider": "ffmpeg.org release source build (LGPL shared)",
+        "version": "8.1.3",
+        "asset": "ffmpeg-8.1.3.tar.xz",
+        "url": "https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz",
+        "sha256": "7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3",
+        "install_dir": ".native-deps/ffmpeg/ffmpeg-8.1.3",
+        "license": "LGPL-2.1-or-later (shared; no GPL/nonfree components)",
+        "reason": "BtbN/FFmpeg-Builds publishes x86_64 and aarch64 only, so LoongArch64 has no pinned shared development provider to download.",
+        "build": {
+          "mode": "source",
+          "configure": [
+            "--enable-shared",
+            "--disable-static",
+            "--disable-doc",
+            "--disable-programs",
+            "--disable-debug",
+            "--disable-gpl",
+            "--disable-nonfree",
+            "--enable-pic",
+            "--optflags=-O2"
+          ],
+          "measured_note": "GCC 14.2.0 on loongarch64 hits an internal compiler error in the GIMPLE dom/VRP pass while compiling libavfilter/vf_deband.c (deband_8_c) at the default -O3; the recorded --optflags=-O2 builds the whole tree cleanly."
+        },
+        "libraries": {
+          "libavcodec": "62.28.103",
+          "libavutil": "60.26.103",
+          "libavformat": "62.12.103"
+        },
+        "runtime_linking": "the provider's shared libraries are copied next to movix/_native.so and the extension carries RUNPATH $ORIGIN (native/movix_native/build.rs)"
+      },
+      "libclang": {
+        "provider": "system LLVM/Clang development install",
+        "requirement": "libclang.so plus the Clang C builtin headers (stddef.h/stdbool.h/stdint.h)",
+        "discovery": [
+          "MOVIX_LIBCLANG_DIR or LIBCLANG_PATH (directory containing libclang.so)",
+          "the Clang resource include directory next to libclang, or `clang -print-resource-dir`",
+          "MOVIX_CLANG_INCLUDE_DIR (explicit builtin-header directory)",
+          "the compiler's own include directory (`cc -print-file-name=include`)"
+        ],
+        "required_by": "ffmpeg-sys-next and thorvg-sys bindgen build scripts",
+        "verified_with": "Debian trixie libclang 19.1.7 shared library; GCC 14 builtin headers"
+      },
+      "environment_variables": {
+        "MOVIX_FFMPEG_DIR": ".native-deps/ffmpeg/ffmpeg-8.1.3",
+        "CARGO_TARGET_DIR": ".native-deps/target"
+      }
     }
   },
   "caption_renderer": {

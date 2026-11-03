@@ -200,7 +200,12 @@ def main(argv: list[str] | None = None) -> int:
     # bridge the documented `MOVIX_FFMPEG_DIR` name so one configured value
     # drives both the crate build and the runtime bundling step.
     os.environ.setdefault("FFMPEG_DIR", str(provider))
-    os.environ.setdefault("LIBCLANG_PATH", str(DEFAULT_LIBCLANG_DIR))
+    if sys.platform == "win32":
+        # The pinned PyPI libclang lives in the prepared tree on Windows; on
+        # Linux the distribution's libclang is discovered by
+        # ``native_env.libclang_dir`` instead of being forced to the
+        # Windows-only ``.native-deps/llvm/bin`` location.
+        os.environ.setdefault("LIBCLANG_PATH", str(DEFAULT_LIBCLANG_DIR))
     print(f"FFmpeg provider: {provider}")
     if sys.platform == "win32" and not os.environ.get("LIBCLANG_PATH"):
         print(
