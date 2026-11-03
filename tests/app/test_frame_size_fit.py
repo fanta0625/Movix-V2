@@ -498,7 +498,12 @@ def _visible_quad(
     clip = project.timeline.get_clip(clip_id)
     track = project.timeline.find_track_for_clip(clip_id)
     projection = _build_clip_projection(
-        project, clip, track, 1, transform=transform
+        project,
+        clip,
+        track,
+        1,
+        local_time=Time.zero(),
+        transform=transform,
     )
     assert projection is not None
     quad = visible_quad_display(projection, local_time=Time.zero())

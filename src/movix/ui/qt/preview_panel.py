@@ -25,6 +25,7 @@ try:
         QHideEvent,
         QPainter,
         QPalette,
+        QPen,
         QPixmap,
         QPolygonF,
         QResizeEvent,
@@ -111,10 +112,14 @@ from movix.app.batch_transform import (
 )
 from movix.ui import PreviewRequest, PreviewState, PreviewStatus
 from movix.ui._compositing_editor import (
+    CANVAS_SNAP_ENTER_PIXELS,
+    CANVAS_SNAP_EXIT_PIXELS,
     CROP_DRAG_INACTIVE,
     CROP_DRAG_INVALID,
     CanvasObject,
+    CanvasEdgeSnap,
     CanvasSelectionProjection,
+    CanvasSnapEdge,
     ClipAlignment,
     ClipCompositingEditorProjection,
     canvas_display_extent,
@@ -126,8 +131,11 @@ from movix.ui._compositing_editor import (
     crop_window_display_points,
     canvas_selection_bounds,
     display_delta_to_fraction,
+    effect_crop_window,
     mask_boundary_points,
     rectangle_scale_from_corner,
+    snap_scale_to_canvas_edges,
+    snap_transform_to_canvas_edges,
     source_center_display,
     visible_quad_display,
 )
@@ -245,6 +253,21 @@ def _point_in_polygon(
     return inside
 
 
+def _visible_window(
+    projection: ClipCompositingEditorProjection,
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    """Return the normalized source-display window visible at this instant.
+
+    Core's own activation rule decides which Crop entry participates, so this
+    is the one answer for "is the picture the gesture was computed against
+    still the picture on screen".
+    """
+
+    return effect_crop_window(
+        projection.effects, local_time=projection.local_time
+    )
+
+
 class _PreviewCanvasLabel(QLabel):
     """Aspect-ratio-constrained canvas box rendering a pure black (#000000) frame."""
 
@@ -271,6 +294,11 @@ class _PreviewCanvasLabel(QLabel):
     context_menu_requested = Signal(object)
 
     _HANDLE_RADIUS = 7
+    # Snap guides reach a little past the canvas so the alignment is readable
+    # even where the picture is clipped by the canvas border itself.
+    _SNAP_GUIDE_OVERSHOOT = 12.0
+    _SNAP_GUIDE_CORE = (0, 226, 255)
+    _SNAP_GUIDE_HALO = (0, 0, 0, 150)
     # Shared-boundary handles: four corners plus one rotation handle above the
     # top edge. The radius matches the composition frame so both surfaces feel
     # the same under the pointer.
@@ -308,6 +336,11 @@ class _PreviewCanvasLabel(QLabel):
         self._drag_corner: int | None = None
         self._drag_origin_transform = None
         self._drag_pointer_display: tuple[float, float] | None = None
+        # Canvas-edge snapping: session-only interaction state for the current
+        # drag. ``_snap_edges`` lists the canvas edges the current draft really
+        # aligns with, so the guides and the committed Transform come from one
+        # computation and are never re-derived at the commit boundary.
+        self._snap_edges: tuple[CanvasSnapEdge, ...] = ()
         # Canvas multi-selection view: every hittable video object on the
         # current frame plus the selection membership the Workspace published.
         self._canvas_selection: CanvasSelectionProjection | None = None
@@ -424,6 +457,7 @@ class _PreviewCanvasLabel(QLabel):
                     text,
                 )
         self._paint_canvas_selection(painter, canvas_box)
+        self._paint_canvas_snap_guides(painter, canvas_box)
         self._paint_composition_frame(painter, canvas_box)
         self._paint_crop_overlay(painter, canvas_box)
         self._paint_mask_overlay(painter, canvas_box)
@@ -645,6 +679,17 @@ class _PreviewCanvasLabel(QLabel):
             )
         if projection == self._compositing_projection:
             return
+        if (
+            projection is not None
+            and self._compositing_projection is not None
+            and replace(
+                projection,
+                local_time=self._compositing_projection.local_time,
+            )
+            == self._compositing_projection
+        ):
+            self._follow_compositing_instant(projection)
+            return
         if self._drag_mode is not None:
             # A projection/identity/revision refresh discards any in-flight draft
             # without side effects (Contract §9 stale rule).
@@ -660,6 +705,47 @@ class _PreviewCanvasLabel(QLabel):
 
     def clear_compositing_projection(self) -> None:
         self.set_compositing_projection(None)
+
+    def set_compositing_local_time(self, local_time: Time) -> None:
+        """Advance the bound editor projection's Clip-local instant only.
+
+        The accepted Program position owns the instant; the overlay never
+        derives it. Rebinding the whole projection (and with it the Inspector
+        panels) is not needed for a seek, so this keeps one source of truth for
+        the geometry and no second time owner.
+        """
+
+        if not isinstance(local_time, Time):
+            raise TypeError("local_time must be a Time")
+        projection = self._compositing_projection
+        if projection is None or projection.local_time == local_time:
+            return
+        self.set_compositing_projection(
+            replace(projection, local_time=local_time)
+        )
+
+    def _follow_compositing_instant(
+        self, projection: ClipCompositingEditorProjection
+    ) -> None:
+        """Adopt a new Clip-local instant without rebinding the projection.
+
+        The visible geometry is instant scoped: a Crop entry with a persistent
+        ``active_range`` participates only during its own span. When the new
+        instant resolves a different visible window, any live composition draft
+        and its guide were computed against the previous picture, so they are
+        dropped through the ordinary stale rule instead of being committed.
+        An instant change that resolves the same window (for example playback
+        advancing inside one Crop span, or a Clip without Crop) keeps the
+        gesture untouched.
+        """
+
+        previous = self._compositing_projection
+        self._compositing_projection = projection
+        if previous is not None and self._drag_mode is not None:
+            if _visible_window(previous) != _visible_window(projection):
+                self._cancel_composition_drag()
+                return
+        self.update()
 
     def set_mask_overlay(self, mask: EffectMask | None) -> None:
         """Show the selected effect's static mask outline (presentation only)."""
@@ -706,6 +792,78 @@ class _PreviewCanvasLabel(QLabel):
 
     def is_dragging_composition(self) -> bool:
         return self._drag_mode is not None
+
+    # --- Canvas edge snapping and guides --------------------------------
+
+    def snap_edges(self) -> tuple[CanvasSnapEdge, ...]:
+        """Return the canvas edges the live drag really aligns with."""
+
+        return self._snap_edges
+
+    def snap_guide_lines(
+        self,
+    ) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
+        """Return the visible snap guides as widget-space line segments.
+
+        A guide sits exactly on the Program canvas boundary it belongs to (the
+        same shared display mapping the gesture used), extended a little past
+        the canvas into the surrounding edit space and clamped to this widget.
+        Guides are paint-only: they are not hit targets, do not join the
+        Project, the Program frame or the Export result.
+        """
+
+        canvas = self._overlay_canvas()
+        if canvas is None or not self._snap_edges:
+            return ()
+        scale, box = self._display_scale()
+        if scale <= 0.0 or box.isEmpty():
+            return ()
+        canvas_w, canvas_h = canvas_display_extent(canvas)
+        left = float(box.x())
+        right = float(box.x()) + float(canvas_w) * scale
+        top = float(box.y())
+        bottom = float(box.y()) + float(canvas_h) * scale
+        area = self.rect()
+        overshoot = self._SNAP_GUIDE_OVERSHOOT
+        lines: list[tuple[tuple[float, float], tuple[float, float]]] = []
+        for edge in self._snap_edges:
+            if edge.is_vertical:
+                x = left if edge is CanvasSnapEdge.LEFT else right
+                start = max(float(area.top()), top - overshoot)
+                end = min(float(area.bottom()), bottom + overshoot)
+                lines.append(((x, start), (x, end)))
+                continue
+            y = top if edge is CanvasSnapEdge.TOP else bottom
+            start = max(float(area.left()), left - overshoot)
+            end = min(float(area.right()), right + overshoot)
+            lines.append(((start, y), (end, y)))
+        return tuple(lines)
+
+    def _paint_canvas_snap_guides(
+        self, painter: QPainter, canvas_box: QRect
+    ) -> None:
+        if canvas_box.isEmpty():
+            return
+        lines = self.snap_guide_lines()
+        if not lines:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        # A dark halo under a bright core keeps the guide readable over both a
+        # bright and a dark picture, using the same overlay-only palette as the
+        # rest of the Program Monitor decorations.
+        for color, width in (
+            (QColor(*self._SNAP_GUIDE_HALO), 3.0),
+            (QColor(*self._SNAP_GUIDE_CORE), 1.2),
+        ):
+            pen = QPen(color)
+            pen.setWidthF(width)
+            painter.setPen(pen)
+            for start, end in lines:
+                painter.drawLine(
+                    QPointF(start[0], start[1]), QPointF(end[0], end[1])
+                )
+        painter.restore()
 
     def _active_composition_projection(
         self,
@@ -830,6 +988,7 @@ class _PreviewCanvasLabel(QLabel):
         self._drag_mode, self._drag_corner = hit
         self._drag_origin_transform = projection.transform
         self._draft_transform = projection.transform
+        self._snap_edges = ()
         self._drag_pointer_display = self._widget_to_display(pos.x(), pos.y())
         self.composition_drag_changed.emit(True)
         self.update()
@@ -862,7 +1021,15 @@ class _PreviewCanvasLabel(QLabel):
     def _move_composition_drag(
         self, event: QEvent, projection: ClipCompositingEditorProjection
     ) -> None:
-        """Update one in-flight single-Clip composition drag draft."""
+        """Update one in-flight single-Clip composition drag draft.
+
+        The candidate is always derived from the gesture origin and the whole
+        pointer delta (or the pointer's absolute distance for a corner), never
+        from the previously snapped frame, so a boundary cannot accumulate
+        drift. Snapping only rewrites the presentation draft: it never writes
+        Project, history, revision or dirty, and the release still emits the one
+        commit the gesture would have emitted without it.
+        """
 
         pos = event.position()
         display_x, display_y = self._widget_to_display(pos.x(), pos.y())
@@ -874,7 +1041,7 @@ class _PreviewCanvasLabel(QLabel):
                 assert origin_pointer is not None
                 delta_x = display_x - origin_pointer[0]
                 delta_y = display_y - origin_pointer[1]
-                self._draft_transform = replace(
+                raw = replace(
                     origin,
                     position_x=(
                         origin.position_x + display_delta_to_fraction(delta_x)
@@ -891,13 +1058,51 @@ class _PreviewCanvasLabel(QLabel):
                     display_x=display_x,
                     display_y=display_y,
                 )
-                self._draft_transform = replace(origin, scale=scale)
+                raw = replace(origin, scale=scale)
         except CoreError:
             # Invalid drafts cancel the whole gesture, including any earlier
             # valid movement. A later release must not commit a partial draft.
             self._cancel_composition_drag()
             return
+        snapped = self._snap_draft(projection, raw)
+        self._draft_transform = snapped.transform
+        self._snap_edges = snapped.edges
         self.update()
+
+    def _snap_draft(
+        self, projection: ClipCompositingEditorProjection, raw: ClipTransform
+    ) -> CanvasEdgeSnap:
+        """Apply canvas-edge snapping to one raw pointer candidate.
+
+        The two logical-pixel thresholds are converted with this widget's own
+        display mapping (widget pixels per canvas display pixel), so the felt
+        distance is the same at every monitor zoom and DPI and the values never
+        become project pixels. A translate gesture may snap both axes; a corner
+        scale gesture keeps its single uniform scale degree of freedom and can
+        therefore align at most one edge.
+        """
+
+        scale, _ = self._display_scale()
+        if scale <= 0.0:
+            return CanvasEdgeSnap(raw, ())
+        enter_display = CANVAS_SNAP_ENTER_PIXELS / scale
+        exit_display = CANVAS_SNAP_EXIT_PIXELS / scale
+        if self._drag_mode == "body":
+            return snap_transform_to_canvas_edges(
+                projection,
+                candidate=raw,
+                retained_edges=self._snap_edges,
+                enter_display=enter_display,
+                exit_display=exit_display,
+            )
+        retained = self._snap_edges[0] if len(self._snap_edges) == 1 else None
+        return snap_scale_to_canvas_edges(
+            projection,
+            candidate=raw,
+            retained_edge=retained,
+            enter_display=enter_display,
+            exit_display=exit_display,
+        )
 
     def mouseReleaseEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         if self._crop_handle is not None:
@@ -925,6 +1130,7 @@ class _PreviewCanvasLabel(QLabel):
         self._draft_transform = None
         self._drag_origin_transform = None
         self._drag_pointer_display = None
+        self._snap_edges = ()
         self.update()
         self.composition_drag_changed.emit(False)
         if (
@@ -1178,6 +1384,7 @@ class _PreviewCanvasLabel(QLabel):
         self._draft_transform = None
         self._drag_origin_transform = None
         self._drag_pointer_display = None
+        self._snap_edges = ()
         self.update()
         if was_dragging:
             self.composition_drag_changed.emit(False)
@@ -1517,6 +1724,7 @@ class _PreviewCanvasLabel(QLabel):
             self._drag_corner = None
             self._drag_origin_transform = projection.transform
             self._draft_transform = projection.transform
+            self._snap_edges = ()
             self._drag_pointer_display = pressed_display
             self.composition_drag_changed.emit(True)
             self.update()
@@ -5696,6 +5904,17 @@ class ReferencePreviewPanel(QWidget):
     ) -> ClipCompositingEditorProjection | None:
         return self._preview_label.compositing_projection()
 
+    def set_clip_compositing_local_time(self, local_time: Time) -> None:
+        """Advance the overlay's Clip-local instant without rebinding panels.
+
+        A seek changes only the instant the overlay's Crop-aware geometry is
+        resolved at. The numeric/effect/Keyframe Inspector state and any typed
+        draft stay untouched, so no full Inspector re-projection happens on a
+        seek.
+        """
+
+        self._preview_label.set_compositing_local_time(local_time)
+
     def set_canvas_selection_projection(
         self, selection: CanvasSelectionProjection | None
     ) -> None:
@@ -5821,6 +6040,18 @@ class ReferencePreviewPanel(QWidget):
 
     def is_dragging_composition(self) -> bool:
         return self._preview_label.is_dragging_composition()
+
+    def canvas_snap_edges(self) -> tuple[CanvasSnapEdge, ...]:
+        """Return the canvas edges the live composition drag aligns with."""
+
+        return self._preview_label.snap_edges()
+
+    def canvas_snap_guide_lines(
+        self,
+    ) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
+        """Return the live snap guides as widget-space line segments."""
+
+        return self._preview_label.snap_guide_lines()
 
     def preview_canvas_label(self) -> _PreviewCanvasLabel:
         return self._preview_label

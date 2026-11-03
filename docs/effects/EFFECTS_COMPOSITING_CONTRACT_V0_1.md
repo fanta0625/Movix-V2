@@ -286,7 +286,7 @@ Transition {
 - **越界拒绝**：候选 `position_x`/`position_y` 在构造 `ClipTransform` **之前**按 Core 同一个 `CLIP_TRANSFORM_POSITION_LIMIT` 校验；越界返回结构化原因 `clip_alignment_position_out_of_range` 并向用户显示准确说明，既不抛异常也不静默钳制，Project/history/dirty/revision 保持不变。完全不可见时返回 `clip_alignment_not_visible`。
 - **已动画参数**：对齐复用 `SetClipTransform` 的显式 keyframe 政策——当前帧有点则更新该点，已动画但无点则拒绝且不自动建点。
 - **对象范围**：仅当恰好一个视频片段被选中且其 compositing projection 有效时可用；多选、无选择、无可见区域一律不可用或明确拒绝，不伪造成功。
-- **范围外**：多对象分布/等距、吸附线与碰撞后自动换轨不在本批。
+- **范围外**：多对象分布/等距、碰撞后自动换轨不在本批；画布边缘吸附与辅助线已由 §3.7.4 单独交付，不改变本节六向对齐的语义。
 
 ### 3.7.3 入场/出场动画预设（2026-10-27 交付）
 
@@ -307,6 +307,50 @@ Transition {
 - 入口只在一个视频片段拥有 compositing 且轨道未锁定时出现；无选择、多选、纯音频片段或锁轨一律隐藏/禁用，不显示无法生效的按钮。
 - 范围外：自定义曲线、强调/循环动画、自动关键帧。
 
+
+### 3.7.4 画布边缘吸附与辅助线（2026-11-03 交付）
+
+单个被选中的 Video Clip 在 Program Monitor 内**平移**或**拖动控制点等比缩放**时，接近输出画布四条边会自动精确对齐并显示对应辅助线。它不是新的构图算法，也不建立第二套 Transform 或第二套合成：候选复用 `movix.ui._compositing_editor` 的同一条前向映射与 `visible_bounds_display`（§3.7.2 的对齐口径），草稿仍是当前手势的 session-only 值，提交仍走既有 `SetClipTransform` 命令。
+
+**几何口径**
+
+- 吸附目标只有 `ProgramCanvas` 的四条边界（`0`、canvas display 宽/高，即 `width_pixels × pixel_aspect_ratio` 与 `height_pixels`）。不含画布中心线、其他 Clip 边界、网格、旋转角或轨道边界。
+- 被测边界 = `visible_bounds_display`：`source display extent`（含 `VideoDisplayTransform` 换轴与源 PAR）× `ClipTransform.scale`、按 `rotation` 旋转、按 `mirror_horizontal` 镜像后，与当前 Clip-local 时刻生效的 Crop 窗口求交，再取**轴对齐外接框**。因此旋转画面的斜边不会被说成与画布边平行，只对齐其外接框；Crop、PAR、镜像与旋转全部沿用同一份 owner 数据，不逐帧扫描不透明像素，也不用原始媒体尺寸。
+- 该 Clip-local 时刻由 app 投影随 `ClipCompositingEditorProjection.local_time` 发布（与关键帧 Inspector、§3.7.2 对齐同一 `program_time - clip_range.start` 约定，规则 owner 为 `movix.app.clip_compositing.clip_local_time`）；overlay 不自行推算时间。
+- **时刻随已接受 Program 位置同步**：单选构图投影由选择/revision 绑定，时刻则来自唯一已接受交互位置；`_route_preview_playhead` 接受一次 Program 位置并发布渲染 envelope 时，同一路径只推进该投影的 Clip-local 时刻（`set_clip_compositing_local_time`），不重新绑定投影、不重算数值/效果/关键帧 Inspector、也不引入 timer 或第二时间 owner。因此选中 Clip 后 seek 跨过 Crop 的 `active_range` 无需重新选择或重开 Inspector，吸附即按当前可见边界计算。失败、阻塞或过期的 seek 不产生已接受位置，因而绝不发布新的有效时刻。
+
+**平移**
+
+- 横、纵两轴各自独立求解候选（左/右、上/下），同一拖动可同时吸附两轴。
+- 每个候选的修正量是可见外接框到该画布边的有符号 display 距离，按 §3.7.2 的 `limit_denominator(1e6)` 转成精确 `Fraction` 加到 `position`；`scale`/`rotation`/`mirror_horizontal` 原样保留。
+- 只改 `position`，不做自动翻译以外的动作（不改 scale、不旋转、不重排层序）。
+
+**等比缩放**
+
+- 沿用既有控制点约束：锚点仍是 source display 中心，只有 `scale` 一个自由度，`position` 不动。因此**至多吸附一条边**；不为同时贴合多条边而拉伸或额外平移。其余三条边按同一比例绕中心随之移动，不是保持不动。
+- 在纯等比缩放中每条可见边界都按比例绕中心移动，故每条边都有闭式解；候选 `scale` 先按 Core `CLIP_TRANSFORM_SCALE_MIN/MAX` 校验，再构造 `ClipTransform`，越界候选直接不参与而非钳制。
+- 多个候选并存时取修正距离最小者；修正距离统一取"被对齐的那条可见边界移动的 display 距离"，与平移同一种量纲。最终只报告并绘制真正采用的那一条边；即使某次等比缩放恰好让第二条边也落在画布边上，也不冒充第二个候选。
+
+**阈值与滞回**
+
+- 进入 8、退出 12 个 **Qt 逻辑像素**，owner 为 `movix.ui._compositing_editor` 的 `CANVAS_SNAP_ENTER_PIXELS` / `CANVAS_SNAP_EXIT_PIXELS`。overlay 用自身显示映射（widget 逻辑像素 / canvas display 像素，已含 monitor zoom）换算后再调用几何，因此同一手感在任意 zoom 与 DPI 下成立，工程画布像素从不作为固定阈值。
+- 已吸附的边在退出距离内保持吸附，其他边须从进入距离进入。最长修正量为退出距离，不会出现远距离"吸走"。
+- 有效候选按修正距离取最小；距离相等时按固定顺序（左先于右、上先于下）决定，绝不依赖滞回状态、指针路径或浮点噪声。
+- 候选每帧都由**手势原点 + 完整指针位移**（缩放为指针绝对距离）重新计算，不以上一帧已吸附结果累加，因此连续往返不会粘滞或累积漂移；对已吸附候选再做一次吸附结果不变（幂等）。
+- 无有效候选时保持原始指针候选，不引入 fallback 或静默修正。
+
+**辅助线与生命周期**
+
+- 辅助线沿被吸附的画布边绘制，向画布外延伸 12 逻辑像素（钳制在 Preview 控件内），使用既有 overlay 绘制层：深色描边 + 亮色核心，保证亮/暗画面上都可辨认。
+- 辅助线只在当前有效吸附期间存在，绘制在构图框与控制点**之下**，不参与命中测试，不遮挡控制点，不写入 `_current_pixmap`，也不进入 Program 像素或 Export 结果。
+- 松手、Escape/取消、切换选择、关闭/切换工程、投影重绑（revision/身份/几何变化）、控件隐藏或提交被拒绝后立即清除。
+- **时刻变化与活动手势**：seek 推进 `local_time` 时，若新时刻解析出的可见窗口（参与 Crop 的交集）与手势计算时不同，该手势的候选与辅助线已不属于当前画面，按既有 stale 规则立即丢弃草稿、清除辅助线且不提交零 mutation；若窗口不变（无 Crop、区间内推进或播放推进），手势与草稿保持不变，避免播放中或无关时刻变化造成的抖动。
+- 吸附与辅助线不写入 Project/history/revision/dirty，不新增持久字段、设置或 translator；一次有效手势仍只产生一次提交与一次 Undo。
+- 锁轨、stale、动画参数准入与越界候选沿用既有规则：吸附只改写草稿候选，不提供绕过命令边界的路径，被拒绝时零 mutation。
+
+**范围外**
+
+- 只覆盖单选 Video Clip 的平移与既有控制点等比缩放。多选批量变换（§9.5）、旋转手柄、中心线/其他对象/网格吸附、碰撞自动换轨与吸附灵敏度设置不在本批。
 
 ## 4. Project JSON 编码边界
 

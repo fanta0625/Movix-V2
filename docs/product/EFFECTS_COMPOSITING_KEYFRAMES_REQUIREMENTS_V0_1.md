@@ -200,6 +200,7 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 | `FXK-REQ-053B` | 用户可以选中单个 Video Clip，在 Program Monitor 内拖动构图框移动素材、拖动控制点等比缩放；也可在设置面板精确设置同一 Clip Transform 的位置与缩放。两种入口写入同一份 Clip-owned 持久参数，成功提交可 Undo/Redo、Save/Reopen 并正确影响 dirty；未提交拖动与取消不写 Project。 |
 | `FXK-REQ-053C` | 编辑框与控制点可超出节目画布边界，但保持在 Movix 窗口内的 Preview 编辑区域可见、可操作；画布外须有可查看/可操作的编辑空间，必要时可缩放监看视图。编辑框、控制点、画布外素材均不进入最终 Program 像素或 Export；不要求悬浮到应用窗口外。监看视图缩放不改变持久 Transform。 |
 | `FXK-REQ-053D` | 上层素材只在自身实际覆盖区域参与合成；覆盖区域外不因该层填黑而遮住下层。默认 Opacity 为 100%，只在用户降低时于上层覆盖区域内混合；所有层均未覆盖的 Canvas 区域显示节目黑背景。 |
+| `FXK-REQ-053E` | 同一拖动中，视频可见边界接近输出画布四条边时自动精确对齐并显示对应辅助线：平移可同时吸附横纵两轴，控制点等比缩放保持既有比例与锚点、只调整同一缩放自由度并至多贴合一条边。阈值按 Preview 显示空间衡量（进入 8、退出 12 个 Qt 逻辑像素），monitor zoom 与 DPI 不改变手感；无有效候选时按原始指针继续拖动，不引入自动修正。吸附目标只有输出画布边界，不含中心线、其他 Clip、网格或旋转角。吸附与辅助线是当前手势的临时状态，不写 Project/history/revision/dirty，不进入 Preview/Export 像素，取消、松手、切换选择或失去有效手势即清除；松手只提交最终 Transform，一次有效手势最多一次 Undo。多选批量变换不含吸附。 |
 | `FXK-REQ-054` | Normal是普通上层覆盖语义并受唯一Clip Opacity控制；Opacity的中性/默认状态必须明确且可重复。 |
 | `FXK-REQ-055` | Multiply、Screen与Overlay分别作为三个明确内置blend mode提供；产品应以可观察画面和名称区分，本文不锁定数学实现。 |
 | `FXK-REQ-056` | 首次P1只提供Normal、Multiply、Screen、Overlay四种模式；未知模式不得fallback到Normal后冒充可靠结果。 |
@@ -424,6 +425,7 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 | `FXK-SC-009` stack entry四动作 | 对同一crop/blur/sharpen entry执行disable、enable、reset、bypass、delete及Undo | 动作适用对象和持久性不同且文案准确；Undo恢复；bypass不dirty；Transform/Opacity不出现这些stack动作 | `FXK-REQ-041`–`FXK-REQ-046` |
 | `FXK-SC-010` stack重排与固定处理顺序 | 建立crop、blur、sharpen -> 改变stack顺序 -> 调整Transform和Clip Opacity | stack重排产生可理解差异；固定执行“stack -> Transform -> Clip Opacity/blend”；Preview/Export同序 | `FXK-REQ-047`–`FXK-REQ-048`、`FXK-REQ-058` |
 | `FXK-SC-011A` 原尺寸、裁切与编辑框 | 在 640x320 Canvas 中居中叠加 160x160 上层与 640x320 下层；再换用大于 Canvas 的上层；拖框移动/等比缩放并在设置面板修改同一参数，Undo/Redo、Save/Reopen | 小素材显示为 160x160，大素材默认保持原尺寸并裁切；上层区域外显示下层；上层默认不半透明。框和手柄可越出 Canvas 但不越出应用窗口，画布外素材不进入导出；监看缩放不改 Project，两入口提交同一 Transform | `FXK-REQ-053A`–`FXK-REQ-053D` |
+| `FXK-SC-011B` 画布边缘吸附 | 选中单层、边界接近画布四条边 -> 平移/等比缩放 -> 松手 -> Undo/Redo、Save/Reopen | 可见边界精确贴合画布边并显示该边辅助线；缩放保持比例与锚点；阈值按显示空间、zoom 不改变手感；无候选时按指针继续；取消/切选择清除辅助线且零事务；辅助线不出现在 Preview/Export | `FXK-REQ-053E` |
 | `FXK-SC-011` 四种blend | 上下两层有效Video Clip -> 依次选择Normal/Multiply/Screen/Overlay并调Clip Opacity | 四种结果可区分；gap显示下层；保存重开一致 | `FXK-REQ-052`–`FXK-REQ-060` |
 | `FXK-SC-012` 矩形mask | blur添加rectangle mask -> 调position/size/feather/invert | 只有mask区域受blur；静态参数可撤销保存；窗口zoom不改Project | `FXK-REQ-062`–`FXK-REQ-070` |
 | `FXK-SC-013` 椭圆mask | sharpen添加ellipse mask -> 羽化并反转 | 形状、羽化和反转结果可理解；只影响关联sharpen | `FXK-REQ-063`–`FXK-REQ-066` |

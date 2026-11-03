@@ -32,6 +32,7 @@ from movix.ui._compositing_editor import (
     crop_handle_display_points,
     crop_insets_from_display_point,
     crop_window_display_points,
+    display_delta_to_fraction,
     display_point_in_quad,
     display_point_to_source_normalized,
     effect_crop_window,
@@ -48,6 +49,8 @@ def _projection(
     source_width: Fraction = Fraction(1920),
     source_height: Fraction = Fraction(1080),
     canvas: ProgramCanvas | None = None,
+    local_time: Time = Time.zero(),
+    effects: tuple[ClipEffect, ...] = (),
 ) -> ClipCompositingEditorProjection:
     return ClipCompositingEditorProjection(
         clip_id="clip-1",
@@ -59,6 +62,8 @@ def _projection(
         source_display_width=source_width,
         source_display_height=source_height,
         canvas=canvas or ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        local_time=local_time,
+        effects=effects,
     )
 
 
@@ -603,3 +608,350 @@ def test_mirrored_crop_drag_edits_the_same_source_inset() -> None:
     assert candidate.left == 0
     assert candidate.top == 0
     assert candidate.bottom == 0
+
+
+# --- Canvas edge snapping (Program Monitor drag and scale) -------------------
+
+def _snap_projection(
+    transform: ClipTransform = ClipTransform(),
+    *,
+    source_width: Fraction = Fraction(640),
+    source_height: Fraction = Fraction(360),
+    canvas: ProgramCanvas | None = None,
+    effects: tuple[ClipEffect, ...] = (),
+    local_time: Time = Time.zero(),
+) -> ClipCompositingEditorProjection:
+    """One editor projection bound to the instant a snap measures."""
+
+    return _projection(
+        transform,
+        source_width=source_width,
+        source_height=source_height,
+        canvas=canvas,
+        local_time=local_time,
+        effects=effects,
+    )
+
+
+def _snap_bounds(
+    projection: ClipCompositingEditorProjection,
+    transform: ClipTransform | None = None,
+) -> tuple[float, float, float, float]:
+    from movix.ui._compositing_editor import visible_bounds_display
+
+    target = projection if transform is None else replace(
+        projection, transform=transform
+    )
+    bounds = visible_bounds_display(
+        target, local_time=projection.local_time
+    )
+    assert bounds is not None
+    return bounds
+
+
+def test_edge_snap_aligns_each_canvas_edge_exactly() -> None:
+    from movix.ui._compositing_editor import (
+        CanvasSnapEdge,
+        snap_transform_to_canvas_edges,
+    )
+
+    projection = _snap_projection()
+    canvas_w, canvas_h = canvas_display_extent(projection.canvas)
+    candidates = (
+        (CanvasSnapEdge.LEFT, ClipTransform(position_x=Fraction(-640 + 3))),
+        (CanvasSnapEdge.RIGHT, ClipTransform(position_x=Fraction(640 - 3))),
+        (CanvasSnapEdge.TOP, ClipTransform(position_y=Fraction(-360 - 3))),
+        (CanvasSnapEdge.BOTTOM, ClipTransform(position_y=Fraction(360 - 3))),
+    )
+    for edge, candidate in candidates:
+        snapped = snap_transform_to_canvas_edges(
+            projection, candidate=candidate
+        )
+        assert snapped.edges == (edge,)
+        assert snapped.transform.scale == candidate.scale
+        assert snapped.transform.rotation_degrees_cw == (
+            candidate.rotation_degrees_cw
+        )
+        assert snapped.transform.mirror_horizontal == (
+            candidate.mirror_horizontal
+        )
+        min_x, min_y, max_x, max_y = _snap_bounds(projection, snapped.transform)
+        if edge is CanvasSnapEdge.LEFT:
+            assert min_x == pytest.approx(0.0, abs=1e-3)
+            assert snapped.transform.position_x != candidate.position_x
+        elif edge is CanvasSnapEdge.RIGHT:
+            assert max_x == pytest.approx(float(canvas_w), abs=1e-3)
+            assert snapped.transform.position_x != candidate.position_x
+        elif edge is CanvasSnapEdge.TOP:
+            assert min_y == pytest.approx(0.0, abs=1e-3)
+            assert snapped.transform.position_y != candidate.position_y
+        else:
+            assert max_y == pytest.approx(float(canvas_h), abs=1e-3)
+            assert snapped.transform.position_y != candidate.position_y
+
+
+def test_edge_snap_hysteresis_enters_at_eight_and_exits_at_twelve() -> None:
+    from movix.ui._compositing_editor import (
+        CANVAS_SNAP_ENTER_PIXELS,
+        CANVAS_SNAP_EXIT_PIXELS,
+        CanvasSnapEdge,
+        snap_transform_to_canvas_edges,
+    )
+
+    assert (CANVAS_SNAP_ENTER_PIXELS, CANVAS_SNAP_EXIT_PIXELS) == (8.0, 12.0)
+    projection = _snap_projection()
+    for distance, enters, keeps in (
+        (CANVAS_SNAP_ENTER_PIXELS - 1.0, True, True),
+        (CANVAS_SNAP_ENTER_PIXELS, True, True),
+        (CANVAS_SNAP_ENTER_PIXELS + 1.0, False, True),
+        (CANVAS_SNAP_EXIT_PIXELS, False, True),
+        (CANVAS_SNAP_EXIT_PIXELS + 1.0, False, False),
+    ):
+        candidate = ClipTransform(
+            position_x=Fraction(-640) + Fraction(distance)
+        )
+        fresh = snap_transform_to_canvas_edges(
+            projection, candidate=candidate
+        )
+        retained = snap_transform_to_canvas_edges(
+            projection,
+            candidate=candidate,
+            retained_edges=(CanvasSnapEdge.LEFT,),
+        )
+        assert fresh.edges == ((CanvasSnapEdge.LEFT,) if enters else ())
+        assert retained.edges == ((CanvasSnapEdge.LEFT,) if keeps else ())
+
+
+def test_edge_snap_prefers_the_smallest_correction_and_ties_stably() -> None:
+    from movix.ui._compositing_editor import (
+        CanvasSnapEdge,
+        snap_transform_to_canvas_edges,
+    )
+
+    # A picture wider than the canvas has both horizontal boundaries close to a
+    # canvas edge; the smaller correction wins, not the declaration order.
+    wider = _snap_projection(source_width=Fraction(1929))
+    assert snap_transform_to_canvas_edges(
+        wider, candidate=ClipTransform(position_x=Fraction(1))
+    ).edges == (CanvasSnapEdge.LEFT,)
+    assert snap_transform_to_canvas_edges(
+        wider, candidate=ClipTransform(position_x=Fraction(-1))
+    ).edges == (CanvasSnapEdge.RIGHT,)
+    # An exact tie keeps the fixed order (left before right).
+    tied = _snap_projection(source_width=Fraction(1928))
+    tie = snap_transform_to_canvas_edges(tied, candidate=ClipTransform())
+    assert tie.edges == (CanvasSnapEdge.LEFT,)
+    assert tie.transform.position_x == Fraction(4)
+
+
+def test_edge_snap_can_align_both_axes_in_one_drag() -> None:
+    from movix.ui._compositing_editor import (
+        CanvasSnapEdge,
+        snap_transform_to_canvas_edges,
+    )
+
+    snapped = snap_transform_to_canvas_edges(
+        _snap_projection(),
+        candidate=ClipTransform(
+            position_x=Fraction(-640) + Fraction(4),
+            position_y=Fraction(-360) - Fraction(6),
+        ),
+    )
+    assert snapped.edges == (CanvasSnapEdge.LEFT, CanvasSnapEdge.TOP)
+    assert snapped.transform.position_x == Fraction(-640)
+    assert snapped.transform.position_y == Fraction(-360)
+
+
+def test_edge_snap_is_idempotent_and_never_moves_far() -> None:
+    from movix.ui._compositing_editor import (
+        CanvasSnapEdge,
+        snap_transform_to_canvas_edges,
+    )
+
+    projection = _snap_projection()
+    candidate = ClipTransform(position_x=Fraction(-640) + 5)
+    once = snap_transform_to_canvas_edges(
+        projection, candidate=candidate
+    )
+    assert once.edges == (CanvasSnapEdge.LEFT,)
+    # Re-snapping a snapped candidate changes nothing, so repeatedly feeding the
+    # gesture's own result cannot accumulate drift.
+    again = snap_transform_to_canvas_edges(
+        projection, candidate=once.transform, retained_edges=once.edges
+    )
+    assert again.transform == once.transform
+    assert again.edges == once.edges
+    # A snap only ever corrects by the exit distance, never by more.
+    assert abs(
+        once.transform.position_x - candidate.position_x
+    ) <= Fraction(12)
+
+
+def test_edge_snap_geometry_follows_crop_par_mirror_and_rotation() -> None:
+    from movix.ui._compositing_editor import (
+        CanvasSnapEdge,
+        snap_transform_to_canvas_edges,
+        visible_quad_display,
+    )
+
+    # Crop removes the source display left half, so the visible left boundary is
+    # the cropped edge and not the admitted source rectangle edge.
+    cropped = _snap_projection(
+        effects=(
+            ClipEffect(
+                id="crop-1",
+                kind=ClipEffectKind.CROP,
+                params=CropEffectParams(left=Fraction(1, 2)),
+            ),
+        )
+    )
+    assert _snap_bounds(cropped) == pytest.approx((960.0, 360.0, 1280.0, 720.0))
+    cropped_snap = snap_transform_to_canvas_edges(
+        cropped,
+        candidate=ClipTransform(position_x=Fraction(-960) + Fraction(4)),
+    )
+    assert cropped_snap.edges == (CanvasSnapEdge.LEFT,)
+    assert cropped_snap.transform.position_x == Fraction(-960)
+
+    # A non-square pixel aspect only changes the source display extent; the snap
+    # still measures against the canvas display grid.
+    anamorphic = _snap_projection(
+        source_width=Fraction(1280),
+        source_height=Fraction(360),
+        canvas=ProgramCanvas(1920, 1080, Fraction(2, 1)),
+    )
+    assert canvas_display_extent(anamorphic.canvas) == (
+        Fraction(3840),
+        Fraction(1080),
+    )
+    par_snap = snap_transform_to_canvas_edges(
+        anamorphic,
+        candidate=ClipTransform(position_x=Fraction(-1280) + Fraction(5)),
+    )
+    assert par_snap.edges == (CanvasSnapEdge.LEFT,)
+    assert _snap_bounds(anamorphic, par_snap.transform)[0] == pytest.approx(
+        0.0, abs=1e-3
+    )
+
+    # Mirror flips the visible window and rotation aligns the axis-aligned
+    # bounding box: the slanted corners never claim to be canvas parallel.
+    rotated = _snap_projection(
+        ClipTransform(rotation_degrees_cw=Fraction(30), mirror_horizontal=True)
+    )
+    quad = visible_quad_display(rotated, local_time=Time.zero())
+    candidate = ClipTransform(
+        rotation_degrees_cw=Fraction(30),
+        mirror_horizontal=True,
+        position_x=display_delta_to_fraction(
+            -min(point[0] for point in quad) + 2.0
+        ),
+    )
+    rotated_snap = snap_transform_to_canvas_edges(
+        rotated, candidate=candidate
+    )
+    assert rotated_snap.edges == (CanvasSnapEdge.LEFT,)
+    after = visible_quad_display(
+        replace(rotated, transform=rotated_snap.transform),
+        local_time=Time.zero(),
+    )
+    leftmost = min(point[0] for point in after)
+    assert leftmost == pytest.approx(0.0, abs=1e-3)
+    assert sum(
+        1 for point in after if abs(point[0] - leftmost) < 1e-6
+    ) == 1
+    assert sorted(point[0] for point in after)[1] > 100.0
+
+
+def test_snap_of_an_invisible_picture_creates_no_candidate() -> None:
+    from movix.ui._compositing_editor import (
+        snap_scale_to_canvas_edges,
+        snap_transform_to_canvas_edges,
+    )
+
+    fully_cropped = _snap_projection(
+        effects=(
+            ClipEffect(
+                id="crop-left",
+                kind=ClipEffectKind.CROP,
+                params=CropEffectParams(left=Fraction(1, 2)),
+            ),
+            ClipEffect(
+                id="crop-right",
+                kind=ClipEffectKind.CROP,
+                params=CropEffectParams(right=Fraction(1, 2)),
+            ),
+        )
+    )
+    candidate = ClipTransform(position_x=Fraction(-640) + Fraction(3))
+    translation = snap_transform_to_canvas_edges(
+        fully_cropped, candidate=candidate
+    )
+    assert translation.transform == candidate
+    assert translation.edges == ()
+    scaling = snap_scale_to_canvas_edges(
+        fully_cropped, candidate=ClipTransform(scale=Fraction(3))
+    )
+    assert scaling.edges == ()
+
+
+def test_scale_snap_keeps_the_anchor_and_the_uniform_ratio() -> None:
+    from movix.ui._compositing_editor import (
+        CanvasSnapEdge,
+        snap_scale_to_canvas_edges,
+        source_center_display,
+    )
+
+    projection = _snap_projection()
+    raw = ClipTransform(scale=Fraction(299, 100))
+    snapped = snap_scale_to_canvas_edges(projection, candidate=raw)
+    # The nearest boundary at this scale is the top one; the answer is exactly
+    # one uniform scale about the unchanged centre with exactly one edge.
+    assert snapped.edges == (CanvasSnapEdge.TOP,)
+    assert snapped.transform.position_x == raw.position_x == 0
+    assert snapped.transform.position_y == raw.position_y == 0
+    assert snapped.transform.scale == Fraction(3)
+    assert snapped.transform.rotation_degrees_cw == raw.rotation_degrees_cw
+    assert source_center_display(
+        replace(projection, transform=snapped.transform)
+    ) == source_center_display(replace(projection, transform=raw))
+    min_x, min_y, max_x, max_y = _snap_bounds(
+        projection, snapped.transform
+    )
+    assert min_y == pytest.approx(0.0, abs=1e-3)
+    assert (max_y - min_y) == pytest.approx((max_x - min_x) * 9.0 / 16.0)
+
+
+def test_scale_snap_uses_the_exit_threshold_and_a_stable_tie() -> None:
+    from movix.ui._compositing_editor import (
+        CANVAS_SNAP_EXIT_PIXELS,
+        CanvasSnapEdge,
+        snap_scale_to_canvas_edges,
+    )
+
+    projection = _snap_projection()
+    short_of_top = ClipTransform(
+        scale=Fraction(3)
+        - display_delta_to_fraction(
+            (CANVAS_SNAP_EXIT_PIXELS - 2.0) / 180.0
+        )
+    )
+    assert snap_scale_to_canvas_edges(
+        projection, candidate=short_of_top
+    ).edges == ()
+    retained = snap_scale_to_canvas_edges(
+        projection,
+        candidate=short_of_top,
+        retained_edge=CanvasSnapEdge.TOP,
+    )
+    assert retained.edges == (CanvasSnapEdge.TOP,)
+    assert retained.transform.scale == Fraction(3)
+    # A tie between equally near boundaries keeps the fixed order.
+    square = _snap_projection(
+        source_width=Fraction(400),
+        source_height=Fraction(400),
+        canvas=ProgramCanvas(1080, 1080, Fraction(1, 1)),
+    )
+    tie = snap_scale_to_canvas_edges(
+        square, candidate=ClipTransform(scale=Fraction(2699, 1000))
+    )
+    assert tie.edges == (CanvasSnapEdge.LEFT,)

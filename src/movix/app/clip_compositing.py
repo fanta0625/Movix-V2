@@ -14,6 +14,8 @@ from movix.core import (
     ClipTransform,
     CoreError,
     StreamKind,
+    Time,
+    TimeRange,
     VideoElement,
 )
 from movix.ui._compositing_editor import (
@@ -21,24 +23,48 @@ from movix.ui._compositing_editor import (
     source_display_extent,
 )
 
-__all__ = ["build_clip_compositing_projection"]
+__all__ = [
+    "build_clip_compositing_projection",
+    "clip_local_time",
+]
 
 _BUILD_FAILURES = (AttributeError, CoreError, TypeError, ValueError)
+
+
+def clip_local_time(clip_range: TimeRange, program_time: Time) -> Time:
+    """Return the Clip-local instant of one accepted Program position.
+
+    This is the single rule every instant-scoped editor surface uses (the
+    keyframe Inspector, the single-object alignments and the canvas overlay's
+    Crop-aware geometry): an instant is resolved once, here, and never derived
+    again downstream.
+    """
+
+    if not isinstance(clip_range, TimeRange):
+        raise TypeError("clip_range must be a TimeRange")
+    if not isinstance(program_time, Time):
+        raise TypeError("program_time must be a Time")
+    return program_time - clip_range.start
 
 
 def build_clip_compositing_projection(
     project: object,
     clip_id: str,
     project_revision: int,
+    *,
+    program_time: Time,
 ) -> ClipCompositingEditorProjection | None:
     """Build the monitor editor projection for one selected video Clip.
 
     Reads only stable Project facts: the Clip's own compositing, its video
-    element, and the admitted physical source geometry. It never guesses a
-    missing source extent; an unresolvable geometry returns ``None`` so the
-    overlay stays hidden and the numeric fields remain unbound.
+    element, the admitted physical source geometry and the accepted Program
+    position, which resolves the Clip-local instant the projection describes.
+    It never guesses a missing source extent; an unresolvable geometry returns
+    ``None`` so the overlay stays hidden and the numeric fields remain unbound.
     """
 
+    if not isinstance(program_time, Time):
+        raise TypeError("program_time must be a Time")
     try:
         clip = project.timeline.get_clip(clip_id)
     except _BUILD_FAILURES:
@@ -52,6 +78,7 @@ def build_clip_compositing_projection(
         clip,
         track,
         project_revision,
+        local_time=clip_local_time(clip.timeline_range, program_time),
     )
 
 
@@ -61,6 +88,7 @@ def _build_clip_projection(
     track: object,
     project_revision: int,
     *,
+    local_time: Time,
     transform: ClipTransform | None = None,
 ) -> ClipCompositingEditorProjection | None:
     """Build one Clip's editor projection from an already resolved Track.
@@ -68,9 +96,13 @@ def _build_clip_projection(
     ``transform`` overrides the persistent static Transform, so the canvas
     selection view can carry the **evaluated** Transform of an animated Clip
     through the same geometry builder. Passing ``None`` keeps the persisted
-    static value, which is what the Inspector editor binds.
+    static value, which is what the Inspector editor binds. ``local_time`` is
+    the Clip-local instant the caller already resolved; the builder never
+    derives time itself.
     """
 
+    if not isinstance(local_time, Time):
+        raise TypeError("local_time must be a Time")
     compositing = getattr(clip, "compositing", None)
     if compositing is None:
         return None
@@ -125,6 +157,7 @@ def _build_clip_projection(
             source_display_width=source_width,
             source_display_height=source_height,
             canvas=project.sequence.program_settings.canvas,
+            local_time=local_time,
             effects=clip.effects,
             track_locked=track.locked,
             speed=clip.speed,

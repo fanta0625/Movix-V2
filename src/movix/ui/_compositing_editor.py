@@ -15,12 +15,14 @@ the shared compositor (Contract §6.4/§6.5).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction
 
 from movix.core import (
     CLIP_TRANSFORM_POSITION_LIMIT,
+    CLIP_TRANSFORM_SCALE_MAX,
+    CLIP_TRANSFORM_SCALE_MIN,
     AnimatableParameter,
     ClipBlendMode,
     ClipEffect,
@@ -42,6 +44,8 @@ from movix.core import (
 )
 
 __all__ = [
+    "CANVAS_SNAP_ENTER_PIXELS",
+    "CANVAS_SNAP_EXIT_PIXELS",
     "CLIP_ALIGNMENT_NOT_VISIBLE",
     "CLIP_ALIGNMENT_POSITION_OUT_OF_RANGE",
     "CROP_DRAG_INACTIVE",
@@ -49,8 +53,10 @@ __all__ = [
     "CROP_HANDLE_NAMES",
     "CROP_SOURCE_WINDOW",
     "CanvasClipTransformAnimation",
+    "CanvasEdgeSnap",
     "CanvasObject",
     "CanvasSelectionProjection",
+    "CanvasSnapEdge",
     "ClipAlignment",
     "ClipCompositingEditorProjection",
     "alignment_position_delta",
@@ -70,11 +76,24 @@ __all__ = [
     "effect_crop_window",
     "mask_boundary_points",
     "rectangle_scale_from_corner",
+    "snap_scale_to_canvas_edges",
+    "snap_transform_to_canvas_edges",
     "source_center_display",
     "source_display_extent",
     "visible_bounds_display",
     "visible_quad_display",
 ]
+
+#: Canvas-edge snap enter/exit distance in Qt logical pixels of the Program
+#: Monitor display space.
+#:
+#: Both are measured where the user sees the picture - the space the Program
+#: canvas is *displayed* in - so the interaction feels identical at every
+#: monitor zoom and DPI: the Qt overlay converts them with its own display
+#: mapping (widget pixels per canvas display pixel) before calling the geometry
+#: below. They are never canvas project pixels and never Project state.
+CANVAS_SNAP_ENTER_PIXELS = 8.0
+CANVAS_SNAP_EXIT_PIXELS = 12.0
 
 #: Refusal reasons one alignment returns instead of a candidate Transform.
 CLIP_ALIGNMENT_NOT_VISIBLE = "clip_alignment_not_visible"
@@ -145,6 +164,11 @@ class ClipCompositingEditorProjection:
     source_display_width: Fraction
     source_display_height: Fraction
     canvas: ProgramCanvas
+    #: The Clip-local instant this projection describes, resolved by the app
+    #: owner from the accepted Program position. Every time-dependent question
+    #: (which Crop entry participates, which keyframe sits on this frame) uses
+    #: this one value, so the overlay never re-derives time on its own.
+    local_time: Time
     effects: tuple[ClipEffect, ...] = ()
     bypassed_effect_id: EntityId | None = None
     track_locked: bool = False
@@ -185,6 +209,8 @@ class ClipCompositingEditorProjection:
             raise ValueError("source display extent must be positive Fractions")
         if not isinstance(self.canvas, ProgramCanvas):
             raise TypeError("canvas must be a ProgramCanvas")
+        if not isinstance(self.local_time, Time):
+            raise TypeError("local_time must be a Time")
         if not isinstance(self.effects, tuple) or any(
             not isinstance(effect, ClipEffect) for effect in self.effects
         ):
@@ -887,6 +913,293 @@ def alignment_transform(
         rotation_degrees_cw=transform.rotation_degrees_cw,
         mirror_horizontal=transform.mirror_horizontal,
     )
+
+
+class CanvasSnapEdge(str, Enum):
+    """One Program canvas edge a canvas drag can align a picture boundary with.
+
+    This is a closed presentation token: it names a canvas boundary, never a
+    persisted value, a second composition model or a second snap owner.
+    """
+
+    LEFT = "left"
+    RIGHT = "right"
+    TOP = "top"
+    BOTTOM = "bottom"
+
+    @property
+    def is_vertical(self) -> bool:
+        """True for the left/right edges, whose guide line is vertical."""
+
+        return self in (CanvasSnapEdge.LEFT, CanvasSnapEdge.RIGHT)
+
+
+@dataclass(frozen=True, slots=True)
+class CanvasEdgeSnap:
+    """One canvas drag's snapped candidate plus the edges really aligned.
+
+    ``transform`` is the complete value the gesture previews and, on release,
+    commits through the existing Transform command - the snap is computed once
+    and never re-derived at the commit boundary. ``edges`` lists only surviving
+    canvas edges (at most one per axis), so an empty tuple means "no snap" and
+    the caller keeps the raw pointer candidate.
+    """
+
+    transform: ClipTransform
+    edges: tuple[CanvasSnapEdge, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+        edges = tuple(self.edges)
+        if any(not isinstance(edge, CanvasSnapEdge) for edge in edges):
+            raise TypeError("edges must contain CanvasSnapEdge values")
+        if len({edge.is_vertical for edge in edges}) != len(edges):
+            raise ValueError("at most one snapped edge per axis")
+        object.__setattr__(self, "edges", edges)
+
+
+def _snap_limits(
+    enter_display: float, exit_display: float
+) -> tuple[float, float]:
+    """Validate one snap threshold pair, expressed in canvas display pixels."""
+
+    if not math.isfinite(enter_display) or not math.isfinite(exit_display):
+        raise ValueError("snap thresholds must be finite")
+    if enter_display <= 0.0 or exit_display < enter_display:
+        raise ValueError("snap thresholds must satisfy 0 < enter <= exit")
+    return float(enter_display), float(exit_display)
+
+
+def _retained_snap_edges(
+    values: tuple[CanvasSnapEdge, ...],
+) -> tuple[CanvasSnapEdge, ...]:
+    """Validate the edges the previous gesture step snapped to."""
+
+    edges = tuple(values)
+    if any(not isinstance(edge, CanvasSnapEdge) for edge in edges):
+        raise TypeError("retained edges must be CanvasSnapEdge values")
+    if len({edge.is_vertical for edge in edges}) != len(edges):
+        raise ValueError("at most one retained edge per axis")
+    return edges
+
+
+def _nearest_candidate(
+    distances: tuple[tuple[CanvasSnapEdge, float], ...],
+    *,
+    retained: tuple[CanvasSnapEdge, ...],
+    enter_display: float,
+    exit_display: float,
+) -> int | None:
+    """Return the index of the nearest eligible candidate on ``distances``.
+
+    An edge the gesture is already snapped to keeps its own wider exit limit,
+    which is the hysteresis that stops a boundary from flickering. Every other
+    edge must enter through the narrower enter limit. Candidates are compared
+    by absolute correction distance, and an exact tie keeps the declaration
+    order (left before right, top before bottom), so the result never depends
+    on the retained state, the pointer's transition path or float noise.
+    """
+
+    best_index: int | None = None
+    best_distance = 0.0
+    for index, (edge, distance) in enumerate(distances):
+        if not math.isfinite(distance):
+            continue
+        limit = exit_display if edge in retained else enter_display
+        if distance > limit:
+            continue
+        if best_index is None or distance < best_distance:
+            best_index = index
+            best_distance = distance
+    return best_index
+
+
+def snap_transform_to_canvas_edges(
+    projection: ClipCompositingEditorProjection,
+    *,
+    candidate: ClipTransform,
+    retained_edges: tuple[CanvasSnapEdge, ...] = (),
+    enter_display: float = CANVAS_SNAP_ENTER_PIXELS,
+    exit_display: float = CANVAS_SNAP_EXIT_PIXELS,
+) -> CanvasEdgeSnap:
+    """Return the canvas-edge snapped form of one translation candidate.
+
+    ``candidate`` is the *raw* pointer-driven Transform (origin plus the whole
+    pointer delta of this gesture), so the candidate is never derived from the
+    previously snapped frame and cannot accumulate drift. The measured boundary
+    is :func:`visible_bounds_display` - the axis-aligned box of the Crop aware,
+    PAR and mirror aware, rotated visible quad - which is the same basis the
+    single-object alignments use. A rotated picture therefore aligns its
+    bounding box; a slanted edge is never claimed to be parallel to the canvas.
+
+    Each axis is resolved independently, so one drag can snap horizontally and
+    vertically at once. Wrong-axis metrics, the center line, other Clips, grids
+    and rotation angles are deliberately absent: there is no second rule here.
+    """
+
+    if not isinstance(projection, ClipCompositingEditorProjection):
+        raise TypeError("projection must be a ClipCompositingEditorProjection")
+    if not isinstance(candidate, ClipTransform):
+        raise TypeError("candidate must be a ClipTransform")
+    retained = _retained_snap_edges(retained_edges)
+    enter, exit_ = _snap_limits(enter_display, exit_display)
+    bounds = visible_bounds_display(
+        replace(projection, transform=candidate),
+        local_time=projection.local_time,
+    )
+    if bounds is None:
+        return CanvasEdgeSnap(candidate, ())
+    min_x, min_y, max_x, max_y = bounds
+    canvas_w, canvas_h = canvas_display_extent(projection.canvas)
+    horizontal = (
+        (CanvasSnapEdge.LEFT, 0.0 - min_x),
+        (CanvasSnapEdge.RIGHT, float(canvas_w) - max_x),
+    )
+    vertical = (
+        (CanvasSnapEdge.TOP, 0.0 - min_y),
+        (CanvasSnapEdge.BOTTOM, float(canvas_h) - max_y),
+    )
+    correction_x = 0.0
+    correction_y = 0.0
+    edges: list[CanvasSnapEdge] = []
+    selected_x = _nearest_candidate(
+        tuple((edge, abs(value)) for edge, value in horizontal),
+        retained=retained,
+        enter_display=enter,
+        exit_display=exit_,
+    )
+    if selected_x is not None:
+        edges.append(horizontal[selected_x][0])
+        correction_x = horizontal[selected_x][1]
+    selected_y = _nearest_candidate(
+        tuple((edge, abs(value)) for edge, value in vertical),
+        retained=retained,
+        enter_display=enter,
+        exit_display=exit_,
+    )
+    if selected_y is not None:
+        edges.append(vertical[selected_y][0])
+        correction_y = vertical[selected_y][1]
+    if not edges:
+        return CanvasEdgeSnap(candidate, ())
+    candidate_x = candidate.position_x + display_delta_to_fraction(correction_x)
+    candidate_y = candidate.position_y + display_delta_to_fraction(correction_y)
+    # Same refusal rule as the single-object alignments: an out-of-range
+    # candidate is never clamped and never submitted, it simply does not snap.
+    if (
+        abs(candidate_x) > CLIP_TRANSFORM_POSITION_LIMIT
+        or abs(candidate_y) > CLIP_TRANSFORM_POSITION_LIMIT
+    ):
+        return CanvasEdgeSnap(candidate, ())
+    return CanvasEdgeSnap(
+        ClipTransform(
+            position_x=candidate_x,
+            position_y=candidate_y,
+            scale=candidate.scale,
+            rotation_degrees_cw=candidate.rotation_degrees_cw,
+            mirror_horizontal=candidate.mirror_horizontal,
+        ),
+        tuple(edges),
+    )
+
+
+def snap_scale_to_canvas_edges(
+    projection: ClipCompositingEditorProjection,
+    *,
+    candidate: ClipTransform,
+    retained_edge: CanvasSnapEdge | None = None,
+    enter_display: float = CANVAS_SNAP_ENTER_PIXELS,
+    exit_display: float = CANVAS_SNAP_EXIT_PIXELS,
+) -> CanvasEdgeSnap:
+    """Return the canvas-edge snapped form of one uniform-scale candidate.
+
+    The gesture keeps the existing scale constraint: the source display centre
+    stays the anchor, so only the single ``scale`` degree of freedom moves. No
+    translation is added and nothing is stretched, which is why this returns at
+    most one edge - fitting two edges at once would need a second degree of
+    freedom the gesture does not have.
+
+    Under that constraint a uniform scale moves every visible boundary edge
+    proportionally about the centre, so an exact scale that puts one boundary on
+    one canvas edge is solvable in closed form. The correction metric is the
+    distance the aligned boundary travels, the same kind of distance the
+    translation snap measures, and the candidate must stay inside the Core scale
+    domain before it is constructed.
+    """
+
+    if not isinstance(projection, ClipCompositingEditorProjection):
+        raise TypeError("projection must be a ClipCompositingEditorProjection")
+    if not isinstance(candidate, ClipTransform):
+        raise TypeError("candidate must be a ClipTransform")
+    if retained_edge is not None and not isinstance(
+        retained_edge, CanvasSnapEdge
+    ):
+        raise TypeError("retained_edge must be a CanvasSnapEdge or None")
+    enter, exit_ = _snap_limits(enter_display, exit_display)
+    retained = () if retained_edge is None else (retained_edge,)
+    scaled = replace(projection, transform=candidate)
+    bounds = visible_bounds_display(scaled, local_time=projection.local_time)
+    if bounds is None:
+        return CanvasEdgeSnap(candidate, ())
+    min_x, min_y, max_x, max_y = bounds
+    center_x, center_y = source_center_display(scaled)
+    canvas_w, canvas_h = canvas_display_extent(projection.canvas)
+    base = float(candidate.scale)
+    if base <= 0.0:
+        return CanvasEdgeSnap(candidate, ())
+    nearest: int | None = None
+    nearest_distance = 0.0
+    selected_scale = base
+    selected_edge: CanvasSnapEdge | None = None
+    for index, (edge, target_position, center, low, high) in enumerate(
+        (
+            (CanvasSnapEdge.LEFT, 0.0, center_x, min_x, max_x),
+            (CanvasSnapEdge.RIGHT, float(canvas_w), center_x, min_x, max_x),
+            (CanvasSnapEdge.TOP, 0.0, center_y, min_y, max_y),
+            (CanvasSnapEdge.BOTTOM, float(canvas_h), center_y, min_y, max_y),
+        )
+    ):
+        current = (
+            low
+            if edge in (CanvasSnapEdge.LEFT, CanvasSnapEdge.TOP)
+            else high
+        )
+        span = current - center
+        if span == 0.0 or not math.isfinite(span):
+            continue
+        factor = (target_position - center) / span
+        if not math.isfinite(factor) or factor <= 0.0:
+            continue
+        value = base * factor
+        if not (CLIP_TRANSFORM_SCALE_MIN <= value <= CLIP_TRANSFORM_SCALE_MAX):
+            continue
+        # The distance the aligned boundary travels when the scale changes
+        # from the raw pointer value to this candidate.
+        distance = abs(value - base) * abs(span) / base
+        if not math.isfinite(distance):
+            continue
+        limit = exit_ if edge in retained else enter
+        if distance > limit:
+            continue
+        if nearest is None or distance < nearest_distance:
+            nearest = index
+            nearest_distance = distance
+            selected_scale = value
+            selected_edge = edge
+    if nearest is None or selected_edge is None:
+        return CanvasEdgeSnap(candidate, ())
+    try:
+        transform = ClipTransform(
+            position_x=candidate.position_x,
+            position_y=candidate.position_y,
+            scale=display_delta_to_fraction(selected_scale),
+            rotation_degrees_cw=candidate.rotation_degrees_cw,
+            mirror_horizontal=candidate.mirror_horizontal,
+        )
+    except CoreError:
+        return CanvasEdgeSnap(candidate, ())
+    return CanvasEdgeSnap(transform, (selected_edge,))
 
 
 

@@ -622,3 +622,92 @@ def test_fill_preview_covers_the_canvas_and_matches_the_export(
 
         close_workspace_preview_runtimes(window)
         _close(window, qt_application)
+
+
+# ---------------------------------------------------------------------------
+# Canvas edge snapping: the guides are overlay-only
+# ---------------------------------------------------------------------------
+
+#: The core colour of a canvas snap guide (``_PreviewCanvasLabel``).
+_SNAP_GUIDE_CORE = (0, 226, 255)
+#: The fixture picture is 160x96, so 10x is 1600x960: its left and right
+#: boundaries start 160 columns inside the canvas and its top and bottom stay 60
+#: rows inside, far outside the 12 pixel exit distance.
+_SNAP_SCALE = Fraction(10)
+_SNAP_PICTURE_WIDTH = 1_600
+
+
+def test_snap_guides_stay_out_of_the_program_frame_and_the_export(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    project_file = _project(
+        tmp_path, transform=ClipTransform(scale=_SNAP_SCALE)
+    )
+    window = WorkspaceWindow()
+    driver = WorkspaceDriver(window, application=qt_application)
+    try:
+        preview = _open(window, driver, project_file)
+        accepted = _raw(_accepted_frame(driver, preview))
+        span = _row_span(accepted, y=_PICTURE_BAND_Y)
+        assert span is not None
+        assert abs(span[0] - 160) <= 8, span
+        assert abs(span[1] - (160 + _SNAP_PICTURE_WIDTH - 1)) <= 8, span
+
+        points = preview.composition_frame_points()
+        rect = preview.canvas_rect()
+        center = (
+            sum(point[0] for point in points) / len(points),
+            sum(point[1] for point in points) / len(points),
+        )
+        frame_left = min(point[0] for point in points)
+        # Bring the visible left boundary five logical pixels from the canvas
+        # left edge and hold the gesture so the guide is on screen.
+        dx = (float(rect.left()) - frame_left) + 5.0
+        preview.press_canvas_point(*center)
+        preview.move_canvas_pointer(center[0] + dx, center[1])
+        assert preview.root.canvas_snap_edges()
+        assert preview.root.canvas_snap_guide_lines()
+        # The accepted Program frame is byte-identical while the guide is drawn:
+        # the overlay never reaches the composited picture.
+        assert _raw(preview.root.qt_av_frame) == accepted
+        for x in (0, 1, _CANVAS[0] - 1):
+            assert (
+                _pixel(accepted, x, _PICTURE_BAND_Y) != _SNAP_GUIDE_CORE
+            )
+
+        preview.release_canvas_pointer(center[0] + dx, center[1])
+        driver.wait_for(
+            lambda: preview.root.canvas_snap_edges() == ()
+            and window.workspace.observe().tabs[0].is_dirty,
+            description="the snapped drag to commit",
+        )
+        snapped = _raw(_accepted_frame(driver, preview))
+        snapped_span = _row_span(snapped, y=_PICTURE_BAND_Y)
+        assert snapped_span is not None
+        # The picture now starts exactly at the canvas left edge.
+        assert snapped_span[0] <= 8, snapped_span
+        assert abs(
+            (snapped_span[1] - snapped_span[0] + 1) - _SNAP_PICTURE_WIDTH
+        ) <= 16, snapped_span
+
+        driver.save_current_project()
+        driver.wait_for(
+            lambda: not window.workspace.observe().tabs[0].is_dirty,
+            description="the snapped Transform to be saved",
+        )
+        exported, width = _export(project_file, tmp_path / "snap.mp4")
+        assert width == _CANVAS[0]
+        exported_span = _row_span(exported, y=_PICTURE_BAND_Y)
+        assert exported_span is not None
+        # Export consumes the same posted Transform, not the overlay: the
+        # composition matches the accepted frame and no guide column survives.
+        assert abs(exported_span[0] - snapped_span[0]) <= 3
+        assert abs(exported_span[1] - snapped_span[1]) <= 3
+        for y in range(_CANVAS[1]):
+            assert _pixel(exported, 0, y) != _SNAP_GUIDE_CORE
+    finally:
+        from tests.ui.support.semantic import close_workspace_preview_runtimes
+
+        close_workspace_preview_runtimes(window)
+        _close(window, qt_application)

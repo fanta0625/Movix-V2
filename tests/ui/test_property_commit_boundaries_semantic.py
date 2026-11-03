@@ -453,11 +453,12 @@ def test_draft_never_crosses_a_clip_identity_change(
         observed = session.observe()
         project = observed.project
         revision = observed.state.project_revision
+        program_time = Time.zero()
         projection_a = build_clip_compositing_projection(
-            project, "clip-v1", revision
+            project, "clip-v1", revision, program_time=program_time
         )
         projection_b = build_clip_compositing_projection(
-            project, "clip-v2", revision
+            project, "clip-v2", revision, program_time=program_time
         )
         assert projection_a is not None and projection_b is not None
         assert projection_a.project_revision == projection_b.project_revision

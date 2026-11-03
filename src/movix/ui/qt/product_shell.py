@@ -284,7 +284,10 @@ from movix.app.batch_transform import (
     plan_batch_transform,
 )
 from movix.app.canvas_selection import build_canvas_selection_projection
-from movix.app.clip_compositing import build_clip_compositing_projection
+from movix.app.clip_compositing import (
+    build_clip_compositing_projection,
+    clip_local_time,
+)
 from movix.app.clip_color import ClipColorTarget, build_clip_color_target
 from movix.app.clip_lut import build_clip_lut_target
 from movix.app.clip_keyframes import build_clip_keyframe_projection_for_clip
@@ -6202,6 +6205,7 @@ class WorkspaceWindow(QMainWindow):
             project,
             selected[0],
             tab.project_revision,
+            program_time=self._playhead_for_tab(tab),
         )
         bypass = self._monitor_bypass_by_tab.get(runtime.tab_id)
         bypassed_id = None
@@ -11497,7 +11501,41 @@ class WorkspaceWindow(QMainWindow):
         # revision and Program position changes all reach the canvas together,
         # and a gesture that belonged to the previous instant is reclaimed.
         self._refresh_canvas_selection_editor(runtime, tab)
+        # The single-Clip Transform overlay resolves its Crop-aware geometry at
+        # one Clip-local instant, so the accepted Program position reaches it
+        # with the same envelope. Only the instant is republished: the numeric,
+        # effect and keyframe panels keep their state and typed drafts.
+        self._sync_clip_compositing_instant(runtime, tab)
         return True
+
+    def _sync_clip_compositing_instant(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        """Publish the accepted Program instant to the bound Clip overlay.
+
+        The overlay is bound by selection/revision, not by time; a seek only
+        changes which Clip-local instant its geometry is resolved at. A missing
+        binding, another tab, or a Clip that no longer resolves is left alone
+        instead of guessing a time, and an unaccepted Program position never
+        reaches here because this path only runs for an accepted envelope.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        projection = runtime.preview_panel.clip_compositing_projection()
+        if projection is None:
+            return
+        try:
+            project = self._project_for_tab(tab)
+            clip = project.timeline.get_clip(projection.clip_id)
+            playhead = self._playhead_for_tab(tab)
+        except (RuntimeError, CoreError, AttributeError):
+            return
+        runtime.preview_panel.set_clip_compositing_local_time(
+            clip_local_time(clip.timeline_range, playhead)
+        )
 
     def _accept_timeline_viewport(
         self,

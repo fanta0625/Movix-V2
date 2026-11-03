@@ -6995,6 +6995,18 @@ class PreviewDriver(QtSemanticDriver):
     def is_dragging_composition(self) -> bool:
         return self.root.is_dragging_composition()
 
+    def canvas_snap_edges(self) -> tuple[str, ...]:
+        """The Program canvas edges the live drag is snapped to, if any."""
+
+        return tuple(edge.value for edge in self.root.canvas_snap_edges())
+
+    def canvas_snap_guide_lines(
+        self,
+    ) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
+        """The live snap guides as widget-space line segments."""
+
+        return self.root.canvas_snap_guide_lines()
+
     def monitor_zoom(self) -> float:
         return self.root.monitor_zoom()
 

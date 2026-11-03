@@ -88,6 +88,7 @@ def build_canvas_selection_projection(
                 clip,
                 track,
                 project_revision,
+                local_time=local_time,
                 transform=evaluated,
             )
             if projection is None:
