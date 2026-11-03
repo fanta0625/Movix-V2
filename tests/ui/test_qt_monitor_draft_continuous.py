@@ -39,6 +39,7 @@ from movix.ui.qt import WorkspaceWindow  # noqa: E402
 from movix.ui.qt.product_shell import (  # noqa: E402
     _MONITOR_DRAFT_WINDOW_MS,
 )
+from tests.ui.support.capabilities import require_audio_output_device  # noqa: E402
 from tests.ui.support.semantic import WorkspaceDriver  # noqa: E402
 from tests.ui.test_qt_monitor_draft_pixels import (  # noqa: E402
     _CENTER,
@@ -215,6 +216,7 @@ def test_continuous_opacity_drag_repaints_before_release(
 def test_continuous_audio_level_drag_feeds_the_shared_mix(
     qt_application, tmp_path: Path,
 ) -> None:
+    require_audio_output_device()
     project = _real_audio_project(tmp_path)
     window = WorkspaceWindow()
     try:
@@ -230,7 +232,12 @@ def test_continuous_audio_level_drag_feeds_the_shared_mix(
         coordinator = runtime.preview_runtime._coordinator
         assert coordinator is not None
 
-        # Playback is what makes the shared mix produce real demands.
+        # Playback is what makes the shared mix produce real demands.  A
+        # listed device is not proof that a sink can be opened (a WSLg Pulse
+        # connection can be listed and still refuse the stream), so the typed
+        # product failure is what decides the premise.
+        if driver.preview().error_code() == "audio_output_device_missing":
+            pytest.skip("the audio output device cannot be opened on this host")
         driver.preview().click_play()
         driver.wait_for(
             lambda: coordinator.state.buffered_until is not None,

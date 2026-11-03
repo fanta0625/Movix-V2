@@ -82,6 +82,7 @@ from movix.ui import MoveClipIntent, TrimClipEndIntent
 from movix.ui.qt import WorkspaceWindow, product_shell
 from movix.ui.qt._workspace_new_project import _NewProjectDialog
 from movix.ui.qt.real_media import QtAVPreviewFrame
+from tests.ui.support.capabilities import require_audio_output_device
 from tests.ui.support.semantic import WorkspaceDriver
 
 
@@ -1142,6 +1143,7 @@ def test_program_monitor_refresh_audio_only_real_edit_and_invariants(
     qapp: QApplication, tmp_path: Path
 ) -> None:
     """Audio-only program refresh via real track rename edit maintains gap visual and Project JSON immutability."""
+    require_audio_output_device()
     project_file = _prepare_audio_project(tmp_path)
     content_before = project_file.read_bytes()
 

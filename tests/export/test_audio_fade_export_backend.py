@@ -23,8 +23,6 @@ import av
 
 from movix.core import (
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     Project,
@@ -48,6 +46,8 @@ _RATE = 48_000
 _FADE = Fraction(1, 2)
 _WINDOW_SAMPLES = 480  # 10 ms at the 48 kHz output grid
 
+
+from tests.core.support import local_media_target
 
 def _file_identity(stat: os.stat_result) -> str | None:
     device = getattr(stat, "st_dev", None)
@@ -104,12 +104,7 @@ def _tone_project(
         probe,
         asset_id="fade-tone-asset",
         name="Fade tone",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS
-            if os.name == "nt"
-            else MediaPathFlavor.POSIX,
-            str(path.resolve()).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(path),
         expected_media_baseline=adapt_probe_to_expected_media_baseline(
             probe,
             file_identity=_file_identity(stat),

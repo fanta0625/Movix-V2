@@ -38,6 +38,7 @@ from movix.core import (
     TrackKind,
 )
 
+from tests.core.support import local_media_target
 from tests.ui.support.composite import video_element
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
@@ -98,12 +99,11 @@ def _project(*, duration: Fraction = Fraction(2)) -> Project:
 
 
 def _local_target():
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
 
     path = str((_FIXTURES / "preview_25fps.mp4").resolve()).replace(
         "\\", "/"
     )
-    return LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, path)
+    return local_media_target(path)
 
 
 def _video_stream():

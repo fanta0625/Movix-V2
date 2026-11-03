@@ -45,12 +45,19 @@ pytestmark = pytest.mark.skipif(
 
 _CANVAS_WIDTH = 320
 _CANVAS_HEIGHT = 180
+# Families a normal desktop install of each supported host platform provides.
+# The assertions below are about system font discovery, so they must name fonts
+# the host can actually have instead of assuming a Windows font set.
 _COMMON_FAMILIES = (
     "Arial",
     "Segoe UI",
     "Calibri",
     "Microsoft YaHei UI",
     "Microsoft YaHei",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Noto Sans",
+    "Cantarell",
 )
 
 
@@ -75,7 +82,7 @@ def _first_common_font() -> CaptionFont:
         canonical = families.get(candidate.lower())
         if canonical is not None:
             return CaptionFont(canonical)
-    pytest.skip("no common Windows caption font is installed")
+    pytest.skip("no common host caption font is installed")
 
 
 def _font_covering(text: str) -> CaptionFont:
@@ -168,7 +175,7 @@ def _non_black(payload: bytes) -> bool:
     return any(payload)
 
 
-def test_font_families_are_sorted_and_include_common_windows_fonts() -> None:
+def test_font_families_are_sorted_and_include_common_host_fonts() -> None:
     families = caption_font_families()
     assert families
     assert families == tuple(sorted(set(families)))

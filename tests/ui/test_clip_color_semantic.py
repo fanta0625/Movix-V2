@@ -9,6 +9,7 @@ import shutil
 
 import pytest
 
+from tests.ui.support.capabilities import require_audio_output_device  # noqa: E402
 from tests.ui.test_qt_workspace_window import _dispose_window
 
 pytestmark = pytest.mark.skipif(
@@ -262,6 +263,9 @@ def test_color_grading_scopes_and_input_confirmation_in_workspace(
         )
 
         # The three scopes measure the fresh Program frame and clear on change.
+        # Measuring needs a rendered Program frame; this Program carries audio,
+        # so the transport needs a real audio output device.
+        require_audio_output_device()
         preview.show_scopes()
         assert preview.scopes_visible()
         workspace.wait_for(

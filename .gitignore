@@ -33,3 +33,7 @@ save/
 /src/movix/avutil-*.dll
 /src/movix/swresample-*.dll
 /src/movix/swscale-*.dll
+# Linux build output: the FFmpeg provider's shared libraries are bundled next
+# to the extension, exactly like the Windows DLLs above.
+/src/movix/libav*.so*
+/src/movix/libsw*.so*

@@ -38,7 +38,6 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
@@ -59,6 +58,8 @@ from movix.editing.project_edits import ReplaceProgramSettingsEdit
 _EDIT_RATE = FrameRate(25)
 _ONE_SECOND = TimeRange(Time.zero(), Time.seconds(1))
 
+
+from tests.core.support import project_document_context
 
 def _project(
     *,
@@ -151,14 +152,7 @@ def _open(
 ):
     import os
 
-    context = ProjectDocumentContext(
-        (
-            MediaPathFlavor.WINDOWS
-            if os.name == "nt"
-            else MediaPathFlavor.POSIX
-        ),
-        str(path.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(path)
     path.write_bytes(
         project_to_bytes(project, target_context=context)
     )

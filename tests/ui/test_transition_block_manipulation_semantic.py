@@ -32,8 +32,6 @@ from movix.core import (  # noqa: E402
     ClipEffect,
     ClipEffectKind,
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     StreamKind,
     Time,
     TimeRange,
@@ -65,6 +63,8 @@ MEDIA = (
 )
 
 
+from tests.core.support import local_media_target
+
 def _write(path: Path, project: object) -> Path:
     path.write_bytes(project_to_bytes(
         project, target_context=project_document_context(path),
@@ -94,9 +94,7 @@ def _composite_cut_project(
     audio_stream = f"audio-stream-{audio.container_stream_index}"
     asset = import_probed_asset(
         project, probe, asset_id="camera", name="Camera",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS, MEDIA.as_posix(),
-        ),
+        semantic_media_target=local_media_target(MEDIA.as_posix()),
         confirmed_stream_ids=(video_stream, audio_stream),
     )
     editor = project.edit_timeline(project.timeline.id)

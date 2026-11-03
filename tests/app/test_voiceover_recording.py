@@ -46,6 +46,7 @@ from movix.core import (
     TrackKind,
 )
 from tests.app.test_track_add_remove import stage_session
+from tests.core.support import project_document_context
 
 _RATE = 48_000
 _OWNER = VoiceoverOwner("tab-a", "session-a")
@@ -811,10 +812,5 @@ def test_commit_request_requires_the_owner_and_a_revision() -> None:
 
 
 def _target_context(root: Path) -> object:
-    from movix.core._media_locator_codec import ProjectDocumentContext
-    from movix.core import MediaPathFlavor
 
-    return ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS,
-        str((root / "project.movix.json").resolve()).replace("\\", "/"),
-    )
+    return project_document_context(root / "project.movix.json")

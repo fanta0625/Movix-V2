@@ -16,7 +16,7 @@ from movix.core import FrameRate, StreamKind, Time, TrackKind
 from movix.core._project_codec import project_to_bytes
 from movix.media import CadenceProbeMode, import_probed_asset, probe_local_media
 from movix.ui.viewmodel.timeline import _format_decimal_seconds_label
-from tests.core.support import make_empty_project, project_document_context
+from tests.core.support import local_media_target, make_empty_project, project_document_context
 from tests.ui.support import WorkspaceDriver
 from tests.ui.support.composite import video_clip
 from tests.ui.test_qt_workspace_window import _dispose_window
@@ -38,7 +38,6 @@ def _write(path: Path, project: object) -> Path:
 
 
 def _cut_project() -> object:
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
 
     project = make_empty_project(
         name="Seam block", project_id="seam-block", edit_rate=RATE,
@@ -52,9 +51,7 @@ def _cut_project() -> object:
     stream_id = f"video-stream-{video.container_stream_index}"
     asset = import_probed_asset(
         project, probe, asset_id="camera", name="Camera",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS, MEDIA.as_posix(),
-        ),
+        semantic_media_target=local_media_target(MEDIA.as_posix()),
         confirmed_stream_ids=(stream_id,),
     )
     editor = project.edit_timeline(project.timeline.id)

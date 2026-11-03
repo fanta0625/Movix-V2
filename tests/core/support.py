@@ -211,8 +211,14 @@ def move_av_clip(editor, clip_id: str, *, new_start: Time) -> Clip:
     return editor.timeline.get_clip(clip_id)
 
 
-def local_media_target(path: str) -> LocalSemanticMediaTarget:
-    normalized = path.replace("\\", "/")
+def local_media_target(path: str | Path) -> LocalSemanticMediaTarget:
+    """Return a local media target whose path flavor follows the path itself.
+
+    Accepting a ``Path`` as well as a string keeps host-path fixtures honest on
+    every platform: ``E:/x`` is a Windows target and ``/x`` is a POSIX one.
+    """
+
+    normalized = str(path).replace("\\", "/")
     if len(normalized) >= 3 and normalized[1:3] == ":/":
         return LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, normalized)
     if not normalized.startswith("/"):

@@ -13,7 +13,7 @@ from tests.app.test_transition_media_inspection import (
     _bound_project, _delivery, _scope,
 )
 from movix.app._transition_media_inspection import _transition_media_request
-from tests.core.support import make_empty_project, project_document_context
+from tests.core.support import local_media_target, make_empty_project, project_document_context
 from tests.ui.support import WorkspaceDriver
 from tests.ui.support.composite import video_clip
 from tests.ui.test_transition_inspection_semantic import (
@@ -129,7 +129,6 @@ def test_actual_media_full_scan_and_retry_remain_read_only(
     qt_application: object, tmp_path: Path,
 ) -> None:
     pytest.importorskip("av")
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
     from movix.media import (
         CadenceProbeMode, import_probed_asset, probe_local_media,
     )
@@ -144,10 +143,7 @@ def test_actual_media_full_scan_and_retry_remain_read_only(
     probe = probe_local_media(
         path, cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
     )
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-        path.as_posix(),
-    )
+    target = local_media_target(path.as_posix())
     video = next(
         stream for stream in probe.streams if stream.kind is StreamKind.VIDEO
     )

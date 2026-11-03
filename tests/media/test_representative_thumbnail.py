@@ -8,8 +8,6 @@ import importlib.util
 import pytest
 
 from movix.core import (
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     Time,
 )
 from movix.media import (
@@ -26,7 +24,7 @@ from movix.media import (
     probe_local_media,
 )
 
-from tests.core.support import make_empty_project
+from tests.core.support import local_media_target, make_empty_project
 
 
 pytestmark = pytest.mark.skipif(
@@ -45,10 +43,7 @@ def _request_for_fixture(
     asset_id: str = "asset-1",
 ) -> RepresentativeThumbnailRequest:
     path = (MEDIA_ROOT / filename).resolve()
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(path).replace("\\", "/"),
-    )
+    target = local_media_target(str(path))
     probe = probe_local_media(
         path,
         cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
@@ -311,10 +306,7 @@ def test_thumbnail_owner_reports_media_revision_change_without_old_artifact(
         scope=request.scope,
         asset_id=request.asset_id,
         stream_id=request.stream_id,
-        target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(copied.resolve()).replace("\\", "/"),
-        ),
+        target=local_media_target(str(copied.resolve())),
         binding=request.binding,
         media_revision=request.media_revision,
         revision_signature=request.revision_signature,

@@ -31,7 +31,6 @@ from movix.core import (
     MediaPathFlavor,
     PhysicalStreamSignature,
     Project,
-    ProjectDocumentContext,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -49,7 +48,11 @@ from movix.media import (
     MediaUriKind,
 )
 
-from tests.core.support import make_empty_project, insert_av_clip
+from tests.core.support import (
+    insert_av_clip,
+    make_empty_project,
+    project_document_context,
+)
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
     media_batch,
@@ -258,10 +261,7 @@ def test_same_path_changed_replace_updates_baseline_and_stream_facts_atomically(
     project_path.write_bytes(
         project_to_bytes(
             project,
-            target_context=ProjectDocumentContext(
-                MediaPathFlavor.WINDOWS,
-                str(project_path).replace("\\", "/"),
-            ),
+            target_context=project_document_context(project_path),
         )
     )
     workspace, router = _open_project(project_path)

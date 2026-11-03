@@ -22,10 +22,13 @@ from sys import platform
 import pytest
 
 
-pytestmark = pytest.mark.skipif(
-    platform != "win32",
-    reason="Windows publication primitives are only available on win32",
-)
+if platform != "win32":
+    # The Win32 primitives below are resolved at import time, so the platform
+    # gate has to happen before them instead of in a per-test marker.
+    pytest.skip(
+        "Windows publication primitives are only available on win32",
+        allow_module_level=True,
+    )
 
 _GENERIC_READ = 0x80000000
 _DELETE = 0x00010000

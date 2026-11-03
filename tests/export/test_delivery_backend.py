@@ -43,6 +43,7 @@ from movix.program import (
 )
 
 from tests.export.backend_support import make_backend_project
+from tests.host_fonts import latin_family
 
 _RATE = FrameRate(25)
 
@@ -56,7 +57,7 @@ def _project_with_captions():
         kind=TrackKind.CAPTION,
         caption=CaptionTrack(
             CaptionLanguage("en"),
-            CaptionStyle.default(font_family="Segoe UI"),
+            CaptionStyle.default(font_family=latin_family()),
             (
                 CaptionCue(
                     "cue-1",

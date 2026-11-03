@@ -33,8 +33,6 @@ from movix.app import (
 )
 from movix.core import (
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     StreamKind,
     Time,
     TrackKind,
@@ -65,7 +63,7 @@ from tests.app.test_clip_copy_paste import (
     _select,
     _session,
 )
-from tests.core.support import make_empty_project
+from tests.core.support import local_media_target, make_empty_project
 from tests.ui.support.composite import video_clip
 
 pytest.importorskip('av')
@@ -87,9 +85,7 @@ def _real_cut_project():
     stream_id = f'video-stream-{video.container_stream_index}'
     asset = import_probed_asset(
         project, probe, asset_id='camera', name='Camera',
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS, _MEDIA.as_posix(),
-        ),
+        semantic_media_target=local_media_target(_MEDIA.as_posix()),
         confirmed_stream_ids=(stream_id,),
     )
     editor = project.edit_timeline(project.timeline.id)
@@ -662,9 +658,7 @@ def _two_transition_project():
     stream_id = f'video-stream-{video.container_stream_index}'
     asset = import_probed_asset(
         project, probe, asset_id='camera', name='Camera',
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS, _MEDIA.as_posix(),
-        ),
+        semantic_media_target=local_media_target(_MEDIA.as_posix()),
         confirmed_stream_ids=(stream_id,),
     )
     editor = project.edit_timeline(project.timeline.id)

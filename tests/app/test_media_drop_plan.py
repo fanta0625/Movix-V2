@@ -54,7 +54,6 @@ from movix.core import (
     ProgramCanvas,
     ProgramSettings,
     Project,
-    ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
@@ -63,7 +62,7 @@ from movix.core import (
 )
 from movix.core._placement import PlacementComponent
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import insert_caption_track, video_baseline_for
+from tests.core.support import project_document_context, insert_caption_track, video_baseline_for
 
 
 def _placement_request(
@@ -190,10 +189,7 @@ def _write_project(tmp_path: Path, project: Project, name: str) -> Path:
     from movix.core._project_codec import project_to_bytes
 
     path = (tmp_path / f"{name}.movix").resolve()
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-        str(path).replace("\\", "/"),
-    )
+    context = project_document_context(path)
     path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 

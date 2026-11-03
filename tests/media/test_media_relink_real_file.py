@@ -8,13 +8,11 @@ from threading import Event
 import pytest
 
 
-def _local_target(path: Path):
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
+from tests.core.support import local_media_target
 
-    return LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-        str(path.resolve()).replace("\\", "/"),
-    )
+def _local_target(path: Path):
+
+    return local_media_target(path)
 
 
 def _observe(owner, *, asset_id: str, target, scope):

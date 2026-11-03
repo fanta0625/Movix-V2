@@ -9,6 +9,8 @@ from threading import Event
 import pytest
 
 
+from tests.core.support import local_media_target
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -39,16 +41,12 @@ def _asset(asset_id: str, media_path: Path, baseline):
         ContainerStreamBinding,
         FrameRate,
         LocalSemanticMediaTarget,
-        MediaPathFlavor,
         StreamKind,
         Time,
         VideoStream,
     )
 
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(media_path.resolve()).replace("\\", "/"),
-    )
+    target = local_media_target(media_path)
     return Asset(
         id=asset_id,
         name="Camera",

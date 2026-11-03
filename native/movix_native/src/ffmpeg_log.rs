@@ -74,11 +74,25 @@ pub(crate) fn install() {
     });
 }
 
+/// FFmpeg's `va_list` in the fourth parameter position of `av_log_set_callback`
+/// and `av_log_default_callback`.
+///
+/// The x86-64 SysV ABI declares `va_list` as a one-element array
+/// (`__va_list_tag[1]`) that decays to a pointer in a parameter list, so
+/// `ffmpeg-sys-next`'s bindgen output takes `*mut __va_list_tag` there.  MSVC
+/// declares `va_list` as `char *`, which is exactly `ffi::va_list`.  Both
+/// spellings are the ABI-correct type for their platform; the callback must use
+/// the one bindgen emitted or it cannot be installed.
+#[cfg(windows)]
+type LogVaList = ffi::va_list;
+#[cfg(target_os = "linux")]
+type LogVaList = *mut ffi::__va_list_tag;
+
 unsafe extern "C" fn log_callback(
     avcl: *mut c_void,
     level: c_int,
     fmt: *const c_char,
-    vl: ffi::va_list,
+    vl: LogVaList,
 ) {
     if is_benign_format(fmt) {
         let disposition = BENIGN_STATE

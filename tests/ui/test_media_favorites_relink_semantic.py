@@ -31,6 +31,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 from movix.app import MediaFavoritesOwner  # noqa: E402
+from tests.core.support import local_media_target  # noqa: E402
 from tests.ui.support import WorkspaceDriver  # noqa: E402
 from tests.ui.support.semantic import MediaRelinkDialogDriver  # noqa: E402
 
@@ -43,17 +44,12 @@ def _asset(asset_id: str, media_path: Path, baseline):
         Asset,
         ContainerStreamBinding,
         FrameRate,
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         StreamKind,
         Time,
         VideoStream,
     )
 
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(media_path.resolve()).replace("\\", "/"),
-    )
+    target = local_media_target(str(media_path.resolve()))
     return Asset(
         id=asset_id,
         name="Camera",
@@ -89,12 +85,8 @@ def _project_file(path: Path, asset) -> Path:
 
 
 def _target_for(path: Path):
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
 
-    return LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(path.resolve()).replace("\\", "/"),
-    )
+    return local_media_target(str(path.resolve()))
 
 
 def _session(window):

@@ -66,7 +66,12 @@ def test_favorites_toggle_persist_and_never_touch_the_project(
         media = _open(window, driver, _FIXTURE)
         session = _session(window)
         baseline = session.observe()
-        key = "E:/projects/Movix-V2/tests/fixtures/media/av_multistream.mp4"
+        # The favorite identity is the Core-normalized media location of the
+        # Asset, so the test must not hardcode one host's absolute path.
+        asset = next(
+            value for value in baseline.project.assets if value.id == _ASSET
+        )
+        key = asset.semantic_media_target.normalized_absolute_path
         assert media.is_favorite(_ASSET) is False
 
         media.click_favorite(_ASSET)

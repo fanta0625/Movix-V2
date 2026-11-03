@@ -1276,9 +1276,13 @@ mod tests {
         })
     }
 
+    /// Bounding box of the shadow pixels at the same coverage threshold as
+    /// [`white`].  A looser threshold would include the glyph's antialiased
+    /// edge column and shift the measured box by one pixel, which depends on
+    /// the host font's rasterisation rather than on the hard offset under test.
     fn red(rgb: &[u8], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
         bbox(rgb, width, height, |red, green, blue| {
-            red > 120 && green < 90 && blue < 90
+            red > 200 && green < 55 && blue < 55
         })
     }
 

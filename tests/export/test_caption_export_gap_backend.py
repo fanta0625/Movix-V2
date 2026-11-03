@@ -23,8 +23,6 @@ from movix.core import (
     Clip,
     ClipCompositing,
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     Time,
     TimeRange,
     TrackKind,
@@ -34,6 +32,7 @@ from movix.core import Project
 from movix.core._clip import AudioElement
 from movix.media import caption_font_families, caption_missing_glyphs
 
+from tests.core.support import local_media_target
 from tests.export.backend_support import MEDIA_ROOT, make_backend_request
 
 pytest.importorskip("av")
@@ -120,11 +119,8 @@ def _gap_project(*, with_caption: bool) -> tuple[Project, str]:
     project.add_asset(
         asset_id="asset-media",
         name="Gap source",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(
-                (MEDIA_ROOT / "export_bt709_multistream.mp4").resolve()
-            ).replace("\\", "/"),
+        semantic_media_target=local_media_target(
+            str((MEDIA_ROOT / "export_bt709_multistream.mp4").resolve())
         ),
         streams=(
             VideoStream(

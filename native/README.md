@@ -236,6 +236,22 @@ runtime DLLs either next to the extension (bundled by the build tool) or via
 `MOVIX_FFMPEG_DLL_DIR`, which `movix.media._native` adds with
 `os.add_dll_directory` before importing the module.
 
+### Provider provenance (Linux, verified 2026-11-02)
+
+| Item | Value |
+| --- | --- |
+| Provider | [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) tag `autobuild-2026-11-01-12-49`, asset `ffmpeg-n8.1.3-29-gad3b795b72-linux64-lgpl-shared-8.1.tar.xz` |
+| SHA-256 | `bcf24617e957f296e763e9f5d208065f27483f07aba433bc09d573f4d483c7fe` |
+| FFmpeg | 8.1.3 (LGPL, shared; headers, `.so` and runtime libraries) |
+| libavcodec / libavutil / libavformat | 62.28.103 / 60.26.103 / 62.12.103 |
+| Runtime linking | provider `lib/*.so*` copied next to `movix/_native.so`; the extension carries `RUNPATH $ORIGIN` (`native/movix_native/build.rs`) |
+| PyAV coexistence | PyAV 17.1.0 bundles FFmpeg 8.0 (libavcodec 62.28.101); same major ABI, distinct file names |
+| Toolchain | Debian GNU/Linux 13 (trixie) x86_64, GCC 14.2.0, Rust 1.99.1, Python 3.13.5, libclang 19.1.7 |
+
+The Linux provider is pinned by release tag and checksum instead of the upstream
+`latest` URL, so the same artifact is reproducible.  The record lives in
+`native/env_manifest.json` (`platforms.linux-x64`).
+
 ## Reproducible build environment
 
 The build needs an FFmpeg shared development provider, `libclang` for
@@ -252,8 +268,8 @@ python tools/native/prepare_native_env.py --from <cache-dir>
 # Re-verify the prepared environment (exits non-zero on any gap).
 python tools/native/check_native_env.py
 
-# Build and install the extension, bundling the provider runtime DLLs.
-python tools/native/build_native.py --release --bundle-dlls
+# Build and install the extension, bundling the provider runtime libraries.
+python tools/native/build_native.py --release --bundle-runtime
 
 # Rust unit tests (activates vcvars64 and the prepared environment).
 python tools/native/run_cargo.py test --manifest-path native/movix_native/Cargo.toml
@@ -267,13 +283,44 @@ environment); pass `--print-env bash|cmd` to ``prepare_native_env.py`` to emit
 the variables for an interactive shell.
 
 `tools/native/build_native.py` copies the compiled cdylib to
-`src/movix/_native.pyd` (Windows) and optionally bundles the provider runtime
-DLLs next to it.  Both are build artifacts and are git-ignored.  The wrapper
+`src/movix/_native.pyd` (Windows) or `src/movix/_native.so` (Linux) and
+optionally bundles the provider runtime libraries next to it (`bin/*.dll` or
+`lib/*.so*`).  Both are build artifacts and are git-ignored.  The wrapper
 defaults `MOVIX_FFMPEG_DIR`/`LIBCLANG_PATH` to the prepared `.native-deps`
 locations and bridges `MOVIX_FFMPEG_DIR` to the crate build script's
-`FFMPEG_DIR` so one configured value drives both the build and the DLL bundling
+`FFMPEG_DIR` so one configured value drives both the build and the bundling
 step.  It builds into the git-ignored `.native-deps/target` via
 `CARGO_TARGET_DIR` to keep the working tree clean.
+
+### Linux build
+
+The same three commands work on the verified Linux environment (the
+`platforms.linux-x64` record in `native/env_manifest.json`):
+
+```bash
+# Distribution toolchain prerequisites (verified on Debian 13):
+#   stable Rust with cargo on PATH, build-essential, clang + libclang-dev
+python tools/native/prepare_native_env.py --download   # pinned FFmpeg provider
+python tools/native/check_native_env.py
+python tools/native/build_native.py --release --bundle-runtime
+python tools/native/run_cargo.py test --manifest-path native/movix_native/Cargo.toml
+```
+
+Differences from the Windows path, all platform facts rather than second routes:
+
+* Rust, the C/C++ toolchain and libclang come from the distribution;
+  `prepare_native_env.py` verifies them and fails with the exact missing piece
+  instead of installing system packages.
+* The `ffmpeg-sys-next`/`thorvg-sys` bindgen steps need libclang **and** the
+  Clang C builtin headers (`stddef.h`/`stdbool.h`/`stdint.h`).  The tools pass
+  `BINDGEN_EXTRA_CLANG_ARGS=-isystem <include>` and resolve the directory from
+  `MOVIX_CLANG_INCLUDE_DIR`, the Clang resource directory next to libclang,
+  `clang -print-resource-dir`, or the compiler's own include directory.
+* `--bundle-runtime` copies the provider's `.so` files next to
+  `movix/_native.so` preserving the SONAME symlink chain; the extension's
+  `RUNPATH $ORIGIN` makes them resolvable without `LD_LIBRARY_PATH`.
+* `movix.media._native` therefore has nothing to configure on Linux: the DLL
+  directory step is Windows-only.
 
 The `extension-module` feature is enabled only for the production cdylib; the
 test build links the interpreter so `cargo test` can run.

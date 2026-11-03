@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 from uuid import uuid4
@@ -48,6 +49,17 @@ from movix.editing import (
 from tests.core.support import insert_caption_track
 
 
+def _document_path(suffix: str) -> Path:
+    """Return an absolute document path on the host file system.
+
+    ``ProjectSession`` requires an absolute path, so the harness must not
+    hardcode a Windows drive letter: ``E:/projects/x.movix`` is relative on
+    POSIX and would be rejected before the edit under test ever runs.
+    """
+
+    return (Path(tempfile.gettempdir()) / f"movix-track-add-{suffix}.movix").resolve()
+
+
 def stage_session(
     *,
     suffix: str = "a",
@@ -62,7 +74,7 @@ def stage_session(
         semantic_snapshot=snapshot,
         source_kind=DocumentSourceKind.CANONICAL,
         source_schema=PROJECT_JSON_SCHEMA,
-        path=Path(f"E:/projects/{suffix}.movix"),
+        path=_document_path(suffix),
         saved_baseline=snapshot,
     )
     staged = _stage_project_session(request)

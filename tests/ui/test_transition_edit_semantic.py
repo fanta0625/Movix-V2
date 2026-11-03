@@ -9,7 +9,11 @@ import pytest
 from movix.core import FrameRate, StreamKind, Time, TrackKind
 from movix.core._project_codec import project_to_bytes
 from movix.media import CadenceProbeMode, import_probed_asset, probe_local_media
-from tests.core.support import make_empty_project, project_document_context
+from tests.core.support import (
+    local_media_target,
+    make_empty_project,
+    project_document_context,
+)
 from tests.ui.support import WorkspaceDriver
 from tests.ui.support.composite import video_clip
 
@@ -24,7 +28,6 @@ def _write(path: Path, project: object) -> Path:
 
 
 def _real_cut_project():
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
     from fractions import Fraction
 
     project = make_empty_project(
@@ -38,9 +41,7 @@ def _real_cut_project():
     stream_id = f"video-stream-{video.container_stream_index}"
     asset = import_probed_asset(
         project, probe, asset_id="camera", name="Camera",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS, _MEDIA.as_posix(),
-        ),
+        semantic_media_target=local_media_target(_MEDIA.as_posix()),
         confirmed_stream_ids=(stream_id,),
     )
     editor = project.edit_timeline(project.timeline.id)

@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.core.support import project_document_context
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -35,7 +37,6 @@ from movix.core import (  # noqa: E402
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
@@ -138,14 +139,7 @@ def _project() -> Project:
 
 
 def _write(path: Path) -> Path:
-    context = ProjectDocumentContext(
-        (
-            MediaPathFlavor.WINDOWS
-            if os.name == "nt"
-            else MediaPathFlavor.POSIX
-        ),
-        str(path.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(path)
     path.write_bytes(
         project_to_bytes(_project(), target_context=context)
     )

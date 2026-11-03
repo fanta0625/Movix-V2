@@ -39,6 +39,7 @@ from movix.core import (
     Time,
 )
 from movix.ui.qt import WorkspaceWindow
+from tests.ui.support.capabilities import require_audio_output_device
 from tests.ui.support.semantic import WorkspaceDriver
 
 
@@ -509,6 +510,7 @@ def test_program_monitor_error_state_allows_frame_stepping(
 def test_program_monitor_audio_only_and_gap_states(
     qapp: QApplication, tmp_path: Path
 ) -> None:
+    require_audio_output_device()
     project_file = _prepare_audio_project(tmp_path)
     window = WorkspaceWindow()
     window.resize(1_920, 1_080)

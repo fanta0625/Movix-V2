@@ -26,6 +26,7 @@ from movix.export import (
 )
 
 from tests.export.backend_support import make_backend_project, make_backend_request
+from tests.host_fonts import family_covering, family_missing
 
 _RATE = FrameRate(25)
 
@@ -33,8 +34,8 @@ _RATE = FrameRate(25)
 def _add_caption(
     project,
     *,
-    family: str = "Microsoft YaHei",
-    text: str = "字幕 Caption",
+    family: str | None = None,
+    text: str = "Movix Caption",
     start_frames: int = 5,
     end_frames: int = 20,
     main: bool = True,
@@ -46,7 +47,7 @@ def _add_caption(
         kind=TrackKind.CAPTION,
         caption=CaptionTrack(
             CaptionLanguage("zh-Hans"),
-            CaptionStyle.default(font_family=family),
+            CaptionStyle.default(font_family=family or family_covering(text)),
             (
                 CaptionCue(
                     "cue-1",
@@ -158,7 +159,11 @@ def test_burn_in_blocks_when_the_font_family_is_missing() -> None:
 
 def test_burn_in_blocks_missing_glyphs_for_the_selected_font() -> None:
     project, _ = make_backend_project(duration=Time.seconds(1), audio_index=None)
-    _add_caption(project, family="Consolas", text="\U0001f600\U0001f600")
+    _add_caption(
+        project,
+        family=family_missing("\U0001f600\U0001f600"),
+        text="\U0001f600\U0001f600",
+    )
     readiness = evaluate_caption_burn_in(project)
     assert not readiness.ready
     assert readiness.reason.value == "caption_burn_in_glyph_missing"
@@ -173,7 +178,11 @@ def test_burn_in_export_fails_if_the_renderer_reports_missing_glyphs(
     project, timeline_id = make_backend_project(
         duration=Time.seconds(1), audio_index=None
     )
-    _add_caption(project, family="Consolas", text="\U0001f600")
+    _add_caption(
+        project,
+        family=family_missing("\U0001f600"),
+        text="\U0001f600",
+    )
     # The export plan is frozen before rendering; start from a valid plan and
     # then prove the render-time gate by exporting through the real backend.
     with pytest.raises(ExportBackendError) as raised:

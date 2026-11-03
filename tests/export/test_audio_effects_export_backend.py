@@ -32,8 +32,6 @@ from movix.core import (
     AudioEqualizer,
     AudioLimiter,
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     Project,
@@ -55,6 +53,8 @@ from .backend_support import make_backend_request
 _RATE = 48_000
 _WINDOW_SAMPLES = 2_400  # 50 ms at the 48 kHz output grid
 
+
+from tests.core.support import local_media_target
 
 def _file_identity(stat: os.stat_result) -> str | None:
     device = getattr(stat, "st_dev", None)
@@ -117,12 +117,7 @@ def _tone_project(
         probe,
         asset_id="audio-effects-asset",
         name="Audio effects tone",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS
-            if os.name == "nt"
-            else MediaPathFlavor.POSIX,
-            str(path.resolve()).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(path),
         expected_media_baseline=adapt_probe_to_expected_media_baseline(
             probe,
             file_identity=_file_identity(stat),

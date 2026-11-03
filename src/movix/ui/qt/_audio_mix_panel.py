@@ -363,7 +363,10 @@ class _AudioMixPanel(QGroupBox):
         editor.setObjectName(name)
         editor.setAccessibleName(accessible)
         editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-        editor.setMinimumWidth(36)
+        # The field is deliberately compact, but its minimum is the width that
+        # still shows a readable exact value: with a wider system font the
+        # layout must wrap the row instead of clipping the number.
+        editor.setMinimumWidth(editor.minimumSizeHint().width())
         editor.setMaximumWidth(64)
         editor.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed

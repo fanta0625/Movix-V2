@@ -36,7 +36,6 @@ from movix.core import (
     ProgramCanvas,
     ProgramSettings,
     Project,
-    ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
@@ -53,16 +52,13 @@ from movix.editing import (
 from movix.editing._edits import (
     SetTrackLockEdit as SetTrackLockEdit,
 )
-from tests.core.support import insert_media_clip
+from tests.core.support import insert_media_clip, project_document_context
 
 
 def _open_project(
     router: WorkspaceCommandRouter, project: Project, path: Path
 ) -> None:
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS,
-        str(path.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(path)
     path.write_bytes(
         project_to_bytes(project, target_context=context)
     )

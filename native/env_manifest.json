@@ -1,64 +1,134 @@
 {
   "schema": "movix.native_env.v1",
-  "platform": "windows-x64",
-  "description": "Provenance for the local Rust Program Preview build environment. Regenerate/verify with tools/native/prepare_native_env.py and tools/native/check_native_env.py. Downloaded tools and providers live under the git-ignored .native-deps/ and are never shipped in a user install.",
+  "description": "Provenance for the local Rust Program Preview build environment, per platform. Regenerate/verify with tools/native/prepare_native_env.py and tools/native/check_native_env.py. Downloaded tools and providers live under the git-ignored .native-deps/ and are never shipped in a user install.",
   "python": {
     "abi": "abi3-py311",
     "minimum": "3.11"
   },
-  "msvc": {
-    "product": "Visual Studio 2019 Build Tools",
-    "vcvars": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
-  },
-  "rust": {
-    "channel": "stable-x86_64-pc-windows-msvc",
-    "rustc": "1.98.1",
-    "cargo": "1.98.1",
-    "crate_versions": {
-      "ffmpeg-next": "8.1.0",
-      "ffmpeg-sys-next": "8.1.0",
-      "pyo3": "0.29.2",
-      "cosmic-text": "0.19.0",
-      "fontdb": "0.23.0",
-      "swash": "0.2.10",
-      "harfrust": "0.5.2",
-      "unicode-linebreak": "0.1.5",
-      "thorvg-sys": "0.4.0+thorvg-1.1.2",
-      "serde_json": "1.0.154",
-      "bindgen": "0.71.1"
+  "platforms": {
+    "windows-x64": {
+      "msvc": {
+        "product": "Visual Studio 2019 Build Tools",
+        "vcvars": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
+      },
+      "rust": {
+        "channel": "stable-x86_64-pc-windows-msvc",
+        "rustc": "1.98.1",
+        "cargo": "1.98.1",
+        "crate_versions": {
+          "ffmpeg-next": "8.1.0",
+          "ffmpeg-sys-next": "8.1.0",
+          "pyo3": "0.29.2",
+          "cosmic-text": "0.19.0",
+          "fontdb": "0.23.0",
+          "swash": "0.2.10",
+          "harfrust": "0.5.2",
+          "unicode-linebreak": "0.1.5",
+          "thorvg-sys": "0.4.0+thorvg-1.1.2",
+          "serde_json": "1.0.154",
+          "bindgen": "0.71.1"
+        },
+        "rustup_home": "%USERPROFILE%\\.rustup",
+        "cargo_home": "%USERPROFILE%\\.cargo",
+        "rustup_init_url": "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe",
+        "rustup_init_sha256": "6f4bef66261261fcb43131be8720bab817d403a09edec7455c371974b90bdb7e"
+      },
+      "ffmpeg": {
+        "provider": "BtbN/FFmpeg-Builds",
+        "version": "8.1",
+        "asset": "ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip",
+        "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip",
+        "sha256": "92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97",
+        "install_dir": ".native-deps/ffmpeg/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1",
+        "license": "LGPL-2.1-or-later (shared; no GPL/nonfree components)",
+        "libraries": {
+          "libavcodec": "62.28.103",
+          "libavutil": "60.26.103",
+          "libavformat": "62.12.103"
+        }
+      },
+      "libclang": {
+        "provider": "PyPI libclang (bindings for the LLVM/Clang C API)",
+        "package": "libclang",
+        "version": "18.1.1",
+        "url": "https://pypi.org/project/libclang/18.1.1/",
+        "install_dir": ".native-deps/llvm/bin/libclang.dll",
+        "sha256": "b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d",
+        "required_by": "ffmpeg-sys-next and thorvg-sys bindgen build scripts"
+      },
+      "environment_variables": {
+        "RUSTUP_HOME": "%USERPROFILE%\\.rustup",
+        "CARGO_HOME": "%USERPROFILE%\\.cargo",
+        "MOVIX_FFMPEG_DIR": ".native-deps/ffmpeg/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1",
+        "LIBCLANG_PATH": ".native-deps/llvm/bin",
+        "CARGO_TARGET_DIR": ".native-deps/target"
+      }
     },
-    "rustup_home": "%USERPROFILE%\\.rustup",
-    "cargo_home": "%USERPROFILE%\\.cargo",
-    "rustup_init_url": "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe",
-    "rustup_init_sha256": "6f4bef66261261fcb43131be8720bab817d403a09edec7455c371974b90bdb7e"
-  },
-  "ffmpeg": {
-    "provider": "BtbN/FFmpeg-Builds",
-    "version": "8.1",
-    "asset": "ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip",
-    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip",
-    "sha256": "92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97",
-    "install_dir": ".native-deps/ffmpeg/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1",
-    "license": "LGPL-2.1-or-later (shared; no GPL/nonfree components)",
-    "libraries": {
-      "libavcodec": "62.28.103",
-      "libavutil": "60.26.103",
-      "libavformat": "62.12.103"
+    "linux-x64": {
+      "verification_environment": "Debian GNU/Linux 13 (trixie) x86_64, glibc 2.41, Python 3.13.5, Rust 1.99.1, GCC 14.2.0, Qt/PySide6 6.11.1, PyAV 17.1.0. Other distributions are not verified.",
+      "toolchain": {
+        "required": [
+          "stable Rust toolchain (rustup) with cargo on PATH",
+          "a C/C++ compiler and linker (build-essential) for thorvg-sys and the FFmpeg link step",
+          "libclang plus its C builtin headers (Debian: clang/libclang-dev) for the bindgen build scripts"
+        ]
+      },
+      "rust": {
+        "channel": "stable-x86_64-unknown-linux-gnu",
+        "rustc": "1.99.1",
+        "cargo": "1.99.1",
+        "crate_versions": {
+          "ffmpeg-next": "8.1.0",
+          "ffmpeg-sys-next": "8.1.0",
+          "pyo3": "0.29.2",
+          "cosmic-text": "0.19.0",
+          "fontdb": "0.23.0",
+          "swash": "0.2.10",
+          "harfrust": "0.5.2",
+          "unicode-linebreak": "0.1.5",
+          "thorvg-sys": "0.4.0+thorvg-1.1.2",
+          "serde_json": "1.0.154",
+          "bindgen": "0.71.1"
+        }
+      },
+      "ffmpeg": {
+        "provider": "BtbN/FFmpeg-Builds",
+        "version": "8.1.3",
+        "release_tag": "autobuild-2026-11-01-12-49",
+        "asset": "ffmpeg-n8.1.3-29-gad3b795b72-linux64-lgpl-shared-8.1.tar.xz",
+        "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-01-12-49/ffmpeg-n8.1.3-29-gad3b795b72-linux64-lgpl-shared-8.1.tar.xz",
+        "sha256": "bcf24617e957f296e763e9f5d208065f27483f07aba433bc09d573f4d483c7fe",
+        "install_dir": ".native-deps/ffmpeg/ffmpeg-n8.1.3-29-gad3b795b72-linux64-lgpl-shared-8.1",
+        "license": "LGPL-2.1-or-later (shared; no GPL/nonfree components)",
+        "libraries": {
+          "libavcodec": "62.28.103",
+          "libavutil": "60.26.103",
+          "libavformat": "62.12.103"
+        },
+        "runtime_linking": "the provider's shared libraries are copied next to movix/_native.so and the extension carries RUNPATH $ORIGIN (native/movix_native/build.rs), the ELF counterpart of the Windows DLL bundle"
+      },
+      "libclang": {
+        "provider": "system LLVM/Clang development install",
+        "requirement": "libclang.so plus the Clang C builtin headers (stddef.h/stdbool.h/stdint.h)",
+        "discovery": [
+          "MOVIX_LIBCLANG_DIR or LIBCLANG_PATH (directory containing libclang.so)",
+          "the Clang resource include directory next to libclang, or `clang -print-resource-dir`",
+          "MOVIX_CLANG_INCLUDE_DIR (explicit builtin-header directory)",
+          "the compiler's own include directory (`cc -print-file-name=include`)"
+        ],
+        "required_by": "ffmpeg-sys-next and thorvg-sys bindgen build scripts",
+        "verified_with": "Debian trixie libclang 19.1.7 shared library plus clang 19 resource headers"
+      },
+      "environment_variables": {
+        "MOVIX_FFMPEG_DIR": ".native-deps/ffmpeg/ffmpeg-n8.1.3-29-gad3b795b72-linux64-lgpl-shared-8.1",
+        "CARGO_TARGET_DIR": ".native-deps/target"
+      }
     }
-  },
-  "libclang": {
-    "provider": "PyPI libclang (bindings for the LLVM/Clang C API)",
-    "package": "libclang",
-    "version": "18.1.1",
-    "url": "https://pypi.org/project/libclang/18.1.1/",
-    "install_dir": ".native-deps/llvm/bin/libclang.dll",
-    "sha256": "b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d",
-    "required_by": "ffmpeg-sys-next bindgen build script"
   },
   "caption_renderer": {
     "owner_module": "native/movix_native/src/caption.rs",
     "dependency_classification": "mandatory runtime dependency of the native extension; not a Python movix.media dependency and not part of movix.core",
-    "font_discovery": "system fonts only (fontdb: Windows Fonts plus per-user Windows font directories); no bundled or embedded font",
+    "font_discovery": "system fonts only (fontdb; Windows font directories on Windows, fontconfig on Linux); no bundled or embedded font",
     "libraries": {
       "cosmic-text": "0.19.0",
       "fontdb": "0.23.0",
@@ -91,7 +161,7 @@
       "crate": "thorvg-sys",
       "crate_version": "0.4.0+thorvg-1.1.2",
       "features": "vendored, lottie (no fonts, png, expressions, threads, svg or video)",
-      "linking": "static library compiled by cc-rs into movix._native; no runtime DLL",
+      "linking": "static library compiled by cc-rs into movix._native; no runtime shared library",
       "license": "MIT (ThorVG and thorvg-sys)"
     },
     "engine_policy": {
@@ -125,17 +195,10 @@
       }
     }
   },
-  "environment_variables": {
-    "RUSTUP_HOME": "%USERPROFILE%\\.rustup",
-    "CARGO_HOME": "%USERPROFILE%\\.cargo",
-    "MOVIX_FFMPEG_DIR": ".native-deps/ffmpeg/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1",
-    "LIBCLANG_PATH": ".native-deps/llvm/bin",
-    "CARGO_TARGET_DIR": ".native-deps/target"
-  },
   "commands": {
     "prepare": "python tools/native/prepare_native_env.py",
     "check": "python tools/native/check_native_env.py",
-    "build": "python tools/native/build_native.py --release --bundle-dlls",
+    "build": "python tools/native/build_native.py --release --bundle-runtime",
     "test": "python tools/native/run_cargo.py test --manifest-path native/movix_native/Cargo.toml"
   }
 }

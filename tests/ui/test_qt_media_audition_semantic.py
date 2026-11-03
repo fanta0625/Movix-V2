@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from tests.core.support import local_media_target
+
 pytestmark = pytest.mark.skipif(
     not (
         importlib.util.find_spec("PySide6") is not None
@@ -22,8 +24,6 @@ from movix.app.playback import AudioDeviceRunState  # noqa: E402
 from movix.core import (  # noqa: E402
     AudioStream,
     ContainerStreamBinding,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     StreamKind,
     Time,
 )
@@ -44,11 +44,8 @@ def _project(tmp_path: Path, *, audio_duration: Time = Time.seconds(30)) -> Path
     project.add_asset(
         asset_id="asset-audio",
         name="Music",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str((MEDIA_ROOT / "export_bt709_multistream.mp4").resolve()).replace(
-                "\\", "/"
-            ),
+        semantic_media_target=local_media_target(
+            (MEDIA_ROOT / "export_bt709_multistream.mp4").resolve()
         ),
         streams=(
             AudioStream(

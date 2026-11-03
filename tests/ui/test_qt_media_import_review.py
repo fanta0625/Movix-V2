@@ -23,8 +23,6 @@ from movix.core import (
     Asset,
     ContainerStreamBinding,
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -41,7 +39,7 @@ from movix.ui.qt._workspace_media_import import MediaImportReviewDialog
 import movix.ui.qt._workspace_media_import as review_module
 import movix.ui.qt.product_shell as product_shell
 
-from tests.core.support import make_empty_project
+from tests.core.support import local_media_target, make_empty_project
 from tests.media.support import make_probe
 
 
@@ -100,10 +98,7 @@ def _review_asset(
     return Asset(
         id=asset_id,
         name="entry-asset",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if path.drive else MediaPathFlavor.POSIX,
-            str(path).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(path),
         streams=(
             VideoStream(
                 id="entry-video",

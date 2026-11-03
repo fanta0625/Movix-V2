@@ -25,7 +25,6 @@ from movix.core import (
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    ProjectDocumentContext,
     ProgramCanvas,
     ProgramSettings,
     Time,
@@ -42,6 +41,8 @@ from tests.core.support import (
     make_empty_project,
 )
 
+
+from tests.core.support import project_document_context
 
 def _settings() -> ProgramSettings:
     from fractions import Fraction
@@ -215,12 +216,7 @@ def _write_project_with_clip(path: Path) -> tuple[str, str]:
     path.write_bytes(
         project_to_bytes(
             project,
-            target_context=ProjectDocumentContext(
-                MediaPathFlavor.WINDOWS
-                if path.drive
-                else MediaPathFlavor.POSIX,
-                str(path.resolve()).replace("\\", "/"),
-            ),
+            target_context=project_document_context(path),
         )
     )
     return asset.id, "asset-free"

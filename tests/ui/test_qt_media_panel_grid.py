@@ -12,6 +12,8 @@ import time
 import pytest
 
 
+from tests.core.support import local_media_target, make_empty_project  # noqa: E402
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -823,7 +825,6 @@ def _asset_project(
     *,
     assets,
 ):
-    from tests.core.support import make_empty_project
 
     project = make_empty_project(name=path.stem, project_id=f"project-{path.stem}")
     for asset in assets:
@@ -860,10 +861,7 @@ def _media_asset(
         VideoStream,
     )
 
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(media_path.resolve()).replace("\\", "/"),
-    )
+    target = local_media_target(str(media_path.resolve()))
     if audio_only:
         streams = (
             AudioStream(
@@ -1489,7 +1487,6 @@ def _real_media_assets(directory: Path, count: int):
         import_probed_asset,
         probe_local_media,
     )
-    from tests.core.support import make_empty_project
 
     fixture = (
         Path(__file__).parents[1] / "fixtures" / "media" / "video_only.mp4"
@@ -1511,10 +1508,7 @@ def _real_media_assets(directory: Path, count: int):
                 ),
                 asset_id=f"asset-{index}",
                 name=f"Clip {index}",
-                semantic_media_target=LocalSemanticMediaTarget(
-                    MediaPathFlavor.WINDOWS,
-                    str(media).replace("\\", "/"),
-                ),
+                semantic_media_target=local_media_target(str(media)),
                 confirmed_stream_ids=("video-stream-0",),
             )
         )

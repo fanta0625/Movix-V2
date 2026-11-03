@@ -22,7 +22,6 @@ from movix.core import (
     ContainerStreamBinding,
     FrameRate,
     LocalSemanticMediaTarget,
-    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -63,7 +62,7 @@ from movix.export import (
 )
 
 from movix.media import observe_video_color
-from tests.core.support import insert_media_clip
+from tests.core.support import insert_media_clip, local_media_target
 
 from .backend_support import MEDIA_ROOT, make_backend_project, make_backend_request
 from .support import insert_linked_av_composite, run_on_export_worker_thread
@@ -970,10 +969,7 @@ def _audio_mix_project() -> Project:
     )
 
     def target(name: str) -> LocalSemanticMediaTarget:
-        return LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str((MEDIA_ROOT / name).resolve()).replace("\\", "/"),
-        )
+        return local_media_target(str((MEDIA_ROOT / name).resolve()))
 
     project.add_asset(
         asset_id="tone-asset",

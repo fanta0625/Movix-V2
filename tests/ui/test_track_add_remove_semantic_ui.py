@@ -8,6 +8,8 @@ import importlib.util
 
 import pytest
 
+from tests.core.support import local_media_target
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -16,7 +18,6 @@ pytestmark = pytest.mark.skipif(
 from movix.core import (
     ContainerStreamBinding,
     FrameRate,
-    LocalSemanticMediaTarget,
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
@@ -51,11 +52,7 @@ def _make_test_project_file(path: Path, *, with_clip: bool = False) -> Path:
         project.add_asset(
             asset_id="asset-s1",
             name="S1 media",
-            semantic_media_target=LocalSemanticMediaTarget(
-                MediaPathFlavor.WINDOWS if os.name == "nt"
-                else MediaPathFlavor.POSIX,
-                str((path.parent / "s1.mov").resolve()).replace("\\", "/"),
-            ),
+            semantic_media_target=local_media_target((path.parent / "s1.mov")),
             streams=(
                 VideoStream(
                     id="stream-s1",

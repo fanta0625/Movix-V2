@@ -16,6 +16,8 @@ import time
 import pytest
 
 
+from tests.core.support import local_media_target, make_empty_project  # noqa: E402
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -53,8 +55,6 @@ def _video_asset(
         Asset,
         ContainerStreamBinding,
         FrameRate,
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         StreamKind,
         VideoStream,
     )
@@ -62,10 +62,7 @@ def _video_asset(
     return Asset(
         id=asset_id,
         name=name,
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(media_path.resolve()).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(str(media_path.resolve())),
         expected_media_baseline=baseline,
         streams=(
             VideoStream(
@@ -80,7 +77,6 @@ def _video_asset(
 
 
 def _project_file(path: Path, assets) -> Path:
-    from tests.core.support import make_empty_project
 
     project = make_empty_project(
         name=path.stem,

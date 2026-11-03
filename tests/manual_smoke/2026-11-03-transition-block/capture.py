@@ -26,15 +26,13 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from movix.core import (
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     StreamKind,
     Time,
     TrackKind,
 )
 from movix.core._project_codec import project_to_bytes
 from movix.media import CadenceProbeMode, import_probed_asset, probe_local_media
-from tests.core.support import make_empty_project, project_document_context
+from tests.core.support import local_media_target, make_empty_project, project_document_context
 from tests.ui.support import WorkspaceDriver
 from tests.ui.support.composite import av_clip
 
@@ -64,9 +62,7 @@ def _project(clip_frames: int = CLIP_FRAMES) -> object:
     audio_stream = f"audio-stream-{audio.container_stream_index}"
     asset = import_probed_asset(
         project, probe, asset_id="camera", name="Camera",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS, MEDIA.as_posix(),
-        ),
+        semantic_media_target=local_media_target(MEDIA.as_posix()),
         confirmed_stream_ids=(video_stream, audio_stream),
     )
     editor = project.edit_timeline(project.timeline.id)

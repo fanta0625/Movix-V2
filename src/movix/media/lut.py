@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import os
 import struct
+import time
 from array import array
 from dataclasses import dataclass
 from enum import Enum
@@ -450,6 +451,23 @@ class _FileFact:
     lut_id: str | None
     name: str
     grid: LutGrid | None
+    verified_time_ns: int
+
+
+# A file-system timestamp is only trusted once it is older than this window.
+# Linux file systems stamp writes from the timer tick (4 ms at ``HZ=250``), so a
+# same-size in-place rewrite can leave `st_mtime_ns`/`st_ctime_ns` byte-identical,
+# and FAT stores 2 s granularity.  A content read that happened at least this
+# long ago therefore cannot share a timestamp with a later write, so the stat
+# fast path is authoritative; a younger read is re-read instead of answering
+# from a possibly stale identity.
+_COARSE_TIMESTAMP_WINDOW_NS = 2_000_000_000
+
+
+def _timestamp_is_authoritative(verified_time_ns: int, *, now_ns: int) -> bool:
+    """Whether a cached content read predates any possible same-stamp write."""
+
+    return now_ns - verified_time_ns >= _COARSE_TIMESTAMP_WINDOW_NS
 
 
 class LutLibrary:
@@ -477,6 +495,7 @@ class LutLibrary:
         self._root_mtimes: dict[Path, int | None] = {}
         self._entries: tuple[LutLibraryEntry, ...] | None = None
         self._by_id: dict[str, LutLibraryEntry] = {}
+        self._root_verified_time_ns = time.time_ns()
 
     @property
     def roots(self) -> tuple[Path, ...]:
@@ -492,6 +511,8 @@ class LutLibrary:
         self._entries = None
         self._root_mtimes = {}
         self._by_id = {}
+        self._facts = {}
+        self._root_verified_time_ns = 0
 
     def entries(self) -> tuple[LutLibraryEntry, ...]:
         """Return every usable LUT, ordered by directory then file name.
@@ -655,6 +676,7 @@ class LutLibrary:
                 entries.append(entry)
         self._by_id = by_id
         self._root_mtimes = self._current_root_mtimes()
+        self._root_verified_time_ns = time.time_ns()
         return tuple(entries)
 
     def _current_root_mtimes(self) -> dict[Path, int | None]:
@@ -676,9 +698,18 @@ class LutLibrary:
     def _index_is_current(self) -> bool:
         """Whether the cached index still matches the physical LUT files."""
 
+        now_ns = time.time_ns()
+        # A directory stamp has the same coarse granularity as a file stamp, so
+        # a create/rename/unlink inside one tick would otherwise be invisible.
+        if not _timestamp_is_authoritative(
+            self._root_verified_time_ns, now_ns=now_ns
+        ):
+            return False
         if self._current_root_mtimes() != self._root_mtimes:
             return False
         for path, fact in self._facts.items():
+            if not _timestamp_is_authoritative(fact.verified_time_ns, now_ns=now_ns):
+                return False
             try:
                 stat = path.stat()
             except OSError:
@@ -697,10 +728,12 @@ class LutLibrary:
             self._facts.pop(path, None)
             return None
         cached = self._facts.get(path)
+        now_ns = time.time_ns()
         if (
             cached is not None
             and cached.size_bytes == stat.st_size
             and cached.modified_time_ns == stat.st_mtime_ns
+            and _timestamp_is_authoritative(cached.verified_time_ns, now_ns=now_ns)
         ):
             return cached
         try:
@@ -712,6 +745,7 @@ class LutLibrary:
                 None,
                 path.stem,
                 None,
+                now_ns,
             )
             self._facts[path] = fact
             return fact
@@ -725,6 +759,7 @@ class LutLibrary:
                 lut_id,
                 path.stem,
                 None,
+                now_ns,
             )
             self._facts[path] = fact
             return fact
@@ -735,6 +770,7 @@ class LutLibrary:
             lut_id,
             name,
             document.grid,
+            now_ns,
         )
         self._facts[path] = fact
         return fact

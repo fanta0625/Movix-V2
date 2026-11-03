@@ -20,7 +20,7 @@ import wave
 
 import pytest
 
-from movix.core import LocalSemanticMediaTarget, MediaPathFlavor, Time
+from movix.core import Time
 from movix.media import (
     WAVEFORM_BASE_BUCKET_SAMPLES,
     WAVEFORM_CHUNK_BUCKETS,
@@ -39,7 +39,7 @@ from movix.media import (
     probe_local_media,
 )
 
-from tests.core.support import make_empty_project
+from tests.core.support import local_media_target, make_empty_project
 
 
 pytestmark = pytest.mark.skipif(
@@ -75,10 +75,7 @@ def _chunk_samples() -> int:
 
 
 def _samples_for(path: Path, container_stream_index: int):
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(path).replace("\\", "/"),
-    )
+    target = local_media_target(str(path))
     probe = probe_local_media(path, cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
     project = make_empty_project(name="Wave", project_id="project-wave")
     asset = import_probed_asset(

@@ -189,6 +189,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [2026-11-04 新片段画布适配与显式完整显示/铺满](../tests/manual_smoke/2026-11-04-frame-size-fit/README.md) | 同一真实 160×96 素材在空 Timeline 落地的真实 Workspace 对照：改造前 `scale = 1`（原尺寸居中）与改造后自动 `45/4` 完整显示、显式铺满画布 `12`、再回到完整显示，含复现脚本与证据边界 |
 | [2026-11-03 统一转场块](../tests/manual_smoke/2026-11-03-transition-block/README.md) | 参考“叠化”块作为三种转场统一呈现与交互标准的真实 Workspace 证据：真实素材缩略图、默认视野与 1× 视野、选中/主体拖动/边缘拖动/拒绝原因截图，以及拖入→选中→主体移动→边缘改时长→Undo 的自动证据 |
 | [2026-11-02 剪映录屏对齐对照图](../tests/manual_smoke/2026-11-02-jianying-ui-align/README.md) | 功能库卡片比例/拖动反馈、转场 seam block 几何与中心标识、窄块命中、Inspector 时长滑杆的真实 Workspace 改造前后截图（HEAD `5a73d76` 源码快照 vs 当前工作树，同一窗口/缩放/裁切/字体目录）与复现脚本 |
+| [2026-11-02 Linux 目标环境闭环](../tests/manual_smoke/2026-11-02-linux-target-environment.md) | 锁定单一环境的 Linux 闭环证据：Debian 13 trixie x86_64 / WSL2 / WSLg 的构建与 provider 固定、`cargo test` 与目标环境完整 pytest 结果及逐项 skip 原因、本轮修复的平台问题、以及正式桌面/物理声音/DPI/性能/发行版矩阵的 `DEFERRED` 边界与复验步骤 |
 | [2026-11-02 Video/Audio Track Add](../tests/manual_smoke/2026-11-02-track-add-audio.md) | Video/Audio Track Add 正式入口（含无轨头的空 Timeline 建轨）的自动证据范围、正式入口人工验收清单，以及物理窗口/DPI/native 菜单/声音的 `DEFERRED` 边界 |
 | [2026-10-29 动态贴纸与卡片试听验收](../tests/manual_smoke/2026-10-29-animation-stickers.md) | TGC-UC-003 与 MA-UC-002 的交付证据：受控 Lottie 资源/真实帧预览/Program/Preview/Export、三态失效与卡片试听互斥；正式物理 DPI/音箱/性能仍 `DEFERRED` |
 | [2026-10-23 Project Recovery](../tests/manual_smoke/2026-10-23-project-recovery.md) | 恢复保护的产品闭环自动证据（存储/调度/真实 Workspace/跨进程异常退出/i18n）、失败注入结果与未覆盖的物理环境边界 |

@@ -9,6 +9,8 @@ import time
 import pytest
 
 
+from tests.core.support import local_media_target
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -46,8 +48,6 @@ def _asset(
         Asset,
         ContainerStreamBinding,
         FrameRate,
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         StreamKind,
         Time,
         VideoStream,
@@ -64,10 +64,7 @@ def _asset(
     return Asset(
         id=asset_id,
         name=f"{asset_id}-long-media-name-for-elision-测试",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(media_path.resolve()).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(media_path),
         expected_media_baseline=baseline,
         streams=values,
         confirmed_stream_ids=confirmed_stream_ids,
@@ -797,8 +794,6 @@ def test_formal_panel_renders_real_thumbnail_without_project_side_effects(
     qt_application: object,
 ) -> None:
     from movix.core import (
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         create_project_semantic_snapshot,
     )
     from movix.media import (
@@ -812,7 +807,6 @@ def test_formal_panel_renders_real_thumbnail_without_project_side_effects(
     media_path = (
         Path(__file__).parents[1] / "fixtures" / "media" / "video_only.mp4"
     ).resolve()
-    target_path = str(media_path).replace("\\", "/")
     project = make_empty_project(
         name="Real Thumbnail",
         project_id="real-thumbnail",
@@ -825,10 +819,7 @@ def test_formal_panel_renders_real_thumbnail_without_project_side_effects(
         ),
         asset_id="asset-real-thumbnail",
         name="Real thumbnail fixture",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            target_path,
-        ),
+        semantic_media_target=local_media_target(media_path),
         confirmed_stream_ids=("video-stream-0",),
     )
     source = tmp_path / "real-thumbnail.movix"

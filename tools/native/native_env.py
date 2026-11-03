@@ -6,6 +6,12 @@ downloads, writes, or mutates the environment on import.  ``prepare_native_env``
 provisions the resources, ``check_native_env`` verifies them, and
 ``build_native``/``run_cargo`` consume :func:`environment` to build and test.
 
+Two platforms are described by ``native/env_manifest.json``: ``windows-x64``
+(MSVC toolchain, BtbN shared DLL provider, PyPI ``libclang``) and ``linux-x64``
+(system Rust/GCC/libclang plus the BtbN shared-library provider).  The module
+selects the current platform's record; a platform without a record is a hard
+failure, never a guess.
+
 Environment variables are applied per-process by callers (``subprocess``
 ``env=``) instead of mutating the machine or user environment.
 """
@@ -14,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -23,38 +30,77 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 NATIVE_DEPS = REPO_ROOT / ".native-deps"
 MANIFEST_PATH = REPO_ROOT / "native" / "env_manifest.json"
 
-FFMPEG_PROVIDER_DIRNAME = "ffmpeg-n8.1-latest-win64-lgpl-shared-8.1"
-FFMPEG_DIR = NATIVE_DEPS / "ffmpeg" / FFMPEG_PROVIDER_DIRNAME
-FFMPEG_ARCHIVE_NAME = "ffmpeg-n8.1.zip"
+WINDOWS_PLATFORM = "windows-x64"
+LINUX_PLATFORM = "linux-x64"
+
+
+def current_platform() -> str:
+    """Return the manifest platform key for this interpreter's platform."""
+
+    if sys.platform == "win32":
+        return WINDOWS_PLATFORM
+    if sys.platform.startswith("linux"):
+        return LINUX_PLATFORM
+    raise SystemExit(
+        f"The native Program Preview build has no provider for {sys.platform!r}. "
+        f"It is built for {WINDOWS_PLATFORM} and {LINUX_PLATFORM}."
+    )
+
+
+def _load_manifest() -> dict[str, object]:
+    with MANIFEST_PATH.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _platform_manifest() -> dict[str, object]:
+    manifest = _load_manifest()
+    platforms = manifest.get("platforms")
+    if not isinstance(platforms, dict):
+        raise SystemExit(f"{MANIFEST_PATH} has no 'platforms' section")
+    entry = platforms.get(current_platform())
+    if not isinstance(entry, dict):
+        raise SystemExit(
+            f"{MANIFEST_PATH} has no record for platform {current_platform()!r}"
+        )
+    return entry
+
+
+def load_manifest() -> dict[str, object]:
+    """Return the machine-readable native environment manifest."""
+
+    return _load_manifest()
+
+
+_PLATFORM = _platform_manifest()
+
+_FFMPEG = _PLATFORM.get("ffmpeg")
+assert isinstance(_FFMPEG, dict)
+_RUST = _PLATFORM.get("rust")
+assert isinstance(_RUST, dict)
+_LIBCLANG = _PLATFORM.get("libclang")
+assert isinstance(_LIBCLANG, dict)
+
+FFMPEG_PROVIDER_DIRNAME = Path(str(_FFMPEG["install_dir"])).name
+FFMPEG_DIR = REPO_ROOT / str(_FFMPEG["install_dir"])
+FFMPEG_ARCHIVE_NAME = str(_FFMPEG["asset"])
 FFMPEG_ARCHIVE = NATIVE_DEPS / FFMPEG_ARCHIVE_NAME
-FFMPEG_URL = (
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
-    "ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip"
-)
-FFMPEG_SHA256 = "92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97"
+FFMPEG_URL = str(_FFMPEG["url"])
+FFMPEG_SHA256 = str(_FFMPEG["sha256"])
 
 LIBCLANG_DIR = NATIVE_DEPS / "llvm" / "bin"
-LIBCLANG_DLL = LIBCLANG_DIR / "libclang.dll"
-LIBCLANG_PACKAGE = "libclang==18.1.1"
-LIBCLANG_DLL_SHA256 = (
-    "b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d"
+LIBCLANG_LIBRARY = LIBCLANG_DIR / (
+    "libclang.dll" if sys.platform == "win32" else "libclang.so"
 )
+LIBCLANG_PACKAGE = f"libclang=={_LIBCLANG.get('version', '18.1.1')}"
+LIBCLANG_SHA256 = str(_LIBCLANG.get("sha256", ""))
 
-RUST_CHANNEL = "stable-x86_64-pc-windows-msvc"
-RUSTUP_INIT_URL = (
-    "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/"
-    "rustup-init.exe"
-)
-RUSTUP_INIT_SHA256 = (
-    "6f4bef66261261fcb43131be8720bab817d403a09edec7455c371974b90bdb7e"
-)
+RUST_CHANNEL = str(_RUST["channel"])
+RUSTUP_INIT_URL = str(_RUST.get("rustup_init_url", ""))
+RUSTUP_INIT_SHA256 = str(_RUST.get("rustup_init_sha256", ""))
 
 CARGO_TARGET_DIR = NATIVE_DEPS / "target"
 
-_MSVC_VCVARS = Path(
-    r"C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools"
-    r"\VC\Auxiliary\Build\vcvars64.bat"
-)
+_MSVC_VCVARS = Path(str(_PLATFORM.get("msvc", {}).get("vcvars", "")))
 
 _MSVC_ENV_CACHE: dict[str, str] | None = None
 
@@ -68,11 +114,10 @@ class NativeEnvStatus:
     detail: str
 
 
-def load_manifest() -> dict[str, object]:
-    """Return the machine-readable native environment manifest."""
+def platform_manifest() -> dict[str, object]:
+    """Return this platform's manifest record."""
 
-    with MANIFEST_PATH.open(encoding="utf-8") as handle:
-        return json.load(handle)
+    return _PLATFORM
 
 
 def rustup_home() -> Path:
@@ -104,25 +149,99 @@ def cargo_executable() -> Path:
     candidate = cargo_home() / "bin" / name
     if candidate.exists():
         return candidate
-    return Path("cargo")
+    found = shutil.which(name)
+    return Path(found) if found else Path("cargo")
 
 
 def msvc_vcvars() -> Path | None:
     configured = os.environ.get("MOVIX_MSVC_VCVARS")
     if configured:
         return Path(configured)
-    if _MSVC_VCVARS.exists():
+    if str(_MSVC_VCVARS) and _MSVC_VCVARS.is_file():
         return _MSVC_VCVARS
     return None
 
 
-def _with_ffmpeg_on_path(env: dict[str, str]) -> dict[str, str]:
-    dll_dir = str(FFMPEG_DIR / "bin")
-    entries = [entry for entry in env.get("PATH", "").split(os.pathsep) if entry]
-    if dll_dir not in entries:
-        entries.insert(0, dll_dir)
-    env["PATH"] = os.pathsep.join(entries)
+def _with_provider_on_path(env: dict[str, str]) -> dict[str, str]:
+    # Windows keeps the runtime DLLs in bin/, the Linux provider in lib/.
+    provider_runtime = FFMPEG_DIR / ("bin" if os.name == "nt" else "lib")
+    if not provider_runtime.is_dir():
+        return env
+    key = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
+    entries = [entry for entry in env.get(key, "").split(os.pathsep) if entry]
+    value = str(provider_runtime)
+    if value not in entries:
+        entries.insert(0, value)
+    env[key] = os.pathsep.join(entries)
     return env
+
+
+def clang_include_dir() -> Path | None:
+    """Return the Clang C builtin-header directory used by bindgen.
+
+    ``ffmpeg-sys-next`` and ``thorvg-sys`` generate their bindings with libclang,
+    which needs the compiler's builtin headers (``stddef.h``/``stdbool.h``/
+    ``stdint.h``).  On Windows the pinned PyPI ``libclang`` package is used with
+    MSVC headers already on the include path, so no extra argument is needed.
+    On Linux the headers live in the Clang resource directory; when only a
+    shared ``libclang`` is installed, the compiler's own include directory is
+    used instead.
+    """
+
+    if sys.platform == "win32":
+        return None
+    configured = os.environ.get("MOVIX_CLANG_INCLUDE_DIR")
+    if configured:
+        candidate = Path(configured)
+        return candidate if candidate.is_dir() else None
+    for candidate in sorted(LIBCLANG_DIR.glob("../lib/clang/*/include")):
+        if (candidate / "stdbool.h").is_file():
+            return candidate.resolve()
+    clang = shutil.which("clang")
+    if clang:
+        result = subprocess.run(
+            [clang, "-print-resource-dir"],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        if result.returncode == 0:
+            resource = Path(result.stdout.strip()) / "include"
+            if (resource / "stdbool.h").is_file():
+                return resource
+    for pattern in ("/usr/lib/llvm-*/lib/clang/*/include",):
+        for candidate in sorted(Path("/").glob(pattern.lstrip("/"))):
+            if (candidate / "stdbool.h").is_file():
+                return candidate
+    compiler = os.environ.get("CC") or "cc"
+    result = subprocess.run(
+        [compiler, "-print-file-name=include"],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode == 0:
+        candidate = Path(result.stdout.strip())
+        if (candidate / "stdbool.h").is_file():
+            return candidate
+    return None
+
+
+def libclang_dir() -> Path:
+    """Return the directory bindgen searches for ``libclang``."""
+
+    configured = os.environ.get("MOVIX_LIBCLANG_DIR") or os.environ.get(
+        "LIBCLANG_PATH"
+    )
+    if configured:
+        return Path(configured)
+    if sys.platform != "win32":
+        library = Path("/usr/lib/x86_64-linux-gnu")
+        if (library / "libclang.so").exists() or list(
+            library.glob("libclang-*.so.*")
+        ):
+            return library
+    return LIBCLANG_DIR
 
 
 def environment() -> dict[str, str]:
@@ -135,13 +254,17 @@ def environment() -> dict[str, str]:
             "CARGO_HOME": str(cargo_home()),
             "CARGO_TARGET_DIR": str(CARGO_TARGET_DIR),
             "MOVIX_FFMPEG_DIR": str(FFMPEG_DIR),
-            "MOVIX_FFMPEG_DLL_DIR": str(FFMPEG_DIR / "bin"),
             "FFMPEG_DIR": str(FFMPEG_DIR),
-            "LIBCLANG_PATH": str(LIBCLANG_DIR),
+            "LIBCLANG_PATH": str(libclang_dir()),
             "PYO3_PYTHON": sys.executable,
         }
     )
-    return _with_ffmpeg_on_path(env)
+    if os.name == "nt":
+        env["MOVIX_FFMPEG_DLL_DIR"] = str(FFMPEG_DIR / "bin")
+    include = clang_include_dir()
+    if include is not None:
+        env["BINDGEN_EXTRA_CLANG_ARGS"] = f"-isystem {include}"
+    return _with_provider_on_path(env)
 
 
 def msvc_environment() -> dict[str, str]:
@@ -174,7 +297,7 @@ def msvc_environment() -> dict[str, str]:
         if separator and key and not key.startswith("="):
             parsed[key] = value
     env.update(parsed)
-    env = _with_ffmpeg_on_path(env)
+    env = _with_provider_on_path(env)
     _MSVC_ENV_CACHE = env
     return dict(env)
 
@@ -183,19 +306,17 @@ def check_environment() -> list[NativeEnvStatus]:
     """Return the list of native build environment checks."""
 
     checks: list[NativeEnvStatus] = []
-    manifest = load_manifest()
-    rust = manifest.get("rust", {})
-    assert isinstance(rust, dict)
-
     rustc = installed_rustc()
+    cargo = cargo_executable()
+    system_rust = shutil.which("rustc" if os.name != "nt" else "rustc.exe")
+    toolchain_ok = rustc.exists() or system_rust is not None
     checks.append(
         NativeEnvStatus(
             "rust-toolchain",
-            rustc.exists(),
-            f"{rustc}" if rustc.exists() else f"missing toolchain at {rustc}",
+            toolchain_ok,
+            str(rustc) if rustc.exists() else (system_rust or "rustc not found"),
         )
     )
-    cargo = cargo_executable()
     checks.append(
         NativeEnvStatus(
             "cargo",
@@ -203,15 +324,18 @@ def check_environment() -> list[NativeEnvStatus]:
             str(cargo) if cargo.exists() else "cargo not found",
         )
     )
-    vcvars = msvc_vcvars()
-    checks.append(
-        NativeEnvStatus(
-            "msvc-vcvars",
-            vcvars is not None,
-            str(vcvars) if vcvars is not None else "vcvars64.bat not found",
+    if os.name == "nt":
+        vcvars = msvc_vcvars()
+        checks.append(
+            NativeEnvStatus(
+                "msvc-vcvars",
+                vcvars is not None,
+                str(vcvars) if vcvars is not None else "vcvars64.bat not found",
+            )
         )
-    )
-    provider_ok = (FFMPEG_DIR / "include").is_dir() and (FFMPEG_DIR / "lib").is_dir()
+    provider_ok = (FFMPEG_DIR / "include").is_dir() and (
+        FFMPEG_DIR / "lib"
+    ).is_dir()
     checks.append(
         NativeEnvStatus(
             "ffmpeg-provider",
@@ -219,14 +343,30 @@ def check_environment() -> list[NativeEnvStatus]:
             str(FFMPEG_DIR) if provider_ok else f"missing provider at {FFMPEG_DIR}",
         )
     )
-    libclang_ok = LIBCLANG_DLL.is_file()
+    directory = libclang_dir()
+    libclang_ok = (directory / LIBCLANG_LIBRARY.name).is_file() or bool(
+        list(directory.glob("libclang-*.*"))
+    )
     checks.append(
         NativeEnvStatus(
             "libclang",
             libclang_ok,
-            str(LIBCLANG_DLL) if libclang_ok else f"missing {LIBCLANG_DLL}",
+            str(directory) if libclang_ok else f"missing libclang in {directory}",
         )
     )
+    if os.name != "nt":
+        # The Windows build uses the pinned PyPI libclang with the MSVC
+        # headers already on the include path.
+        include = clang_include_dir()
+        checks.append(
+            NativeEnvStatus(
+                "clang-include",
+                include is not None,
+                str(include)
+                if include is not None
+                else "clang builtin headers not found",
+            )
+        )
     return checks
 
 

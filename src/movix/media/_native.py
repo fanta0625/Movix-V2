@@ -5,8 +5,10 @@ The Rust extension is built as ``movix._native`` by
 the Preview audio work scheduler.  On Windows its FFmpeg provider DLLs must be
 discoverable; this loader adds the package directory and any explicitly
 configured provider directory with ``os.add_dll_directory`` before importing.
-It never falls back to a second decoder: a missing module is a typed media
-dependency failure.
+On Linux the provider's shared libraries are installed next to the extension and
+the extension carries ``RUNPATH $ORIGIN``, so the dynamic loader needs no
+environment variable and this loader has nothing to configure.  It never falls
+back to a second decoder: a missing module is a typed media dependency failure.
 """
 
 from __future__ import annotations

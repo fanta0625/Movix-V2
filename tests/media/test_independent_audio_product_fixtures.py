@@ -5,6 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 from shutil import copy2
 from threading import Event
@@ -104,6 +105,21 @@ EXISTING_PROJECT_HASHES = {
 # v0.6 load/validate assertions instead of byte-for-byte generator equality.
 PROJECTS_WITH_ADDITIVE_CONTENT = frozenset({"linked_av_project.movix.json"})
 
+_SOURCE_MTIME_FIELD = re.compile(rb'("source_modified_time_ns": )\d+')
+
+
+def _without_physical_mtime(payload: bytes) -> bytes:
+    """Drop the checkout-dependent media timestamp before comparing fixtures.
+
+    The generator records the physical mtime of the media file it probed, which
+    is a property of the working tree, not of the generator: a fresh checkout
+    stamps a new mtime while the committed fixture keeps the value observed when
+    it was generated.  Every other byte - schema, ordering, formatting and all
+    remaining baseline facts - is still compared exactly.
+    """
+
+    return _SOURCE_MTIME_FIELD.sub(rb"\g<1><mtime>", payload)
+
 
 def test_project_fixture_generation_is_stable_and_round_trips(
     tmp_path: Path,
@@ -119,7 +135,9 @@ def test_project_fixture_generation_is_stable_and_round_trips(
         committed = (FIXTURE_ROOT / name).read_bytes()
         generated_bytes = generated[name].read_bytes()
         if name not in PROJECTS_WITH_ADDITIVE_CONTENT:
-            assert generated_bytes == committed
+            assert _without_physical_mtime(generated_bytes) == (
+                _without_physical_mtime(committed)
+            )
         if name in EXISTING_PROJECT_HASHES:
             assert (
                 sha256(committed).hexdigest()

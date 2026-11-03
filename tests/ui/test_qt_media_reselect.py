@@ -10,6 +10,8 @@ import time
 import pytest
 
 
+from tests.core.support import local_media_target
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -78,8 +80,6 @@ def _asset(
     from movix.core import (
         Asset,
         AudioStream,
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         Time,
         VideoStream,
     )
@@ -87,10 +87,7 @@ def _asset(
     return Asset(
         id="asset-reselect-ui",
         name="Reselect UI Asset",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(media_path.resolve()).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(media_path),
         expected_media_baseline=_baseline(),
         streams=(
             VideoStream(

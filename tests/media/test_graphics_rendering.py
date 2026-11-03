@@ -452,11 +452,14 @@ def test_easing_changes_the_reveal_schedule() -> None:
 
 def test_whitespace_clusters_do_not_consume_a_reveal_slot() -> None:
     # "A B" has two visible clusters; at half progress both are on. If the space
-    # consumed a slot the second line would still be hidden.
+    # consumed a slot the second line would still be hidden.  The oracle is the
+    # same text without the animation: comparing pixel coverage against a
+    # different string ("AB") would depend on the host font's kerning, which
+    # moves the same glyphs by sub-pixel offsets on another platform.
     spaced = _animated_title("A B", _reveal("appear"))
-    packed = _animated_title("AB", _reveal("appear"))
-    assert _paint_at(spaced, 5) == _paint_at(packed, 5)
-    assert _paint_at(spaced, 5) == _paint_at(_animated_title("A B", None), 5)
+    revealed = _paint_at(spaced, 5)
+    assert revealed == _paint_at(_animated_title("A B", None), 5)
+    assert _paint_at(spaced, 0) < revealed
 
 
 def test_combining_mark_cluster_reveals_as_one_slot() -> None:

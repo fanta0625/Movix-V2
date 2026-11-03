@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 
 
+from tests.core.support import local_media_target
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -49,8 +51,6 @@ def _asset_parts(
 ):
     from movix.core import (
         Asset,
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         Time,
         VideoStream,
     )
@@ -58,10 +58,7 @@ def _asset_parts(
     return Asset(
         id=asset_id,
         name=asset_id,
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(path.resolve()).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(path),
         expected_media_baseline=baseline,
         streams=(
             VideoStream(

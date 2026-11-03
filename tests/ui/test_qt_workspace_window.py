@@ -6,7 +6,7 @@ from movix.core import (
     Time,
     create_project_semantic_snapshot,
 )
-from tests.core.support import project_document_context
+from tests.core.support import local_media_target, project_document_context
 from tests.preflight.expected_media_support import expected_media_baseline
 
 import copy
@@ -7310,8 +7310,6 @@ def test_save_as_preserves_core_issued_media_target_without_replacing_runtime(
     from fractions import Fraction
 
     from movix.core import (
-        LocalSemanticMediaTarget,
-        MediaPathFlavor,
         FrameRate,
         ProgramCanvas,
         ProgramSettings,
@@ -7344,10 +7342,7 @@ def test_save_as_preserves_core_issued_media_target_without_replacing_runtime(
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(media_path).replace("\\", "/"),
-        ),
+        semantic_media_target=local_media_target(media_path),
         streams=(VideoStream(id="video-1", duration=Time.seconds(1)),),
     )
     project.save_json(str(source))

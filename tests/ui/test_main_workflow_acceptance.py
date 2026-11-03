@@ -33,6 +33,7 @@ from movix.media import CadenceProbeMode, probe_local_media
 import movix.ui.qt._workspace_media_import as review_module
 from movix.ui.qt import WorkspaceWindow
 
+from tests.ui.support.capabilities import require_audio_output_device
 from tests.ui.support.semantic import WorkspaceDriver
 from tests.ui.test_qt_media_bins_semantic import _install_name_dialog
 from tests.ui.test_qt_media_import_review import _run_auto_confirmed_import
@@ -199,6 +200,7 @@ def test_main_workflow_new_import_organize_edit_save_reopen_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    require_audio_output_device()
     project_path = (tmp_path / "main-workflow.movix").resolve()
     _drive_new_project_dialog(
         monkeypatch,

@@ -1810,6 +1810,13 @@ def test_media_drop_diagnostics_trace_success_changes_nothing(
         assert rows[2]["track"] == "v1"
         assert rows[2]["at"] == "50/25"
         assert rows[0]["late_discarded"] == "false"
+        if runtime.active_log_path is None:
+            # The local diagnostics directory provider is Windows-only by
+            # contract ("非 Windows local-data provider 留给未来统一平台门"),
+            # so the on-disk projection cannot be asserted on another host.
+            pytest.skip(
+                "the local diagnostics log directory provider is Windows-only"
+            )
         file_text = runtime.active_log_path.read_text(encoding="ascii")
         assert "gesture=" in file_text
         assert "Asset-" in file_text
@@ -1896,6 +1903,13 @@ def test_media_drop_diagnostics_records_dispatch_owner_rejection(
         assert state.project.sequence.main_media_track_id is None
         assert state.state.is_dirty is False
 
+        if runtime.active_log_path is None:
+            # The local diagnostics directory provider is Windows-only by
+            # contract ("非 Windows local-data provider 留给未来统一平台门"),
+            # so the on-disk projection cannot be asserted on another host.
+            pytest.skip(
+                "the local diagnostics log directory provider is Windows-only"
+            )
         file_text = runtime.active_log_path.read_text(encoding="ascii")
         assert "reason=frame_misaligned" in file_text
         assert str(tmp_path) not in file_text

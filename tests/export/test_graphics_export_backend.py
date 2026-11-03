@@ -29,6 +29,7 @@ from movix.export import export_with_pyav
 from movix.export.errors import ExportBackendError
 
 from tests.export.backend_support import make_backend_project, make_backend_request
+from tests.host_fonts import latin_family
 
 _rate = FrameRate(25)
 
@@ -186,7 +187,7 @@ def test_export_burns_a_title_and_lower_third(tmp_path: Path) -> None:
         duration=_time(6),
     )
     style = GraphicsTextStyle.default(
-        font_family="Segoe UI",
+        font_family=latin_family(),
         x_fraction=Fraction(1, 2),
         y_fraction=Fraction(1, 2),
     )
@@ -198,7 +199,7 @@ def test_export_burns_a_title_and_lower_third(tmp_path: Path) -> None:
         None,
     )
     style_lower = GraphicsTextStyle.default(
-        font_family="Segoe UI",
+        font_family=latin_family(),
         x_fraction=Fraction(1, 2),
         y_fraction=Fraction(5, 6),
     )
@@ -266,7 +267,7 @@ def test_export_rejects_a_missing_graphics_font_then_recovers(
     # An explicit font replacement is a new persistent value; Export then
     # succeeds and burns real pixels.
     installed = GraphicsTextStyle.default(
-        font_family="Segoe UI",
+        font_family=latin_family(),
         x_fraction=Fraction(1, 2),
         y_fraction=Fraction(1, 2),
     )
@@ -350,7 +351,7 @@ def _bright_count(frame: object) -> int:
 
 def _animated_title(animation: object | None) -> TitleObject:
     style = GraphicsTextStyle.default(
-        font_family="Segoe UI",
+        font_family=latin_family(),
         x_fraction=Fraction(1, 2),
         y_fraction=Fraction(1, 2),
     )

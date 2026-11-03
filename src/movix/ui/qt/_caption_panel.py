@@ -518,6 +518,9 @@ class _CaptionStylePanel(QGroupBox):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.family.setMinimumContentsLength(12)
+        # A font name is only usable when it is readable: keep the readable
+        # minimum so a narrow Inspector wraps the row instead of clipping it.
+        self.family.setMinimumWidth(self.family.minimumSizeHint().width())
         self.family.setObjectName("captionFontFamily")
         self.family.setEditable(False)
         self.weight = QComboBox(self)

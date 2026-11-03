@@ -44,7 +44,7 @@ from movix.editing._edits import (
 )
 from movix.editing.project_edits import ProjectEditRequest
 from movix.editing.project_result import ProjectEditStatus
-from tests.core.support import local_media_target, video_baseline_for
+from tests.core.support import project_document_context, local_media_target, video_baseline_for
 
 _EDIT_RATE = FrameRate(25)
 _VIDEO_OFFSET = Time.seconds(1)
@@ -275,9 +275,6 @@ def test_official_session_save_and_save_as_round_trip(tmp_path) -> None:
         _StandardLibraryPreparedProjectStorage,
     )
     from movix.core._project_codec import project_from_bytes
-    from movix.core._media_locator_codec import ProjectDocumentContext
-    from movix.core._media_target import MediaPathFlavor
-
     storage = _StandardLibraryPreparedProjectStorage()
     session = _stage(_project())
     assert session.editing.execute(_place_request(session)).status is (
@@ -302,10 +299,7 @@ def test_official_session_save_and_save_as_round_trip(tmp_path) -> None:
     assert completed.status is ProjectSessionOperationStatus.COMMITTED
     assert session.observe().state.is_dirty is False
 
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS if target.drive else MediaPathFlavor.POSIX,
-        str(target.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(target)
     reopened = project_from_bytes(
         target.read_bytes(), source_context=context
     )

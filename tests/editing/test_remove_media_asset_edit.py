@@ -17,7 +17,6 @@ from movix.core import (
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    ProjectDocumentContext,
     Time,
     TimeRange,
     TrackKind,
@@ -33,7 +32,7 @@ from movix.editing import (
 )
 
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import insert_media_clip, make_empty_project
+from tests.core.support import project_document_context, insert_media_clip, make_empty_project
 
 
 def _project_with_assets(*asset_ids: str):
@@ -166,10 +165,7 @@ def test_remove_asset_survives_v05_round_trip(tmp_path: Path) -> None:
     assert _remove(session, "b").status is ProjectEditStatus.COMMITTED
     committed = session.observe().project
     path = (tmp_path / "removed.movix").resolve()
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS if path.drive else MediaPathFlavor.POSIX,
-        str(path).replace("\\", "/"),
-    )
+    context = project_document_context(path)
     path.write_bytes(
         project_to_bytes(committed, target_context=context)
     )

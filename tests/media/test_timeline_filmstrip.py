@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from movix.core import LocalSemanticMediaTarget, MediaPathFlavor, Time
+from movix.core import Time
 from movix.media import (
     CadenceProbeMode,
     MediaLocationObservation,
@@ -24,7 +24,7 @@ from movix.media import (
     probe_local_media,
 )
 
-from tests.core.support import make_empty_project
+from tests.core.support import local_media_target, make_empty_project
 
 
 pytestmark = pytest.mark.skipif(
@@ -64,10 +64,7 @@ def _identity_for_path(
     width_pixels: int = 24,
     height_pixels: int = 16,
 ) -> TimelineFilmstripSampleIdentity:
-    target = LocalSemanticMediaTarget(
-        MediaPathFlavor.WINDOWS,
-        str(path).replace("\\", "/"),
-    )
+    target = local_media_target(str(path))
     probe = probe_local_media(
         path,
         cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
@@ -338,10 +335,7 @@ def test_media_revision_change_reports_changed_without_pixels(
     )
     identity = replace(
         identity,
-        target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str(copied.resolve()).replace("\\", "/"),
-        ),
+        target=local_media_target(str(copied.resolve())),
     )
     copied.write_bytes(copied.read_bytes() + b"changed")
     owner = TimelineFilmstripOwner()

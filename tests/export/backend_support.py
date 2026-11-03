@@ -9,8 +9,6 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
-    LocalSemanticMediaTarget,
-    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -32,6 +30,7 @@ from movix.export import (
     observe_local_file,
     resolve_encoding_spec,
 )
+from tests.core.support import local_media_target
 from tests.export.support import build_test_export_plan
 
 
@@ -105,9 +104,8 @@ def make_backend_project(
     asset = project.add_asset(
         asset_id="asset-selected",
         name="Fixture",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS,
-            str((MEDIA_ROOT / media_name).resolve()).replace("\\", "/"),
+        semantic_media_target=local_media_target(
+            str((MEDIA_ROOT / media_name).resolve())
         ),
         streams=tuple(streams),
     )

@@ -39,6 +39,7 @@ from movix.core._project_codec import (
     project_to_bytes,
 )
 
+from tests.ui.support.capabilities import require_audio_output_device
 from tests.ui.support.composite import audio_clip, av_clip, video_clip
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
@@ -569,6 +570,7 @@ def test_blade_does_not_split_the_playhead_or_duplicate_the_audio_card(
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
+    require_audio_output_device()
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(
@@ -605,6 +607,7 @@ def test_blade_matches_the_ctrl_b_split_result(
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
+    require_audio_output_device()
     blade_window = WorkspaceWindow()
     menu_window = WorkspaceWindow()
     try:

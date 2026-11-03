@@ -137,6 +137,8 @@ Application Entry、Welcome 与 Desktop UI 当前按 Windows 优先推进。Wind
 
 Linux offscreen、WSLg、X11/Wayland、发行版和后续分发兼容合并为一个未来统一平台兼容门。该门在任何 Linux 支持、Linux 分发或跨平台完成声明前必须独立执行并形成证据；当前不宣称 Linux 支持，也不把 Debian/WSL2 证据提升为正式发行版矩阵。
 
+第一个 Linux 目标环境闭环已于 2026-11-02 执行：Debian GNU/Linux 13 (trixie) x86_64 / WSL2 / WSLg，单一发行版版本、单一架构、单一桌面会话。该轮完成 native 构建（provider 按 tag + SHA-256 固定）、Python 安装、`cargo test` 223 passed、目标环境完整 pytest（非 UI 3988 passed / UI 2201 passed）与真实 PyAV 媒体/Export backend 验证；结论与边界见 [Linux 目标环境闭环验收](../tests/manual_smoke/2026-11-02-linux-target-environment.md)。该轮**没有**执行正式 `movix` 物理桌面闭环、物理声音、DPI/RHI backend、严格 present 与性能采样，这些仍为 `DEFERRED`；WSLg 结论只说明 WSLg，不扩展到原生发行版。
+
 该顺序直接遵循 `PPC-REQ-007` 的正式 OS 范围与兼容证据边界，以及 `OPEN-011` 的 Windows 真实产品窗口主验收定位。Core、editing、program、media 与 `movix.app` 的纯边界继续平台无关；Windows/Qt 专属行为只能留在 `movix.ui.qt` adapter 和产品壳，不得进入领域语义或业务 owner。
 
 每一阶段都服务第一代桌面产品，但不得为了快速完成 UI 复制领域规则。v0.9 不提前播放音频或导出；v0.10 不扩张专业混音；v0.11 不扩张特效/通用编码工作站；v0.12 不引入专业 NLE 功能面，也不提前建设正式发布工程。

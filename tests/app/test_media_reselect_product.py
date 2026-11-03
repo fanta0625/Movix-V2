@@ -26,7 +26,6 @@ from movix.core import (
     AudioStream,
     ExpectedMediaBaseline,
     FrameRate,
-    MediaPathFlavor,
     PhysicalStreamSignature,
     ProgramCanvas,
     ProgramSettings,
@@ -35,7 +34,6 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
-    ProjectDocumentContext,
 )
 from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
@@ -52,6 +50,7 @@ from tests.core.support import (
     insert_media_clip,
     local_media_target,
     make_empty_project,
+    project_document_context,
 )
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
@@ -665,10 +664,7 @@ def test_referenced_reselect_rejects_partial_confirmed_set_atomically(
     project_path.write_bytes(
         project_to_bytes(
             project,
-            target_context=ProjectDocumentContext(
-                MediaPathFlavor.WINDOWS,
-                str(project_path).replace("\\", "/"),
-            ),
+            target_context=project_document_context(project_path),
         )
     )
     workspace, router = _open_project(project_path)
@@ -887,10 +883,7 @@ def test_composite_clip_reselect_reports_unique_affected_clip_ids(
     project_path.write_bytes(
         project_to_bytes(
             project,
-            target_context=ProjectDocumentContext(
-                MediaPathFlavor.WINDOWS,
-                str(project_path).replace("\\", "/"),
-            ),
+            target_context=project_document_context(project_path),
         )
     )
     workspace, router = _open_project(project_path)

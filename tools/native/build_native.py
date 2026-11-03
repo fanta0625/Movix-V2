@@ -8,24 +8,30 @@ never falls back to a Python decoder.
 Required environment
 --------------------
 ``MOVIX_FFMPEG_DIR``
-    An FFmpeg shared *development* provider directory containing ``include/``,
-    ``lib/`` and (on Windows) ``bin/``.  The provider must be built for the
-    same ABI the crate targets.  ``MOVIX_FFMPEG_DLL_DIR`` may override the
-    runtime DLL directory; by default the ``bin/`` subdirectory is used.
+    An FFmpeg shared *development* provider directory containing ``include/``
+    and ``lib/`` (plus ``bin/`` on Windows).  The provider must be built for the
+    same ABI the crate targets.
 
 Optional environment
 --------------------
 ``CARGO``
     Path to the ``cargo`` executable (default: ``cargo`` on ``PATH``).
 ``LIBCLANG_PATH``
-    Directory containing ``libclang``; required by ``ffmpeg-sys-next``'s
-    bindgen build script.
+    Directory containing ``libclang``; required by the bindgen build scripts.
 ``MOVIX_NATIVE_TARGET_DIR``
-    Cargo target directory (default: ``native/movix_native/target``).
+    Cargo target directory (default: the manifest's ``.native-deps/target``).
+
+Runtime libraries
+-----------------
+``--bundle-runtime`` copies the provider's runtime libraries next to the built
+extension: the Windows DLLs (``bin/*.dll``) or the Linux shared libraries
+(``lib/*.so*``).  The Linux extension carries ``RUNPATH $ORIGIN``
+(``native/movix_native/build.rs``), so the bundled copies are what the packaged
+module loads; Windows resolves the same directory through the package loader.
 
 Usage
 -----
-``python tools/native/build_native.py [--release] [--bundle-dlls] [--check]``
+``python tools/native/build_native.py [--release] [--bundle-runtime] [--check]``
 
 On Windows, run this from a shell where the MSVC toolchain (``vcvars64.bat``)
 is active so ``link.exe`` is on ``PATH``.
@@ -47,6 +53,8 @@ from native_env import (  # noqa: E402
     FFMPEG_DIR as DEFAULT_FFMPEG_DIR,
     LIBCLANG_DIR as DEFAULT_LIBCLANG_DIR,
     cargo_executable,
+    clang_include_dir,
+    environment,
     msvc_environment,
 )
 
@@ -61,8 +69,6 @@ _FFMPEG_DLL_DIR_ENV = "MOVIX_FFMPEG_DLL_DIR"
 def _extension_suffix() -> str:
     if sys.platform == "win32":
         return ".pyd"
-    if sys.platform == "darwin":
-        return ".so"
     return ".so"
 
 
@@ -124,9 +130,7 @@ def _install_extension(release: bool) -> Path:
     return installed
 
 
-def _bundle_ffmpeg_dlls(provider: Path) -> None:
-    if sys.platform != "win32":
-        return
+def _bundle_windows_dlls(provider: Path) -> None:
     configured = os.environ.get(_FFMPEG_DLL_DIR_ENV)
     dll_dir = Path(configured) if configured else provider / "bin"
     if not dll_dir.is_dir():
@@ -138,6 +142,37 @@ def _bundle_ffmpeg_dlls(provider: Path) -> None:
     print(f"bundled {copied} FFmpeg DLLs from {dll_dir} into {PACKAGE_DIR}")
 
 
+def _bundle_linux_shared_libraries(provider: Path) -> None:
+    library_dir = provider / "lib"
+    if not library_dir.is_dir():
+        raise SystemExit(f"FFmpeg runtime library directory not found: {library_dir}")
+    copied = 0
+    for library in sorted(library_dir.glob("*.so*")):
+        target = PACKAGE_DIR / library.name
+        if target.exists() or target.is_symlink():
+            target.unlink()
+        if library.is_symlink():
+            # Keep the SONAME chain intact instead of copying file contents.
+            os.symlink(os.readlink(library), target)
+        else:
+            shutil.copy2(library, target)
+        copied += 1
+    print(
+        f"bundled {copied} FFmpeg shared libraries from {library_dir} into "
+        f"{PACKAGE_DIR}"
+    )
+
+
+def _bundle_runtime(provider: Path) -> None:
+    if sys.platform == "win32":
+        _bundle_windows_dlls(provider)
+        return
+    if sys.platform.startswith("linux"):
+        _bundle_linux_shared_libraries(provider)
+        return
+    raise SystemExit(f"--bundle-runtime is not supported on {sys.platform!r}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -146,9 +181,12 @@ def main(argv: list[str] | None = None) -> int:
         help="build the optimized cdylib (default: debug)",
     )
     parser.add_argument(
-        "--bundle-dlls",
+        "--bundle-runtime",
         action="store_true",
-        help="copy the provider's Windows runtime DLLs next to the extension",
+        help=(
+            "copy the provider's runtime libraries next to the extension "
+            "(Windows DLLs or Linux shared libraries)"
+        ),
     )
     parser.add_argument(
         "--check",
@@ -160,23 +198,37 @@ def main(argv: list[str] | None = None) -> int:
     provider = _ffmpeg_dir()
     # `ffmpeg-sys-next` locates a prebuilt provider through `FFMPEG_DIR`;
     # bridge the documented `MOVIX_FFMPEG_DIR` name so one configured value
-    # drives both the crate build and the DLL bundling step.
+    # drives both the crate build and the runtime bundling step.
     os.environ.setdefault("FFMPEG_DIR", str(provider))
     os.environ.setdefault("LIBCLANG_PATH", str(DEFAULT_LIBCLANG_DIR))
     print(f"FFmpeg provider: {provider}")
-    if not os.environ.get("LIBCLANG_PATH"):
+    if sys.platform == "win32" and not os.environ.get("LIBCLANG_PATH"):
         print(
-            "warning: LIBCLANG_PATH is not set; ffmpeg-sys-next's bindgen "
-            "build step will fail without libclang.",
+            "warning: LIBCLANG_PATH is not set; the bindgen build steps will "
+            "fail without libclang.",
+            file=sys.stderr,
+        )
+    if sys.platform != "win32" and clang_include_dir() is None:
+        print(
+            "warning: the Clang builtin headers were not found; the bindgen "
+            "build steps will fail. Install the distribution's clang packages "
+            "or set MOVIX_CLANG_INCLUDE_DIR.",
             file=sys.stderr,
         )
     if args.check:
+        for key in (
+            "MOVIX_FFMPEG_DIR",
+            "LIBCLANG_PATH",
+            "BINDGEN_EXTRA_CLANG_ARGS",
+            "CARGO_TARGET_DIR",
+        ):
+            print(f"{key}={environment().get(key, '')}")
         return 0
 
     _run_cargo(args.release, [])
     _install_extension(args.release)
-    if args.bundle_dlls:
-        _bundle_ffmpeg_dlls(provider)
+    if args.bundle_runtime:
+        _bundle_runtime(provider)
     return 0
 
 

@@ -30,7 +30,6 @@ from movix.core import (
     LocalSemanticMediaTarget,
     MediaPathFlavor,
     PhysicalStreamSignature,
-    ProjectDocumentContext,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -50,7 +49,11 @@ from movix.media import (
     MediaUriKind,
 )
 
-from tests.core.support import insert_av_clip, make_empty_project
+from tests.core.support import (
+    insert_av_clip,
+    make_empty_project,
+    project_document_context,
+)
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
     media_batch,
@@ -318,10 +321,7 @@ def test_relink_router_uses_fresh_affected_clip_ids_for_history_metadata(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     project_path = (tmp_path / "relink-impact.movix").resolve()
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS,
-        str(project_path).replace("\\", "/"),
-    )
+    context = project_document_context(project_path)
     project, asset = project_with_video(
         project_id="project-relink-impact",
         expected_baseline=expected_media_baseline(),
@@ -848,10 +848,7 @@ def test_composite_clip_relink_reports_unique_affected_clip_ids(
     project_path.write_bytes(
         project_to_bytes(
             project,
-            target_context=ProjectDocumentContext(
-                MediaPathFlavor.WINDOWS,
-                str(project_path).replace("\\", "/"),
-            ),
+            target_context=project_document_context(project_path),
         )
     )
     workspace = Workspace()

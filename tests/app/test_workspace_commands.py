@@ -76,10 +76,8 @@ from movix.core import (
     ClipBlendMode,
     ClipTransform,
     FrameRate,
-    MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    ProjectDocumentContext,
     ProjectFormatError,
     ProjectFormatErrorCode,
     TrackKind,
@@ -111,6 +109,7 @@ from movix.app.workspace import (
 from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.app.workspace_timeline_drag import _WorkspaceTimelineDragOwner
 from tests.compiler.test_simple_plan import make_plan
+from tests.core.support import project_document_context
 
 
 COMMAND_PUBLIC_API = (
@@ -275,10 +274,7 @@ def _target(snapshot) -> WorkspaceCommandTarget:
 
 
 def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS,
-        str(target.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(target)
     project = compile_simple_plan(
         make_plan(),
         sequence_id="sequence-main",
@@ -312,10 +308,7 @@ def _open_two_video_tracks(
     plan["timeline"]["tracks"].append(
         {"id": "track-v2", "name": "V2", "kind": "video"}
     )
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS,
-        str(target.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(target)
     project = compile_simple_plan(
         plan,
         sequence_id="sequence-main",
@@ -349,10 +342,7 @@ def _open_existing(router: WorkspaceCommandRouter, target: Path) -> None:
 
 
 def _compiled_v05_bytes(target: Path) -> bytes:
-    context = ProjectDocumentContext(
-        MediaPathFlavor.WINDOWS,
-        str(target.resolve()).replace("\\", "/"),
-    )
+    context = project_document_context(target)
     project = compile_simple_plan(
         make_plan(),
         sequence_id="sequence-main",
