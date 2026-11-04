@@ -270,11 +270,17 @@ QWindow::parent ← QWindowContainer::parentWasMoved ← QTabWidget::setUpLayout
 同一套压力（4 个并发 worker 跑完 `tests/ui` 全部 170 个文件，`ulimit -c unlimited`），
 每次只改一个变量：
 
-| 变体 | SIGBUS（exit 135） | core | 用时 |
-| --- | --- | --- | --- |
-| 移除 `src/movix/_native.so` | **2**（`test_qt_graphics_presets_animation_semantic`、`test_qt_media_panel`） | 1 | 46 min |
-| 移除 PyAV（`site-packages/av` 改名） | **0** | 0 | 36 min |
-| baseline（全启用） | **1**（`test_qt_workspace_commands`） | 1 | 29 min |
+| 变体 | SIGBUS（exit 135） | core | 用时 | passed / failed / skipped |
+| --- | --- | --- | --- | --- |
+| 移除 `src/movix/_native.so` | **2**（`test_qt_graphics_presets_animation_semantic`、`test_qt_media_panel`） | 1 | 46 min | 803 / 454 / 191 |
+| 移除 PyAV（`site-packages/av` 改名） | **0** | 0 | 36 min | 1134 / 338 / 255 |
+| baseline（社区 wheel） | **1**（`test_qt_workspace_commands`） | 1 | 29 min | 1573 / 89 / 64 |
+| PyAV 源码重建（对着本项目 FFmpeg 8.1.3 动态链接） | **1**（`test_qt_cross_track_move_semantic`） | 1 | 29 min | 1597 / 92 / 64 |
+
+第四行是专门排除「社区 loongarch wheel 特有缺陷」的：从 PyPI sdist
+（`av-17.1.0.tar.gz`，SHA-256 `7f1e71ff…`）用 `PKG_CONFIG_PATH` 指向本项目 provider
+重编，`ldd` 确认链接到 `libavcodec.so.62.28.103`（本项目构建），崩溃**照旧发生**。
+因此 PyAV 的构建来源不是原因；该实验后已恢复为记录中的 wheel 版本。
 
 两份 core 的签名一致：`SIGBUS`，`_PyEval_EvalFrameDefault` 内，调用方是
 `QCoreApplicationPrivate::sendThroughApplicationEventFilters`（Python 事件过滤器）。
@@ -288,10 +294,17 @@ QWindow::parent ← QWindowContainer::parentWasMoved ← QTabWidget::setUpLayout
 | 纯 Python 4 并发 pytest | 0 崩溃 |
 | C 内存完整性压力（4×4 线程，约 5×10¹¹ 次校验） | 0 不匹配 |
 
-当前结论：SIGBUS **不需要** `_native`，但在本轮样本中**移除 PyAV 后消失**；同时
-「非 Movix 的 PyAV / PyAV+Qt」都不复现，因此嫌疑集中在 **Movix 自身 Python 代码与
-PyAV 的交互**（waveform/filmstrip 采样线程 + Qt 事件循环），尤其是长驻线程里对
-PyAV 对象/缓冲的使用。这只是单轮样本，仍需重复验证与更早的破坏现场。
+当前结论：
+
+- **`_native`（Rust/FFmpeg 8.1 执行器）可以排除**：移除后崩溃更多（2 次）。
+- **PyAV 的构建来源可以排除**：社区 wheel 与本项目 FFmpeg 源码重建都会崩。
+- **PyAV 的「存在」仍是相关性而非因果**：`no_pyav` 0 次 vs 其余 1–2 次，但单轮
+  30–46 分钟、λ≈1–2 的泊松样本下，0 次的概率约 13%–37%，不足以定论。注意
+  `no_pyav` 实际仍跑了 1134 个用例（不是"没干活"）。
+- 非 Movix 对照（PyAV 单独、PyAV+Qt、纯 Python、C 内存压力）全部不崩。
+
+因此嫌疑仍在 **Movix 自身的 Python + 媒体线程用法**（waveform/filmstrip 采样线程与
+Qt 事件循环并发），但需要重复样本与更早的破坏现场才能确定。
 
 ### 7.3 仍未归因
 
