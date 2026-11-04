@@ -247,6 +247,24 @@ QWindow::parent ← QWindowContainer::parentWasMoved ← QTabWidget::setUpLayout
 回归：`test_qt_workspace_recent_projects` / `clip_blend_mode` / `clip_keyframe` /
 `timeline_trim` / `workspace_teardown` 共 **41 passed**。
 
+### 7.2.3 「机器在并发下会出错」的排除实验（2026-11-04 追加）
+
+本机历史上出现过并发 gcc 编译异常（本轮 FFmpeg 首次 `make -j16` 也在
+`libavfilter/vf_deband.c` 上出现 GCC 14.2 的 GIMPLE dom/VRP **内部编译器错误**），
+因此需要先排除「环境在并发下破坏内存」这一可能。四项独立实验（都不涉及 Movix
+业务逻辑）：
+
+| 实验 | 方法 | 结果 |
+| --- | --- | --- |
+| A. 编译器确定性 | 对当初 ICE 的同一文件用同一 `-O3` 命令顺序编译 6 次 + **12 个并发编译** | 0 次 ICE（原 ICE 不可复现） |
+| B. 内存完整性 | 自建 C 压力程序：4 进程 × 4 线程，各持 3×16 MiB 缓冲写入并逐字校验 120 s | 约 5×10¹¹ 次校验，**0 mismatch** |
+| C. 纯 Python 并发 | 4 个并发 pytest 跑 `tests/core` + `tests/editing`（纯 Python、无 Qt） | 4/4 exit 0 |
+| D. 非 Movix 的 Qt 并发 | 自建 PySide6 压力程序：4 进程并发，每进程反复创建/销毁带 `QQuickView` 容器的标签页 + 应用级 Python event filter + 线程池，运行 3 分钟（每个约 8.7k 轮） | 4/4 正常退出 |
+
+结论：这台机器在并发下**没有被测出**系统性内存破坏或编译器不稳定；C/D 说明
+「Qt + 多进程」本身也不足以复现。因此 SIGBUS 更可能是 Movix 自身栈里（Python
++ PySide6 + PyAV + `_native` 组合）的潜在内存缺陷，仍需按 §8 的二分继续收敛。
+
 ### 7.3 仍未归因
 
 | 类 | 文件 / 断言 | 说明 |
