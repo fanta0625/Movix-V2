@@ -228,13 +228,32 @@ helper 读取；新增 `tests/ui/test_semantic_driver_qml_property.py` 固化跨
 | `test_qt_semantic_theme` | 33 / **1** | **34 passed** |
 | `test_qt_workspace_window` | 205 / **2** | 206 passed / **1 failed**（见 7.3） |
 
+### 7.2.2 第二条 teardown 路径（同一悬垂窗口类）
+
+全量 4 进程并发复核时抓到一次 core（`ulimit -c unlimited`，gdb 16.3 分析），
+信号是 SIGSEGV，但调用链与 §5.3 不同：
+
+```text
+QWindow::parent ← QWindowContainer::parentWasMoved ← QTabWidget::setUpLayout
+  ← QTabWidget::event(QEvent*)        ← 投递事件被处理（不是 removeTab）
+```
+
+即同一个悬垂 `QWindow` 也会被 **延迟布局事件** 触发。原修复依赖
+`container.destroyed` 精确配对，在「重建/挂起交错 + 容器晚于teardown销毁」时仍不够。
+
+改为**不依赖信号顺序**：teardown 时按 `shiboken6.Shiboken.isValid(view)` 清理
+已失效包装器，只保留仍有效（可能被活容器引用）的窗口引用，且窗口只要被容器
+接管（`container is not None or quick_view.parent() is not None`）就退休保留。
+回归：`test_qt_workspace_recent_projects` / `clip_blend_mode` / `clip_keyframe` /
+`timeline_trim` / `workspace_teardown` 共 **41 passed**。
+
 ### 7.3 仍未归因
 
 | 类 | 文件 / 断言 | 说明 |
 | --- | --- | --- |
 | 超时 13 | `clip_clipboard`(5)、`workspace_editing_closure`(3)、`timeline_split`(2)、`preview_hard_cut`(1)、`source_timeline_overwrite`(1)、`ux_fixes`(1) | 仍与播放/播放头推进相关，可能是另一批 fixture 的同款 mtime 依赖或缺失音频设备（本机 `QMediaDevices.audioOutputs() == 0`，PulseAudio 不可用） |
 | 时序敏感断言 | `test_qt_workspace_window::test_ai_toggle_motion_commits_once_for_each_completed_round_trip`（`assert 73 == 36`） | 断言动画刚启动时几何仍是起始宽度；Loongson 上事件循环已推进一帧。属慢平台的时序脆弱断言，与 Qt 版本无关 |
-| `SIGBUS` 3 文件 | `test_qt_main_track_magnetic_semantic`、`test_qt_preview_scrub_coalescing_semantic`、`test_qt_semantic_ui` | 间歇性；在 gdb 下未复现（退出码 1、无信号）。faulthandler 报告的位置都是**纯 Python**（`timeline_waveform._sample_present`、`pathlib`），而纯 Python 不会产生 SIGBUS —— 说明真实故障线程不是持有 GIL 的线程（Qt/FFmpeg 原生线程），需要专门的「跑到陷阱为止」循环取证 |
+| `SIGBUS`（间歇，3+ 文件） | `test_qt_main_track_magnetic_semantic`、`test_qt_preview_scrub_coalescing_semantic`、`test_qt_semantic_ui`、`test_qt_workspace_library_add_semantic` 等 | **已取到 core**：`si_code = 2 (BUS_ADRALN)`，故障指令 `ld.d $t4, $t1, 8`，`si_addr = 0x2296809d229680a5`（非对齐且明显是垃圾地址），#0 在 `_PyEval_EvalFrameDefault` —— 即 **Python 求值循环里用了被污染/已释放的指针**，属内存破坏（use-after-free 或越界写），与 Qt teardown 那条 UAF 不是同一路径，也不是 LSX/LASX 对齐问题（故障在解释器内部，且用 `--disable-lsx --disable-lasx` 重建 provider 后仍出现）。core 与完整回溯保留在 `tests/.tmp/2026-11-03-loong64-sigbus/coredir2/core` 与 `core-analysis2.txt` |
 
 ### 7.4 结论
 
