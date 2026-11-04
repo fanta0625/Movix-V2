@@ -306,6 +306,40 @@ QWindow::parent ← QWindowContainer::parentWasMoved ← QTabWidget::setUpLayout
 因此嫌疑仍在 **Movix 自身的 Python + 媒体线程用法**（waveform/filmstrip 采样线程与
 Qt 事件循环并发），但需要重复样本与更早的破坏现场才能确定。
 
+### 7.2.5 按代码面收敛与更早现场（2026-11-04 追加）
+
+用 12 个 media / waveform / filmstrip / preview 相关文件组成子集（4 并发，单轮约
+6 分钟）做多轮压力：
+
+| 实验 | 轮数 | 结果 |
+| --- | --- | --- |
+| 子集 baseline | 8 | 第 1 轮崩 1 次（`test_qt_preview_first_audio`），第 2–8 轮无崩溃；约 1 次 / 8 轮 |
+| 子集 + `PYTHONMALLOC=debug` + `MALLOC_PERTURB_=90` | 4 | 0 次崩溃，debug 钩子也未报告任何越界/释放后访问 |
+
+第一次崩溃的 faulthandler 记录把现场精确到：
+
+```text
+Fatal Python error: Bus error
+Current thread … enum.py:724 __call__
+  ← _window_chrome.py:727 eventFilter          (event.type() 的枚举转换)
+  ← _graphics_panel.py:210 __init__
+  ← product_shell.py:4497 _create_tab_runtime
+  ← product_shell.py:4117 _sync_from_workspace
+```
+
+即**创建标签页内的面板时**，Qt 把一个事件派发给应用级 Python 事件过滤器，
+`QEvent.type()` 的 shiboken 枚举转换处发生 BUS_ADRALN。
+
+该轮 core 的 `si_code = -6`（SI_TKILL）需特别注意：那是 faulthandler 处理完首次
+故障后 `raise()` 的**第二次**信号，不是原始故障；原始故障码只在关闭 faulthandler
+的那次 core 里可见（`si_code = 2`，BUS_ADRALN）。
+
+结论：崩溃不是某个测试域特有（media / preview / workspace / graphics 都命中过），
+而是**Workspace 面板构造期间的应用级事件过滤器路径**；`PYTHONMALLOC=debug` 未捕获
+说明被破坏的很可能不是 Python 堆对象，而是 Qt 侧对象/事件。仍待：
+`_window_chrome.eventFilter` 收到的 `QEvent` 生命周期取证（例如在过滤器入口记录
+`event.type()` 与 `watched` 的 C++ 指针有效性）。
+
 ### 7.3 仍未归因
 
 | 类 | 文件 / 断言 | 说明 |
