@@ -265,6 +265,34 @@ QWindow::parent ← QWindowContainer::parentWasMoved ← QTabWidget::setUpLayout
 「Qt + 多进程」本身也不足以复现。因此 SIGBUS 更可能是 Movix 自身栈里（Python
 + PySide6 + PyAV + `_native` 组合）的潜在内存缺陷，仍需按 §8 的二分继续收敛。
 
+### 7.2.4 SIGBUS 的单变量二分（2026-11-04 追加）
+
+同一套压力（4 个并发 worker 跑完 `tests/ui` 全部 170 个文件，`ulimit -c unlimited`），
+每次只改一个变量：
+
+| 变体 | SIGBUS（exit 135） | core | 用时 |
+| --- | --- | --- | --- |
+| 移除 `src/movix/_native.so` | **2**（`test_qt_graphics_presets_animation_semantic`、`test_qt_media_panel`） | 1 | 46 min |
+| 移除 PyAV（`site-packages/av` 改名） | **0** | 0 | 36 min |
+| baseline（全启用） | **1**（`test_qt_workspace_commands`） | 1 | 29 min |
+
+两份 core 的签名一致：`SIGBUS`，`_PyEval_EvalFrameDefault` 内，调用方是
+`QCoreApplicationPrivate::sendThroughApplicationEventFilters`（Python 事件过滤器）。
+
+非 Movix 对照实验（同一机器、同样核心数量）：
+
+| 对照 | 结果 |
+| --- | --- |
+| PyAV 单独压力（4 进程 × 3 线程，解码 + `reformat`，5 min） | 0 崩溃 |
+| PyAV + Qt Quick 压力（4 进程，各 3 个解码线程 + 标签页/QQuickView churn） | 0 崩溃 |
+| 纯 Python 4 并发 pytest | 0 崩溃 |
+| C 内存完整性压力（4×4 线程，约 5×10¹¹ 次校验） | 0 不匹配 |
+
+当前结论：SIGBUS **不需要** `_native`，但在本轮样本中**移除 PyAV 后消失**；同时
+「非 Movix 的 PyAV / PyAV+Qt」都不复现，因此嫌疑集中在 **Movix 自身 Python 代码与
+PyAV 的交互**（waveform/filmstrip 采样线程 + Qt 事件循环），尤其是长驻线程里对
+PyAV 对象/缓冲的使用。这只是单轮样本，仍需重复验证与更早的破坏现场。
+
 ### 7.3 仍未归因
 
 | 类 | 文件 / 断言 | 说明 |
