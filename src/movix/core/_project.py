@@ -58,6 +58,7 @@ from ._sequence_program import (
 from ._types import EntityId, Metadata
 from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
 from .errors import CoreError, ErrorCode
+from ._media_validation import MediaValidationRecord
 from .models import Asset, VideoStream
 
 if TYPE_CHECKING:
@@ -287,6 +288,7 @@ class Project:
         metadata: Metadata | None = None,
         media_bin_id: EntityId | None = None,
         user_metadata: AssetUserMetadata | None = None,
+        validation: MediaValidationRecord | None = None,
     ) -> Asset:
         asset = Asset(
             id=asset_id,
@@ -298,6 +300,7 @@ class Project:
             metadata=metadata,
             media_bin_id=media_bin_id,
             user_metadata=user_metadata,
+            validation=validation,
         )
         if any(existing.id == asset.id for existing in self._assets):
             raise CoreError(

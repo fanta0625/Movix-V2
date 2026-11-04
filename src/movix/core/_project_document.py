@@ -29,8 +29,11 @@ from ._project_document_fields import (
     _closed_mapping,
     _format_from_core,
     _metadata_document,
+    _parse_enum,
     _parse_metadata,
+    _parse_rate,
     _parse_stream,
+    _rate_document,
     _required,
     _require_closed_fields,
     _stream_document,
@@ -42,6 +45,11 @@ from ._media_organization import (
     AssetUserMetadata,
     MediaBin,
     normalize_asset_tags,
+)
+from ._media_validation import (
+    MediaValidationFailure,
+    MediaValidationRecord,
+    MediaValidationState,
 )
 from .models import Asset
 
@@ -86,8 +94,25 @@ def _asset_document(
         "confirmed_stream_ids": list(asset.confirmed_stream_ids),
         "media_bin_id": asset.media_bin_id,
         "user_metadata": _user_metadata_document(asset.user_metadata),
+        "validation": _media_validation_document(asset.validation),
         "metadata": _metadata_document(asset.metadata),
         "streams": [_stream_document(stream) for stream in asset.streams],
+    }
+
+
+def _media_validation_document(
+    value: MediaValidationRecord,
+) -> dict[str, JSONValue]:
+    """Encode the closed media validation evidence level."""
+
+    return {
+        "state": value.state.value,
+        "declared_frame_rate": (
+            None
+            if value.declared_frame_rate is None
+            else _rate_document(value.declared_frame_rate)
+        ),
+        "failure": None if value.failure is None else value.failure.value,
     }
 
 
@@ -152,6 +177,7 @@ def _parse_asset(
             "confirmed_stream_ids",
             "media_bin_id",
             "user_metadata",
+            "validation",
             "metadata",
             "streams",
         },
@@ -220,6 +246,10 @@ def _parse_asset(
                 ),
                 f"{path}.user_metadata",
             ),
+            validation=_parse_media_validation(
+                _required(data, "validation", f"{path}.validation"),
+                f"{path}.validation",
+            ),
         )
     except ProjectFormatError:
         raise
@@ -237,6 +267,49 @@ def _parse_optional_string(value: object, path: str) -> str | None:
     if value is None:
         return None
     return _string(value, path)
+
+
+def _parse_media_validation(
+    value: object,
+    path: str,
+) -> MediaValidationRecord:
+    """Decode the closed media validation evidence level."""
+
+    data = _closed_mapping(value, path, None)
+    _require_fields(
+        data,
+        path,
+        {"state", "declared_frame_rate", "failure"},
+    )
+    try:
+        state = _parse_enum(
+            MediaValidationState,
+            _required(data, "state", f"{path}.state"),
+            f"{path}.state",
+        )
+        declared = _required(
+            data, "declared_frame_rate", f"{path}.declared_frame_rate"
+        )
+        failure_value = _required(data, "failure", f"{path}.failure")
+        if failure_value is None:
+            failure = None
+        else:
+            failure = _parse_enum(
+                MediaValidationFailure,
+                failure_value,
+                f"{path}.failure",
+            )
+        return MediaValidationRecord(
+            state,
+            declared_frame_rate=(
+                None
+                if declared is None
+                else _parse_rate(declared, f"{path}.declared_frame_rate")
+            ),
+            failure=failure,
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _parse_user_metadata(

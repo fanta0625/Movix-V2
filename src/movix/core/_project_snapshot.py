@@ -43,7 +43,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.18"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.19"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +56,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.18")
+            raise ValueError("schema must be movix.project.v0.19")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):
@@ -105,8 +105,11 @@ def create_cover_content_digest(project: Project) -> str:
                 include_cover=False,
                 # Organization and display-only overrides cannot change a
                 # Program picture, so renaming a bin or editing notes must not
-                # report an already captured cover as stale.
+                # report an already captured cover as stale. The media
+                # validation evidence level is the same kind of fact: it
+                # changes what consumers may do, never the decoded picture.
                 include_organization=False,
+                include_validation=False,
             )
         )
     ).hexdigest()
@@ -127,6 +130,7 @@ def _semantic_document(
     *,
     include_cover: bool,
     include_organization: bool = True,
+    include_validation: bool = True,
 ) -> dict[str, JSONValue]:
     sequence = project.sequence
     return {
@@ -138,6 +142,7 @@ def _semantic_document(
             _semantic_asset_document(
                 asset,
                 include_organization=include_organization,
+                include_validation=include_validation,
             )
             for asset in project.assets
         ],
@@ -250,6 +255,7 @@ def _semantic_asset_document(
     asset: Asset,
     *,
     include_organization: bool = True,
+    include_validation: bool = True,
 ) -> dict[str, JSONValue]:
     target = asset.semantic_media_target
     if not isinstance(target, LocalSemanticMediaTarget):
@@ -271,6 +277,25 @@ def _semantic_asset_document(
         "metadata": _metadata_document(asset.metadata),
         "streams": [_stream_document(stream) for stream in asset.streams],
     }
+    if include_validation:
+        document["validation"] = {
+            "state": asset.validation.state.value,
+            "declared_frame_rate": (
+                None
+                if asset.validation.declared_frame_rate is None
+                else {
+                    "numerator": asset.validation.declared_frame_rate.numerator,
+                    "denominator": (
+                        asset.validation.declared_frame_rate.denominator
+                    ),
+                }
+            ),
+            "failure": (
+                None
+                if asset.validation.failure is None
+                else asset.validation.failure.value
+            ),
+        }
     if include_organization:
         document["media_bin_id"] = asset.media_bin_id
         document["user_metadata"] = {

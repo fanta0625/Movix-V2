@@ -53,6 +53,7 @@ from movix.core import (
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
     MediaBin,
+    MediaValidationState,
     PhysicalStreamSignature,
     Project,
     VideoStream,
@@ -2718,6 +2719,15 @@ def _status_for_asset(
             _tr("Check cancelled"),
             _tr("Recheck the media"),
         )
+    if (
+        asset.validation.state is MediaValidationState.FULL_SCAN_FAILED
+        and not asset.validation.is_full_scan_ready
+    ):
+        return (
+            "media_validation_failed",
+            _tr("Media verification failed"),
+            _tr("Retry the verification or relink the media"),
+        )
     binding_state = _binding_state(asset, observation)
     if binding_state is not None:
         return binding_state
@@ -2743,6 +2753,12 @@ def _status_for_asset(
             purpose=MediaComparisonPurpose.CONSUMPTION,
         )
         if isinstance(comparison, MediaBaselineMatch):
+            if not asset.validation.is_full_scan_ready:
+                return (
+                    "verifying",
+                    _tr("Verifying media"),
+                    _tr("Full media verification is still running"),
+                )
             return (
                 "match",
                 _tr("Match"),

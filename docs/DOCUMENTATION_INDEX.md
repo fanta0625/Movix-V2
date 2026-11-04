@@ -66,7 +66,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [CLIP_TIME_MAPPING_CONTRACT_V0_1.md](core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) | Clip 恒定正向变速与定格帧的唯一时间映射：持久值、Core 不变量、编辑事务、Program/Preview/Export/采样一致性与音频保调政策 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_18.md](formats/PROJECT_JSON_V0_18.md) | 当前唯一 Project JSON：v0.18 = v0.17 + 根级 `media_bins` 与 Asset 的 `media_bin_id` / `user_metadata`；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_19.md](formats/PROJECT_JSON_V0_19.md) | 当前唯一 Project JSON：v0.19 = v0.18 + 每个 Asset 的 `validation` 媒体证据等级；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_18.md](formats/PROJECT_JSON_V0_18.md) | Historical / Superseded：v0.18 = v0.17 + 根级 `media_bins` 与 Asset 的 `media_bin_id` / `user_metadata`；由 v0.19 取代 |
 | [PROJECT_JSON_V0_17.md](formats/PROJECT_JSON_V0_17.md) | Historical / Superseded：v0.17 = v0.16 + Audio Element 固定插入链（`mix.effects`）与 Sequence 拥有的 Program 限制器；由 v0.18 取代 |
 | [PROJECT_JSON_V0_16.md](formats/PROJECT_JSON_V0_16.md) | 历史：v0.16 = v0.15 + Project-owned `animation_resources` 与 Graphics `animation_sticker` 对象；不再被读取 |
 | [PROJECT_JSON_V0_15.md](formats/PROJECT_JSON_V0_15.md) | Historical / Superseded：v0.15 = v0.14 + Sequence-owned `cover_frame`；由 v0.16 取代 |

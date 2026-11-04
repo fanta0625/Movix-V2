@@ -213,6 +213,7 @@ def build_program_consumer_preflight_request(
                     delivery.evidence_set_id,
                     delivery.revision,
                 ),
+                asset.validation.state,
             )
         )
     media = ProgramMediaEvidenceSet(

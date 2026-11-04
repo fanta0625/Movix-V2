@@ -13,6 +13,7 @@ from movix.core import (
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
+    MediaValidationState,
     PhysicalStreamSignature,
     StreamKind,
     Time,
@@ -226,6 +227,7 @@ def _asset(
             f"work-set-{asset_id}",
             1,
         ),
+        MediaValidationState.FULL_SCAN_READY,
     )
 
 

@@ -167,10 +167,8 @@ class MediaObservationRequest:
             raise TypeError("location must be a MediaLocationObservation or None")
         if not isinstance(self.scope, MediaObservationScope):
             raise TypeError("scope must be a MediaObservationScope")
-        if self.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN:
-            raise ValueError(
-                "MediaObservationOwner accepts only FULL_SCAN evidence"
-            )
+        if not isinstance(self.cadence_probe_mode, CadenceProbeMode):
+            raise TypeError("cadence_probe_mode must be a CadenceProbeMode")
 
     @property
     def work_key(self) -> MediaObservationWorkKey:
@@ -198,8 +196,8 @@ class MediaObservationWorkKey:
             raise TypeError("target must be a LocalSemanticMediaTarget")
         if self.resolved_location_key is not None:
             _require_identity(self.resolved_location_key, "resolved_location_key")
-        if self.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN:
-            raise ValueError("MediaObservationWorkKey requires FULL_SCAN")
+        if not isinstance(self.cadence_probe_mode, CadenceProbeMode):
+            raise TypeError("cadence_probe_mode must be a CadenceProbeMode")
 
 
 @dataclass(frozen=True, slots=True)
@@ -809,7 +807,7 @@ class MediaObservationOwner:
                 "media-observation-work",
                 work.request.target,
                 location=work.request.location,
-                cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+                cadence_probe_mode=work.key.cadence_probe_mode,
                 cancel_event=work.cancel_event,
             )
         except _MediaProbeCancelled as error:

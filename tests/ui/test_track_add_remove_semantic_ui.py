@@ -262,7 +262,7 @@ def _empty_audio_project(tmp_path: Path) -> Path:
     """A Project with no Tracks at all that owns one audio-only Asset.
 
     The formal Track Add entry has to work before any Track header exists, so
-    the fixture starts from a complete ``movix.project.v0.18`` document whose
+    the fixture starts from a complete ``movix.project.v0.19`` document whose
     Track list is empty and whose only Asset exposes a single Audio Stream.
     """
 

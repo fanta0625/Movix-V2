@@ -3052,6 +3052,27 @@ def build_paste_candidate(project: Project, edit: PasteClipsEdit) -> Project:
     ).project
 
 
+def build_media_validation_candidate(
+    project: Project,
+    edit: "SetAssetMediaValidationEdit",
+) -> Project:
+    """Build and validate the exact candidate one validation update commits.
+
+    The background verification decides "compatible with the current edits" on
+    this candidate, so a full-scan cadence that no existing Clip can admit is a
+    typed failure before anything is published. It never mutates the input
+    Project, records history or relaxes Core validation.
+    """
+
+    from .project_edits import SetAssetMediaValidationEdit
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    if not isinstance(edit, SetAssetMediaValidationEdit):
+        raise TypeError("edit must be a SetAssetMediaValidationEdit")
+    return _apply_operation(project, edit)
+
+
 def _apply_operation(
     project: Project,
     operation: GraphEditOperation,
@@ -3069,6 +3090,7 @@ def _apply_operation(
         RenameMediaBinEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
+        SetAssetMediaValidationEdit,
         SetAssetUserMetadataEdit,
     )
 
@@ -3191,6 +3213,34 @@ def _apply_operation(
                 metadata=current.metadata,
                 media_bin_id=current.media_bin_id,
                 user_metadata=current.user_metadata,
+            ),
+        )
+        candidate.validate()
+        return candidate
+    if isinstance(operation, SetAssetMediaValidationEdit):
+        candidate = project._clone_for_edit()
+        current = candidate.get_asset(operation.asset_id)
+        candidate._replace_asset(
+            asset_id=operation.asset_id,
+            replacement=Asset(
+                id=current.id,
+                name=current.name,
+                semantic_media_target=current.semantic_media_target,
+                streams=(
+                    current.streams
+                    if operation.streams is None
+                    else operation.streams
+                ),
+                expected_media_baseline=(
+                    current.expected_media_baseline
+                    if operation.streams is None
+                    else operation.expected_media_baseline
+                ),
+                confirmed_stream_ids=current.confirmed_stream_ids,
+                metadata=current.metadata,
+                media_bin_id=current.media_bin_id,
+                user_metadata=current.user_metadata,
+                validation=operation.validation,
             ),
         )
         candidate.validate()
@@ -4024,6 +4074,7 @@ def _default_operation_name(operation: object) -> str:
         RenameMediaBinEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
+        SetAssetMediaValidationEdit,
         SetAssetUserMetadataEdit,
     )
 
@@ -4041,6 +4092,7 @@ def _default_operation_name(operation: object) -> str:
         DeleteMediaBinEdit: "Delete Media Bin",
         MoveMediaAssetsToBinEdit: "Organize Media Assets",
         SetAssetUserMetadataEdit: "Edit Asset Metadata",
+        SetAssetMediaValidationEdit: "Update Media Validation",
     }.get(type(operation), "Edit Project")
 
 
@@ -4060,6 +4112,7 @@ def _is_supported_graph_operation(operation: object) -> bool:
         RenameMediaBinEdit,
         ReplaceMediaAssetEdit,
         ReselectMediaStreamsEdit,
+        SetAssetMediaValidationEdit,
         SetAssetUserMetadataEdit,
     )
 
@@ -4076,6 +4129,7 @@ def _is_supported_graph_operation(operation: object) -> bool:
             ReselectMediaStreamsEdit,
             CreateMediaBinEdit,
             RenameMediaBinEdit,
+            SetAssetMediaValidationEdit,
             MoveMediaBinEdit,
             DeleteMediaBinEdit,
             MoveMediaAssetsToBinEdit,

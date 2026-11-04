@@ -1,5 +1,5 @@
 {
-  "vector_schema": "movix.media_import.vector.v0.1",
+  "vector_schema": "movix.media_import.vector.v0.2",
   "cases": [
     {
       "name": "default_unknown_keeps_global_indexes_offset_rotation_and_ignored_stream",
@@ -135,6 +135,14 @@
           "display_name": null,
           "notes": null,
           "tags": []
+        },
+        "validation": {
+          "state": "full_scan_pending",
+          "declared_frame_rate": {
+            "numerator": 30000,
+            "denominator": 1001
+          },
+          "failure": null
         }
       }
     },
@@ -233,6 +241,11 @@
           "display_name": null,
           "notes": null,
           "tags": []
+        },
+        "validation": {
+          "state": "full_scan_ready",
+          "declared_frame_rate": null,
+          "failure": null
         }
       }
     },
@@ -324,6 +337,11 @@
           "display_name": null,
           "notes": null,
           "tags": []
+        },
+        "validation": {
+          "state": "full_scan_ready",
+          "declared_frame_rate": null,
+          "failure": null
         }
       }
     },

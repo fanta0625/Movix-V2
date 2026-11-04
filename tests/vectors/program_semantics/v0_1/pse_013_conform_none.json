@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "conform_none_known_unknown_cadence",
   "project": {
-    "schema": "movix.project.v0.18",
+    "schema": "movix.project.v0.19",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -43,7 +43,12 @@
           "known-video"
         ],
         "media_bin_id": null,
-        "user_metadata": null
+        "user_metadata": null,
+        "validation": {
+          "state": "full_scan_ready",
+          "declared_frame_rate": null,
+          "failure": null
+        }
       },
       {
         "id": "unknown",
@@ -78,7 +83,12 @@
           "unknown-video"
         ],
         "media_bin_id": null,
-        "user_metadata": null
+        "user_metadata": null,
+        "validation": {
+          "state": "full_scan_pending",
+          "declared_frame_rate": null,
+          "failure": null
+        }
       }
     ],
     "media_bins": [],

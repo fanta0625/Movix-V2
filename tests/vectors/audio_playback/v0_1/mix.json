@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.18",
+    "schema": "movix.project.v0.19",
     "id": "multi-audio-project",
     "name": "Movix Multi-audio Acceptance",
     "metadata": {},
@@ -39,7 +39,12 @@
           }
         ],
         "media_bin_id": null,
-        "user_metadata": null
+        "user_metadata": null,
+        "validation": {
+          "state": "full_scan_ready",
+          "declared_frame_rate": null,
+          "failure": null
+        }
       }
     ],
     "media_bins": [],

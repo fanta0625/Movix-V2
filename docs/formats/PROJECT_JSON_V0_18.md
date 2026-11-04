@@ -1,9 +1,9 @@
 # Project JSON v0.18
 
-状态：**current 唯一持久格式**。writer 只写 `movix.project.v0.18`，reader 只接受该 schema；
-v0.17 及更早文档被结构化拒绝（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`）。
-历史形状见 [v0.17](PROJECT_JSON_V0_17.md)，不再被读取
-（[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+状态：**Historical / Superseded**。v0.18 由 [v0.19](PROJECT_JSON_V0_19.md)（每个 Asset 的
+`validation` 媒体证据等级）取代，当前 reader 拒绝该 schema
+（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`，[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+本文只保留该批次的历史形状。
 
 v0.18 = v0.17 + Project-owned `media_bins`（受控层级素材箱）+ 每个 Asset 的
 `media_bin_id` 与 `user_metadata`（display name / notes / tags 覆盖）。**除下述增量外，

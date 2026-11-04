@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "display_transform_and_geometry_dependencies",
   "project": {
-    "schema": "movix.project.v0.18",
+    "schema": "movix.project.v0.19",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -43,7 +43,12 @@
           "video"
         ],
         "media_bin_id": null,
-        "user_metadata": null
+        "user_metadata": null,
+        "validation": {
+          "state": "full_scan_ready",
+          "declared_frame_rate": null,
+          "failure": null
+        }
       }
     ],
     "media_bins": [],

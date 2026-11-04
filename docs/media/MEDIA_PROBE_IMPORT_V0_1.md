@@ -274,3 +274,130 @@ MediaError 不扩张 Core `ErrorCode`，也不使合法 unbound Stream 或 `AVCl
 - fixture 是程序生成的 CC0-1.0 内容，生成器只使用 PyAV wheel，不调用系统 `ffmpeg`。
 
 已知边界：不同容器/codec 可缺失 duration、PTS 或暴露不同 side data；PyAV/FFmpeg patch 版本可能产生字节不同的编码；同一路径被另一份 stream table 相同的内容替换无法由 binding 发现；v0.9.2 不做 content hash identity、relink、进度/取消、代理或生产分发许可审计。
+
+## 9. 临时素材与后台完整校验（2026-11-04 交付）
+
+本节把[优化计划](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md) §10 的设计方向收敛为可实施
+语义，并固定产品管线：**快速索引导入 + 后台完整校验**。Contract owner 仍是本文；持久字段形状由
+[Project JSON v0.19](../formats/PROJECT_JSON_V0_19.md) 拥有。
+
+### 9.1 证据等级（单一 owner）
+
+每条 Asset 恰有一个持久 `MediaValidationRecord`（Core `validation`）：
+
+```text
+FULL_SCAN_PENDING   只有容器索引 + header 事实；可编辑，不可被 Preview/Export 消费
+FULL_SCAN_READY     完整扫描已证明 cadence/duration/display，baseline 为完整签名
+FULL_SCAN_FAILED    完整校验失败；保留 Asset 与已有编辑，只更新 typed failure
+```
+
+`QUICK_READY` 是**候选观察等级**而不是持久 Project 状态：它只存在于导入 review 的候选上，
+确认时同一个事务直接写入 `FULL_SCAN_PENDING`。因此不存在“候选状态被偷偷当成最终事实”的第二
+路线，也不需要在文档里保存临时状态。
+
+record 只绑定 `state`、未证明的 `declared_frame_rate` 与闭合 `failure`。物理 revision 绑定由
+Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久化（见 §9.6）。
+
+### 9.2 快速索引（`CadenceProbeMode.NONE`）
+
+- 导入 review 只做快速索引：容器/stream table、精确首 presentation time、duration、coded
+  raster、display transform、PAR、首帧颜色事实与 header rate 候选。
+- 快速索引**不**产生 cadence：provisional Asset 的每个 `VideoStream` 都是
+  `frame_rate_mode=unknown` / `frame_rate=None`；Core 拒绝 provisional Asset 携带已证明 cadence。
+- `declared_frame_rate` 只来自 `header_frame_rate_candidates` diagnostic（依次取
+  `average_rate`、`base_rate`、`guessed_rate`）；多条视频流声明不一致时整条 Asset 记为 `None`，
+  不选择其一。
+- `declared_frame_rate` 只用于放置时的 conform 决策：声明存在且与 edit rate 不兼容时，放置候选
+  使用 `ConformPolicy.NEAREST_FRAME`（与已证明 cadence 的既有规则一致）；它**不**用于帧号映射、
+  不参与 Preview/Export 的完整证据，也不写入 Stream。
+
+### 9.3 导入与后台校验
+
+1. review 确认后，candidate Asset、受支持 Stream、quick baseline、`FULL_SCAN_PENDING` 与
+   provenance 作为一次 Project transaction 提交；history/dirty/revision 只发生一次。
+2. Workspace 为该标签启动后台完整校验（`movix.app.media_validation`）：每个未验证 Asset 一个
+   `FULL_SCAN` 请求，work key 为 `(target, resolved location, FULL_SCAN)`。同一物理工作的重复
+   请求只增加 subscriber，不重复 decode。
+3. 已在进行中的同一 Asset（同 target + 同 baseline）不因普通 Project 编辑重复订阅；切换标签、
+   关闭标签会取消该 scope 的 pending work。
+4. 成功后先在**候选 Project**上验证完整事实（`build_media_validation_candidate`，与提交同一
+   `SetAssetMediaValidationEdit`）；只有候选被 Core 接受时才构建完整 Stream 事实 + 完整 baseline
+   + `FULL_SCAN_READY` 的一次事务更新（stream ID、binding、confirmed set、bins 与用户 metadata
+   原样保留）。
+5. 失败后保持 Asset/Clip，写成 `FULL_SCAN_FAILED` + typed `failure`；失败不会被自动重扫（避免
+   永久损坏文件在每个 Project revision 反复整片解码），同一文件的新一轮校验只由显式 Retry
+   （Media Panel Recheck）触发。`FULL_SCAN_PENDING` 则会在工程重开或该标签 refresh 时继续。
+
+### 9.4 freshness 与 stale
+
+- 完整校验结果只有在 Asset 仍等于订阅时捕获的 `semantic_media_target` 与
+  `expected_media_baseline` 时才可发布；Relink/Replace/Reselect/删除或任何 baseline 变化都让迟到
+  结果成为 stale，零副作用。
+- 完整 baseline 与快速 baseline 除 cadence 字段外必须逐值相同（identity、size、mtime、stream
+  集合与其余 Stream 事实）；否则整次校验视为 stale，不覆盖当前 Asset。
+- 完整校验必须按保存的 binding 找到每条 Stream：index 缺失、kind 不符或 format ID 不符都是
+  `binding_mismatch`，绝不回退到第一条同类型流。
+
+### 9.5 与编辑/时间语义的边界
+
+- 临时素材可以放置、移动与普通 trim：Core 在 `VideoStream.frame_rate is None` 时按 Time 语义接受
+  边界，不伪造帧号。Timeline filmstrip/waveform 使用快速观察的 `source_presentation_time` 取样，
+  不需要 cadence。
+- 完整校验会写入已证明 cadence。若该 Asset 上已有 Clip 的 conform/source 边界无法与新事实共存，
+  候选 Project 被 Core 拒绝，本次校验**在同一次更新里**改为 `FULL_SCAN_FAILED` +
+  `validation_incompatible_with_edits`：Clip、Stream 与 baseline 保持逐值不变，不存在部分写入，
+  也不静默改变 conform；用户得到可重试的 typed 失败（Media Panel 显示失败、Preview/Export 以
+  `media_validation_failed` 阻塞）。
+- 决策与提交之间若 Project 已变化（竞争窗口），标签运行时**不静默丢弃**：先复核候选是否仍可被
+  Core 接受，不可接受时发布上述 typed 失败；其他竞争只在状态栏明确提示需要从 Media Panel 重试，
+  不修改证据。已 `FULL_SCAN_READY` 的 Asset 不会被迟到失败降级。
+
+### 9.6 持久与不持久
+
+持久：`state`、`declared_frame_rate`、`failure`、quick 或完整 baseline、Stream 事实。
+不持久：PyAV/Qt 对象、decoder、observation token、evidence revision、worker/取消状态。
+
+### 9.7 消费门禁
+
+| 消费者 | PENDING | READY | FAILED |
+| --- | --- | --- | --- |
+| Media Panel 卡片 | 可用，显示 `Verifying media` | 可用 | 可用，显示 `Media verification failed` 与重试提示 |
+| Timeline 放置/移动/普通 trim/filmstrip | 可用（不声明 verified） | 可用 | 可用 |
+| Preview | 阻塞 `media_validation_pending` | 完整路径 | 阻塞 `media_validation_failed` |
+| Export / Burn-in / delivery | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
+| 转场 handle 精确 admission（`_inspect_transition_media`，含 Paste 转场） | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
+
+Preview/Export 门禁由共享 `movix.preflight` 在 Program 消费者 evidence 上执行
+（`ProgramAssetEvidence.validation`），两者得到同一 typed 原因。精确转场 handle 由 app 的
+`_inspect_transition_media` 在请求任何 handle 取帧前以同一状态拒绝。Timeline 的 provisional 媒体
+卡片显示 `unverified`，不把 quick 事实写成 `match`。
+
+### 9.8 公共 API 增量
+
+```text
+movix.core     MediaValidationRecord, MediaValidationState, MediaValidationFailure
+movix.media    import_media_validation, probe_declared_frame_rate,
+               finalize_asset_media, FinalizedAssetMedia,
+               quick_evidence_is_consistent, media_validation_failure_for,
+               binding_mismatch_failure
+movix.app      build_media_validation_work, build_media_validation_requests,
+               media_validation_work, media_validation_request,
+               evaluate_media_validation_delivery, apply_media_validation_update,
+               MediaValidationWork, MediaValidationUpdate,
+               MediaValidationDecision, MediaValidationDecisionCode
+movix.editing  SetAssetMediaValidationEdit
+```
+
+### 9.9 验证与未覆盖
+
+自动证据：`tests/core/test_media_validation.py`、`tests/editing/test_asset_media_validation_edit.py`、
+`tests/app/test_media_validation.py`（真实 PyAV quick probe / full observation / stale / 失败 / 文档
+往返）、`tests/preflight/test_media_validation_gate.py`、
+`tests/ui/test_qt_media_validation_semantic.py`（真实 Workspace：可编辑、阻塞、后台完成后解锁、
+失败保留编辑，provisional filmstrip 正常取样，以及“完整事实与已有 Clip 不兼容”时的 typed 失败在
+Preview 与 Media Panel 均可见）、`tests/editing/test_asset_media_validation_edit.py`
+（候选择优与拒绝零副作用）、`tests/app/test_transition_media_inspection.py`
+（精确转场 handle 的 provisional/failed 拒绝）。
+
+未覆盖：observation 结果跨编辑复用（优化计划 §7 第 3 项）仍为 FRONTIER；代理媒体、磁盘级
+filmstrip cache、正式 4K Windows GUI 计时、物理窗口/DPI 与严格性能证据仍 `DEFERRED`。

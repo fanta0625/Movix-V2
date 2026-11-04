@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.18",
+  "schema": "movix.project.v0.19",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -115,7 +115,12 @@
         }
       ],
       "media_bin_id": null,
-      "user_metadata": null
+      "user_metadata": null,
+      "validation": {
+        "state": "full_scan_ready",
+        "declared_frame_rate": null,
+        "failure": null
+      }
     },
     {
       "id": "asset-5f6b98ce693a40bdb74c7daf40210c31",
@@ -253,7 +258,12 @@
         }
       ],
       "media_bin_id": null,
-      "user_metadata": null
+      "user_metadata": null,
+      "validation": {
+        "state": "full_scan_ready",
+        "declared_frame_rate": null,
+        "failure": null
+      }
     },
     {
       "id": "asset-0230441fa79f40f0873fb5ac755f49f5",
@@ -391,7 +401,12 @@
         }
       ],
       "media_bin_id": null,
-      "user_metadata": null
+      "user_metadata": null,
+      "validation": {
+        "state": "full_scan_ready",
+        "declared_frame_rate": null,
+        "failure": null
+      }
     }
   ],
   "media_bins": [],

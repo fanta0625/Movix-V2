@@ -22,6 +22,7 @@ from movix.core import (
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
     MediaBin,
+    MediaValidationRecord,
     VideoStream,
 )
 
@@ -44,6 +45,7 @@ from ._edits import (
     AddTimelineTransitionEdit,
     AddTrackEdit,
     AppendClipsEdit,
+    build_media_validation_candidate,
     build_paste_candidate,
     DeleteClipEdit,
     DeleteSequenceMarkerEdit,
@@ -393,6 +395,52 @@ class SetAssetUserMetadataEdit:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class SetAssetMediaValidationEdit:
+    """Publish one Asset's media validation evidence level.
+
+    A finalize attempt carries the full-scan Stream facts and the full-scan
+    baseline together with ``FULL_SCAN_READY`` so the persisted cadence and the
+    persisted revision signature change in one transaction. A failure update
+    carries neither: the quick facts and quick baseline stay exactly as
+    imported, so a failed verification can never be mistaken for verified media.
+    """
+
+    asset_id: EntityId
+    validation: MediaValidationRecord
+    streams: tuple[AssetStream, ...] | None = None
+    expected_media_baseline: ExpectedMediaBaseline | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "asset_id",
+            _require_entity_id(self.asset_id, field_name="asset_id"),
+        )
+        if not isinstance(self.validation, MediaValidationRecord):
+            raise TypeError("validation must be a MediaValidationRecord")
+        if self.streams is not None:
+            if not isinstance(self.streams, tuple) or not self.streams:
+                raise TypeError("streams must be a non-empty tuple")
+            if any(
+                not isinstance(stream, (VideoStream, AudioStream))
+                for stream in self.streams
+            ):
+                raise TypeError("streams must contain AssetStream values")
+            stream_ids = tuple(stream.id for stream in self.streams)
+            if len(stream_ids) != len(set(stream_ids)):
+                raise ValueError("streams must contain unique stream IDs")
+            if not isinstance(
+                self.expected_media_baseline,
+                ExpectedMediaBaseline,
+            ):
+                raise TypeError(
+                    "a Stream update requires its exact full-scan baseline"
+                )
+        elif self.expected_media_baseline is not None:
+            raise ValueError("a baseline update requires its Stream facts")
+
+
 AssetEditOperation: TypeAlias = (
     ImportAnimationResourceEdit
     | RemoveAnimationResourceEdit
@@ -407,6 +455,7 @@ AssetEditOperation: TypeAlias = (
     | DeleteMediaBinEdit
     | MoveMediaAssetsToBinEdit
     | SetAssetUserMetadataEdit
+    | SetAssetMediaValidationEdit
 )
 
 ProjectEditOperation: TypeAlias = GraphEditOperation | AssetEditOperation
@@ -509,6 +558,7 @@ __all__ = [
     "OverwriteClipsEdit",
     "PasteClipPlacement",
     "PasteClipsEdit",
+    "build_media_validation_candidate",
     "build_paste_candidate",
     "PlaceClipsEdit",
     "ProjectEditOperation",

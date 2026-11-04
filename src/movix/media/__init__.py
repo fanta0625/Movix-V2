@@ -32,6 +32,15 @@ from .audio_loudness import (
 from .binding import local_media_path, select_bound_stream
 from .errors import MediaError, MediaErrorDetails
 from .importing import import_probed_asset, local_media_target
+from .validation import (
+    FinalizedAssetMedia,
+    binding_mismatch_failure,
+    finalize_asset_media,
+    import_media_validation,
+    media_validation_failure_for,
+    probe_declared_frame_rate,
+    quick_evidence_is_consistent,
+)
 from .playback_audio import (
     AudioDecodeCancelled,
     DecodedAudioSegment,
@@ -268,6 +277,13 @@ __all__ = [
     "decode_audio_with_pyav",
     "import_probed_asset",
     "local_media_target",
+    "FinalizedAssetMedia",
+    "binding_mismatch_failure",
+    "finalize_asset_media",
+    "import_media_validation",
+    "media_validation_failure_for",
+    "probe_declared_frame_rate",
+    "quick_evidence_is_consistent",
     "map_audio_physical_time_to_timeline",
     "probe_local_media",
     "resolve_audio_sample_window",

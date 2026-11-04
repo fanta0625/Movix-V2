@@ -782,6 +782,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 failure=member.failure,
                 expected_asset_id=clip_binding.asset_id,
                 expected_binding=clip_binding.binding,
+                asset_validation=asset.validation.state,
             )
             existing_visual = by_visual_key.get(visual_key)
             if (
@@ -850,6 +851,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                     failure=None,
                     expected_asset_id=asset_id,
                     expected_binding=bindings.get(asset_id),
+                    asset_validation=asset.validation.state,
                 )
             except (CoreError, KeyError, TypeError, ValueError):
                 classification = None

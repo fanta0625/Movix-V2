@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.18",
+  "schema": "movix.project.v0.19",
   "id": "project-preview-hard-cut",
   "name": "Movix dual-source hard-cut fixture",
   "metadata": {},
@@ -45,7 +45,12 @@
         }
       ],
       "media_bin_id": null,
-      "user_metadata": null
+      "user_metadata": null,
+      "validation": {
+        "state": "full_scan_ready",
+        "declared_frame_rate": null,
+        "failure": null
+      }
     },
     {
       "id": "asset-hard-cut-b",
@@ -88,7 +93,12 @@
         }
       ],
       "media_bin_id": null,
-      "user_metadata": null
+      "user_metadata": null,
+      "validation": {
+        "state": "full_scan_ready",
+        "declared_frame_rate": null,
+        "failure": null
+      }
     }
   ],
   "media_bins": [],

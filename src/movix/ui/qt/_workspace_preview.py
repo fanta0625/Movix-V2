@@ -121,6 +121,8 @@ _PREVIEW_PREFLIGHT_CODES = frozenset(
         "media_changed",
         "media_observation_unknown",
         "media_observation_failed",
+        "media_validation_pending",
+        "media_validation_failed",
         "media_decode_failed",
         "media_decode_unknown",
         "binding_missing",
@@ -173,6 +175,13 @@ _PREVIEW_ADMISSION_MESSAGES = {
         code: "Preview media preflight is blocked."
         for code in _PREVIEW_PREFLIGHT_CODES
     },
+    "media_validation_pending": (
+        "Preview blocked: media verification is still running for this Asset."
+    ),
+    "media_validation_failed": (
+        "Preview blocked: media verification failed for this Asset; retry or "
+        "relink it."
+    ),
     "color_confirmation_required": (
         "Preview blocked: confirm the input color for this video source."
     ),

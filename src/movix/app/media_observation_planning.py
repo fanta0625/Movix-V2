@@ -8,10 +8,12 @@ from movix.core import (
     Clip,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
+    MediaValidationState,
     Project,
     create_project_semantic_snapshot,
 )
 from movix.media import (
+    CadenceProbeMode,
     MediaLocationObservation,
     MediaObservationBatchRequest,
     MediaObservationRequest,
@@ -293,6 +295,11 @@ def _timeline_media_observation_request(
             target.resolved_location_key,
         ),
         scope=scope,
+        cadence_probe_mode=(
+            CadenceProbeMode.FULL_SCAN
+            if asset.validation.state is MediaValidationState.FULL_SCAN_READY
+            else CadenceProbeMode.NONE
+        ),
     )
 
 
@@ -351,6 +358,7 @@ def _classify_timeline_media_against_asset(
     failure: MediaObservationFailure | None = None,
     expected_asset_id: str,
     expected_binding: ContainerStreamBinding | None = None,
+    asset_validation: MediaValidationState | None = None,
 ) -> _TimelineMediaResourceClassification:
     """Classify a result using the exact Asset baseline without mutation."""
 
@@ -400,6 +408,15 @@ def _classify_timeline_media_against_asset(
         purpose=MediaComparisonPurpose.CONSUMPTION,
     )
     if isinstance(comparison, MediaBaselineMatch):
+        if asset_validation is not None and (
+            asset_validation is not MediaValidationState.FULL_SCAN_READY
+        ):
+            # A quick container index proves the Stream facts and baseline, not
+            # the full cadence: the Timeline must not claim verified media.
+            return _TimelineMediaResourceClassification(
+                "unverified",
+                "Media verifying",
+            )
         return _TimelineMediaResourceClassification("match", "Media verified")
     if isinstance(comparison, MediaBaselineChanged):
         return _TimelineMediaResourceClassification("changed", "Media changed")

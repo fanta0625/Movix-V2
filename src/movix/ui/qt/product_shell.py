@@ -57,6 +57,9 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AddCaptionCueCommandPayload,
+    apply_media_validation_update,
+    media_validation_candidate_is_admissible,
+    media_validation_failure_update,
     AudioAnalysisOwner,
     AudioAnalysisRejection as _AudioAnalysisRejection,
     analysis_cancellation,
@@ -251,6 +254,7 @@ from movix.core import (
     ColorInterpretationOrigin,
     KeyframeInterpolation,
     MarkerColor,
+    MediaValidationFailure,
     PositionValue,
     Time,
     TimeRange,
@@ -367,6 +371,7 @@ from ._workspace_media_panel import (
     MEDIA_BIN_SCOPE_UNCLASSIFIED,
     _WorkspaceMediaPanelRuntime,
 )
+from ._workspace_media_validation import _WorkspaceMediaValidationRuntime
 from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_removal import MediaAssetRemovalDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
@@ -1206,6 +1211,7 @@ class _TabRuntime:
     media_panel_runtime: _WorkspaceMediaPanelRuntime | None = None
     timeline_resource_runtime: _WorkspaceTimelineResourceRuntime | None = None
     preview_runtime: _WorkspacePreviewRuntime | None = None
+    media_validation_runtime: "_WorkspaceMediaValidationRuntime | None" = None
     export_runtime: _WorkspaceExportRuntime | None = None
     source_panel: SourceMonitorPanel | None = None
     source_runtime: _WorkspaceSourceRuntime | None = None
@@ -2137,6 +2143,103 @@ class WorkspaceWindow(QMainWindow):
                     + reused_asset_ids,
                 )
         return result
+
+    def _commit_media_validation_for_tab(self, tab_id: str, update) -> None:
+        runtime = self._tabs_by_id.get(tab_id)
+        if runtime is None:
+            return
+        self._commit_media_validation(runtime, update)
+
+    def _commit_media_validation(self, runtime, update) -> None:
+        """Publish one verified media evidence update through its session."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+        except (RuntimeError, ValueError):
+            return
+        result = None
+        try:
+            result = apply_media_validation_update(session, update)
+        except Exception:  # Core or history rejected the candidate project
+            result = None
+        status = None if result is None else getattr(result.status, "value", None)
+        if status == "committed":
+            self._sync_from_workspace()
+            return
+        if status == "no_op":
+            # The evidence is already exactly what this delivery describes.
+            return
+        self._recover_rejected_media_validation(session, update)
+
+    def _recover_rejected_media_validation(self, session, update) -> None:
+        """Never leave a rejected verification silently pending.
+
+        The background decision validates the exact candidate it publishes, so a
+        rejection here means the Project changed between that decision and this
+        commit. When the current edits no longer admit the proven facts, the
+        Asset moves to the typed ``validation_incompatible_with_edits`` failure;
+        any other race is reported instead of mutating evidence.
+        """
+
+        try:
+            project = session.observe().project
+        except (RuntimeError, ValueError):
+            return
+        if project is None:
+            return
+        if update.streams is not None:
+            try:
+                admissible = media_validation_candidate_is_admissible(
+                    project, update
+                )
+            except (TypeError, ValueError):
+                admissible = True
+            if not admissible:
+                failure = media_validation_failure_update(
+                    project,
+                    update.asset_id,
+                    MediaValidationFailure.VALIDATION_INCOMPATIBLE_WITH_EDITS,
+                )
+                if failure is not None:
+                    try:
+                        result = apply_media_validation_update(session, failure)
+                    except Exception:
+                        result = None
+                    if result is not None and (
+                        getattr(result.status, "value", None) == "committed"
+                    ):
+                        self._sync_from_workspace()
+                        return
+        self.statusBar().showMessage(
+            self.tr(
+                "Media verification could not be published; retry it from the "
+                "Media Panel."
+            ),
+            8_000,
+        )
+
+    def _retry_media_validation(self, runtime, asset_id: str) -> None:
+        """Explicit Retry re-runs the full verification for one Asset."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime.media_validation_runtime is None:
+            return
+        try:
+            project = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            ).observe().project
+        except (RuntimeError, ValueError):
+            return
+        if project is None:
+            return
+        runtime.media_validation_runtime.retry(project, asset_id)
 
     def _observe_media_import_outcome(
         self,
@@ -4059,6 +4162,8 @@ class WorkspaceWindow(QMainWindow):
                         self._command_router._unbind_export_runtime(
                             runtime.export_runtime
                         )
+                    if runtime.media_validation_runtime is not None:
+                        runtime.media_validation_runtime.close()
                     if runtime.preview_runtime is not None:
                         runtime.preview_runtime.close()
                         self._command_router._unbind_preview_runtime(
@@ -4170,6 +4275,28 @@ class WorkspaceWindow(QMainWindow):
                             project,
                             tab.path,
                             tab.project_revision,
+                        )
+                    if runtime.media_validation_runtime is not None:
+                        try:
+                            context = (
+                                self._workspace.get_project_session(
+                                    tab_id=tab.tab_id,
+                                    session_id=tab.session_id,
+                                )._observe_source_context()
+                            )
+                        except (RuntimeError, ValueError):
+                            context = None
+                        runtime.media_validation_runtime.refresh_project(
+                            project,
+                            tab.project_revision,
+                            source_context_id=(
+                                None if context is None else context.source_context_id
+                            ),
+                            source_context_revision=(
+                                None
+                                if context is None
+                                else context.source_context_revision
+                            ),
                         )
                     self._refresh_clip_compositing_editor(runtime, tab)
                     self._note_stale_cover_candidate(runtime, tab)
@@ -4558,6 +4685,23 @@ class WorkspaceWindow(QMainWindow):
             import_action=self._actions["import_media"],
             parent=page,
         )
+        source_context = session_owner._observe_source_context()
+        media_validation_runtime = _WorkspaceMediaValidationRuntime(
+            observation_owner=self._workspace.media_observation_owner,
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            source_context_id=source_context.source_context_id,
+            source_context_revision=source_context.source_context_revision,
+            project_provider=lambda owner=session_owner: (
+                owner.observe().project
+            ),
+            commit=lambda update, tab_id=tab.tab_id: (
+                self._commit_media_validation_for_tab(tab_id, update)
+            ),
+            parent=page,
+        )
         playback_arbiter = PlaybackExclusionArbiter()
         media_audition_runtime = QtMediaAuditionRuntime(
             tab_id=tab.tab_id,
@@ -4664,7 +4808,18 @@ class WorkspaceWindow(QMainWindow):
             animation_sticker_panel=animation_sticker_panel,
             voiceover_panel=voiceover_panel,
             media_audition_runtime=media_audition_runtime,
+            media_validation_runtime=media_validation_runtime,
         )
+        media_validation_runtime.refresh_project(
+            project,
+            tab.project_revision,
+        )
+        if media_panel_runtime is not None:
+            media_panel_runtime.panel.recheck_requested.connect(
+                lambda asset_id, owned=runtime: self._retry_media_validation(
+                    owned, asset_id
+                )
+            )
         voiceover_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_voiceover_commit(
                 owned, request

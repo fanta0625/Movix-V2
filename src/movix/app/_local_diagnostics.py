@@ -380,6 +380,8 @@ _PREVIEW_PREFLIGHT_CODES = frozenset(
         "media_missing",
         "media_offline",
         "media_changed",
+        "media_validation_pending",
+        "media_validation_failed",
         "media_observation_unknown",
         "media_observation_failed",
         "media_decode_failed",

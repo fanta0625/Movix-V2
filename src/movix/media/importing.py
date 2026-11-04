@@ -21,6 +21,7 @@ from movix.core._project import Project
 
 from .errors import _media_error
 from .probe import MediaProbe, ProbedAudioStream, ProbedVideoStream
+from .validation import import_media_validation
 
 
 def local_media_target(path: str | os.PathLike[str]) -> LocalSemanticMediaTarget:
@@ -66,6 +67,11 @@ def import_probed_asset(
     the import review started. It is only an organization default: Core rejects
     an unknown bin, so a bin deleted during the review rejects the import
     instead of filing the Asset somewhere unintended.
+
+    The persisted media validation evidence level is derived from the probe:
+    a quick (``CadenceProbeMode.NONE``) index commits ``FULL_SCAN_PENDING`` with
+    unknown Stream cadence and the declared header rate as an unproven hint; a
+    complete ``FULL_SCAN`` commits ``FULL_SCAN_READY``.
     """
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
@@ -117,6 +123,7 @@ def import_probed_asset(
         confirmed_stream_ids=confirmed_stream_ids,
         metadata=metadata,
         media_bin_id=media_bin_id,
+        validation=import_media_validation(probe),
     )
 
 

@@ -4,7 +4,7 @@
 （`OPEN-028`/`MED-010`）、Asset 单一归属、用户低风险 metadata override、删除政策，
 以及它们与 Import、Relink/Replace/Stream Reselect、移除、收藏、保存重开的边界。
 用户目标见 [Media Asset Management §13.2](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)，
-持久字段见 [Project JSON v0.18](../formats/PROJECT_JSON_V0_18.md)。
+持久字段见 [Project JSON v0.19](../formats/PROJECT_JSON_V0_19.md)（本契约的字段在 v0.19 中原样保留）。
 
 ## 1. owner 与关系模型
 

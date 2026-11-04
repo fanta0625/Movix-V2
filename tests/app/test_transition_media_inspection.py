@@ -90,6 +90,54 @@ def test_fresh_unverified_sources_keep_label_and_exact_bounds() -> None:
     assert create_project_semantic_snapshot(project) == before
 
 
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("full_scan_pending", "media_validation_pending"),
+        ("full_scan_failed", "media_validation_failed"),
+    ],
+)
+def test_provisional_media_blocks_exact_transition_handles(
+    state: str, reason: str,
+) -> None:
+    from movix.core import (
+        MediaValidationFailure,
+        MediaValidationRecord,
+        MediaValidationState,
+    )
+
+    project = _bound_project()
+    record = (
+        MediaValidationRecord(MediaValidationState.FULL_SCAN_PENDING)
+        if state == "full_scan_pending"
+        else MediaValidationRecord.failed(
+            MediaValidationFailure.MEDIA_PROBE_FAILED
+        )
+    )
+    for asset in project.assets:
+        stream = asset.get_stream("video")
+        project._replace_asset(asset_id=asset.id, replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=asset.semantic_media_target,
+            streams=(VideoStream(
+                id=stream.id,
+                duration=stream.duration,
+                presentation_offset=stream.presentation_offset,
+                binding=stream.binding,
+            ),),
+            expected_media_baseline=asset.expected_media_baseline,
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            media_bin_id=asset.media_bin_id,
+            user_metadata=asset.user_metadata,
+            validation=record,
+        ))
+    request = _transition_media_request(project, ("clip-0",), _scope(project))
+    result = _check(project, _delivery(project, request))
+    assert result.reason == reason
+
+
 def test_fresh_bounds_do_not_shorten_an_excess_request() -> None:
     project = _bound_project()
     request = _transition_media_request(project, ("clip-0",), _scope(project))

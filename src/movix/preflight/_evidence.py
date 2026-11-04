@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from movix.core import MediaValidationState
 from movix.media import (
     AssetMediaObservation,
     AssetObservedMedia,
@@ -177,9 +178,12 @@ class ProgramAssetEvidence:
     comparison: MediaBaselineComparison | None
     streams: tuple[ProgramStreamEvidence, ...]
     observation_provenance: ProgramAssetObservationProvenance
+    validation: MediaValidationState
 
     def __post_init__(self) -> None:
         _require_id(self.asset_id, "asset_id")
+        if not isinstance(self.validation, MediaValidationState):
+            raise TypeError("validation must be a MediaValidationState")
         if not isinstance(
             self.observation,
             (AssetObservedMedia, AssetUnavailableMedia, AssetUnresolvedMedia),

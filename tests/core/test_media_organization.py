@@ -25,7 +25,7 @@ from movix.core._media_target import (
 )
 from movix.core._project_codec import (
     PROJECT_JSON_V17_SCHEMA,
-    PROJECT_JSON_V18_SCHEMA,
+    PROJECT_JSON_SCHEMA,
     project_from_dict,
     project_to_dict,
 )
@@ -370,7 +370,7 @@ def test_document_round_trips_bins_and_asset_organization() -> None:
         AssetUserMetadata(display_name="Hero", notes="keep", tags=("drone",)),
     )
     document = _document(project)
-    assert document["schema"] == PROJECT_JSON_V18_SCHEMA
+    assert document["schema"] == PROJECT_JSON_SCHEMA
     assert document["media_bins"] == [
         {"id": "bin-footage", "name": "Footage", "parent_id": None},
         {"id": "bin-aerial", "name": "Aerial", "parent_id": "bin-footage"},

@@ -2,6 +2,7 @@
 
 from .project_edits import (
     AddCaptionTrackEdit,
+    build_media_validation_candidate,
     build_paste_candidate,
     AddGraphicsTrackEdit,
     DuplicateGraphicsObjectEdit,
@@ -65,6 +66,7 @@ from .project_edits import (
     RippleTrimClipEndEdit,
     RippleTrimClipStartEdit,
     RollTrimEdit,
+    SetAssetMediaValidationEdit,
     SetAssetUserMetadataEdit,
     SetClipKeyframeInterpolationEdit,
     SetElementMuteEdit,
@@ -166,6 +168,7 @@ __all__ = [
     "OverwriteClipsEdit",
     "PasteClipPlacement",
     "PasteClipsEdit",
+    "build_media_validation_candidate",
     "build_paste_candidate",
     "PlaceClipsEdit",
     "ProjectEditingError",
@@ -207,6 +210,7 @@ __all__ = [
     "RemoveAnimationResourceEdit",
     "RemoveClipKeyframeEdit",
     "ResetClipCompositingEdit",
+    "SetAssetMediaValidationEdit",
     "SetAssetUserMetadataEdit",
     "SetClipKeyframeInterpolationEdit",
     "SetClipEffectEnabledEdit",

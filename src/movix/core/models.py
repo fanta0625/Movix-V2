@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from ._types import EntityId, JSONValue, Metadata
 from ._media_organization import AssetUserMetadata
+from ._media_validation import MediaValidationRecord, MediaValidationState
 from ._media_target import (
     LocalSemanticMediaTarget,
     SemanticMediaTarget,
@@ -296,6 +297,7 @@ class Asset:
     confirmed_stream_ids: tuple[EntityId, ...]
     media_bin_id: EntityId | None
     user_metadata: AssetUserMetadata
+    validation: MediaValidationRecord
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -309,6 +311,7 @@ class Asset:
         metadata: Metadata | None = None,
         media_bin_id: EntityId | None = None,
         user_metadata: AssetUserMetadata | None = None,
+        validation: MediaValidationRecord | None = None,
     ) -> None:
         asset_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -457,8 +460,34 @@ class Asset:
         object.__setattr__(self, "expected_media_baseline", expected_media_baseline)
         object.__setattr__(self, "streams", stream_values)
         object.__setattr__(self, "confirmed_stream_ids", confirmed_values)
+        resolved_validation = (
+            MediaValidationRecord() if validation is None else validation
+        )
+        if not isinstance(resolved_validation, MediaValidationRecord):
+            raise CoreError(
+                ErrorCode.INVALID_ASSET,
+                "Asset validation must be a MediaValidationRecord or None",
+                entity_id=asset_id,
+                path="validation",
+                details={"value_type": type(validation).__name__},
+            )
+        if resolved_validation.state is not MediaValidationState.FULL_SCAN_READY:
+            for stream in stream_values:
+                if isinstance(stream, VideoStream) and (
+                    stream.frame_rate_mode is not VideoFrameRateMode.UNKNOWN
+                    or stream.frame_rate is not None
+                ):
+                    raise CoreError(
+                        ErrorCode.INVALID_ASSET,
+                        "Provisional Asset video streams must not claim cadence",
+                        entity_id=stream.id,
+                        path=f"assets.{asset_id}.streams.{stream.id}.frame_rate_mode",
+                        details={"reason": "provisional_cadence_claim"},
+                    )
+
         object.__setattr__(self, "media_bin_id", resolved_bin_id)
         object.__setattr__(self, "user_metadata", resolved_user_metadata)
+        object.__setattr__(self, "validation", resolved_validation)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property

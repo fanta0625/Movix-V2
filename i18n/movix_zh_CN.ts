@@ -1263,6 +1263,10 @@ Replace this exact file?
         <source>The program settings change was refused.</source>
         <translation>工程设置修改已被拒绝。</translation>
     </message>
+    <message>
+        <source>Media verification could not be published; retry it from the Media Panel.</source>
+        <translation>素材校验结果无法写入；请在素材面板重试。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -2323,6 +2327,22 @@ Replace this exact file?
         <source>Append to Timeline</source>
         <translation>追加到时间线</translation>
     </message>
+    <message>
+        <source>Verifying media</source>
+        <translation>正在完整校验素材</translation>
+    </message>
+    <message>
+        <source>Full media verification is still running</source>
+        <translation>完整素材校验仍在进行</translation>
+    </message>
+    <message>
+        <source>Media verification failed</source>
+        <translation>素材完整校验失败</translation>
+    </message>
+    <message>
+        <source>Retry the verification or relink the media</source>
+        <translation>请重试校验或重新链接素材</translation>
+    </message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
@@ -2750,6 +2770,14 @@ Replace this exact file?
     <message>
         <source>Export media admission failed.</source>
         <translation>导出媒体准入失败。</translation>
+    </message>
+    <message>
+        <source>Export blocked: media verification is still running for this Asset.</source>
+        <translation>导出被阻止：该素材仍在完整校验中。</translation>
+    </message>
+    <message>
+        <source>Export blocked: media verification failed for this Asset; retry or relink it.</source>
+        <translation>导出被阻止：该素材完整校验失败；请重试或重新链接。</translation>
     </message>
     <message>
         <source>Export preflight is blocked.</source>
@@ -3383,6 +3411,14 @@ Declared duration limit: %3 frames</source>
     <message>
         <source>Longest possible: %1</source>
         <translation>最长 %1</translation>
+    </message>
+    <message>
+        <source>Media verification is still running; retry when it finishes.</source>
+        <translation>素材完整校验仍在进行；完成后请重试。</translation>
+    </message>
+    <message>
+        <source>Media verification failed; retry or relink it first.</source>
+        <translation>素材完整校验失败；请先重试或重新链接。</translation>
     </message>
 </context>
   <context>

@@ -209,6 +209,11 @@ from ._expected_media_baseline import (
     ExpectedMediaBaseline,
     PhysicalStreamSignature,
 )
+from ._media_validation import (
+    MediaValidationFailure,
+    MediaValidationRecord,
+    MediaValidationState,
+)
 from ._media_locator_codec import (
     MediaLocatorCodecError,
     ProjectDocumentContext,
@@ -255,6 +260,8 @@ from ._project_codec import (
     PROJECT_JSON_V15_SCHEMA,
     PROJECT_JSON_V16_SCHEMA,
     PROJECT_JSON_V17_SCHEMA,
+    PROJECT_JSON_V18_SCHEMA,
+    PROJECT_JSON_V19_SCHEMA,
 )
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
@@ -499,6 +506,9 @@ __all__ = [
     "MediaPathFlavor",
     "MediaBin",
     "AssetUserMetadata",
+    "MediaValidationFailure",
+    "MediaValidationRecord",
+    "MediaValidationState",
     "MEDIA_BIN_MAX_DEPTH",
     "MEDIA_BIN_NAME_MAX_LENGTH",
     "ASSET_METADATA_DISPLAY_NAME_MAX_LENGTH",
@@ -515,6 +525,7 @@ __all__ = [
     "PROJECT_JSON_V16_SCHEMA",
     "PROJECT_JSON_V17_SCHEMA",
     "PROJECT_JSON_V18_SCHEMA",
+    "PROJECT_JSON_V19_SCHEMA",
     "PROJECT_JSON_V12_SCHEMA",
     "PROJECT_JSON_V13_SCHEMA",
     "PROJECT_JSON_V14_SCHEMA",

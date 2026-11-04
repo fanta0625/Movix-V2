@@ -105,6 +105,15 @@ def _inspect_transition_media(
     for clip in clips:
         video = clip.video_elements[0]
         asset = project.get_asset(video.asset_id)
+        if not asset.validation.is_full_scan_ready:
+            # Exact transition handles need the proven source cadence; a
+            # provisional or failed Asset is a typed refusal, never a
+            # best-effort timeline-space approximation.
+            return _TransitionMediaInspection(
+                "media_validation_pending"
+                if asset.validation.state.value == "full_scan_pending"
+                else "media_validation_failed"
+            )
         stream = asset.get_stream(video.stream_id)
         member = members[asset.id]
         observation = member.result

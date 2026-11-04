@@ -158,6 +158,8 @@ _EXPORT_PREFLIGHT_CODES = frozenset(
         "media_changed",
         "media_observation_unknown",
         "media_observation_failed",
+        "media_validation_pending",
+        "media_validation_failed",
         "media_decode_failed",
         "media_decode_unknown",
         "binding_missing",
@@ -209,6 +211,14 @@ _EXPORT_STABLE_MESSAGES = {
 }
 _EXPORT_STABLE_MESSAGES.update(
     {
+        "media_validation_pending": (
+            "Export blocked: media verification is still running for this "
+            "Asset."
+        ),
+        "media_validation_failed": (
+            "Export blocked: media verification failed for this Asset; "
+            "retry or relink it."
+        ),
         "color_confirmation_required": (
             "Export blocked: confirm the input color for every video source."
         ),

@@ -1002,6 +1002,12 @@ class _TransitionInspectionPanel(QGroupBox):
             "source_duration_unknown": self.tr(
                 "Actual source duration is unknown; bounds cannot be proved."
             ),
+            "media_validation_pending": self.tr(
+                "Media verification is still running; retry when it finishes."
+            ),
+            "media_validation_failed": self.tr(
+                "Media verification failed; retry or relink it first."
+            ),
             "source_bounds_invalid": self.tr(
                 "The clip range exceeds the actual source duration."
             ),

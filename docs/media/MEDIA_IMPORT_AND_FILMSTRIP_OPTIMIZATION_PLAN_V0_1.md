@@ -197,9 +197,141 @@ filmstrip 8 样本（每样本 seek，未优化）        5.11 s   ≈ 639 ms/�
 
 ### 9.4 未交付
 
-- provisional `QUICK_READY`/后台 `FULL_SCAN` 状态与 Project 临时事实升级事务；
-- 首次导入消除重复扫描；
-- observation 结果复用的逐路径策略（§7 第 3 项）；
+- ~~provisional `QUICK_READY`/后台 `FULL_SCAN` 状态与 Project 临时事实升级事务~~（§10 已交付，
+  候选状态不持久化）；
+- ~~首次导入消除重复扫描~~（§10：review 只做快速索引，完整扫描由共享 owner 在后台执行一次；
+  Preview/Export 的 FULL_SCAN 请求与后台校验共享同一 work key）；
+- observation 结果跨编辑复用的逐路径策略（§7 第 3 项）；本轮没有引入 retained observation
+  缓存：pending 期间同一 Asset 的重复订阅已在 consumer 侧按 (target, baseline) 去重，已完成结果
+  的跨编辑复用仍是 FRONTIER；
 - 按可见宽度动态样本数、P3 邻近卡片预取与显式优先级队列（当前只有“只规划可见 cell + 源序解码”）；
 - 正式 4K Windows GUI 计时、物理窗口/DPI 与严格性能证据仍为 `DEFERRED`；本节的毫秒数来自
   真实解码但非正式性能门。
+
+## 10. 收敛后的导入与媒体消费管线
+
+状态：**ACCEPTED / DELIVERED（2026-11-04）**。本节把用户选择收敛为“快速导入 + 后台完整验证”，
+已按 §10.7 的顺序在同一批次完成 Contract、Core 持久模型（v0.19）、导入、后台校验、Preview/Export
+门禁与 Timeline 帧加载接线。规范文本由 [Media Probe / Import §9](MEDIA_PROBE_IMPORT_V0_1.md#9-临时素材与后台完整校验2026-11-04-交付)
+与 [Project JSON v0.19](../formats/PROJECT_JSON_V0_19.md) 拥有；本节只保留设计选择与收敛结果。
+
+### 10.0 未决语义的最终结论
+
+| 计划中的未决项 | 结论 |
+| --- | --- |
+| 4 个持久状态 | 只持久 3 个（PENDING/READY/FAILED）。`QUICK_READY` 是导入 review 的候选观察等级，确认时同一次事务直接写 `FULL_SCAN_PENDING`，不进入文档 |
+| record 绑定 quick/full observation token | **不持久化** token。物理 revision 绑定是 `expected_media_baseline`；证据接受权属当次 consumer 的 scope/revision |
+| “Preview 可用受限路径或显示验证状态” | 选择**阻塞**：Pending 与 Failed 都以 typed reason（`media_validation_pending` / `media_validation_failed`）阻止 Preview，不实现受限第二解码路径 |
+| “转场 handle 阻塞或安全子集” | 与 Preview/Export 同一 preflight 门禁，**全阻塞**，不做“安全子集”特例 |
+| header 推断与 placement conform | 快速索引保存**未证明**的 `declared_frame_rate`（仅 header 候选，多流不一致则 None），只用于放置 conform 决策；provisional Stream 的 cadence 保持 unknown |
+| 完整事实与已有 Clip 冲突 | 先在候选 Project 上验证；被 Core 拒绝时同一次更新改为 `FULL_SCAN_FAILED` + `validation_incompatible_with_edits`（Clip/Stream/baseline 逐值不变、无部分写入），UI 显示失败并提供 Retry；提交期竞争也按同一 typed 失败或显式提示处理，不静默停在 pending |
+| Timeline 观察模式 | Asset 未 READY 时 Timeline 订阅 `CadenceProbeMode.NONE`，READY 后订阅 `FULL_SCAN`；provisional 卡显示 `unverified` 而非 `match` |
+
+导入 review 的重复检测按“cadence 之外逐值相同”比较，因此快速索引不会把已完成的完整 baseline
+误判为 changed。
+
+### 10.1 阶段和 owner
+
+```text
+文件选择
+  -> Quick Index        movix.media / MediaObservationOwner
+  -> Provisional Asset  movix.app + ProjectSession
+  -> Timeline 可编辑    movix.editing / app placement
+  -> Full Verification  movix.media / MediaObservationOwner
+  -> Capability Gate    movix.preflight / program / export
+  -> Finalized Asset     ProjectSession transaction
+```
+
+各阶段职责固定如下：
+
+| 阶段 | 读取/执行 | 结果 | 是否阻塞 Timeline |
+| --- | --- | --- | --- |
+| Quick Index | 容器索引、stream table、时长、尺寸、header rate、首帧、binding | `QUICK_READY` 或快速失败 | 否，快速失败除外 |
+| Provisional Asset | 将 quick facts 作为候选媒体事实写入一次 Project transaction | `FULL_SCAN_PENDING` | 否 |
+| Full Verification | 完整视频 PTS/cadence、音频可读性、颜色/display facts、尾部可解码性 | `FULL_SCAN_READY` 或 `FULL_SCAN_FAILED` | 否，除非目标操作需要完整证据 |
+| Capability Gate | 按操作要求检查媒体证据等级 | allowed / blocked + typed reason | 只阻塞需要完整证据的操作 |
+| Finalized Asset | 将完整 observation/baseline 绑定到当前 revision | 完整已验证 Asset | 否 |
+
+### 10.2 持久状态和证据等级
+
+媒体必须区分“可开始编辑”和“完整已验证”，不能把 header 推断写成已证明 cadence。建议在
+Media Contract/Project JSON 中增加单一 owner 的 validation record（字段名待 Contract 定稿）：
+
+```text
+QUICK_READY
+FULL_SCAN_PENDING
+FULL_SCAN_READY
+FULL_SCAN_FAILED
+```
+
+record 绑定 `asset identity`、物理文件 revision、stream binding、quick observation token 和
+full observation token。`FULL_SCAN_PENDING` 仍允许 Clip 引用 Asset；它不允许被 Preview/Export
+当作完整证据消费。
+
+### 10.3 正常流程
+
+1. UI 选择文件后，worker 执行 Quick Index；UI 显示可取消的“读取媒体信息”。
+2. Quick Index 成功后，Media Panel 立即创建或更新 `QUICK_READY` candidate；代表首帧用 P0 请求。
+3. 用户确认后，ProjectSession 以一次 transaction 提交 provisional Asset、受支持 streams、
+   validation record 和 provenance；history/dirty/revision 只发生一次。
+4. `MediaObservationOwner` 以当前 asset/revision/binding 启动后台 Full Verification；同一 work
+   可被多个 consumer 共享，重复请求只增加 subscriber，不重复 decode。
+5. Timeline 可以放置和编辑 provisional Asset；filmstrip 按 P0/P1/P2/P3 规则运行，使用 quick
+   stream facts 和首帧，但未知 cadence 时只用 Time，不伪造 frame number。
+6. Full Verification 成功后，在 freshness gate 通过时以一次 media validation update 发布完整 facts；
+   baseline 和 confirmed stream ids 与该 observation 原子更新。
+7. Full Verification 失败时保留 Asset/Clip 和已有编辑，validation 进入 `FULL_SCAN_FAILED`，
+   UI 显示原因和 Retry；需要完整证据的 Preview/Export/transition admission 被 typed reason 阻塞。
+
+### 10.4 Preview、Export 和编辑门禁
+
+| 消费者 | `QUICK_READY` | `FULL_SCAN_PENDING` | `FULL_SCAN_READY` |
+| --- | --- | --- | --- |
+| Media Panel 卡片 | 可用 | 可用，显示校验中 | 可用 |
+| Timeline 放置/移动/普通 trim | 可用 | 可用 | 可用 |
+| Timeline 首帧/低优先级 filmstrip | 可用 | 可用 | 可用 |
+| VFR 精确 frame 操作 | 阻塞 | 阻塞 | 可用 |
+| 转场 handle 精确 admission | 阻塞或仅允许明确安全子集 | 阻塞 | 可用 |
+| Preview | 可用受限路径或显示验证状态 | 由 capability 决定，不能伪造完整 facts | 完整路径 |
+| Export / Burn-in / Final delivery | 阻塞 | 阻塞 | 可用 |
+
+默认推荐 Preview 在 provisional 阶段允许基本画面预览，但必须在画面或状态栏标明媒体仍在
+验证；如果 decoder 发现实际事实与 quick facts 冲突，必须切换到 typed failure，不静默继续输出。
+
+### 10.5 失败、取消、stale 和重试
+
+- Quick Index 失败：不创建 Asset、Clip、history 或 dirty。
+- 用户取消 Quick Index：释放 worker，候选不落 Project。
+- 用户取消 Full Verification：保留 `FULL_SCAN_PENDING` 和已有 Clip，下一次打开或显式 Retry
+  可继续；不得标成 `FULL_SCAN_READY`。
+- 文件 revision 在扫描期间变化：丢弃该 observation，保留旧 validation record 并进入 stale/retry，
+  不覆盖当前 Asset。
+- stream binding 不匹配：整次 verification 失败，不能 fallback 到第一条同类型流。
+- Full Verification 失败：不删除媒体或剪辑；只更新 validation failure，并阻止依赖完整证据的操作。
+- 工程关闭/标签关闭：取消该 scope 的 pending work；Save/Reopen 后按持久 revision 重新验证。
+
+### 10.6 Save/Reopen 和兼容边界
+
+Provisional Asset 必须能保存和重开，否则 Timeline 可编辑结果无法形成稳定产品闭环。Project JSON
+需要持久保存：媒体 identity、locator、quick facts、validation state、revision signature 和
+必要的 failure token；不保存 PyAV/Qt 对象、不保存临时 decoder、不把完整 observation 缩写成 header
+事实。
+
+首次正式发布前可以按 ADR-0006 对开发期 JSON 做破坏性 schema 升级；必须同批更新 codec、fixture、
+Project round-trip、preflight、Preview、Export、Relink/Replace/Reselect 和所有旧测试 oracle，
+不得保留双 owner、双 writer 或兼容 fallback。
+
+### 10.7 实施门和停止线
+
+实施顺序固定为：
+
+1. 在 Media Contract 中定义 validation record、证据等级和 quick/full facts 的字段所有权；
+2. 在 Core/codec 中定义 Project JSON 往返和 revision/failure token；
+3. 在 MediaObservationOwner 中实现 Quick Index 与 Full Verification 的共享 work/cancellation；
+4. 在 ProjectSession/Router 中接入 provisional Asset 的单事务提交和 finalized update；
+5. 在 preflight/program/export 中接入 capability gate；
+6. 在 Media Panel、Timeline 和 filmstrip 中接入状态投影、首帧优先和失败重试；
+7. 最后删除导入确认对 FULL_SCAN 的同步等待，并完成旧路线删除扫描。
+
+任何阶段如果无法同时证明 Project/history/dirty/revision、Save/Reopen、Preview/Export gate 和
+stale/failure 语义，停止在该阶段，不把 provisional 数据偷偷映射为当前完整 Asset。

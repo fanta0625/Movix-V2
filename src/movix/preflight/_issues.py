@@ -87,6 +87,8 @@ class ProgramPreflightBlockedCode(str, Enum):
     MEDIA_MISSING = "media_missing"
     MEDIA_OFFLINE = "media_offline"
     MEDIA_CHANGED = "media_changed"
+    MEDIA_VALIDATION_PENDING = "media_validation_pending"
+    MEDIA_VALIDATION_FAILED = "media_validation_failed"
     MEDIA_OBSERVATION_UNKNOWN = "media_observation_unknown"
     MEDIA_OBSERVATION_FAILED = "media_observation_failed"
     MEDIA_DECODE_FAILED = "media_decode_failed"
@@ -253,6 +255,8 @@ _MEDIA_STATE_CODES = (
     ProgramPreflightBlockedCode.MEDIA_OFFLINE,
     ProgramPreflightBlockedCode.MEDIA_OBSERVATION_UNKNOWN,
     ProgramPreflightBlockedCode.MEDIA_OBSERVATION_FAILED,
+    ProgramPreflightBlockedCode.MEDIA_VALIDATION_PENDING,
+    ProgramPreflightBlockedCode.MEDIA_VALIDATION_FAILED,
 )
 
 
@@ -600,6 +604,19 @@ class ProgramPreflightStaleIssue:
 def _recovery_actions_for_code(
     code: ProgramPreflightBlockedCode,
 ) -> tuple[ProgramMediaRecoveryAction, ...]:
+    if code is ProgramPreflightBlockedCode.MEDIA_VALIDATION_PENDING:
+        return (
+            ProgramMediaRecoveryAction.RETRY_MEDIA,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
+    if code is ProgramPreflightBlockedCode.MEDIA_VALIDATION_FAILED:
+        return (
+            ProgramMediaRecoveryAction.RETRY_MEDIA,
+            ProgramMediaRecoveryAction.RECHECK_MEDIA,
+            ProgramMediaRecoveryAction.RELINK,
+            ProgramMediaRecoveryAction.REPLACE,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
     if code is ProgramPreflightBlockedCode.MEDIA_MISSING:
         return (
             ProgramMediaRecoveryAction.RECHECK_MEDIA,

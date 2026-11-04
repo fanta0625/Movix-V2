@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TypeAlias
 
-from movix.core import ContainerStreamBinding, PhysicalStreamSignature, StreamKind
+from movix.core import (
+    ContainerStreamBinding,
+    MediaValidationState,
+    PhysicalStreamSignature,
+    StreamKind,
+)
 from movix.media import (
     AssetObservedMedia,
     ColorReadinessState,
@@ -719,6 +724,7 @@ def _media_issues(
             if dependency.source.asset_id == asset_id
         )
         _validate_asset_identity(asset, invalid)
+        _append_validation_gate(asset, blocked)
         expected_streams = {dependency.source: dependency for dependency in asset_dependencies}
         stream_by_source: dict[ProgramSourceKey, list[ProgramStreamEvidence]] = {}
         for stream in asset.streams:
@@ -868,6 +874,30 @@ def _validate_asset_identity(
 
 def _observation_is_observed(asset: ProgramAssetEvidence) -> bool:
     return isinstance(asset.observation, AssetObservedMedia)
+
+
+def _append_validation_gate(
+    asset: ProgramAssetEvidence,
+    blocked: list[ProgramPreflightBlockedIssue],
+) -> None:
+    """Consumers may only use media whose full verification completed."""
+
+    if asset.validation is MediaValidationState.FULL_SCAN_PENDING:
+        _append(
+            ProgramPreflightAssetStateIssue(
+                ProgramPreflightBlockedCode.MEDIA_VALIDATION_PENDING,
+                asset.asset_id,
+            ),
+            blocked,
+        )
+    elif asset.validation is MediaValidationState.FULL_SCAN_FAILED:
+        _append(
+            ProgramPreflightAssetStateIssue(
+                ProgramPreflightBlockedCode.MEDIA_VALIDATION_FAILED,
+                asset.asset_id,
+            ),
+            blocked,
+        )
 
 
 def _append_asset_state_issue(

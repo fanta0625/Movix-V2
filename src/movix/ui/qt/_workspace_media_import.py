@@ -41,6 +41,7 @@ from movix.media import (
     import_probed_asset,
     local_media_target,
     probe_local_media,
+    quick_evidence_is_consistent,
 )
 
 
@@ -836,9 +837,12 @@ class MediaImportReviewDialog(QDialog):
 
         existing = matches[0]
         item.existing_asset_id = existing.id
-        if (
-            existing.expected_media_baseline is not None
-            and existing.expected_media_baseline == item.baseline
+        if existing.expected_media_baseline is not None and (
+            existing.expected_media_baseline == item.baseline
+            or _quick_evidence_matches(
+                item.baseline,
+                existing.expected_media_baseline,
+            )
         ):
             item.status = _ReviewStatus.WARNING
             item.error = _ReviewError("media_duplicate_match")
@@ -1156,6 +1160,25 @@ class MediaImportReviewDialog(QDialog):
         )
 
 
+def _quick_evidence_matches(
+    quick: ExpectedMediaBaseline | None,
+    stored: ExpectedMediaBaseline,
+) -> bool:
+    """Whether a quick index still describes the stored Asset baseline.
+
+    The review only reads the container index, so a stored baseline that a
+    previous full scan produced differs in cadence alone. Identity, size,
+    modification time and every other Stream fact must still match exactly.
+    """
+
+    if quick is None:
+        return False
+    try:
+        return quick_evidence_is_consistent(quick, stored)
+    except (TypeError, ValueError):
+        return False
+
+
 def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
     try:
         before = path.stat()
@@ -1185,7 +1208,7 @@ def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
     try:
         probe = probe_local_media(
             path,
-            cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+            cadence_probe_mode=CadenceProbeMode.NONE,
             cancel_event=cancel_event,
         )
         if cancel_event.is_set():

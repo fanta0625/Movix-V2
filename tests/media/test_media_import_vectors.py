@@ -35,7 +35,7 @@ VECTOR_PATH = (
 
 def test_normalized_probe_import_vectors() -> None:
     document = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))
-    assert document["vector_schema"] == "movix.media_import.vector.v0.1"
+    assert document["vector_schema"] == "movix.media_import.vector.v0.2"
 
     for case in document["cases"]:
         project = make_empty_project(name="Vector", project_id="project-1")
