@@ -10061,11 +10061,22 @@ class _TimelineQuickAdapter(QWidget):
         quick_view = self._quick_view
         self._container = None
         self._quick_view = None
-        if container is not None and quick_view is not None:
-            # The container owns the window from Qt's point of view, so the
-            # Python reference has to outlive it (see ``_retired_quick_views``).
+        # Themes, suspends and rebuilds retire more than one window over a
+        # session, and a stale container can outlive the teardown that dropped
+        # it (a posted ``LayoutRequest`` on the tab widget re-runs
+        # ``QTabWidget::setUpLayout`` later, measured SIGSEGV in
+        # ``QWindowContainer::parentWasMoved``).  Pruning by wrapper validity is
+        # order-independent: a wrapper whose C++ window Qt already destroyed is
+        # dead and can go, while a window that a live container may still point
+        # at stays referenced (see ``_retired_quick_views``).
+        self._release_retired_quick_views()
+        adopted = quick_view is not None and (
+            container is not None or quick_view.parent() is not None
+        )
+        if adopted:
+            # Qt owns the window through the container, so the Python reference
+            # has to outlive it.
             self._retired_quick_views.append(quick_view)
-            container.destroyed.connect(self._release_retired_quick_view)
         if container is not None:
             try:
                 container.removeEventFilter(self)
@@ -10105,14 +10116,21 @@ class _TimelineQuickAdapter(QWidget):
             except RuntimeError:
                 pass
 
-    def _release_retired_quick_view(self, *_args: object) -> None:
-        """Drop one retired window after Qt destroyed its container."""
+    def _release_retired_quick_views(self) -> None:
+        """Drop retired windows that Qt has already destroyed.
 
-        if self._retired_quick_views:
-            # Teardown retires containers in order and each emits ``destroyed``
-            # exactly once, so the oldest entry belongs to the signal that
-            # arrived.
-            self._retired_quick_views.pop(0)
+        ``shiboken6.Shiboken.isValid`` is ``False`` once the C++ side is gone,
+        so keeping only the valid wrappers never releases a window that a live
+        ``QWindowContainer`` may still reference.
+        """
+
+        if not self._retired_quick_views:
+            return
+        from shiboken6 import Shiboken
+
+        self._retired_quick_views = [
+            view for view in self._retired_quick_views if Shiboken.isValid(view)
+        ]
 
     def _suspend_renderer(self) -> None:
         if self._closed:
