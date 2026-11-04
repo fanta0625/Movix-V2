@@ -52,6 +52,7 @@ from movix.core import (
 )
 from movix.media import (
     AssetObservedMedia,
+    CadenceProbeMode,
     MediaObservationBatchDelivery,
     MediaObservationBatchSubscription,
     MediaObservationFailureReason,
@@ -1124,6 +1125,7 @@ class _WorkspacePreviewRuntime(QObject):
             return
         restored_controller_seek = False
         try:
+            self._panel.set_provisional_media_verification(False)
             if self._controller is not None and not self._controller.is_closed:
                 self._panel.seek_requested.connect(self._controller.seek)
                 restored_controller_seek = True
@@ -1191,6 +1193,7 @@ class _WorkspacePreviewRuntime(QObject):
                 runtime_generation=self._runtime_generation,
                 source_context_id=context.source_context_id,
                 source_context_revision=context.source_context_revision,
+                provisional_cadence_mode=CadenceProbeMode.NONE,
             )
             plan = planning.plan
             correlation = _preview_correlation_from_scope(
@@ -1551,6 +1554,9 @@ class _WorkspacePreviewRuntime(QObject):
             self._finish_admission(admission)
             return
         self._playback_correlation = delivery_correlation
+        self._panel.set_provisional_media_verification(
+            _delivery_is_provisional(delivery_members)
+        )
         source_revisions = {
             member.request.asset_id: member.revision
             for member in delivery_members
@@ -1602,6 +1608,7 @@ class _WorkspacePreviewRuntime(QObject):
 
     def _set_blocked(self, code: str, message: str) -> None:
         current_pos = self._current_position()
+        self._panel.set_provisional_media_verification(False)
         self._release_stack()
         self._blocked_state = _blocked_preview_state(
             (code, message),
@@ -2017,6 +2024,20 @@ class _WorkspacePreviewRuntime(QObject):
 
 
 __all__: list[str] = []
+
+
+def _delivery_is_provisional(delivery_members: object) -> bool:
+    """Report whether any admitted Asset is still shown from quick evidence.
+
+    Quick-index evidence is the only reason Preview can start before full
+    verification; the notice is derived from the accepted delivery itself, so
+    it clears automatically once every Asset is verified.
+    """
+
+    return any(
+        member.request.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN
+        for member in delivery_members
+    )
 
 
 def _preview_correlation_from_scope(

@@ -19,6 +19,7 @@ from ._evidence import (
     ProgramLutEvidence,
     ProgramMediaEvidenceSet,
     ProgramStreamEvidence,
+    ProvisionalMediaPolicy,
 )
 from ._evaluation import (
     ProgramConsumerPreflightRequest,
@@ -73,6 +74,7 @@ __all__ = (
     "ProgramCapabilityEvidence",
     "ProgramCapabilityEvidenceSet",
     "MediaDecodeStatus",
+    "ProvisionalMediaPolicy",
     "ProgramStreamEvidence",
     "ProgramAssetEvidence",
     "ProgramAssetObservationProvenance",

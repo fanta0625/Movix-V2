@@ -565,3 +565,33 @@ def _observed_for_test():
         ),
         baseline,
     )
+
+
+def test_viewport_plan_marks_the_playhead_sample_interactive() -> None:
+    """The planned cell under the playhead is scheduled before its peers."""
+
+    from movix.core import Time
+    from movix.media import TimelineFilmstripSamplePriority
+    from movix.ui.qt._workspace_timeline_resource import _interactive_sample_key
+
+    cells = tuple(
+        SimpleNamespace(
+            sample_key=f"card|step|{index}",
+            timeline_time=Time.seconds(index),
+        )
+        for index in range(4)
+    )
+    # Half a step is the tolerance: the cell whose span contains the playhead.
+    assert _interactive_sample_key(cells, Time.seconds(1)) == "card|step|1"
+    assert (
+        _interactive_sample_key(cells, Time.seconds(1) + Time(3, 5))
+        == "card|step|2"
+    )
+    # A playhead far outside the card's planned cells selects nothing.
+    assert _interactive_sample_key(cells, Time.seconds(30)) is None
+    assert _interactive_sample_key((), Time.zero()) is None
+    assert _interactive_sample_key(cells, None) is None
+    assert (
+        TimelineFilmstripSamplePriority.INTERACTIVE.value
+        < TimelineFilmstripSamplePriority.VISIBLE.value
+    )

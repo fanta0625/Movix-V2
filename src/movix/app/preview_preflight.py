@@ -19,6 +19,7 @@ from movix.preflight import (
     ProgramCapabilityEvidence,
     ProgramConsumerPreflightResult,
     ProgramPreflightReady,
+    ProvisionalMediaPolicy,
     build_program_consumer_preflight_request,
     build_program_lut_evidence,
     evaluate_program_consumer_preflight,
@@ -111,6 +112,7 @@ def evaluate_preview_program_preflight(
         executor_revision=_PREVIEW_EXECUTOR_REVISION,
         capability_evidence=_preview_capability_evidence(program),
         lut_evidence=build_program_lut_evidence(program, lut_library),
+        provisional_media_policy=ProvisionalMediaPolicy.ON_DEMAND_PTS,
     )
     result = evaluate_program_consumer_preflight(request)
     return PreviewProgramPreflightResult(

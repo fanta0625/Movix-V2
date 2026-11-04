@@ -6607,4 +6607,12 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>%1：该数字过大，无法在此使用。</translation>
     </message>
   </context>
+<context>
+    <name>ReferencePreviewPanel</name>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Verifying media</source>
+        <translation>正在完整校验素材</translation>
+    </message>
+</context>
 </TS>

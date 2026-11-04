@@ -23,6 +23,7 @@ EXPECTED_PUBLIC = (
     "ProgramCapabilityEvidence",
     "ProgramCapabilityEvidenceSet",
     "MediaDecodeStatus",
+    "ProvisionalMediaPolicy",
     "ProgramStreamEvidence",
     "ProgramAssetEvidence",
     "ProgramAssetObservationProvenance",
@@ -137,8 +138,8 @@ def _request(*, request_id: str = "request-1"):
 
 def test_root_public_surface_is_exact_and_owner_bound() -> None:
     assert preflight.__all__ == EXPECTED_PUBLIC
-    assert len(preflight.__all__) == 51
-    assert len(set(preflight.__all__)) == 51
+    assert len(preflight.__all__) == 52
+    assert len(set(preflight.__all__)) == 52
     assert all(getattr(preflight, name) is not None for name in preflight.__all__)
 
 

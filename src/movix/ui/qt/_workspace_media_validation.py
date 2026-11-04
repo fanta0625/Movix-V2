@@ -31,7 +31,7 @@ from movix.app.media_validation import (
     MediaValidationWork,
     build_media_validation_work,
     evaluate_media_validation_delivery,
-    media_validation_work,
+    media_validation_retry_work,
 )
 from movix.core import Project
 from movix.media import (
@@ -133,7 +133,7 @@ class _WorkspaceMediaValidationRuntime(QObject):
         if self._closed:
             return False
         scope = self._scope(project, self._revision)
-        item = media_validation_work(project, asset_id, scope)
+        item = media_validation_retry_work(project, asset_id, scope)
         if item is None:
             return False
         current = self._verifications.pop(asset_id, None)

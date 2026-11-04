@@ -1,10 +1,11 @@
-"""Provisional media through the real Workspace: gated, then verified.
+"""Provisional media through the real Workspace: editable, preview, verified.
 
 This is the product loop of the "quick import + background full verification"
-pipeline: a provisional Asset may be placed and edited on the Timeline while
-Preview is blocked with a typed reason, and the same running tab publishes the
-verified evidence and unblocks it. A verification that fails stays typed and
-keeps the user's edits.
+pipeline: a provisional Asset may be placed and edited on the Timeline, and the
+formal Preview replays it from real on-demand frames under an explicit
+"Verifying media" notice while the background verification is still running.
+The same running tab then publishes the verified evidence. A verification that
+fails stays typed and keeps the user's edits.
 """
 
 from __future__ import annotations
@@ -352,3 +353,104 @@ def test_rejected_publish_never_stays_silently_pending(
     )
     assert all(stream.frame_rate is None for stream in asset.streams)
     driver.close_tab_with_discard(0)
+
+
+def test_provisional_media_previews_before_full_verification(
+    qt_application,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preview shows real provisional frames instead of waiting ~full scan."""
+
+    from threading import Event
+
+    import movix.media.observation_owner as owner_module
+    from movix.core import MediaValidationState
+    from movix.media import CadenceProbeMode
+    from movix.ui.qt import WorkspaceWindow
+
+    real = owner_module.observe_media_target
+    started = Event()
+    release = Event()
+
+    def blocking(asset_id, target, *, location, **kwargs):
+        if kwargs.get("cadence_probe_mode") is CadenceProbeMode.FULL_SCAN:
+            started.set()
+            cancel_event = kwargs.get("cancel_event")
+            while not release.is_set() and not (
+                cancel_event is not None and cancel_event.is_set()
+            ):
+                release.wait(0.01)
+        return real(
+            asset_id,
+            target,
+            location=location,
+            cadence_probe_mode=kwargs["cadence_probe_mode"],
+            cancel_event=kwargs["cancel_event"],
+        )
+
+    monkeypatch.setattr(owner_module, "observe_media_target", blocking)
+    project_path = _provisional_project(tmp_path, media=_MEDIA)
+    window = WorkspaceWindow()
+    try:
+        assert window.open_project(project_path) is not None
+        driver = _open(window, qt_application)
+        state = window.workspace.observe()
+        tab = next(tab for tab in state.tabs if tab.is_current)
+        session = window.workspace.get_project_session(
+            tab_id=tab.tab_id, session_id=tab.session_id
+        )
+        runtime = window._tabs_by_id[tab.tab_id]
+        # The background verification is genuinely still running.
+        assert started.wait(30.0)
+        assert (
+            session.observe()
+            .project.get_asset("asset-provisional")
+            .validation.state
+            is MediaValidationState.FULL_SCAN_PENDING
+        )
+        # The input color is a separate, pre-existing user decision: confirm
+        # it through the real Color controls, then the only remaining gate is
+        # the full-scan evidence this test deliberately keeps pending.
+        preview = driver.preview()
+        if preview.error_code() == "color_confirmation_required":
+            driver.timeline().select_clip("clip-provisional")
+            driver.wait_for(
+                lambda: preview.color_projection() is not None,
+                description="Color inspector to bind the provisional Clip",
+            )
+            preview.click_color_control("movix-color-check-input")
+            driver.wait_for(
+                preview.color_confirm_enabled,
+                description="input color confirmation to be offered",
+            )
+            preview.click_color_control("movix-color-confirm-input")
+        # Preview is not blocked: it decodes real frames from the confirmed
+        # binding at the requested presentation time.
+        assert _wait_for(
+            qt_application,
+            lambda: runtime.preview_panel.av_state is not None
+            and runtime.preview_panel.av_state.error is None
+            and runtime.preview_panel.av_state.visual_status.value == "frame",
+        )
+        assert runtime.preview_panel._preview_status_label.text() == (
+            "Verifying media"
+        )
+
+        release.set()
+        assert _wait_for(
+            qt_application,
+            lambda: session.observe()
+            .project.get_asset("asset-provisional")
+            .validation.state
+            is MediaValidationState.FULL_SCAN_READY,
+        )
+        # Once every admitted Asset is verified the notice clears itself.
+        assert _wait_for(
+            qt_application,
+            lambda: runtime.preview_panel._preview_status_label.text()
+            == "Frame",
+        )
+        driver.close_tab_with_discard(0)
+    finally:
+        release.set()

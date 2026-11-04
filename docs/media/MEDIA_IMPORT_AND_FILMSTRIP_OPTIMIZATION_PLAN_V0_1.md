@@ -335,3 +335,75 @@ Project round-trip、preflight、Preview、Export、Relink/Replace/Reselect 和�
 
 任何阶段如果无法同时证明 Project/history/dirty/revision、Save/Reopen、Preview/Export gate 和
 stale/failure 语义，停止在该阶段，不把 provisional 数据偷偷映射为当前完整 Asset。
+
+## 11. FilmCraft 性能对齐：实施与基线记录（2026-11-04 交付）
+
+状态：**DELIVERED（同一批次完成设计收敛、实现与基线测量）**；公共行为已写入
+[Media Probe / Import §10](MEDIA_PROBE_IMPORT_V0_1.md#10-性能对齐与-retained-observation-cache2026-11-04-交付)
+与 [Timeline Filmstrip §6](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md#6-调度去重取消与迟到丢弃)，本节只保留
+决策、实测数据与未覆盖项。
+
+关键路径目标（已实现）：
+
+```text
+容器索引 + 首帧 -> 素材可用 -> Timeline 可编辑 -> Preview 可播放（按需 PTS）
+                         ↘ 后台 FULL_SCAN -> 完整证据（Preview/Export 门禁分档）
+```
+
+### 11.1 已交付范围
+
+1. 导入确认只做 `CadenceProbeMode.NONE` Quick Index；确认事务直接提交 `FULL_SCAN_PENDING`，
+   不等待完整扫描、完整音频读取或整片解码。首帧由 Media Panel 代表缩略图在提交后异步请求
+   （同机 4K 实测约 184 ms cold），不在 review 内同步解码。
+2. `FULL_SCAN` 完全后台运行；成功 finalize、失败写 `FULL_SCAN_FAILED`，失败不自动重扫，
+   Media Panel `Recheck` 是唯一的显式重试入口（`media_validation_retry_work`），它使用
+   `force_refresh` 的独立物理 work，不并入较早扫描、也不复用 retained 结果。
+3. `MediaObservationOwner` 提供有界 retained observation cache：只缓存 backend-free 的
+   `AssetObservedMedia`，命中前在后台 worker 上按现有 revision 模型（size/mtime/identity）
+   重新校验，校验失败即丢弃并重扫；缓存交付仍异步经过同一接受流程，并保留每个订阅自己的
+   Asset identity 与 evidence。
+4. `TimelineFilmstripOwner` 增加 P0/P1 两档调度（交互样本先于排队可见样本，运行中的解码不被
+   宣告抢占）、样本按可见 cell 与卡片像素宽度限量、离开视口的样本立即撤销、同源 decoder 暖复用
+   与 identity 去重；不新增第二 decoder owner。
+5. Preview 门禁按证据等级分档（`ProvisionalMediaPolicy.ON_DEMAND_PTS`）：provisional 素材可由
+   唯一生产解码会话按其真实 presentation time 解码后播放，界面显示「Verifying media」状态；
+   输入颜色确认等既有门禁仍独立生效；Export、Delivery、Burn-in 与转场精确 handle admission
+   仍要求完整证据。
+
+### 11.2 同机基线（Movix）
+
+工具：`tools/perf/media_interaction_baseline/measure_media_interaction.py`。素材
+`C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`（1.02 GB，4K H.264，30 fps，240.9 s），
+Windows / Python 3.13.14 / PyAV 17.1.0，cold 进程；quick index 取 5 次，其余按工具默认。
+
+| 指标 | 实测 |
+| --- | --- |
+| 容器快速索引（素材卡片可见起点） | 310 ms 中位 / 387 ms 最慢（5 次） |
+| Media Panel 卡片首帧（128×72） | 184 ms cold / 0.09 ms 暖缓存 |
+| 后台完整校验 `FULL_SCAN` | 50.1 s（单次） |
+| 完整 observation（owner cold） | 50.6 s |
+| 重复导入/编辑后再次 observation（retained hit） | 10.5 ms 中位（3 次，0 次重扫） |
+| filmstrip P0 单样本 | 161 ms cold / 5.7 ms 暖 |
+| filmstrip 可见集（10 个样本，6 s 可见窗口） | 1.33 s cold / 6.2 ms 暖 |
+| filmstrip 滚动 12 s 后新视口完成（旧视口立即撤销） | 2.51 s，期间取消 4 个订阅 |
+| decoder 打开次数（10 可见样本 + 滚动后 4 样本） | 1 |
+
+结论：编辑路径（导入 → 卡片 → 拖入 → 首帧 → filmstrip）已在亚秒到秒级；此前的主要体验差距是
+「Preview 可播放」必须等 50 s 完整校验 —— 正是 §11.3 要求先评估的门禁，现按数据改为按需 PTS
+播放（Preview 与卡片索引同量级可用，Export 仍要求完整证据）。
+
+### 11.3 与 FilmCraft 的比较缺口（未关闭）
+
+本轮**没有**运行 FilmCraft：它位于 `E:\projects\filmcraft`，需要先 `cargo` 构建 egui 桌面程序，
+且真机比较必须在同一机器、同一素材、同一可见 source 范围与缩略图数量/尺寸下人工驱动 GUI。
+本轮工具无法启动它，因此不提供任何估计值，也不宣称达到 FilmCraft 性能。重开条件：本机可运行的
+FilmCraft 构建 + 同一 4K 素材 cold/warm 各 5 次记录，按交互指标中位 ≤ 1.2×、最慢 ≤ 1.5× 判定。
+
+### 11.4 明确延期
+
+- **P2/P3（可见区补齐、邻近卡片预取）**：渲染投影只为可见窗口计划 cell，离开视口的样本已被
+  立即撤销，暖 decoder 与 retained observation 已覆盖滚动补齐与重复导入；在两档之外再建
+  「补齐/预取」只会重复 P1 或为无人绘制的样本花解码预算，因此本轮不保留空档位。需要时以真实
+  滚动/缩放测量为条件重开。
+- **磁盘级 filmstrip 缓存与跨重启复用**：仍需容量与失效政策（Filmstrip Contract §11）。
+- **代理媒体、以 header 事实充当完整 cadence、双 decoder owner、fallback**：不在路线内。

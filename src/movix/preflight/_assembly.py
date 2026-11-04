@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from movix.core import LocalSemanticMediaTarget
+from movix.core import LocalSemanticMediaTarget, MediaValidationState
 from movix.core._project import Project
 from movix.media import (
     AssetMediaObservation,
@@ -31,6 +31,7 @@ from ._evidence import (
     ProgramLutEvidence,
     ProgramMediaEvidenceSet,
     ProgramStreamEvidence,
+    ProvisionalMediaPolicy,
 )
 from ._evaluation import ProgramConsumerPreflightRequest
 
@@ -54,6 +55,9 @@ def build_program_consumer_preflight_request(
     executor_revision: int,
     capability_evidence: tuple[ProgramCapabilityEvidence, ...],
     lut_evidence: tuple[ProgramLutEvidence, ...] = (),
+    provisional_media_policy: ProvisionalMediaPolicy = (
+        ProvisionalMediaPolicy.REQUIRE_FULL_SCAN
+    ),
 ) -> ProgramConsumerPreflightRequest:
     """Assemble frozen evidence without observing media or backend state."""
     if type(program) is not ProgramEvaluationSuccess:
@@ -69,6 +73,16 @@ def build_program_consumer_preflight_request(
         raise ValueError("batch must be a final READY or FAILED delivery")
     if batch.revision is None:
         raise ValueError("final batch must carry an owner-issued revision")
+    if not isinstance(provisional_media_policy, ProvisionalMediaPolicy):
+        raise TypeError(
+            "provisional_media_policy must be a ProvisionalMediaPolicy"
+        )
+    if (provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS) and (
+        consumer_kind is not ConsumerKind.PREVIEW
+    ):
+        raise ValueError(
+            "on-demand PTS admission is only defined for Preview consumers"
+        )
     if not isinstance(capability_evidence, tuple):
         raise TypeError("capability_evidence must be a tuple")
     if any(
@@ -146,6 +160,8 @@ def build_program_consumer_preflight_request(
             delivery,
             expected_scope=expected_scope,
             expected_target=asset.semantic_media_target,
+            asset_validation=asset.validation.state,
+            provisional_media_policy=provisional_media_policy,
         )
         if any(
             dependency.semantic_media_target != asset.semantic_media_target
@@ -242,6 +258,7 @@ def build_program_consumer_preflight_request(
         media,
         capability,
         tuple(lut_evidence),
+        provisional_media_policy,
     )
 
 
@@ -250,6 +267,8 @@ def _validated_observation(
     *,
     expected_scope: MediaObservationScope,
     expected_target: LocalSemanticMediaTarget,
+    asset_validation: MediaValidationState,
+    provisional_media_policy: ProvisionalMediaPolicy,
 ) -> tuple[AssetMediaObservation, MediaLocationObservation]:
     request = delivery.request
     result = delivery.result
@@ -260,7 +279,15 @@ def _validated_observation(
     if request.scope != expected_scope:
         raise ValueError("delivery scope must match the exact consumer request")
     if request.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN:
-        raise ValueError("delivery must contain FULL_SCAN evidence")
+        # Quick-index evidence is admissible only for media that is not yet
+        # fully verified, and only for a consumer that declares exact
+        # on-demand PTS decode. A verified Asset must never be previewed from
+        # weaker evidence than the facts Export consumes.
+        if not (
+            provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS
+            and asset_validation is not MediaValidationState.FULL_SCAN_READY
+        ):
+            raise ValueError("delivery must contain FULL_SCAN evidence")
     location = request.location
     if location is None:
         raise ValueError("delivery request requires a source-context location")

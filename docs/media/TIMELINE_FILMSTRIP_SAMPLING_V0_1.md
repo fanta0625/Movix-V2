@@ -140,6 +140,17 @@ display_width_pixels, display_height_pixels, implementation_revision
 - 背压恢复：Qt 侧收到 `media_filmstrip_queue_full` 或发现仍有未完成请求时，安排**有界、可撤销**的延后重试（250ms，最多 8 次/plan）；
   一次真实交付、容量通知或新 plan 会重置重试预算；即使重试窗口已耗尽，容量释放仍能恢复请求，且不会忙循环。
 - 逐样本渐进：一个 work 内每解码完一个样本就立即交付，不等整批结束；取消与接受权校验仍逐样本生效。
+- 优先级调度（2026-11-04）：`TimelineFilmstripSampleRequest.priority` 取闭合
+  `TimelineFilmstripSamplePriority`。`INTERACTIVE`（P0）是用户当前正在看的样本（如播放头所在 cell），
+  `VISIBLE`（P1）是接受视口计划出的其余可见 cell。owner 只在**自己的等待队列**上按 P0 优先、同级 FIFO
+  出队，因此 P0 不会排在已排队的 P1 之后；已经提交给 executor 的解码不被宣告抢占，取消仍是协作语义。
+  同一 priority + 分组键的 miss 仍合并为一个 work，同一 identity 仍在飞行时沿用既有 work（优先级不改变
+  work 身份与样本身份）。本轮不设 P2「可见区补齐」/P3「邻近卡片预取」：渲染投影只为可见窗口计划 cell
+  且离开视口的样本会被立即撤销，暖 decoder + observation retained cache 已覆盖补齐需求，空档位会为无人
+  绘制的样本花解码预算（见优化计划 §11.4）。
+- 可观察诊断（2026-11-04）：`decoder_open_count`（真实打开的容器数，暖复用不计）与
+  `cancelled_subscription_count`（cancel/mark_stale/close_scope/close 实际撤销的订阅数）。二者只用于
+  `tools/perf/media_interaction_baseline` 这类诊断，不是产品状态，也不进入 Project。
 - 前台优先：当前标签进入 pointer 手势（move/trim/blade）时，runtime 取消在飞的 filmstrip 订阅并在手势期间不再启动新 work，
   手势结束后重新规划可见 cell（已接受像素保留在屏）；这实现 `PPC-REQ-056` 的前台优先，也避免派生工作与编辑输入竞争。
 - 迟到丢弃：交付携带精确 request；Qt 侧只有在 token 仍在当前 plan、且 `request` 与登记的请求逐值相等时才接受。

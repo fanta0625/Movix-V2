@@ -19,6 +19,7 @@ from movix.media import (
     MediaUriKind,
     TimelineFilmstripOwner,
     TimelineFilmstripSampleIdentity,
+    TimelineFilmstripSamplePriority,
     TimelineFilmstripSampleRequest,
     import_probed_asset,
     observe_media_target,
@@ -138,11 +139,15 @@ def _request(
     *,
     scope: MediaObservationScope | None = None,
     generation: int = 1,
+    priority: TimelineFilmstripSamplePriority = (
+        TimelineFilmstripSamplePriority.VISIBLE
+    ),
 ) -> TimelineFilmstripSampleRequest:
     return TimelineFilmstripSampleRequest(
         scope=scope or _scope(),
         generation=generation,
         identity=identity,
+        priority=priority,
     )
 
 
@@ -1083,4 +1088,90 @@ def test_warm_decoder_is_reused_by_a_later_work(
         assert deliveries[Time(1, 5)].lifecycle is MediaSampleLifecycle.READY
         assert instances == 1
     finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_interactive_sample_is_served_before_queued_visible_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0 work jumps the queue; running work is never presented as preempted."""
+
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    decode_order: list[Time] = []
+    armed = Event()
+    started = Event()
+    release = Event()
+    real_decode = VideoSampleDecoder.decode_at
+
+    class GatedDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time, *args, **kwargs):
+            if armed.is_set() and not started.is_set():
+                started.set()
+                assert release.wait(10.0)
+            decode_order.append(source_time)
+            return real_decode(self, source_time, *args, **kwargs)
+
+    monkeypatch.setattr(filmstrip_module, "VideoSampleDecoder", GatedDecoder)
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        running = _identity_for_path(
+            (MEDIA_ROOT / "av_cfr_offset.mp4").resolve(),
+            0,
+            source_time=Time.zero(),
+        )
+        _, running_deliveries = _await_samples(owner, (_request(running),))
+        assert (
+            running_deliveries[Time.zero()].lifecycle
+            is MediaSampleLifecycle.READY
+        )
+
+        other_source = _identity_for_path(
+            (MEDIA_ROOT / "av_sync_preview.mp4").resolve(),
+            0,
+            source_time=Time.zero(),
+        )
+        interactive = _identity_for_path(
+            (MEDIA_ROOT / "av_cfr_offset.mp4").resolve(),
+            0,
+            source_time=Time(1, 5),
+        )
+        blocked = _identity_for_path(
+            (MEDIA_ROOT / "av_cfr_offset.mp4").resolve(),
+            0,
+            source_time=Time(2, 5),
+        )
+        armed.set()
+        completed: list[Time] = []
+        owner.subscribe(
+            _request(blocked),
+            lambda delivery: completed.append(Time(1, 2)),
+        )
+        assert started.wait(10.0)
+        # Queue one older visible work and then an interactive sample.
+        owner.subscribe(
+            _request(other_source),
+            lambda delivery: completed.append(Time(1, 3)),
+        )
+        owner.subscribe(
+            _request(
+                interactive,
+                priority=TimelineFilmstripSamplePriority.INTERACTIVE,
+            ),
+            lambda delivery: completed.append(Time(1, 4)),
+        )
+        deadline = Event()
+        while owner.waiting_work_count < 2:
+            assert not deadline.wait(5.0), "priority works were not queued"
+        release.set()
+        while len(completed) < 3:
+            assert not deadline.wait(10.0), "priority deliveries timed out"
+        # The already-running visible work finishes first, then the queued
+        # interactive sample, then the older visible work.
+        assert decode_order[1:] == [Time(2, 5), Time(1, 5), Time.zero()]
+        # Warm decoder reuse: only the two distinct source files open.
+        assert owner.decoder_open_count == 2
+    finally:
+        release.set()
         _close_filmstrip_owner(owner)

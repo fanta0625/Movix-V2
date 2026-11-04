@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from enum import IntEnum
 from threading import Event, RLock
 from typing import Callable
 from uuid import uuid4
@@ -54,6 +55,23 @@ from .sample_state import (
 
 
 TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION = 1
+
+
+class TimelineFilmstripSamplePriority(IntEnum):
+    """Closed scheduling order for Timeline filmstrip work.
+
+    ``INTERACTIVE`` (P0) is the sample the user is looking at right now; it is
+    served before any queued visible work. ``VISIBLE`` (P1) is every other
+    sample the accepted viewport actually plans. Because the render projection
+    only plans cells inside the visible window and the owner already cancels
+    every sample that leaves the plan, there is no separate "fill" or
+    "neighbour prefetch" class: those would either duplicate P1 or spend work
+    on samples no consumer can draw.
+    """
+
+    INTERACTIVE = 0
+    VISIBLE = 1
+
 
 _DEFAULT_CACHE_ENTRIES = 2_048
 _DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
@@ -147,11 +165,18 @@ class TimelineFilmstripSampleIdentity:
 
 @dataclass(frozen=True, slots=True)
 class TimelineFilmstripSampleRequest:
-    """One consumer-scoped request for an exact, cacheable sample identity."""
+    """One consumer-scoped request for an exact, cacheable sample identity.
+
+    ``priority`` orders queued work only: a running decode is never presented
+    as preempted, and every request keeps its own acceptance identity.
+    """
 
     scope: MediaObservationScope
     generation: int
     identity: TimelineFilmstripSampleIdentity
+    priority: TimelineFilmstripSamplePriority = (
+        TimelineFilmstripSamplePriority.VISIBLE
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.scope, MediaObservationScope):
@@ -160,6 +185,10 @@ class TimelineFilmstripSampleRequest:
         if not isinstance(self.identity, TimelineFilmstripSampleIdentity):
             raise TypeError(
                 "identity must be a TimelineFilmstripSampleIdentity"
+            )
+        if not isinstance(self.priority, TimelineFilmstripSamplePriority):
+            raise TypeError(
+                "priority must be a TimelineFilmstripSamplePriority"
             )
 
 
@@ -293,6 +322,9 @@ class _Work:
     cancel_event: Event
     subscribers: dict[str, _Subscriber]
     decoded: set[TimelineFilmstripSampleIdentity]
+    priority: TimelineFilmstripSamplePriority = (
+        TimelineFilmstripSamplePriority.VISIBLE
+    )
     future: Future[None] | None = None
 
 
@@ -362,8 +394,16 @@ class TimelineFilmstripOwner:
         self._cache_bytes = 0
         self._works: dict[str, _Work] = {}
         self._inflight: dict[TimelineFilmstripSampleIdentity, _Work] = {}
-        self._waiting: deque[_Work] = deque()
+        self._waiting: dict[
+            TimelineFilmstripSamplePriority,
+            deque[_Work],
+        ] = {
+            priority: deque()
+            for priority in TimelineFilmstripSamplePriority
+        }
         self._running: set[str] = set()
+        self._decoder_open_count = 0
+        self._cancelled_subscription_count = 0
         self._capacity_listeners: dict[str, Callable[[], None]] = {}
         self._subscribers: dict[
             str, tuple[_Work, _Subscriber]
@@ -406,7 +446,21 @@ class TimelineFilmstripOwner:
         """Works scheduled in the owner's own bounded wait queue."""
 
         with self._lock:
-            return len(self._waiting)
+            return sum(len(queue) for queue in self._waiting.values())
+
+    @property
+    def decoder_open_count(self) -> int:
+        """Physical containers opened; warm decoder reuse does not count."""
+
+        with self._lock:
+            return self._decoder_open_count
+
+    @property
+    def cancelled_subscription_count(self) -> int:
+        """Subscriptions revoked by cancel/stale/close, queued ones included."""
+
+        with self._lock:
+            return self._cancelled_subscription_count
 
     @property
     def running_work_count(self) -> int:
@@ -466,6 +520,10 @@ class TimelineFilmstripOwner:
             tuple[object, ...],
             list[TimelineFilmstripSampleSubscription],
         ] = {}
+        pending_group_by_identity: dict[
+            TimelineFilmstripSampleIdentity,
+            tuple[object, ...],
+        ] = {}
         with self._lock:
             self._ensure_open()
             for index, request in enumerate(requests):
@@ -490,10 +548,11 @@ class TimelineFilmstripOwner:
                         subscriber,
                     )
                     continue
-                pending.setdefault(
-                    _group_key(identity),
-                    [],
-                ).append(subscription)
+                group_key = pending_group_by_identity.get(identity)
+                if group_key is None:
+                    group_key = (_group_key(identity), request.priority)
+                    pending_group_by_identity[identity] = group_key
+                pending.setdefault(group_key, []).append(subscription)
             for grouped in pending.values():
                 if len(self._works) >= self._max_pending_works:
                     # Hard submission bound: refuse the whole group as a
@@ -536,6 +595,7 @@ class TimelineFilmstripOwner:
                     cancel_event=Event(),
                     subscribers={},
                     decoded=set(),
+                    priority=first.request.priority,
                 )
                 self._works[work.token] = work
                 for subscription in grouped:
@@ -582,22 +642,36 @@ class TimelineFilmstripOwner:
         """Submit at most ``max_workers`` callables to the executor."""
 
         if len(self._running) >= self._max_workers:
-            self._waiting.append(work)
+            self._waiting[work.priority].append(work)
             return
+        self._start_locked(work)
+
+    def _start_locked(self, work: _Work) -> None:
         work.future = self._executor.submit(
             self._run_work_and_finish,
             work,
         )
         self._running.add(work.token)
 
+    def _next_waiting_locked(self) -> _Work | None:
+        """Take the highest-priority queued work, FIFO inside one priority.
+
+        A lower-priority work that is already running is never presented as
+        preempted: only the queue order is owned here.
+        """
+
+        for priority in TimelineFilmstripSamplePriority:
+            queue = self._waiting[priority]
+            if queue:
+                return queue.popleft()
+        return None
+
     def _pump_locked(self) -> None:
-        while self._waiting and len(self._running) < self._max_workers:
-            work = self._waiting.popleft()
-            work.future = self._executor.submit(
-                self._run_work_and_finish,
-                work,
-            )
-            self._running.add(work.token)
+        while len(self._running) < self._max_workers:
+            work = self._next_waiting_locked()
+            if work is None:
+                return
+            self._start_locked(work)
 
     def observe(
         self,
@@ -776,6 +850,8 @@ class TimelineFilmstripOwner:
                 decoder.close()
                 decoder = None
         if decoder is None:
+            with self._lock:
+                self._decoder_open_count += 1
             return VideoSampleDecoder(source, cancel_event)
         return decoder
 
@@ -984,10 +1060,11 @@ class TimelineFilmstripOwner:
             self._running.discard(work.token)
             self._pump_locked()
             return True
-        for index, queued in enumerate(self._waiting):
-            if queued is work:
-                del self._waiting[index]
-                return True
+        for queue in self._waiting.values():
+            for index, queued in enumerate(queue):
+                if queued is work:
+                    del queue[index]
+                    return True
         return False
 
     def add_capacity_listener(
@@ -1040,6 +1117,7 @@ class TimelineFilmstripOwner:
             if entry is None or entry[1].subscription != subscription:
                 return False
             work, subscriber = entry
+            self._cancelled_subscription_count += 1
             work.subscribers.pop(subscription.subscription_id, None)
             released = False
             if not work.subscribers:

@@ -38,6 +38,7 @@ from movix.media import (
     TimelineFilmstripSampleArtifact,
     TimelineFilmstripSampleDelivery,
     TimelineFilmstripSampleIdentity,
+    TimelineFilmstripSamplePriority,
     TimelineFilmstripSampleRequest,
     TimelineFilmstripSampleSubscription,
     TimelineWaveformChunkArtifact,
@@ -991,10 +992,12 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return {}, ()
         plans: dict[str, _TimelineFilmstripPlan] = projection._filmstrip_plans
         scope = None if self._plan is None else self._plan.scope
+        playhead = getattr(projection, "_playhead", None)
         desired: dict[str, TimelineFilmstripSampleRequest] = {}
         visuals: list[_TimelineFilmstripVisual] = []
         for card_visual_key in sorted(plans):
             plan = plans[card_visual_key]
+            interactive_key = _interactive_sample_key(plan.cells, playhead)
             samples: list[_TimelineFilmstripSample] = []
             for cell in plan.cells:
                 identity = self._filmstrip_identity(plan, cell.timeline_time)
@@ -1008,6 +1011,11 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                         scope=scope,
                         generation=self._filmstrip_generation,
                         identity=identity,
+                        priority=(
+                            TimelineFilmstripSamplePriority.INTERACTIVE
+                            if cell.sample_key == interactive_key
+                            else TimelineFilmstripSamplePriority.VISIBLE
+                        ),
                     )
                 desired[token] = existing
                 if token in self._filmstrip_images:
@@ -1658,3 +1666,42 @@ def _qimage_from_artifact(
 
 
 __all__: list[str] = []
+
+
+def _interactive_sample_key(
+    cells: tuple[object, ...],
+    playhead: object,
+) -> str | None:
+    """Return the planned cell the user is looking at right now, if any.
+
+    The cell grid is uniform in requested time, so the cell whose centre is
+    closest to the playhead is the one whose span contains it; half a step is
+    the tolerance. This is a scheduling hint only: acceptance, identity and
+    caching never depend on it, and a card far from the playhead yields None.
+    """
+
+    if playhead is None or not cells:
+        return None
+    target = getattr(playhead, "to_fraction", None)
+    if target is None:
+        return None
+    target_value = target()
+    centers = [
+        (
+            cell.sample_key,
+            cell.timeline_time.to_fraction(),
+        )
+        for cell in cells
+    ]
+    key, center = min(centers, key=lambda item: abs(item[1] - target_value))
+    distances = sorted(
+        abs(second[1] - first[1])
+        for first, second in zip(centers, centers[1:])
+        if second[1] != first[1]
+    )
+    step = distances[0] if distances else None
+    if step is None:
+        return key if center == target_value else None
+    if abs(center - target_value) > step / 2:
+        return None
+    return key

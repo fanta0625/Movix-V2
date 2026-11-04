@@ -1034,10 +1034,18 @@ def test_drop_locked_track_is_rejected(
         _dispose(window, qt_application)
 
 
-def test_drop_missing_companion_track_is_blocked(
+def test_av_drop_onto_one_media_track_needs_no_companion_track(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
+    """ADR-0008: one MEDIA Track accepts both components of one A/V Asset.
+
+    Deleting every other Track leaves exactly one legal target. The drop must
+    still commit a single composite Clip carrying the Video *and* Audio
+    Element in one history entry; the pre-ADR-0008 "missing companion Track"
+    rejection this test used to encode no longer exists (``OPEN-087`` §26).
+    """
+
     project_file = _empty_sequence_project(tmp_path)
     window = WorkspaceWindow()
     try:
@@ -1045,23 +1053,33 @@ def test_drop_missing_companion_track_is_blocked(
         media = driver.media_panel()
         timeline = driver.timeline()
         asset_id = media.root.projections[0].asset_id
-        # Delete the only audio track through the real track menu: the unique
-        # A/V Asset then has no companion target and the whole drop is blocked.
+        # Wait for the asset's own evidence so the drop is decided by the
+        # target rule, never by an admission race.
+        media.wait_for_thumbnail(asset_id, "ready")
         timeline.delete_track(1)
         driver.process_events()
+        tracks = _session(window).observe().project.timeline.tracks
+        assert tuple(track.id for track in tracks) == ("v1",)
         history_before = _session(window).observe().editing.history.entry_count
 
         target = timeline.lane_global_point(0, Time.seconds(2))
         media.drag_asset_to(asset_id, target)
         driver.process_events()
-        for _ in range(40):
-            driver.process_events()
-        assert len(timeline.rendered_card_keys()) == 0
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="A/V drop onto the remaining MEDIA track",
+        )
+        items = _track_items(window, "v1")
+        assert len(items) == 1
+        assert tuple(element.kind.value for element in items[0].elements) == (
+            "video",
+            "audio",
+        )
         assert (
             _session(window).observe().editing.history.entry_count
-            == history_before
+            == history_before + 1
         )
-        assert len(_track_items(window, "v1")) == 0
     finally:
         _dispose(window, qt_application)
 

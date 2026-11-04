@@ -107,6 +107,7 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "TimelineFilmstripSampleArtifact",
         "TimelineFilmstripSampleDelivery",
         "TimelineFilmstripSampleIdentity",
+        "TimelineFilmstripSamplePriority",
         "TimelineFilmstripSampleRequest",
         "TimelineFilmstripSampleResult",
         "TimelineFilmstripSampleSubscription",
@@ -205,8 +206,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 185
-    assert len(set(media.__all__)) == 185
+    assert len(media.__all__) == 186
+    assert len(set(media.__all__)) == 186
     for name in expected:
         assert getattr(media, name) is not None
 

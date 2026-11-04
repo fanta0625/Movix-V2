@@ -1557,6 +1557,13 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             for asset in project.assets
             if previous_facts.get(asset.id) != _media_facts(asset)
         }
+        # A *newly added* Asset is the ordinary import path: it must be allowed
+        # to reuse an unchanged file's retained observation (importing the same
+        # file twice is the documented reuse win). Only an already known Asset
+        # whose media facts changed is a Relink/Replace/Stream Reselect.
+        relinked = {
+            asset_id for asset_id in changed if asset_id in previous_facts
+        }
         # A Project edit that does not change any Asset media fact (for example
         # a Timeline move) must keep every already accepted observation,
         # thumbnail artifact and in-flight request. Only media-fact changes,
@@ -1586,6 +1593,23 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             project,
             self._project_revision,
             keep_asset_ids=keep_asset_ids,
+            # An explicit Recheck still in flight stays a fresh physical
+            # observation across Project edits; it must never degrade into a
+            # retained reuse while the user is waiting for that check.
+            # Relink/Replace/Stream Reselect change the Asset media facts, so
+            # their re-observation is forced too instead of trusting a cached
+            # result for the previous target/baseline.
+            force_refresh_ids=self._forced_asset_ids() | frozenset(relinked),
+        )
+
+    def _forced_asset_ids(self) -> frozenset[str]:
+        """Assets whose in-flight check was an explicit, forced Recheck."""
+
+        return frozenset(
+            request.asset_id
+            for gate in self._gates.values()
+            for request in gate.plan.request.requests
+            if request.force_refresh
         )
 
     def resume(self) -> None:
@@ -1759,6 +1783,9 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             self._project_revision,
             asset_ids=(asset_id,),
             replace_all=False,
+            # An explicit Recheck is a fresh physical observation: it must
+            # never be answered from retained evidence or an earlier scan.
+            force_refresh_ids=frozenset({asset_id}),
         )
 
     def revoke(self, *, stale: bool = True) -> None:
@@ -1794,6 +1821,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         asset_ids: tuple[str, ...] | None = None,
         replace_all: bool = True,
         keep_asset_ids: set[str] | None = None,
+        force_refresh_ids: frozenset[str] = frozenset(),
     ) -> None:
         if replace_all:
             self._generation += 1
@@ -1852,6 +1880,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 runtime_generation=self._runtime_generation,
                 project_revision=project_revision,
                 asset_ids=(asset_id,),
+                force_refresh_ids=force_refresh_ids,
             )
             for asset_id in requested_asset_ids
         )
@@ -2091,6 +2120,13 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             runtime_generation=scope.runtime_generation,
             project_revision=scope.project_revision,
             asset_ids=gate.plan.asset_ids,
+            # A forced Recheck is part of the plan identity: re-validation must
+            # rebuild the same forced request, not the retained-reuse one.
+            force_refresh_ids=frozenset(
+                request.asset_id
+                for request in gate.plan.request.requests
+                if request.force_refresh
+            ),
         )
         return current_plan == gate.plan
 
@@ -2412,6 +2448,7 @@ def _build_media_panel_plan(
     runtime_generation: int,
     project_revision: int,
     asset_ids: tuple[str, ...] | None,
+    force_refresh_ids: frozenset[str] = frozenset(),
 ) -> _MediaPanelObservationPlan:
     context = session._observe_source_context()
     scope = MediaObservationScope(
@@ -2430,7 +2467,11 @@ def _build_media_panel_plan(
         else tuple(sorted(asset_ids))
     )
     requests = tuple(
-        _request_for_asset(_asset_by_id(project, asset_id), scope)
+        _request_for_asset(
+            _asset_by_id(project, asset_id),
+            scope,
+            force_refresh=asset_id in force_refresh_ids,
+        )
         for asset_id in requested_ids
     )
     return _MediaPanelObservationPlan(
@@ -2552,6 +2593,8 @@ def _visible_ordered_assets(
 def _request_for_asset(
     asset: Asset,
     scope: MediaObservationScope,
+    *,
+    force_refresh: bool = False,
 ) -> MediaObservationRequest:
     target = asset.semantic_media_target
     if not isinstance(target, LocalSemanticMediaTarget):
@@ -2565,6 +2608,7 @@ def _request_for_asset(
             target.resolved_location_key,
         ),
         scope=scope,
+        force_refresh=force_refresh,
     )
 
 

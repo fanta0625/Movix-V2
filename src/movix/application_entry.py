@@ -1267,6 +1267,8 @@ _PREVIEW_DELIVERY_CODES = {
 }
 _PREVIEW_PREFLIGHT_CODES = {
     b"media_missing",
+    b"media_validation_pending",
+    b"media_validation_failed",
     b"media_offline",
     b"media_changed",
     b"media_observation_unknown",

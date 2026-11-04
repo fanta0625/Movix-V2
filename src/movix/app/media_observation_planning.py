@@ -477,6 +477,7 @@ def _build_media_observation_batch_plan_with_result(
     runtime_generation: int,
     source_context_id: str,
     source_context_revision: int,
+    provisional_cadence_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN,
 ) -> _MediaObservationBatchPlanningResult:
     """Build a private consumer result without exposing Program DTOs to Qt."""
 
@@ -535,6 +536,12 @@ def _build_media_observation_batch_plan_with_result(
                     target.resolved_location_key,
                 ),
                 scope=scope,
+                cadence_probe_mode=(
+                    CadenceProbeMode.FULL_SCAN
+                    if asset.validation.state
+                    is MediaValidationState.FULL_SCAN_READY
+                    else provisional_cadence_mode
+                ),
             )
         )
     return _MediaObservationBatchPlanningResult(

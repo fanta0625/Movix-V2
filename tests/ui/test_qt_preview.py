@@ -1639,3 +1639,35 @@ def _program(scenario):
     )
     assert isinstance(result, ProgramEvaluationSuccess)
     return result
+
+
+def test_provisional_media_notice_replaces_the_frame_stage_badge() -> None:
+    """A provisional Preview says so instead of claiming a verified frame."""
+
+    _ensure_app()
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.show()
+    _ensure_app().processEvents()
+    base = _make_av_preview_state()
+    frame_state = replace(base, playback_status=PlaybackStatus.PAUSED)
+    panel.set_provisional_media_verification(True)
+    panel.set_av_preview_state(frame_state)
+    assert panel._preview_status_label.text() == "Verifying media"
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "loading"
+    )
+    # The real frame is still painted; only the badge changes.
+    assert panel.av_state is frame_state
+
+    panel.set_provisional_media_verification(False)
+    assert panel._preview_status_label.text() == "Frame"
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
+
+    # A settled verification arriving before the flag clears re-applies it.
+    panel.set_provisional_media_verification(True)
+    panel.set_av_preview_state(frame_state)
+    assert panel._preview_status_label.text() == "Verifying media"
+    panel.close()

@@ -459,3 +459,61 @@ def test_incompatible_failure_keeps_the_same_failure_idempotent() -> None:
         "asset-1",
         MediaValidationFailure.VALIDATION_INCOMPATIBLE_WITH_EDITS,
     ) is None
+
+
+def test_retry_work_is_a_forced_full_scan_for_pending_and_failed() -> None:
+    """Media Panel Retry is the only route that re-verifies failed media."""
+
+    from movix.app import media_validation_retry_work
+    from movix.core import Asset, MediaValidationFailure, MediaValidationRecord
+
+    project = _provisional_project()
+    pending = media_validation_retry_work(project, "asset-1", _scope())
+    assert pending is not None
+    assert pending.request.cadence_probe_mode is CadenceProbeMode.FULL_SCAN
+    # An explicit Recheck must never reuse retained evidence or join a scan
+    # that started before the user asked for it.
+    assert pending.request.force_refresh is True
+
+    # Automatic refresh only ever starts work for still-pending Assets.
+    automatic = build_media_validation_requests(project, _scope())
+    assert len(automatic) == 1
+    assert automatic[0].force_refresh is False
+
+    asset = project.get_asset("asset-1")
+    project._replace_asset(
+        asset_id="asset-1",
+        replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=asset.semantic_media_target,
+            streams=asset.streams,
+            expected_media_baseline=asset.expected_media_baseline,
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            validation=MediaValidationRecord.failed(
+                MediaValidationFailure.CADENCE_EVIDENCE_INCOMPLETE,
+                declared_frame_rate=None,
+            ),
+        ),
+    )
+    # A failed Asset is never rescanned automatically, but an explicit Retry
+    # still re-runs the full verification from a forced physical scan.
+    assert build_media_validation_requests(project, _scope()) == ()
+    failed = media_validation_retry_work(project, "asset-1", _scope())
+    assert failed is not None
+    assert failed.request.force_refresh is True
+    project._replace_asset(
+        asset_id="asset-1",
+        replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=asset.semantic_media_target,
+            streams=asset.streams,
+            expected_media_baseline=asset.expected_media_baseline,
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            validation=MediaValidationRecord(),
+        ),
+    )
+    assert media_validation_retry_work(project, "asset-1", _scope()) is None

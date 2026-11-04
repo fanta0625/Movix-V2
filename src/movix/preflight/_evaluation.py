@@ -50,6 +50,7 @@ from ._evidence import (
     CapabilityEvidenceScope,
     CapabilitySupport,
     MediaDecodeStatus,
+    ProvisionalMediaPolicy,
     ProgramAssetEvidence,
     ProgramCapabilityEvidence,
     ProgramCapabilityEvidenceSet,
@@ -92,6 +93,9 @@ class ProgramConsumerPreflightRequest:
     media_evidence: ProgramMediaEvidenceSet
     capability_evidence: ProgramCapabilityEvidenceSet
     lut_evidence: tuple[ProgramLutEvidence, ...] = ()
+    provisional_media_policy: ProvisionalMediaPolicy = (
+        ProvisionalMediaPolicy.REQUIRE_FULL_SCAN
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.correlation, ConsumerPreflightCorrelation):
@@ -111,6 +115,13 @@ class ProgramConsumerPreflightRequest:
         if any(not isinstance(value, ProgramLutEvidence) for value in evidence):
             raise TypeError(
                 "lut_evidence must contain ProgramLutEvidence values"
+            )
+        if not isinstance(
+            self.provisional_media_policy,
+            ProvisionalMediaPolicy,
+        ):
+            raise TypeError(
+                "provisional_media_policy must be a ProvisionalMediaPolicy"
             )
         if len({value.clip_id for value in evidence}) != len(evidence):
             raise ValueError("lut_evidence must not repeat one Clip identity")
@@ -676,6 +687,9 @@ def _program_video_layers(program: ProgramEvaluationSuccess):
 def _media_issues(
     program: ProgramEvaluationSuccess,
     media: ProgramMediaEvidenceSet,
+    *,
+    correlation: ConsumerPreflightCorrelation,
+    provisional_media_policy: ProvisionalMediaPolicy,
 ) -> tuple[list[ProgramPreflightInvalidIssue], list[ProgramPreflightBlockedIssue]]:
     invalid: list[ProgramPreflightInvalidIssue] = []
     blocked: list[ProgramPreflightBlockedIssue] = []
@@ -724,7 +738,12 @@ def _media_issues(
             if dependency.source.asset_id == asset_id
         )
         _validate_asset_identity(asset, invalid)
-        _append_validation_gate(asset, blocked)
+        _append_validation_gate(
+            asset,
+            blocked,
+            consumer_kind=correlation.consumer_kind,
+            provisional_media_policy=provisional_media_policy,
+        )
         expected_streams = {dependency.source: dependency for dependency in asset_dependencies}
         stream_by_source: dict[ProgramSourceKey, list[ProgramStreamEvidence]] = {}
         for stream in asset.streams:
@@ -879,10 +898,23 @@ def _observation_is_observed(asset: ProgramAssetEvidence) -> bool:
 def _append_validation_gate(
     asset: ProgramAssetEvidence,
     blocked: list[ProgramPreflightBlockedIssue],
+    *,
+    consumer_kind: ConsumerKind,
+    provisional_media_policy: ProvisionalMediaPolicy,
 ) -> None:
-    """Consumers may only use media whose full verification completed."""
+    """Apply the consumer's media evidence-level policy.
+
+    A provisional Asset may only reach a realtime Preview that declares exact
+    on-demand PTS decode; Export, delivery and every other consumer keep
+    requiring complete evidence, and a failed verification blocks everybody.
+    """
 
     if asset.validation is MediaValidationState.FULL_SCAN_PENDING:
+        if (
+            provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS
+            and consumer_kind is ConsumerKind.PREVIEW
+        ):
+            return
         _append(
             ProgramPreflightAssetStateIssue(
                 ProgramPreflightBlockedCode.MEDIA_VALIDATION_PENDING,
@@ -1459,6 +1491,8 @@ def evaluate_program_consumer_preflight(
     media_invalid, media_blocked = _media_issues(
         request.program,
         request.media_evidence,
+        correlation=request.correlation,
+        provisional_media_policy=request.provisional_media_policy,
     )
     capability_invalid, capability_blocked = _capability_issues(
         request.program,

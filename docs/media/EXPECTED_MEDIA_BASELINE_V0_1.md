@@ -549,6 +549,7 @@ Open由调用方提供source document context，Core reader按对应schema gramm
 - owner将cooperative cancellation token传入media observation、video/audio decode loop；最后一个subscriber取消或owner关闭后，worker尽快停止，任何late result均被丢弃。worker和continuation异常只记录带traceback的诊断，不转换为用户可见异常。
 - `READY`只允许完整FULL_SCAN结果。任何视频stream的cadence仍为`unknown`时返回typed `cadence_evidence_incomplete`；不使用`header_frame_rate_candidates`建立baseline。CFR/VFR分别由`MEDIA_PROBE_IMPORT`的精确presentation PTS规则给出。
 - Qt通过queued continuation接收immutable delivery；panel只显示checking、committed或稳定typed reason，不显示DTO repr。Undo/Redo只复用history evidence，不重新probe。
+- 2026-11-04 起owner另持有有界in-memory retained observation cache：命中前在worker线程按现有revision模型重新stat校验，命中交付仍异步经过同一接受流程与逐订阅identity；`force_refresh`请求不读缓存也不并入较早扫描。缓存策略、计数与同机基线由[Media Probe / Import §10](MEDIA_PROBE_IMPORT_V0_1.md#10-性能对齐与-retained-observation-cache2026-11-04-交付)拥有，本节不重复字段。
 
 ## 9. Mutation状态矩阵（历史设计记录，非当前产品入口）
 

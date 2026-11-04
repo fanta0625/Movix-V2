@@ -1024,3 +1024,336 @@ def test_immediate_completion_runs_batch_continuation_outside_owner_lock(
     assert owner.batch_revision == 1
     _assert_terminal_released(owner, subscription, expected_pending_subscriptions=0)
     owner.close()
+
+
+def _submit_and_wait(owner, batch, *, timeout: float = 5.0):
+    results: list[MediaObservationBatchDelivery] = []
+    subscription = owner.subscribe_batch(batch, results.append)
+    deadline = Event()
+    while not results:
+        assert not deadline.wait(timeout / 500 or 0.01), "delivery timed out"
+    _assert_terminal_released(owner, subscription)
+    return results[0]
+
+
+def test_unchanged_file_reuses_the_retained_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+
+    def observe(*args, **_kwargs):
+        calls.append(args[1])
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    monkeypatch.setattr(
+        owner_module,
+        "_retained_observation_is_current",
+        lambda observation, request: True,
+    )
+    owner = MediaObservationOwner(max_workers=1)
+    try:
+        first = _submit_and_wait(owner, _batch(_request("first")))
+        assert first.lifecycle is MediaObservationLifecycle.READY
+        assert len(calls) == 1
+        assert owner.retained_observation_count == 1
+        assert owner.physical_scan_count == 1
+
+        second = _submit_and_wait(
+            owner,
+            _batch(_request("second", scope=_scope("second"))),
+        )
+        assert second.lifecycle is MediaObservationLifecycle.READY
+        # Retained reuse never joins a consumer to an earlier subscriber; the
+        # delivery is retargeted to this Asset identity and still runs on the
+        # owner's bounded worker through the normal acceptance path.
+        assert second.members[0].result.asset_id == "asset-second"
+        assert second.members[0].evidence_id != first.members[0].evidence_id
+        assert len(calls) == 1
+        assert owner.retained_observation_hits == 1
+        assert owner.physical_scan_count == 1
+    finally:
+        owner.close()
+
+
+def test_changed_file_revision_drops_the_retained_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    current = True
+
+    def observe(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    monkeypatch.setattr(
+        owner_module,
+        "_retained_observation_is_current",
+        lambda observation, request: current,
+    )
+    owner = MediaObservationOwner(max_workers=1)
+    try:
+        _submit_and_wait(owner, _batch(_request("first")))
+        assert calls == 1
+        current = False
+        delivery = _submit_and_wait(
+            owner,
+            _batch(_request("second", scope=_scope("second"))),
+        )
+        assert delivery.lifecycle is MediaObservationLifecycle.READY
+        assert calls == 2
+        assert owner.retained_observation_misses == 1
+        assert owner.retained_observation_count == 1
+    finally:
+        owner.close()
+
+
+def test_forced_refresh_never_reuses_or_joins_an_earlier_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    started = Event()
+    release = Event()
+
+    def observe(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            assert release.wait(2.0)
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    monkeypatch.setattr(
+        owner_module,
+        "_retained_observation_is_current",
+        lambda observation, request: True,
+    )
+    # One worker and one in-flight scan: an ordinary second subscriber would
+    # join it, while a forced request must stay an independent physical work.
+    owner = MediaObservationOwner(max_workers=1)
+    try:
+        normal_results: list[MediaObservationBatchDelivery] = []
+        owner.subscribe_batch(_batch(_request("normal")), normal_results.append)
+        assert started.wait(2.0)
+
+        forced = replace(
+            _request("forced", scope=_scope("forced")),
+            force_refresh=True,
+        )
+        forced_results: list[MediaObservationBatchDelivery] = []
+        owner.subscribe_batch(_batch(forced), forced_results.append)
+        assert owner.active_work_count == 2
+        release.set()
+
+        deadline = Event()
+        while not normal_results or not forced_results:
+            assert not deadline.wait(2.0), "delivery timed out"
+        assert calls == 2
+        assert owner.retained_observation_bypasses == 1
+        assert normal_results[-1].lifecycle is MediaObservationLifecycle.READY
+        assert forced_results[-1].lifecycle is MediaObservationLifecycle.READY
+        assert (
+            normal_results[-1].members[0].evidence_set_id
+            != forced_results[-1].members[0].evidence_set_id
+        )
+        assert owner.retained_observation_count == 1
+    finally:
+        release.set()
+        owner.close()
+
+
+def test_retained_observation_capacity_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        owner_module,
+        "observe_media_target",
+        lambda *_args, **_kwargs: _observed(_baseline()),
+    )
+    monkeypatch.setattr(
+        owner_module,
+        "_retained_observation_is_current",
+        lambda observation, request: True,
+    )
+    owner = MediaObservationOwner(
+        max_workers=1,
+        max_retained_observations=1,
+    )
+    try:
+        _submit_and_wait(owner, _batch(_request("first")))
+        target = LocalSemanticMediaTarget(
+            (
+                MediaPathFlavor.WINDOWS
+                if os.name == "nt"
+                else MediaPathFlavor.POSIX
+            ),
+            "C:/project/media/other.mp4"
+            if os.name == "nt"
+            else "/project/media/other.mp4",
+        )
+        _submit_and_wait(
+            owner,
+            _batch(_request("second", target=target, scope=_scope("second"))),
+        )
+        assert owner.retained_observation_count == 1
+        assert owner.retained_observation_capacity == 1
+    finally:
+        owner.close()
+
+
+def test_closing_the_owner_drops_retained_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        owner_module,
+        "observe_media_target",
+        lambda *_args, **_kwargs: _observed(_baseline()),
+    )
+    owner = MediaObservationOwner(max_workers=1)
+    _submit_and_wait(owner, _batch(_request("first")))
+    assert owner.retained_observation_count == 1
+    owner.close()
+    assert owner.retained_observation_count == 0
+
+
+def test_consecutive_forced_requests_run_independent_physical_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every independently initiated Recheck is its own physical scan.
+
+    A second explicit request must not join the forced scan that is still
+    running: it gets its own slot and its own evidence set, and cancelling one
+    forced request never cancels the other.
+    """
+
+    calls: list[object] = []
+    gates: dict[int, tuple[Event, Event]] = {}
+
+    def observe(*_args, **_kwargs):
+        index = len(calls)
+        calls.append(_kwargs.get("cadence_probe_mode"))
+        gate = gates.get(index)
+        if gate is not None:
+            started, release = gate
+            started.set()
+            assert release.wait(10.0)
+        return _observed(_baseline())
+
+    def add_gate(index: int) -> tuple[Event, Event]:
+        gate = (Event(), Event())
+        gates[index] = gate
+        return gate
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    monkeypatch.setattr(
+        owner_module,
+        "_retained_observation_is_current",
+        lambda observation, request: True,
+    )
+    owner = MediaObservationOwner(max_workers=2)
+    try:
+        first_gate = add_gate(0)
+        first_results: list[MediaObservationBatchDelivery] = []
+        second_results: list[MediaObservationBatchDelivery] = []
+        first_batch = owner.subscribe_batch(
+            _batch(replace(_request("first"), force_refresh=True)),
+            first_results.append,
+        )
+        assert first_gate[0].wait(5.0)
+        assert owner.active_work_count == 1
+
+        # The second, independently initiated forced request must run while the
+        # first is still blocked instead of joining its slot.
+        owner.subscribe_batch(
+            _batch(
+                replace(
+                    _request("second", scope=_scope("second")),
+                    force_refresh=True,
+                )
+            ),
+            second_results.append,
+        )
+        assert owner.active_work_count == 2
+        deadline = Event()
+        while not second_results:
+            assert not deadline.wait(5.0), "second forced scan did not deliver"
+        assert len(calls) == 2
+        assert first_results == []
+        first_work_evidence = owner.observe_batch(first_batch).members[0]
+        assert (
+            first_work_evidence.lifecycle
+            is MediaObservationLifecycle.PENDING
+        )
+        assert (
+            second_results[0].members[0].evidence_set_id
+            != first_work_evidence.evidence_set_id
+        )
+
+        first_gate[1].set()
+        while not first_results:
+            assert not deadline.wait(5.0), "first forced scan did not finish"
+        assert first_results[0].lifecycle is MediaObservationLifecycle.READY
+        assert second_results[0].lifecycle is MediaObservationLifecycle.READY
+        # Forced scans never read retained evidence.
+        assert owner.retained_observation_bypasses == 2
+        assert owner.retained_observation_hits == 0
+        assert owner.physical_scan_count == 2
+
+        # Cancelling one forced scan leaves the other one alone.
+        third_gate = add_gate(2)
+        third_results: list[MediaObservationBatchDelivery] = []
+        fourth_results: list[MediaObservationBatchDelivery] = []
+        third_batch = owner.subscribe_batch(
+            _batch(
+                replace(
+                    _request("third", scope=_scope("third")),
+                    force_refresh=True,
+                )
+            ),
+            third_results.append,
+        )
+        assert third_gate[0].wait(5.0)
+        owner.subscribe_batch(
+            _batch(
+                replace(
+                    _request("fourth", scope=_scope("fourth")),
+                    force_refresh=True,
+                )
+            ),
+            fourth_results.append,
+        )
+        while not fourth_results:
+            assert not deadline.wait(5.0), "fourth forced scan did not deliver"
+        assert owner.cancel_batch(third_batch)
+        assert (
+            third_results[-1].lifecycle
+            is MediaObservationLifecycle.CANCELLED
+        )
+        assert fourth_results[0].lifecycle is MediaObservationLifecycle.READY
+        third_gate[1].set()
+        assert len(calls) == 4
+        deadline.wait(0.05)
+        assert all(
+            delivery.lifecycle is MediaObservationLifecycle.READY
+            for delivery in first_results + second_results + fourth_results
+        )
+        assert (
+            third_results[-1].lifecycle
+            is MediaObservationLifecycle.CANCELLED
+        )
+
+        # Ordinary requests keep their dedupe and retained-reuse semantics.
+        normal_calls = len(calls)
+        normal = _submit_and_wait(owner, _batch(_request("normal")))
+        assert normal.lifecycle is MediaObservationLifecycle.READY
+        assert len(calls) == normal_calls
+        assert owner.retained_observation_hits == 1
+        assert owner.retained_observation_bypasses == 4
+        assert owner.active_work_count == 0
+    finally:
+        for _started, release in gates.values():
+            release.set()
+        owner.close()

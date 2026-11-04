@@ -180,6 +180,7 @@ from .media_validation import (
     evaluate_media_validation_delivery,
     media_validation_candidate_is_admissible,
     media_validation_failure_update,
+    media_validation_retry_work,
     media_validation_work,
 )
 from .preview_preflight import (
@@ -772,6 +773,7 @@ __all__ = [
     "evaluate_media_validation_delivery",
     "media_validation_candidate_is_admissible",
     "media_validation_failure_update",
+    "media_validation_retry_work",
     "media_validation_work",
     "MediaRelinkReasonCode",
     "MediaReplaceCheck",

@@ -363,14 +363,16 @@ Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久
 | --- | --- | --- | --- |
 | Media Panel 卡片 | 可用，显示 `Verifying media` | 可用 | 可用，显示 `Media verification failed` 与重试提示 |
 | Timeline 放置/移动/普通 trim/filmstrip | 可用（不声明 verified） | 可用 | 可用 |
-| Preview | 阻塞 `media_validation_pending` | 完整路径 | 阻塞 `media_validation_failed` |
+| Preview（`ON_DEMAND_PTS`，见 §10.3） | 可用：唯一生产解码会话按真实 PTS 播放，并显示 `Verifying media` | 完整路径 | 阻塞 `media_validation_failed` |
+| Preview（`REQUIRE_FULL_SCAN`） | 阻塞 `media_validation_pending` | 完整路径 | 阻塞 `media_validation_failed` |
 | Export / Burn-in / delivery | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
 | 转场 handle 精确 admission（`_inspect_transition_media`，含 Paste 转场） | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
 
 Preview/Export 门禁由共享 `movix.preflight` 在 Program 消费者 evidence 上执行
-（`ProgramAssetEvidence.validation`），两者得到同一 typed 原因。精确转场 handle 由 app 的
-`_inspect_transition_media` 在请求任何 handle 取帧前以同一状态拒绝。Timeline 的 provisional 媒体
-卡片显示 `unverified`，不把 quick 事实写成 `match`。
+（`ProgramAssetEvidence.validation` 与消费者声明的 `ProvisionalMediaPolicy`）。除正式 Preview 外
+所有消费者使用 `REQUIRE_FULL_SCAN`，因此 Export、Delivery、Burn-in 与精确转场 handle 得到同一
+typed 原因；精确转场 handle 另由 app 的 `_inspect_transition_media` 在请求任何 handle 取帧前以
+同一状态拒绝。Timeline 的 provisional 媒体卡片显示 `unverified`，不把 quick 事实写成 `match`。
 
 ### 9.8 公共 API 增量
 
@@ -399,5 +401,116 @@ Preview 与 Media Panel 均可见）、`tests/editing/test_asset_media_validatio
 （候选择优与拒绝零副作用）、`tests/app/test_transition_media_inspection.py`
 （精确转场 handle 的 provisional/failed 拒绝）。
 
-未覆盖：observation 结果跨编辑复用（优化计划 §7 第 3 项）仍为 FRONTIER；代理媒体、磁盘级
-filmstrip cache、正式 4K Windows GUI 计时、物理窗口/DPI 与严格性能证据仍 `DEFERRED`。
+未覆盖：observation 结果跨编辑复用已在 §10.1 交付（有界 retained cache），其测时见 §10.4；
+代理媒体、磁盘级 filmstrip cache、FilmCraft 同机比较、正式 4K Windows GUI 计时、物理窗口/DPI
+与严格性能证据仍 `DEFERRED`。
+
+## 10. 性能对齐与 retained observation cache（2026-11-04 交付）
+
+本节把[优化计划](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md) §11 的快速路线收敛为可实施
+语义：同一批次完成 Contract 收敛、实现与同机基线。Owner 仍是本文（消费门禁与证据等级）与
+[Expected Media Baseline §8.1](EXPECTED_MEDIA_BASELINE_V0_1.md#81-异步-observation-owner-与-full_scan-evidence)（observation
+owner）；filmstrip 调度归 [Timeline Filmstrip §6](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md#6-调度去重取消与迟到丢弃)。
+
+### 10.1 retained observation cache
+
+`MediaObservationOwner` 持有一个有界（默认 64 项，`max_retained_observations` 可配置，0 关闭）的
+内存 LRU，键是**物理 work key**（`target`、`resolved_location_key`、
+`cadence_probe_mode`），值是 backend-free 的不可变 `AssetObservedMedia`：
+
+- 只缓存成功 observation；失败、不可用、未解析结果从不进入缓存。
+- 命中前在 owner 的 worker 线程重新 stat 目标文件并按现有 revision 模型
+  （`size_bytes`/`modified_time_ns`/`file_identity`）比对捕获时的 baseline；不一致即丢弃该项并
+  重新做物理 observation。缓存承诺的 freshness **不高于**当前 revision 模型：stat 相同不等于
+  内容绝对相同，这一点与既有消费门禁一致，不构成新的完整性声明。
+- 缓存交付仍是**异步**的：命中会变成一个受限后台「校验 + 交付」work，经与真实扫描完全相同的
+  接受流程、投递路径与逐订阅 identity/evidence 产出，绝不在调用线程同步返回，也绝不把某个
+  consumer 的 Asset identity 或 evidence 泄漏给另一个 consumer。
+- 缓存复用不改变 Project、history、dirty、revision、selection 或任何持久字段；owner `close`
+  清空缓存。可观察计数：`retained_observation_count`、`retained_observation_hits`、
+  `retained_observation_misses`、`retained_observation_bypasses`、`physical_scan_count`。
+- 显式强制请求（`MediaObservationRequest.force_refresh`）**不读缓存、也不并入**任何此前启动的
+  同 key 扫描：每次独立发起的强制重查拥有**各自的**物理 work slot（含唯一 token），因此连续两次
+  Recheck 会产生两次物理扫描与两个 evidence set，第二次既不会加入第一次仍在运行的强制扫描，也不会
+  加入普通扫描。同一次订阅批次内针对同一 target 的多个强制请求共享该次扫描；取消/迟到交付按各自
+  slot 独立处理，互不误伤。普通请求仍按 work key 去重并保留 retained cache 复用。
+- 强制语义是消费者声明的一部分，随 request 进入 plan/acceptance 身份：Media Panel 的显式 Recheck
+  其后续 refresh 仍按强制重建同一 plan（不会在用户等待期间退化为缓存复用）；已存在 Asset 的
+  Relink/Replace/Stream Reselect（media facts 变化）同样按强制重新观察，而**新导入**的 Asset
+  不是强制请求——同一未变文件的重复导入仍可复用 retained 结果，这是本批的性能目标之一。
+- Media Panel 仍以 `FULL_SCAN` observation 作为卡片证据；它与背景完整校验共享同一 work key，
+  因此首次导入只做一次物理完整观察，之后的重规划由 retained cache 服务。
+
+### 10.2 显式重试（Media Panel Recheck）
+
+`movix.app.media_validation_retry_work` 是唯一能重新验证 `FULL_SCAN_FAILED` 的入口：请求为
+`FULL_SCAN` + `force_refresh`，目标 Asset 只需不是 `FULL_SCAN_READY`。自动的
+`build_media_validation_work` 仍只为 `FULL_SCAN_PENDING` 启动工作，因此永久损坏的文件不会因每个
+Project revision 反复整片解码。重试期间持久状态不伪造成 `PENDING`；只有成功 finalize 才写入
+`FULL_SCAN_READY`，再次失败保持 `FULL_SCAN_FAILED` 与 typed `failure`。
+
+### 10.3 Preview 门禁决策（`ProvisionalMediaPolicy`）
+
+同机基线（§10.4）显示 `FULL_SCAN` 对 4K 素材约 50 s，而 Quick Index 约 0.31 s。若继续要求
+Preview 等待完整校验，「可播放时间」就是整个编辑体验的主要差距，因此本批按数据放宽 Preview 门禁：
+
+- 共享 preflight 的 `ProgramConsumerPreflightRequest` 增加闭合策略 `ProvisionalMediaPolicy`：
+  `REQUIRE_FULL_SCAN`（默认）与 `ON_DEMAND_PTS`。
+- 只有 `ConsumerKind.PREVIEW` 可以声明 `ON_DEMAND_PTS`（装配期校验，其他 consumer 声明即拒绝）。
+  在该策略下 `FULL_SCAN_PENDING` 不再阻塞 Preview，`FULL_SCAN_FAILED` 仍然阻塞所有消费者。
+- `ON_DEMAND_PTS` 的含义不是降低事实标准，而是**改用运行时验证**：Preview 只用已确认 binding
+  打开唯一生产解码会话，逐帧按真实 presentation time 求值（`movix.media.preview_video` 返回被选帧
+  的实际 `presentation_time`），从不把 header 声明当作 cadence；解码失败、binding 不符或文件
+  revision 变化都是既有 typed 失败，不会静默播出。
+- Preview 的 observation 批次对 `FULL_SCAN_READY` 素材仍要求 `FULL_SCAN` 证据（与 Export/Program
+  语义同源），只有非 READY 素材使用 quick 证据；装配期同时拒绝「已 READY 却只有 quick 证据」的
+  请求，避免 Preview 与 Export 消费不同事实。
+- 该策略只解除「完整校验」这一档：输入颜色确认、LUT 解析、capability、binding 与时间事实等既有门禁
+  仍由各自 owner 独立判定，provisional 素材在这些条件不满足时照旧以它们自己的 typed reason 阻塞
+  Preview。真实 Workspace 证据见 §10.6 的 provisional 预览用例（先经正式 Color 控件确认输入颜色，
+  再在 `FULL_SCAN` 被人为阻塞时得到真实画面）。
+- 完整校验完成后的 Project revision 会让 Preview 重新接受同一套证据（既有 refresh 路径）；
+  因此在 PENDING 窗口播放的界面必须显式标注：Preview 舞台状态位显示 `Verifying media`，该提示
+  来自被接受的 delivery（任一成员非 `FULL_SCAN` 即 provisional），全 READY 后自动清除，只影响显示，
+  不写 Project/history/revision。
+- Export、Delivery、Burn-in、Transitions 精确 handle admission 与其余消费者继续使用
+  `REQUIRE_FULL_SCAN`；它们与 Preview 的唯一差别是策略声明，不是两套 preflight 实现。
+
+### 10.4 同机基线与证据边界
+
+工具 `tools/perf/media_interaction_baseline/measure_media_interaction.py`（非 pytest、无阈值、
+不被 `src/` 引用）。素材 `C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`（1.02 GB，4K H.264，
+30 fps，240.9 s），Windows / Python 3.13.14 / PyAV 17.1.0，cold 进程。实测：Quick Index 310 ms 中位
+（5 次，最慢 387 ms）；卡片首帧 184 ms cold；`FULL_SCAN` 50.1 s；retained hit 10.5 ms（3 次，0 次
+重扫）；filmstrip P0 161 ms cold / 5.7 ms 暖；10 个可见样本 1.33 s cold / 6.2 ms 暖、1 次 decoder
+打开；滚动 12 s 后新视口 2.51 s 完成并取消 4 个过期订阅。这些是 Movix 单机测得的交互数据。
+
+**未覆盖**：FilmCraft 未运行（需先构建 `E:\projects\filmcraft` 的 egui 桌面程序并在同一机器人工
+驱动），因此本轮不宣称达到 FilmCraft，也不使用估计值；正式物理窗口/DPI、严格性能门与磁盘级
+filmstrip 缓存仍为独立范围。
+
+### 10.5 公共 API 增量
+
+```text
+movix.media  MediaObservationRequest.force_refresh,
+             MediaObservationOwner(max_retained_observations, retained_observation_*,
+                                   physical_scan_count),
+             TimelineFilmstripSamplePriority, TimelineFilmstripSampleRequest.priority,
+             TimelineFilmstripOwner(decoder_open_count, cancelled_subscription_count)
+movix.preflight  ProvisionalMediaPolicy, ProgramConsumerPreflightRequest.provisional_media_policy,
+                 build_program_consumer_preflight_request(provisional_media_policy)
+movix.app    media_validation_retry_work
+```
+
+### 10.6 验证
+
+自动证据：`tests/media/test_observation_owner.py`（retained 命中/失效/强制绕过/上限/关闭清理）、
+`tests/media/test_timeline_filmstrip.py`（P0 先于排队可见样本、暖 decoder 与打开计数）、
+`tests/preflight/test_media_validation_gate.py`（Preview `ON_DEMAND_PTS` 放行 PENDING、Export 仍阻塞、
+FAILED 对 Preview 仍阻塞）、`tests/app/test_media_validation.py`（重试 work 强制刷新、FAILED 不被
+自动重扫、READY 不重试）、`tests/ui/test_qt_preview.py`（provisional 提示替换状态位）、
+`tests/ui/test_qt_media_validation_semantic.py`（真实 Workspace：provisional 素材可编辑、在
+`FULL_SCAN` 被人为阻塞时 Preview 仍给出真实画面并显示 `Verifying media`、后台完成后提示自动清除、
+失败保留编辑）、`tests/ui/test_qt_media_panel_timeline_edit_semantic.py`（显式 Recheck 在移动/Undo
+后仍是同一强制检查、真实文件变化后重新观察）、`tests/ui/test_qt_timeline_resource_runtime.py`
+（播放头 cell 选为 P0）。性能数据由 §10.4 工具产生，属诊断证据而非自动门禁。

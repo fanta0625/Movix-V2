@@ -31,6 +31,23 @@ class CapabilityEvidenceScope(str, Enum):
     OFFLINE = "offline"
 
 
+class ProvisionalMediaPolicy(str, Enum):
+    """How one consumer treats media whose full verification is pending.
+
+    ``REQUIRE_FULL_SCAN`` only admits media whose complete facts are proven;
+    Export, delivery and transition precision keep this policy.
+
+    ``ON_DEMAND_PTS`` is the realtime Preview declaration: the consumer decodes
+    the confirmed binding through the single production session and resolves
+    every frame from its actual presentation time, so provisional media can be
+    shown without ever claiming verified cadence. A decode that contradicts the
+    quick facts is reported as a typed decode failure instead of being hidden.
+    """
+
+    REQUIRE_FULL_SCAN = "require_full_scan"
+    ON_DEMAND_PTS = "on_demand_pts"
+
+
 class CapabilitySupport(str, Enum):
     SUPPORTED = "supported"
     UNSUPPORTED = "unsupported"

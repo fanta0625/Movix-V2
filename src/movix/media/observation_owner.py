@@ -1,12 +1,15 @@
 """Asynchronous, bounded ownership for physical media observations.
 
-The owner deliberately knows only Core/media values.  A physical work is
-shared by its immutable target/location key, while every consumer keeps an
-independent subscription, scope, and continuation.
+The owner deliberately knows only Core/media values.  An ordinary physical
+work is shared by its immutable target/location key, while every consumer keeps
+an independent subscription, scope, and continuation.  An explicit forced
+refresh is not shared: every independently initiated one owns its own physical
+slot, so it can never join an earlier normal or forced scan.
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -26,6 +29,11 @@ from ._expected_media_observation import (
     MediaObservationReason,
     observe_media_target,
 )
+from ._frame_sampling import (
+    _ensure_revision,
+    _path_from_target,
+    _stat_regular_file,
+)
 from .probe import CadenceProbeMode, _MediaProbeCancelled
 
 
@@ -35,6 +43,8 @@ if not any(isinstance(handler, logging.NullHandler) for handler in _LOGGER.handl
     _LOGGER.addHandler(logging.NullHandler())
 
 _MEDIA_LOG_MESSAGE = "media observation diagnostics"
+
+_DEFAULT_RETAINED_OBSERVATIONS = 64
 
 
 def _emit_media_diagnostic(
@@ -155,6 +165,7 @@ class MediaObservationRequest:
     location: MediaLocationObservation | None
     scope: MediaObservationScope
     cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN
+    force_refresh: bool = False
 
     def __post_init__(self) -> None:
         _require_identity(self.asset_id, "asset_id")
@@ -169,6 +180,8 @@ class MediaObservationRequest:
             raise TypeError("scope must be a MediaObservationScope")
         if not isinstance(self.cadence_probe_mode, CadenceProbeMode):
             raise TypeError("cadence_probe_mode must be a CadenceProbeMode")
+        if not isinstance(self.force_refresh, bool):
+            raise TypeError("force_refresh must be a bool")
 
     @property
     def work_key(self) -> MediaObservationWorkKey:
@@ -201,10 +214,32 @@ class MediaObservationWorkKey:
 
 
 @dataclass(frozen=True, slots=True)
+class _PhysicalWorkSlot:
+    """Identity of exactly one physical scan.
+
+    A normal request is shared by its immutable work key, so unchanged
+    consumers still dedupe onto one scan. A forced refresh is an independently
+    initiated physical scan: it carries its own token, so a new explicit
+    request can never join an earlier normal *or* forced scan and can never be
+    answered with an earlier observation.
+    """
+
+    key: MediaObservationWorkKey
+    force_token: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.key, MediaObservationWorkKey):
+            raise TypeError("key must be a MediaObservationWorkKey")
+        if self.force_token is not None:
+            _require_identity(self.force_token, "force_token")
+
+
+@dataclass(frozen=True, slots=True)
 class _MediaObservationSubscription:
     subscription_id: str
     request: MediaObservationRequest
     work_key: MediaObservationWorkKey
+    force_token: str | None = None
 
     def __post_init__(self) -> None:
         _require_identity(self.subscription_id, "subscription_id")
@@ -212,6 +247,19 @@ class _MediaObservationSubscription:
             raise TypeError("request must be a MediaObservationRequest")
         if self.work_key != self.request.work_key:
             raise ValueError("subscription work_key must match request")
+        if self.request.force_refresh:
+            if self.force_token is None:
+                raise ValueError(
+                    "forced subscription requires its own physical slot token"
+                )
+        elif self.force_token is not None:
+            raise ValueError(
+                "unforced subscription cannot carry a physical slot token"
+            )
+
+    @property
+    def slot(self) -> _PhysicalWorkSlot:
+        return _PhysicalWorkSlot(self.work_key, self.force_token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,6 +470,7 @@ class _Subscriber:
 
 @dataclass(slots=True)
 class _Work:
+    slot: _PhysicalWorkSlot
     key: MediaObservationWorkKey
     request: MediaObservationRequest
     evidence_set_id: str
@@ -431,6 +480,13 @@ class _Work:
     diagnostic_subscription_id: str | None = None
     diagnostic_batch_id: str | None = None
     diagnostic_scope: MediaObservationScope | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RetainedObservation:
+    """One backend-free observation kept for unchanged-file reuse."""
+
+    observation: AssetObservedMedia
 
 
 @dataclass(slots=True)
@@ -446,18 +502,40 @@ class _Batch:
 class MediaObservationOwner:
     """The single async physical-observation owner for one Workspace."""
 
-    def __init__(self, *, max_workers: int = 2) -> None:
+    def __init__(
+        self,
+        *,
+        max_workers: int = 2,
+        max_retained_observations: int = _DEFAULT_RETAINED_OBSERVATIONS,
+    ) -> None:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer")
         if max_workers < 1 or max_workers > 8:
             raise ValueError("max_workers must be between 1 and 8")
+        if (
+            isinstance(max_retained_observations, bool)
+            or not isinstance(max_retained_observations, int)
+            or max_retained_observations < 0
+        ):
+            raise ValueError(
+                "max_retained_observations must be a non-negative integer"
+            )
         self._lock = RLock()
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
             thread_name_prefix="movix-media-observation",
         )
         self._max_workers = max_workers
-        self._works: dict[MediaObservationWorkKey, _Work] = {}
+        self._max_retained_observations = max_retained_observations
+        self._works: dict[_PhysicalWorkSlot, _Work] = {}
+        self._retained: OrderedDict[
+            MediaObservationWorkKey,
+            _RetainedObservation,
+        ] = OrderedDict()
+        self._retained_hits = 0
+        self._retained_misses = 0
+        self._retained_bypasses = 0
+        self._physical_scans = 0
         self._subscribers: dict[str, _Subscriber] = {}
         self._batches: dict[str, _Batch] = {}
         self._revision = 0
@@ -467,6 +545,45 @@ class MediaObservationOwner:
     @property
     def worker_limit(self) -> int:
         return self._max_workers
+
+    @property
+    def retained_observation_capacity(self) -> int:
+        return self._max_retained_observations
+
+    @property
+    def retained_observation_count(self) -> int:
+        """Number of unchanged-file observations currently reusable."""
+
+        with self._lock:
+            return len(self._retained)
+
+    @property
+    def retained_observation_hits(self) -> int:
+        """Deliveries served from a retained observation without a new scan."""
+
+        with self._lock:
+            return self._retained_hits
+
+    @property
+    def retained_observation_misses(self) -> int:
+        """Retained entries dropped because the file revision had changed."""
+
+        with self._lock:
+            return self._retained_misses
+
+    @property
+    def retained_observation_bypasses(self) -> int:
+        """Explicit forced requests that never consulted retained evidence."""
+
+        with self._lock:
+            return self._retained_bypasses
+
+    @property
+    def physical_scan_count(self) -> int:
+        """Executions of the physical observation, never retained reuse."""
+
+        with self._lock:
+            return self._physical_scans
 
     @property
     def revision(self) -> int:
@@ -533,7 +650,17 @@ class MediaObservationOwner:
                 delivery=None,
             )
             self._batches[subscription.subscription_id] = batch
+            # One forced recheck initiated by one batch shares one physical
+            # scan between its own Asset requests; a later, independently
+            # initiated forced request always gets a fresh token.
+            forced_tokens: dict[MediaObservationWorkKey, str] = {}
             for request_item in request.requests:
+                force_token: str | None = None
+                if request_item.force_refresh:
+                    force_token = forced_tokens.get(request_item.work_key)
+                    if force_token is None:
+                        force_token = f"media-force-{uuid4().hex}"
+                        forced_tokens[request_item.work_key] = force_token
                 child = self._subscribe_work_locked(
                     request_item,
                     lambda value, batch_id=subscription.subscription_id: self._on_batch_member(
@@ -541,6 +668,7 @@ class MediaObservationOwner:
                         value,
                     ),
                     batch_correlation=subscription.subscription_id,
+                    force_token=force_token,
                     start=False,
                 )
                 batch.child_subscriptions[request_item.asset_id] = child
@@ -565,7 +693,7 @@ class MediaObservationOwner:
                 self._drop_batch_state_locked(batch)
                 delivery = final
             for child in children_to_start:
-                work = self._works.get(child.work_key)
+                work = self._works.get(child.slot)
                 if work is not None and work.future is None:
                     self._start_work_locked(work)
         if callback is not None and delivery is not None:
@@ -606,23 +734,26 @@ class MediaObservationOwner:
         continuation: Callable[[MediaObservationDelivery], None],
         *,
         batch_correlation: str | None = None,
+        force_token: str | None = None,
         start: bool = True,
     ) -> _MediaObservationSubscription:
         subscription = _MediaObservationSubscription(
             subscription_id=f"media-work-subscription-{uuid4().hex}",
             request=request,
             work_key=request.work_key,
+            force_token=force_token,
         )
-        work = self._works.get(subscription.work_key)
+        work = self._works.get(subscription.slot)
         if work is None:
             work = _Work(
+                slot=subscription.slot,
                 key=subscription.work_key,
                 request=request,
                 evidence_set_id=f"media-work-evidence-set-{uuid4().hex}",
                 cancel_event=Event(),
                 subscribers={},
             )
-            self._works[subscription.work_key] = work
+            self._works[subscription.slot] = work
         work.diagnostic_subscription_id = subscription.subscription_id
         work.diagnostic_batch_id = batch_correlation
         work.diagnostic_scope = request.scope
@@ -697,6 +828,7 @@ class MediaObservationOwner:
                     work.future.cancel()
                 work.subscribers.clear()
             self._works.clear()
+            self._retained.clear()
             self._subscribers.clear()
             self._executor.shutdown(wait=False, cancel_futures=True)
 
@@ -802,6 +934,11 @@ class MediaObservationOwner:
     def _run_work(self, work: _Work) -> AssetMediaObservation:
         if work.cancel_event.is_set():
             raise CancelledError()
+        retained = self._take_retained(work)
+        if retained is not None:
+            return retained
+        with self._lock:
+            self._physical_scans += 1
         try:
             observation = observe_media_target(
                 "media-observation-work",
@@ -814,7 +951,55 @@ class MediaObservationOwner:
             raise CancelledError() from error
         if work.cancel_event.is_set():
             raise CancelledError()
+        self._retain_observation(work, observation)
         return observation
+
+    def _take_retained(self, work: _Work) -> AssetObservedMedia | None:
+        """Return retained evidence for an unchanged file, or ``None``.
+
+        An explicit forced request never consults retained evidence, so a user
+        Recheck always runs a fresh physical scan and can never be answered
+        with an earlier observation. Retention is validated here on a bounded
+        worker thread against the current file revision, so no consumer thread
+        performs file I/O.
+        """
+
+        if work.request.force_refresh:
+            with self._lock:
+                self._retained_bypasses += 1
+            return None
+        with self._lock:
+            entry = self._retained.get(work.key)
+            if entry is not None:
+                self._retained.move_to_end(work.key)
+        if entry is None:
+            return None
+        if not _retained_observation_is_current(
+            entry.observation,
+            work.request,
+        ):
+            with self._lock:
+                self._retained.pop(work.key, None)
+                self._retained_misses += 1
+            return None
+        with self._lock:
+            self._retained_hits += 1
+        return entry.observation
+
+    def _retain_observation(
+        self,
+        work: _Work,
+        observation: AssetMediaObservation,
+    ) -> None:
+        if not isinstance(observation, AssetObservedMedia):
+            return
+        with self._lock:
+            if self._closed or self._max_retained_observations <= 0:
+                return
+            self._retained[work.key] = _RetainedObservation(observation)
+            self._retained.move_to_end(work.key)
+            while len(self._retained) > self._max_retained_observations:
+                self._retained.popitem(last=False)
 
     def _run_work_and_finish(self, work: _Work) -> None:
         try:
@@ -827,7 +1012,7 @@ class MediaObservationOwner:
             with self._lock:
                 late_discarded = (
                     self._closed
-                    or self._works.get(work.key) is not work
+                    or self._works.get(work.slot) is not work
                     or not work.subscribers
                 )
                 diagnostic_revision = self._revision
@@ -870,10 +1055,10 @@ class MediaObservationOwner:
             ]
         ] = []
         with self._lock:
-            if self._closed or self._works.get(work.key) is not work:
+            if self._closed or self._works.get(work.slot) is not work:
                 return
             if not work.subscribers:
-                self._works.pop(work.key, None)
+                self._works.pop(work.slot, None)
                 return
             failure = (
                 None
@@ -887,7 +1072,7 @@ class MediaObservationOwner:
             revision = self._revision
             evidence_id = f"media-evidence-{uuid4().hex}"
             subscribers = tuple(work.subscribers.values())
-            self._works.pop(work.key, None)
+            self._works.pop(work.slot, None)
             for subscriber in subscribers:
                 request = subscriber.subscription.request
                 try:
@@ -996,7 +1181,7 @@ class MediaObservationOwner:
             or subscriber.delivery.lifecycle is not MediaObservationLifecycle.PENDING
         ):
             return None
-        work = self._works.get(subscription.work_key)
+        work = self._works.get(subscription.slot)
         if work is None:
             return None
         work.subscribers.pop(subscription.subscription_id, None)
@@ -1015,7 +1200,7 @@ class MediaObservationOwner:
         self._subscribers.pop(subscription.subscription_id, None)
         if not work.subscribers:
             work.cancel_event.set()
-            self._works.pop(work.key, None)
+            self._works.pop(work.slot, None)
             if work.future is not None:
                 work.future.cancel()
         return delivery, callback, subscriber.batch_correlation
@@ -1110,6 +1295,26 @@ def _batch_delivery(
             for request in batch.subscription.request.requests
         ),
     )
+
+
+def _retained_observation_is_current(
+    observation: AssetObservedMedia,
+    request: MediaObservationRequest,
+) -> bool:
+    """Re-prove the retained file revision before any consumer sees it.
+
+    Retention only promises the Project's existing revision model: an unchanged
+    size/mtime/identity means the observation still describes this file. Equal
+    stat values are not a stronger claim than the current observation model
+    already makes, and any difference forces a fresh physical scan.
+    """
+
+    try:
+        stat_result = _stat_regular_file(_path_from_target(request.target))
+        _ensure_revision(observation.revision_signature, stat_result)
+    except Exception:
+        return False
+    return True
 
 
 def _retarget_observation(

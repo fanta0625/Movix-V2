@@ -215,6 +215,48 @@ def media_validation_work(
     return work[0] if work else None
 
 
+def media_validation_retry_work(
+    project: Project,
+    asset_id: str,
+    scope: MediaObservationScope,
+) -> MediaValidationWork | None:
+    """The explicit Media Panel Retry for one not-yet-verified Asset.
+
+    Retry is the only route that re-verifies a ``FULL_SCAN_FAILED`` Asset: an
+    automatic refresh never rescans it, so a permanently broken file cannot
+    decode on every Project revision. The request is a forced refresh, so it
+    can never be answered from retained evidence or joined to an older scan.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    if not isinstance(scope, MediaObservationScope):
+        raise TypeError("scope must be a MediaObservationScope")
+    _require_identity(asset_id, "asset_id")
+    asset = project.get_asset(asset_id)
+    if asset.validation.state is MediaValidationState.FULL_SCAN_READY:
+        return None
+    target = asset.semantic_media_target
+    if not isinstance(target, LocalSemanticMediaTarget):
+        return None
+    return MediaValidationWork(
+        asset_id,
+        MediaObservationRequest(
+            asset_id=asset_id,
+            target=target,
+            location=MediaLocationObservation(
+                target.normalized_absolute_path,
+                MediaUriKind.ABSOLUTE_LOCAL,
+                target.resolved_location_key,
+            ),
+            scope=scope,
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+            force_refresh=True,
+        ),
+        asset.expected_media_baseline,
+    )
+
+
 def evaluate_media_validation_delivery(
     project: Project,
     *,
@@ -418,5 +460,6 @@ __all__ = [
     "build_media_validation_requests",
     "build_media_validation_work",
     "evaluate_media_validation_delivery",
+    "media_validation_retry_work",
     "media_validation_work",
 ]

@@ -221,6 +221,12 @@ _PREVIEW_STAGE_LABELS = {
     "error": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Error"),
     "closed": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Closed"),
 }
+# One non-blocking notice for the single provisional Preview path: the media is
+# shown from real on-demand frames while full verification is still running.
+_PREVIEW_PROVISIONAL_STAGE = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "Verifying media",
+)
 
 _PREVIEW_TRANSPORT_BUTTON_SIZE = 28
 _PREVIEW_TRANSPORT_GAP = 2
@@ -5375,6 +5381,7 @@ class ReferencePreviewPanel(QWidget):
         self._record_out_time: Time | None = None
         self._state: PreviewState | None = None
         self._av_state: AVPreviewState | None = None
+        self._provisional_media_verification = False
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
         self._retain_stable_frame_during_scrub = False
@@ -6539,7 +6546,10 @@ class ReferencePreviewPanel(QWidget):
                 _av_preview_text(state),
                 dynamic=state.visual_status is VisualStatus.FRAME,
             )
-        stage_state = _preview_stage_status(state)
+        stage_state = _preview_stage_status(
+            state,
+            provisional_media_verification=self._provisional_media_verification,
+        )
         if keep_stable_frame:
             stage_state = ("frame", _PREVIEW_STAGE_LABELS["frame"])
         self._set_stage_status(*stage_state)
@@ -6679,6 +6689,27 @@ class ReferencePreviewPanel(QWidget):
         visible_text = text if dynamic else _translate_visible_text(text)
         if self._preview_label.text() != visible_text:
             self._preview_label.setText(visible_text)
+
+    def set_provisional_media_verification(self, active: bool) -> None:
+        """Publish or clear the non-blocking provisional-media notice.
+
+        This is a view-only stage badge: it never changes media evidence,
+        Project state or an admission decision, and the next stage refresh
+        re-applies it so a still-provisional Program keeps showing it.
+        """
+
+        if not isinstance(active, bool):
+            raise TypeError("active must be a bool")
+        if self._provisional_media_verification == active:
+            return
+        self._provisional_media_verification = active
+        if self._av_state is not None:
+            self._set_stage_status(
+                *_preview_stage_status(
+                    self._av_state,
+                    provisional_media_verification=active,
+                )
+            )
 
     def _set_stage_status(self, state_key: str, source_text: str) -> None:
         translated_text = QCoreApplication.translate(
@@ -7467,6 +7498,8 @@ def _diagnostics_text(state: PreviewState) -> str:
 
 def _preview_stage_status(
     state: PreviewState | AVPreviewState,
+    *,
+    provisional_media_verification: bool = False,
 ) -> tuple[str, str]:
     if isinstance(state, PreviewState):
         status_map = {
@@ -7514,6 +7547,11 @@ def _preview_stage_status(
             VisualStatus.OUTSIDE: "outside",
             VisualStatus.ERROR: "error",
         }[state.visual_status]
+    if provisional_media_verification and state_key in ("frame", "loading"):
+        # Provisional media keeps showing its real frames under an explicit
+        # verification badge instead of a "Frame" badge that implies verified
+        # evidence. Only the label changes; the stage styling stays neutral.
+        return "loading", _PREVIEW_PROVISIONAL_STAGE
     return state_key, _PREVIEW_STAGE_LABELS[state_key]
 
 
