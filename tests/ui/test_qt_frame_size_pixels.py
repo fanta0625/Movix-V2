@@ -506,6 +506,207 @@ def test_rotated_fill_keeps_crop_and_covers_the_canvas(
         _close(window, qt_application)
 
 
+class _HeldPreviewAdmissions:
+    """Hold Preview observation deliveries at the production owner port.
+
+    A committed frame-size change re-admits the Program through the media
+    observation owner. Holding that one continuation makes the pending window
+    deterministic, so a test can observe the invalidation and deliver the
+    admissions in a controlled (including superseded) order. The real owner,
+    the real batch plan and the real delivery values are unchanged: only the
+    arrival order is controlled.
+    """
+
+    def __init__(self, owner: object) -> None:
+        self._owner = owner
+        self._original = owner.subscribe_batch
+        self._armed = False
+        self._held: list[Any] = []
+        owner.subscribe_batch = self._subscribe
+
+    def arm(self) -> None:
+        """Hold the next Preview admission that subscribes a batch."""
+
+        self._armed = True
+
+    def _subscribe(self, request: object, continuation: object) -> object:
+        if not self._armed:
+            return self._original(request, continuation)
+        self._armed = False
+
+        def buffer(delivery: object) -> None:
+            self._held.append(lambda: continuation(delivery))
+
+        return self._original(request, buffer)
+
+    @property
+    def pending(self) -> int:
+        return len(self._held)
+
+    def release(self, index: int = 0) -> None:
+        """Deliver one held admission (superseded ones stay discardable)."""
+
+        self._held.pop(index)()
+
+    def restore(self) -> None:
+        self._owner.subscribe_batch = self._original
+
+
+def test_rotated_fill_refresh_never_presents_the_previous_frame(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A committed rotate/fill never reaches the screen as the old picture.
+
+    The frame-size commit invalidates the Preview and re-admits the Program
+    through the media observation owner. Holding that delivery makes the two
+    failure modes distinguishable and reproducible:
+
+    * "accepted but still showing the old frame" - the previous accepted
+      picture must not stay on screen as the state of the new commit;
+    * "wrong composed pixels" - once the admission lands, the accepted frame
+      must be the covered rotate/fill composition, and a *superseded*
+      admission delivered late must never bind its stale Program.
+
+    A seek issued while the commit is still being admitted must not be lost:
+    the accepted frame is the seeked Program time with the committed transform,
+    and the final Preview and Export must agree.
+    """
+
+    project_file = _project(
+        tmp_path,
+        media_name=_ROTATED_FILL_MEDIA,
+        transform=ClipTransform(rotation_degrees_cw=Fraction(45)),
+    )
+    window = WorkspaceWindow()
+    driver = WorkspaceDriver(window, application=qt_application)
+    held = None
+    try:
+        preview = _open(window, driver, project_file)
+        driver.wait_for(
+            lambda: preview.frame_size_enabled(ClipFitMode.FILL),
+            description="frame-size entries to become available",
+        )
+        accepted_before = _corner_samples(preview)
+        assert accepted_before is not None
+        assert not _all_corners_covered(accepted_before)
+        previous_raw = _raw(preview.root.qt_av_frame)
+
+        held = _HeldPreviewAdmissions(
+            window.workspace.media_observation_owner
+        )
+
+        # (1) Pending window: the old picture is never presented as the new
+        # state, and a seek taken while the commit is admitted is not lost.
+        held.arm()
+        preview.click_frame_size(ClipFitMode.FILL)
+        driver.wait_for(
+            lambda: held.pending == 1,
+            description="the committed Fill to wait for its fresh observation",
+            observe=lambda: held.pending,
+        )
+        driver.wait_for(
+            lambda: not preview.has_preview_image()
+            and preview.root.qt_av_frame is None,
+            description=(
+                "the Preview to stop presenting the pre-commit picture while "
+                "the committed state is still being admitted"
+            ),
+        )
+        assert _corner_samples(preview) is None
+
+        preview.seek_to_time(_SOLID_TIME)
+        held.release()
+        driver.wait_for(
+            lambda: _all_corners_covered(_corner_samples(preview)),
+            description=(
+                "the accepted Program frame showing the committed rotated "
+                "Fill at every canvas corner"
+            ),
+            observe=lambda: _corner_samples(preview),
+            timeout_ms=30_000,
+        )
+        filled = _corner_samples(preview)
+        assert filled is not None
+        assert filled != accepted_before
+        assert preview.root.qt_av_frame.request.timeline_time == _SOLID_TIME
+        state = preview.root.av_state
+        assert state is not None
+        assert preview.root.qt_av_frame.frame == state.frame
+        assert preview.root.qt_av_frame.frame.generation == state.generation
+
+        # (2) A superseded admission must never bind its stale Program. The
+        # older Fit admission is delivered after a newer Fill was committed.
+        held.arm()
+        preview.click_frame_size(ClipFitMode.FIT)
+        driver.wait_for(
+            lambda: held.pending == 1,
+            description="the committed Fit to wait for its fresh observation",
+            observe=lambda: held.pending,
+        )
+        held.arm()
+        preview.click_frame_size(ClipFitMode.FILL)
+        driver.wait_for(
+            lambda: held.pending == 2,
+            description="the superseding Fill to wait for its own observation",
+            observe=lambda: held.pending,
+        )
+        held.release(0)
+        for _ in range(30):
+            driver.process_events()
+        assert _corner_samples(preview) is None
+        assert preview.root.qt_av_frame is None
+
+        held.release()
+        driver.wait_for(
+            lambda: _all_corners_covered(_corner_samples(preview)),
+            description=(
+                "the current committed Fill after the superseded admission "
+                "was delivered late"
+            ),
+            observe=lambda: _corner_samples(preview),
+            timeout_ms=30_000,
+        )
+        final_raw = _raw(preview.root.qt_av_frame)
+        final_samples = tuple(
+            _pixel(final_raw, x, y) for x, y in _corner_points()
+        )
+        assert [
+            pixel for pixel in final_samples if _is_black(pixel)
+        ] == [], final_samples
+        assert final_raw != previous_raw
+
+        # The Export of the same committed state draws the same composition.
+        driver.save_current_project()
+        driver.wait_for(
+            lambda: not window.workspace.observe().tabs[0].is_dirty,
+            description="the committed Fill to be saved",
+        )
+        exported, _width = _export(
+            project_file, tmp_path / "rotated-fill-refresh.mp4"
+        )
+        exported_samples = tuple(
+            _pixel(exported, x, y) for x, y in _corner_points()
+        )
+        assert [
+            pixel for pixel in exported_samples if _is_black(pixel)
+        ] == [], exported_samples
+        for exported_pixel, preview_pixel in zip(
+            exported_samples, final_samples
+        ):
+            for channel in range(3):
+                assert (
+                    abs(exported_pixel[channel] - preview_pixel[channel]) <= 10
+                )
+    finally:
+        if held is not None:
+            held.restore()
+        from tests.ui.support.semantic import close_workspace_preview_runtimes
+
+        close_workspace_preview_runtimes(window)
+        _close(window, qt_application)
+
+
 def _session(window: WorkspaceWindow):
     tab = next(
         item for item in window.workspace.observe().tabs if item.is_current

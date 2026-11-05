@@ -119,8 +119,15 @@ def _derived_project(
     *,
     name: str,
     effects: tuple[ClipEffect, ...] = (),
+    overlay_only: bool = False,
 ) -> Path:
     """Build one real-media project with an admitted baseline and color.
+
+    The default fixture stacks an overlay Clip on a base Clip, so a committed
+    monitor parameter of the upper Clip really changes the composed pixels.
+    ``overlay_only`` drops the base Clip: the Program then has a single layer,
+    which is what a test needs when it must prove that a fully keyed-out
+    picture shows the canvas itself instead of a lower contribution.
 
     The compositing editor only binds a Clip whose asset carries an admitted
     ``expected_media_baseline`` (that is where the physical source geometry
@@ -185,16 +192,17 @@ def _derived_project(
         )
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
-    editor.insert_clip(
-        "v1",
-        _clip(
-            stream.id,
-            "clip-base",
-            start=Time.zero(),
-            duration=Time.seconds(Fraction(8, 5)),
-        ),
-    )
+    if not overlay_only:
+        editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+        editor.insert_clip(
+            "v1",
+            _clip(
+                stream.id,
+                "clip-base",
+                start=Time.zero(),
+                duration=Time.seconds(Fraction(8, 5)),
+            ),
+        )
     editor.add_track(track_id="v2", name="V2", kind=TrackKind.MEDIA)
     editor.insert_clip(
         "v2",

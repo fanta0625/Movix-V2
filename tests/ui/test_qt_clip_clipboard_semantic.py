@@ -14,6 +14,7 @@ import importlib.util
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -667,6 +668,49 @@ def test_second_tab_has_no_copy_cache_and_refuses_paste(
         _dispose(window, qt_application)
 
 
+class _HeldTransitionHandles:
+    """Hold transition handle proofs at the production owner port.
+
+    The app admission owner asks ``TransitionHandleOwner.submit`` for the fresh
+    handle evidence of every copied cut. Holding that one continuation makes
+    the verification window deterministic instead of one event turn wide, so a
+    test can observe the in-flight state and then release the proof in a
+    controlled order. The holder is a port double only: the real owner, the
+    real decode and the real delivery shapes are unchanged.
+    """
+
+    def __init__(self, owner: object) -> None:
+        self._owner = owner
+        self._original = owner.submit
+        self._held: list[Any] = []
+        owner.submit = self._submit
+
+    def _submit(self, request: object, continuation: object) -> object:
+        def buffer(delivery: object) -> None:
+            self._held.append(lambda: continuation(delivery))
+
+        return self._original(request, buffer)
+
+    @property
+    def pending(self) -> int:
+        return len(self._held)
+
+    def release(self) -> None:
+        """Deliver every held proof, in the order the owner produced it."""
+
+        while self._held:
+            self._held.pop(0)()
+
+    def restore(self) -> None:
+        self._owner.submit = self._original
+
+
+def _hold_transition_handles(window: object) -> _HeldTransitionHandles:
+    """Install the handle-proof holder for the window's real owner."""
+
+    return _HeldTransitionHandles(window.workspace.transition_handle_owner)
+
+
 def _select_both_cut_clips(workspace: object, timeline: object) -> None:
     """Select the two Clips one copied Cross Dissolve binds.
 
@@ -687,11 +731,20 @@ def test_copied_transition_paste_is_verified_then_committed_once(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
+    """Verification is observable, then the paste commits exactly once.
+
+    The handle proof is held at the production owner port, so the in-flight
+    state is a deterministic window rather than one event turn: the window can
+    prove the Project is untouched while verifying, that the only commit is the
+    verified one, and that nothing stays pending or "Verifying" afterwards.
+    """
+
     pytest.importorskip('av')
     from movix.core import TransitionAlignment, TransitionKind
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
+    held = None
     try:
         path = _transition_project_file(tmp_path / 'transition.movix')
         workspace, timeline, session = _open(
@@ -703,14 +756,35 @@ def test_copied_transition_paste_is_verified_then_committed_once(
         assert len(original) == 1
         timeline.copy_clips_from_product_menu()
 
+        held = _hold_transition_handles(window)
         timeline.paste_clips_from_product_menu()
+        workspace.wait_for(
+            lambda: held.pending == 1,
+            description='the copied transition handle proof to be in flight',
+            observe=lambda: held.pending,
+        )
         assert 'Verifying copied transition' in window.statusBar().currentMessage()
+        assert len(window._pending_paste_admissions) == 1
+        # Verification never touches the Project, history or revision.
+        pending = session.observe()
+        assert pending.editing.version == before.editing.version
+        assert pending.editing.history == before.editing.history
+        assert pending.project.timeline.transitions == original
+        assert _copies(pending.project, 'v2') == []
+
+        held.release()
         workspace.wait_for(
             lambda: len(session.observe().project.timeline.transitions) == 2,
             description=
                 'the verified paste to commit copies and transition together',
             timeout_ms=30_000,
         )
+        workspace.wait_for(
+            lambda: not window._pending_paste_admissions,
+            description='the finished verification to release its admission',
+        )
+        assert 'Verifying' not in window.statusBar().currentMessage()
+        assert 'Pasted 2 clips' in window.statusBar().currentMessage()
         after = session.observe()
         assert after.editing.history.entry_count == 1
         assert after.state.project_revision == before.state.project_revision + 1
@@ -737,6 +811,10 @@ def test_copied_transition_paste_is_verified_then_committed_once(
         selected = timeline.selected_clip_ids()
         assert set(selected) == {clip.id for clip in copies}
         assert selected[0] == pasted[0].left_clip_id
+        # The verified paste is one commit: no second insertion, no second
+        # history entry, and no leftover admission.
+        assert window._pending_paste_admissions == {}
+        assert len(_copies(after.project, 'v2')) == 2
 
         timeline.click_undo()
         workspace.wait_for(
@@ -752,6 +830,156 @@ def test_copied_transition_paste_is_verified_then_committed_once(
             description='one Redo to restore the copies and their transition',
         )
         assert session.observe().editing.history.entry_count == 1
+    finally:
+        if held is not None:
+            held.restore()
+        _dispose(window, qt_application)
+
+
+def test_verified_transition_paste_is_discarded_after_a_project_change(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A verified result that outlives its revision is dropped, not applied.
+
+    The handle proof is held while a real Timeline edit commits a new Project
+    revision. The admission identity is then stale, so the delivery must be
+    discarded with the typed reason, one history entry (the unrelated edit) and
+    no partial insert of the copies or their transition.
+    """
+
+    pytest.importorskip('av')
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    held = None
+    try:
+        path = _transition_project_file(tmp_path / 'stale.movix')
+        workspace, timeline, session = _open(
+            window, qt_application, path, 'v2'
+        )
+        _select_both_cut_clips(workspace, timeline)
+        before = session.observe()
+        original = before.project.timeline.transitions
+        timeline.copy_clips_from_product_menu()
+
+        held = _hold_transition_handles(window)
+        timeline.paste_clips_from_product_menu()
+        workspace.wait_for(
+            lambda: held.pending == 1,
+            description='the copied transition handle proof to be in flight',
+            observe=lambda: held.pending,
+        )
+
+        # A real user edit commits a new revision while verification runs. It
+        # locks the source Track, so the target Track and the copy plan itself
+        # stay valid: only the admission's Project revision moves.
+        timeline.toggle_track_lock(0)
+        workspace.wait_for(
+            lambda: session.observe().state.project_revision
+            == before.state.project_revision + 1,
+            description='the unrelated edit to commit one new revision',
+        )
+        edited = session.observe()
+        assert edited.editing.history.entry_count == 1
+        assert len(edited.project.timeline.transitions) == 1
+
+        held.release()
+        workspace.wait_for(
+            lambda: 'project changed'
+            in window.statusBar().currentMessage().lower(),
+            description='the stale verified paste to be refused explicitly',
+            timeout_ms=30_000,
+        )
+        workspace.wait_for(
+            lambda: not window._pending_paste_admissions,
+            description='the stale admission to be released',
+        )
+        after = session.observe()
+        assert after.project.timeline.transitions == original
+        assert _copies(after.project, 'v2') == []
+        assert after.editing.history.entry_count == 1
+        assert after.state.project_revision == before.state.project_revision + 1
+        assert after.project.timeline.get_track('v2').items == ()
+    finally:
+        if held is not None:
+            held.restore()
+        _dispose(window, qt_application)
+
+
+def test_synchronous_verification_outcome_is_never_dropped(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: object,
+) -> None:
+    """A terminal delivery produced inside the start call is still consumed.
+
+    The app owner may report a terminal outcome synchronously from inside
+    ``begin_clip_paste_admission`` (a failed native cancel token does). The
+    window must consume that delivery after registering its runner instead of
+    discarding it, so a failed verification always ends with its typed reason
+    and never leaves the user on a permanent ``Verifying``.
+    """
+
+    pytest.importorskip('av')
+    from movix.app import (
+        ClipPasteAdmissionDelivery,
+        ClipPasteAdmissionFailure,
+        ClipPasteAdmissionLifecycle,
+    )
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt import product_shell
+
+    real_begin = product_shell.begin_clip_paste_admission
+    injected: list[str] = []
+
+    def begin(**kwargs: object) -> object:
+        continuation = kwargs['continuation']
+        captured: list[object] = []
+        args = dict(kwargs)
+        args['continuation'] = captured.append
+        runner = real_begin(**args)
+        if not captured:
+            captured.append(
+                ClipPasteAdmissionDelivery(
+                    runner.subscription_id,
+                    runner.request,
+                    ClipPasteAdmissionLifecycle.FAILED,
+                    failure=ClipPasteAdmissionFailure.WORKER_UNAVAILABLE,
+                    failure_detail='handle',
+                )
+            )
+        injected.append('sync')
+        for delivery in captured:
+            continuation(delivery)
+        return runner
+
+    monkeypatch.setattr(product_shell, 'begin_clip_paste_admission', begin)
+    window = WorkspaceWindow()
+    try:
+        path = _transition_project_file(tmp_path / 'sync-delivery.movix')
+        workspace, timeline, session = _open(
+            window, qt_application, path, 'v2'
+        )
+        _select_both_cut_clips(workspace, timeline)
+        before = session.observe()
+        timeline.copy_clips_from_product_menu()
+        timeline.paste_clips_from_product_menu()
+        assert injected, 'the admission was never started'
+        workspace.wait_for(
+            lambda: 'transition verification is unavailable'
+            in window.statusBar().currentMessage().lower(),
+            description='the synchronous failure to be reported',
+            timeout_ms=30_000,
+        )
+        assert window._pending_paste_admissions == {}
+        after = session.observe()
+        assert after.editing.version == before.editing.version
+        assert after.editing.history == before.editing.history
+        assert after.project.timeline.transitions == (
+            before.project.timeline.transitions
+        )
+        assert _copies(after.project, 'v2') == []
     finally:
         _dispose(window, qt_application)
 
