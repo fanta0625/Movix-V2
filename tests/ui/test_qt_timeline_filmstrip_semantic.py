@@ -143,6 +143,82 @@ def _filmstrip_workspace_project(
     return path
 
 
+def test_visible_previews_render_while_exact_decode_is_blocked_then_replace(
+    qt_application, tmp_path, monkeypatch,
+) -> None:
+    from threading import Event
+
+    from movix.core import create_project_semantic_snapshot
+    import movix.media.timeline_filmstrip as implementation
+
+    release = Event()
+    entered = Event()
+    original = implementation.VideoSampleDecoder
+
+    class GatedDecoder(original):
+        def decode_at(self, source_time):
+            from movix.media._frame_sampling import SampleDecodeCancelled
+
+            entered.set()
+            while not release.wait(0.01):
+                if self.cancel_event.is_set():
+                    raise SampleDecodeCancelled()
+            return super().decode_at(source_time)
+
+    monkeypatch.setattr(implementation, "VideoSampleDecoder", GatedDecoder)
+    window, driver, timeline = _open_workspace(
+        qt_application, _filmstrip_workspace_project(tmp_path)
+    )
+    try:
+        resource = _runtime_for(window)
+
+        def previews_filled():
+            samples = [sample for visual in resource.filmstrip_visuals
+                       for sample in visual.samples]
+            return len(samples) >= 2 and all(
+                sample.state == "preview" for sample in samples
+            )
+
+        driver.wait_for(
+            previews_filled, description="visible keyframe previews",
+            observe=resource.filmstrip_snapshot, timeout_ms=10_000,
+        )
+        assert entered.is_set()
+        driver.wait_for(
+            lambda: len(timeline.filmstrip_image_states()) >= 2 and all(
+                visible and status == 1 and source.endswith("-preview")
+                for source, status, visible in timeline.filmstrip_image_states()
+            ),
+            description="QML preview images loaded",
+            observe=timeline.filmstrip_image_states,
+        )
+        serials = _sample_delegate_serials(timeline)
+        snapshot = create_project_semantic_snapshot(
+            _session(window).observe().project
+        )
+        release.set()
+        driver.wait_for(
+            lambda: all(state == "ready"
+                        for _token, state in resource.filmstrip_snapshot())
+                    and not resource._filmstrip_subscriptions,
+            description="accurate refinement completed", timeout_ms=15_000,
+        )
+        driver.wait_for(
+            lambda: all(status == 1 and not source.endswith("-preview")
+                        for source, status, _visible
+                        in timeline.filmstrip_image_states()),
+            description="QML image URLs replaced with accurate samples",
+        )
+        assert _sample_delegate_serials(timeline) == serials
+        assert create_project_semantic_snapshot(
+            _session(window).observe().project
+        ) == snapshot
+    finally:
+        release.set()
+        window.close()
+        qt_application.processEvents()
+
+
 def _runtime_for(window: object) -> object:
     runtime = window._current_runtime()
     assert runtime is not None

@@ -16,6 +16,7 @@ use std::ffi::{c_int, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Once};
+use std::time::Instant;
 
 use ffmpeg_next as ffmpeg;
 use ffmpeg::ffi;
@@ -24,6 +25,9 @@ use pyo3::Python;
 use crate::rational::Rational;
 
 const AVSEEK_FLAG_BACKWARD: c_int = 1;
+
+/// Upper bound on decoder worker threads for one Preview session.
+const MAX_DECODER_THREADS: usize = 8;
 
 /// Configure one scaler with the first-generation source color policy.
 ///
@@ -46,6 +50,26 @@ fn configure_bt709_limited_scaler(
             1 << 16,
             1 << 16,
         );
+    }
+}
+
+/// Enable bounded codec threading before the decoder is opened.
+///
+/// `avcodec_open2` treats `thread_count == 0` as "one thread per core" and
+/// otherwise uses exactly that many; FFmpeg's own default is single-threaded,
+/// which decodes 4K H.264 far below real time and made Preview drop frames on
+/// material whose decoder is otherwise capable of the program frame rate. The
+/// count is capped so the two bounded Preview sessions cannot oversubscribe the
+/// host, and slice+frame threading is requested so both kinds of stream benefit.
+fn configure_decoder_threading(codec: &mut ffmpeg::codec::context::Context) {
+    let cores = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1);
+    let count = cores.clamp(1, MAX_DECODER_THREADS);
+    unsafe {
+        let context = codec.as_mut_ptr();
+        (*context).thread_count = count as c_int;
+        (*context).thread_type = ffi::FF_THREAD_FRAME | ffi::FF_THREAD_SLICE;
     }
 }
 
@@ -183,6 +207,20 @@ impl DecodeError {
     }
 }
 
+/// Cumulative per-stage nanoseconds for one open session.
+///
+/// Diagnostic only: it lets the performance harness attribute a Preview frame
+/// to codec decode, container I/O, the color conversion and the RGB24 copy
+/// instead of collapsing them into one wall-clock number. It never changes
+/// decoding, presentation or acceptance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StageNanos {
+    pub decode: u64,
+    pub io: u64,
+    pub convert: u64,
+    pub pack: u64,
+}
+
 /// One decoded RGB24 frame at an exact source-local presentation time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFrame {
@@ -263,6 +301,12 @@ pub struct VideoSourceSession {
     lookahead: Option<RawFrame>,
     scaler: Option<ffmpeg::software::scaling::Context>,
     scaler_key: Option<(ffmpeg::format::Pixel, u32, u32)>,
+    /// One reusable RGB24 output target. Allocating a fresh 4K frame per
+    /// conversion cost a page-fault pass over tens of megabytes on every
+    /// Preview frame; the scaler overwrites every pixel, so reuse is exact.
+    rgb_frame: Option<ffmpeg::frame::Video>,
+    rgb_key: Option<(u32, u32)>,
+    stage: StageNanos,
     cancel_flag: Option<Arc<AtomicBool>>,
 }
 
@@ -334,10 +378,12 @@ impl VideoSourceSession {
             });
         }
         let start_timestamp = stream.start_time();
-        let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+        let mut codec = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
             .map_err(|error| DecodeError::OpenFailed {
                 detail: format!("Unable to open video decoder for {media_path}: {error}"),
-            })?
+            })?;
+        configure_decoder_threading(&mut codec);
+        let decoder = codec
             .decoder()
             .video()
             .map_err(|error| DecodeError::OpenFailed {
@@ -382,6 +428,9 @@ impl VideoSourceSession {
             lookahead: None,
             scaler: None,
             scaler_key: None,
+            rgb_frame: None,
+            rgb_key: None,
+            stage: StageNanos::default(),
             cancel_flag,
         })
     }
@@ -392,6 +441,11 @@ impl VideoSourceSession {
 
     pub fn seek_count(&self) -> i64 {
         self.seek_count
+    }
+
+    /// Cumulative stage timings; see [`StageNanos`].
+    pub fn stage_nanos(&self) -> StageNanos {
+        self.stage
     }
 
     pub fn decoded_frame_count(&self) -> i64 {
@@ -426,6 +480,8 @@ impl VideoSourceSession {
         self.last_result = None;
         self.scaler = None;
         self.scaler_key = None;
+        self.rgb_frame = None;
+        self.rgb_key = None;
         if !self.packet.is_null() {
             unsafe { ffi::av_packet_free(&mut self.packet) };
             self.packet = std::ptr::null_mut();
@@ -607,9 +663,12 @@ impl VideoSourceSession {
             }
             let mut frame = ffmpeg::frame::Video::empty();
             let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
+            let receive_started = Instant::now();
             let ret = unsafe {
                 ffi::avcodec_receive_frame(core.decoder.as_mut_ptr(), frame.as_mut_ptr())
             };
+            let received = receive_started.elapsed().as_nanos() as u64;
+            self.stage.decode = self.stage.decode.saturating_add(received);
             if ret == 0 {
                 self.decoded_frame_count += 1;
                 let pts = frame.pts();
@@ -652,10 +711,15 @@ impl VideoSourceSession {
             let read_packet = move || unsafe {
                 ffi::av_read_frame(context as *mut _, packet as *mut _)
             };
+            let read_started = Instant::now();
             let read = match py {
                 Some(py) => py.detach(read_packet),
                 None => read_packet(),
             };
+            self.stage.io = self
+                .stage
+                .io
+                .saturating_add(read_started.elapsed().as_nanos() as u64);
             if read == ffi::AVERROR_EOF {
                 let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
                 let sent =
@@ -772,20 +836,42 @@ impl VideoSourceSession {
             self.scaler = Some(scaler);
             self.scaler_key = Some((format, width, height));
         }
-        let mut rgb = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::RGB24, width, height);
+        if self.rgb_key != Some((width, height)) {
+            self.rgb_frame = Some(ffmpeg::frame::Video::new(
+                ffmpeg::format::Pixel::RGB24,
+                width,
+                height,
+            ));
+            self.rgb_key = Some((width, height));
+        }
         let scaler = self.scaler.as_mut().ok_or_else(|| {
             DecodeError::ImageConversionFailed {
                 detail: "Video scaler is unavailable".to_string(),
             }
         })?;
+        let rgb = self.rgb_frame.as_mut().ok_or_else(|| {
+            DecodeError::ImageConversionFailed {
+                detail: "Video conversion target is unavailable".to_string(),
+            }
+        })?;
+        let convert_started = Instant::now();
         scaler
-            .run(frame, &mut rgb)
+            .run(frame, rgb)
             .map_err(|error| DecodeError::ImageConversionFailed {
                 detail: format!("Decoded video frame could not be converted: {error}"),
             })?;
+        self.stage.convert = self
+            .stage
+            .convert
+            .saturating_add(convert_started.elapsed().as_nanos() as u64);
         self.converted_frame_count += 1;
         let line_size = rgb.stride(0);
+        let pack_started = Instant::now();
         let payload = rgb.data(0).to_vec();
+        self.stage.pack = self
+            .stage
+            .pack
+            .saturating_add(pack_started.elapsed().as_nanos() as u64);
         Ok(DecodedFrame {
             presentation,
             width,
@@ -970,5 +1056,4 @@ mod tests {
         scaler.run(&input, &mut output).expect("scale");
         assert_eq!(&output.data(0)[0..3], &[235, 235, 235]);
     }
-
 }

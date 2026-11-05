@@ -1466,7 +1466,8 @@ Item {
                                     objectName: "timelineFilmstripImage"
                                     anchors.fill: parent
                                     visible: sampleState === "ready"
-                                    source: sampleState === "ready"
+                                        || sampleState === "preview"
+                                    source: visible
                                         ? sampleSource
                                         : ""
                                     fillMode: Image.PreserveAspectCrop
@@ -1479,12 +1480,24 @@ Item {
                                     objectName: "timelineFilmstripPlaceholder"
                                     anchors.fill: parent
                                     visible: sampleState !== "ready"
+                                        && sampleState !== "preview"
                                     color: "transparent"
                                     opacity: sampleState === "failed" ? 0.9 : 0.3
                                     border.width: 1
                                     border.color: sampleState === "failed"
                                         ? root.themeColor("error")
                                         : root.themeColor("border")
+                                }
+
+                                Rectangle {
+                                    objectName: "timelineFilmstripPreviewMarker"
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    visible: sampleState === "preview"
+                                    color: root.themeColor("accent")
                                 }
                             }
                         }

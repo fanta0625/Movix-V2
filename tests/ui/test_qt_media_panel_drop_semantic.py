@@ -451,6 +451,113 @@ def test_caption_only_timeline_never_offers_an_auto_create_ghost(
         _dispose(window, qt_application)
 
 
+def test_provisional_card_and_drop_do_not_wait_for_full_scan(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Post-import cards and placement stay usable during full verification."""
+    from threading import Event
+
+    import movix.media.observation_owner as owner_module
+    from movix.core import MediaValidationState
+    from movix.media import (
+        CadenceProbeMode,
+        adapt_probe_to_expected_media_baseline,
+        import_probed_asset,
+        probe_local_media,
+    )
+    from tests.core.support import local_media_target, make_empty_project
+
+    media_path = (_FIXTURES / "av_sync_preview.mp4").resolve()
+    project = make_empty_project(name="Pending drop", project_id="pending-drop")
+    quick = probe_local_media(
+        media_path, cadence_probe_mode=CadenceProbeMode.NONE
+    )
+    stat = media_path.stat()
+    baseline = adapt_probe_to_expected_media_baseline(
+        quick,
+        file_identity=f"{stat.st_dev}:{stat.st_ino}",
+        size_bytes=stat.st_size,
+        modified_time_ns=stat.st_mtime_ns,
+    )
+    asset = import_probed_asset(
+        project, quick, asset_id="pending-video", name="Pending video",
+        semantic_media_target=local_media_target(str(media_path)),
+        expected_media_baseline=baseline,
+    )
+    project_path = tmp_path / "pending-drop.movix"
+    project_path.write_bytes(project_to_bytes(
+        project,
+        target_context=ProjectDocumentContext(
+            _flavor(), str(project_path.resolve()).replace("\\", "/")
+        ),
+    ))
+    started = Event()
+    release = Event()
+    full_scans: list[object] = []
+    real_observe = owner_module.observe_media_target
+
+    def observe(*args, **kwargs):
+        if kwargs.get("cadence_probe_mode") is CadenceProbeMode.FULL_SCAN:
+            full_scans.append(args[1])
+            started.set()
+            cancel = kwargs.get("cancel_event")
+            while not release.is_set() and not (
+                cancel is not None and cancel.is_set()
+            ):
+                release.wait(0.01)
+        return real_observe(*args, **kwargs)
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_path)
+        panel = driver.media_panel()
+        timeline = driver.timeline()
+        driver.wait_for(started.is_set, description="background full scan")
+        panel.wait_for_thumbnail(asset.id, "ready")
+        panel.assert_thumbnail_visible(asset.id)
+        assert panel.row(asset.id).status_token == "verifying"
+        assert not release.is_set()
+        assert (
+            _session(window).observe().project.get_asset(asset.id)
+            .validation.state is MediaValidationState.FULL_SCAN_PENDING
+        )
+        target = timeline.canvas_global_point(Time.seconds(3))
+        panel.drag_asset_to(asset.id, target)
+        driver.wait_for(
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="drop commits before full verification completes",
+        )
+        state = _session(window).observe()
+        assert state.editing.history.entry_count == 1
+        assert state.project.get_asset(asset.id).validation.state is (
+            MediaValidationState.FULL_SCAN_PENDING
+        )
+        assert not release.is_set()
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: not timeline.rendered_card_keys(),
+            description="undo provisional placement",
+        )
+        release.set()
+        driver.wait_for(
+            lambda: _session(window).observe().project.get_asset(asset.id)
+            .validation.is_full_scan_ready,
+            description="background verification completes",
+        )
+        panel.wait_for_thumbnail(asset.id, "ready")
+        driver.wait_for(
+            lambda: panel.row(asset.id).status_token == "match",
+            description="card accepts full evidence without a second scan",
+        )
+        assert len(full_scans) == 1
+    finally:
+        release.set()
+        _dispose(window, qt_application)
+
+
 def test_drop_on_empty_timeline_creates_tracks_and_places_at_zero(
     qt_application: object,
     tmp_path: Path,

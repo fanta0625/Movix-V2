@@ -68,6 +68,7 @@ from movix.media import (
     AssetObservedMedia,
     AssetUnavailableMedia,
     AssetUnresolvedMedia,
+    CadenceProbeMode,
     ExpectedAssetMediaBaselineView,
     ExpectedMediaLocation,
     MediaBaselineChanged,
@@ -1545,6 +1546,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         if project.id != self._project.id:
             raise ValueError("Media Panel Project identity cannot change")
         previous = self._project
+        previous_assets = {asset.id: asset for asset in previous.assets}
         self._project = project
         self._project_revision = _revision(project_revision, "project_revision")
         previous_facts = {
@@ -1556,13 +1558,26 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             asset.id
             for asset in project.assets
             if previous_facts.get(asset.id) != _media_facts(asset)
+            or previous_assets[asset.id].validation != asset.validation
         }
         # A *newly added* Asset is the ordinary import path: it must be allowed
         # to reuse an unchanged file's retained observation (importing the same
-        # file twice is the documented reuse win). Only an already known Asset
-        # whose media facts changed is a Relink/Replace/Stream Reselect.
+        # file twice is the documented reuse win). Completing background
+        # verification upgrades evidence for the same target; it must reuse
+        # that completed observation rather than start another full scan.
         relinked = {
-            asset_id for asset_id in changed if asset_id in previous_facts
+            asset.id
+            for asset in project.assets
+            if asset.id in changed and asset.id in previous_assets
+            and previous_facts[asset.id] != _media_facts(asset)
+            and not (
+                not previous_assets[asset.id].validation.is_full_scan_ready
+                and asset.validation.is_full_scan_ready
+                and previous_assets[asset.id].semantic_media_target
+                == asset.semantic_media_target
+                and previous_assets[asset.id].confirmed_stream_ids
+                == asset.confirmed_stream_ids
+            )
         }
         # A Project edit that does not change any Asset media fact (for example
         # a Timeline move) must keep every already accepted observation,
@@ -2608,6 +2623,11 @@ def _request_for_asset(
             target.resolved_location_key,
         ),
         scope=scope,
+        cadence_probe_mode=(
+            CadenceProbeMode.FULL_SCAN
+            if force_refresh or asset.validation.is_full_scan_ready
+            else CadenceProbeMode.NONE
+        ),
         force_refresh=force_refresh,
     )
 
@@ -3138,7 +3158,7 @@ def _representative_thumbnail_request(
         cancelled=False,
         checking=False,
     )[0]
-    if status_token not in {"unverified", "match"}:
+    if status_token not in {"unverified", "verifying", "match"}:
         return None
     stream = _single_confirmed_video_stream(asset)
     observation = member.result

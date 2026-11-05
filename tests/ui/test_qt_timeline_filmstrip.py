@@ -264,7 +264,13 @@ def test_real_filmstrip_samples_reach_the_qml_leaf(qt_application: object) -> No
 
         for token, subscription in runtime._filmstrip_subscriptions.items():
             assert _filmstrip_token(subscription.request.identity) == token
-            assert runtime._filmstrip_requests[token] == subscription.request
+            expected = runtime._filmstrip_requests.get(
+                token
+            ) or runtime._filmstrip_prefetch_requests.get(token)
+            assert expected == subscription.request
+            assert (token in runtime._filmstrip_requests) != (
+                token in runtime._filmstrip_prefetch_requests
+            )
         # Every sample stays traceable to its own Clip mapping and the
         # Project is never mutated by derived work.
         assert project.timeline.duration == (
@@ -577,7 +583,13 @@ def test_filmstrip_late_result_after_revoke_never_publishes_ready(
         assert runtime._filmstrip_subscriptions
         for token, subscription in runtime._filmstrip_subscriptions.items():
             assert _filmstrip_token(subscription.request.identity) == token
-            assert runtime._filmstrip_requests[token] == subscription.request
+            expected = runtime._filmstrip_requests.get(
+                token
+            ) or runtime._filmstrip_prefetch_requests.get(token)
+            assert expected == subscription.request
+            assert (token in runtime._filmstrip_requests) != (
+                token in runtime._filmstrip_prefetch_requests
+            )
         runtime.revoke(stale=True)
         release.set()
         for _ in range(120):
@@ -1347,13 +1359,34 @@ def test_unrelated_move_keeps_unaffected_clip_images_without_redecode(
     render_owner, adapter = _rendered_timeline(project)
 
     decoded_paths: list[str] = []
+    decoded_samples: list[tuple[str, Time]] = []
     original_init = VideoSampleDecoder.__init__
+    original_decode_at = VideoSampleDecoder.decode_at
+    original_decode_preview = VideoSampleDecoder.decode_keyframe_preview
 
     def counting_init(self, source, cancel_event):
         decoded_paths.append(source.target.normalized_absolute_path)
         original_init(self, source, cancel_event)
 
+    def counting_decode_at(self, source_time):
+        decoded_samples.append(
+            (self._source.target.normalized_absolute_path, source_time)
+        )
+        return original_decode_at(self, source_time)
+
+    def counting_decode_preview(self, source_time):
+        decoded_samples.append(
+            (self._source.target.normalized_absolute_path, source_time)
+        )
+        return original_decode_preview(self, source_time)
+
     monkeypatch.setattr(VideoSampleDecoder, "__init__", counting_init)
+    monkeypatch.setattr(VideoSampleDecoder, "decode_at", counting_decode_at)
+    monkeypatch.setattr(
+        VideoSampleDecoder,
+        "decode_keyframe_preview",
+        counting_decode_preview,
+    )
 
     observation_owner = MediaObservationOwner(max_workers=2)
     filmstrip_owner = TimelineFilmstripOwner()
@@ -1381,7 +1414,10 @@ def test_unrelated_move_keeps_unaffected_clip_images_without_redecode(
             qt_application,
             lambda: bool(runtime._filmstrip_requests)
             and set(runtime._filmstrip_requests)
-            <= set(runtime._filmstrip_images),
+            <= {
+                token for token, state in runtime.filmstrip_snapshot()
+                if state == "ready"
+            },
             timeout=20.0,
         )
         before_images = dict(runtime._filmstrip_images)
@@ -1392,6 +1428,7 @@ def test_unrelated_move_keeps_unaffected_clip_images_without_redecode(
             1 for path in decoded_paths if path == film_path
         )
         assert film_decodes_before >= 1
+        before_decodes = len(decoded_samples)
 
         # Move the unrelated second Clip: its source mapping is unchanged, but
         # the untouched first Clip must not reload or lose its pixels.
@@ -1421,10 +1458,20 @@ def test_unrelated_move_keeps_unaffected_clip_images_without_redecode(
             runtime._filmstrip_images[token] is before_images[token]
             for token in film_tokens
         )
-        assert (
-            sum(1 for path in decoded_paths if path == film_path)
-            == film_decodes_before
-        )
+        # No visible sample of the untouched Clip is decoded again. Neighbour
+        # prefetch may decode *other* source times; it must never re-decode a
+        # cell that already has accepted pixels.
+        visible_times = {
+            request.identity.source_presentation_time
+            for request in runtime._filmstrip_requests.values()
+            if request.identity.asset_id == "asset-film"
+        }
+        redecoded = {
+            source_time
+            for path, source_time in decoded_samples[before_decodes:]
+            if path == film_path and source_time in visible_times
+        }
+        assert redecoded == set()
     finally:
         runtime.close()
         _close_filmstrip_owner(filmstrip_owner)
@@ -1511,6 +1558,9 @@ def test_scrollbar_steps_never_blank_ready_samples_mid_operation(
             qt_application,
             lambda: adapter._filmstrip_image_token_count >= 2,
         )
+        # Provider images may still be temporary previews. This regression
+        # specifically verifies that accurate pixels survive a scroll.
+        _wait_until(qt_application, lambda: bool(_live_ready_tokens(runtime)))
         retained_start = _live_ready_tokens(runtime)
         assert retained_start
         previous = retained_start
@@ -1961,6 +2011,14 @@ def test_valid_observation_after_changed_resamples_filmstrip(
             lambda: adapter._filmstrip_image_token_count >= 1,
         )
         assert "asset-film" in runtime._accepted_media
+        _wait_until(
+            qt_application,
+            lambda: any(
+                sample.state == "ready"
+                for visual in runtime.filmstrip_visuals
+                for sample in visual.samples
+            ),
+        )
         assert any(
             sample.state == "ready"
             for visual in runtime.filmstrip_visuals

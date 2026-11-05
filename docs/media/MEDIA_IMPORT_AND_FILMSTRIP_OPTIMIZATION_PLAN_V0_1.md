@@ -1,9 +1,12 @@
 # Media Import 与 Timeline Filmstrip 优化计划 v0.1
 
-状态：**PARTIAL（2026-11-03 实测后更新）**：已交付与现行契约兼容的调度/解码优化（见 §9）；
-provisional observation 与首次导入去重仍是未决 FRONTIER（§7）。本文是开发计划，不改变
-`MEDIA_PROBE_IMPORT_V0_1.md`、`TIMELINE_FILMSTRIP_SAMPLING_V0_1.md` 与
-`EXPECTED_MEDIA_BASELINE_V0_1.md` 的已写定契约；已交付项已同步回各自 owner 文档。
+状态：**PARTIAL（2026-11-06 实测后更新）**：§9–§11 的导入、临时图铺满与调度优化已交付；
+§12 交付交互优先调度、相邻视口预取与后台解码线程上限（并已勘误其 318 ms/铺满与“播放边界”结论）；
+§13 消除证据确认的合成器与跨语言冗余拷贝、落实全局交互优先协调，并用正式 Preview 路径复测 4K 30 fps；
+§14 收口 1920×1080 工程播放（轴对齐缩放与精确对半内核，compose 12.0 → 5.8–6.2 ms，30 s×6 进程达标）。
+仍未达成的是跨语言共享缓冲协议、原生侧约 8–10 ms 未细分开销与合成器 SIMD。
+本文是开发计划，不改变 `MEDIA_PROBE_IMPORT_V0_1.md`、`TIMELINE_FILMSTRIP_SAMPLING_V0_1.md`
+与 `EXPECTED_MEDIA_BASELINE_V0_1.md` 的已写定契约；已交付项已同步回各自 owner 文档。
 
 ## 1. 用户问题
 
@@ -388,9 +391,9 @@ Windows / Python 3.13.14 / PyAV 17.1.0，cold 进程；quick index 取 5 次，�
 | filmstrip 滚动 12 s 后新视口完成（旧视口立即撤销） | 2.51 s，期间取消 4 个订阅 |
 | decoder 打开次数（10 可见样本 + 滚动后 4 样本） | 1 |
 
-结论：编辑路径（导入 → 卡片 → 拖入 → 首帧 → filmstrip）已在亚秒到秒级；此前的主要体验差距是
-「Preview 可播放」必须等 50 s 完整校验 —— 正是 §11.3 要求先评估的门禁，现按数据改为按需 PTS
-播放（Preview 与卡片索引同量级可用，Export 仍要求完整证据）。
+结论：这些数字只覆盖本表的 6 s 可见窗口，不能推断 120 s 等宽视口的影片带性能。
+Preview 已改为按需 PTS 播放，Export 仍要求完整证据；输入颜色确认等独立门禁仍生效。
+用户宽视口的慢加载复现与渐进首屏方案见 §11.5。
 
 ### 11.3 与 FilmCraft 的比较缺口（未关闭）
 
@@ -407,3 +410,309 @@ FilmCraft 构建 + 同一 4K 素材 cold/warm 各 5 次记录，按交互指标�
   滚动/缩放测量为条件重开。
 - **磁盘级 filmstrip 缓存与跨重启复用**：仍需容量与失效政策（Filmstrip Contract §11）。
 - **代理媒体、以 header 事实充当完整 cadence、双 decoder owner、fallback**：不在路线内。
+
+### 11.5 宽视口首次加载：临时关键帧铺满后自动精修（2026-11-04）
+
+用户明确选择「接受附近关键帧临时缩略图，优先快速铺满，随后自动替换为准确图片」。
+本条替代先前首屏必须直接得到准确图片的限制；最终准确证据与播放/编辑/导出精度不变。
+Product `MA-SC-052`、`TE-REQ-121` 与 [Filmstrip Contract §3/§5/§6/§8](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)
+同步定义以下单一路线，不增加 Project 字段或 decoder owner：
+
+- 正式 Timeline 请求 `progressive=True`。同一 work 先按 keyframe-only 策略交付标记为临时的图片，
+  保留请求时刻与实际关键帧 PTS；临时图不进入准确 LRU，不作为 `READY` 证据。
+- 整组临时图交付后，同一 work 重新排队精修；等待中的临时图阶段优先，同阶段内按 P0/P1。
+  每阶段结束释放 decoder，复用仍经原有暖池与 revision 重验；准确阶段恢复原策略并重新 seek。
+- QML 临时图显示强调色小圆点。精修图片使用不同 URL 原位替换，圆点消失、delegate 不重建；
+  精修失败诚实显示失败占位。离开视口/失效/关闭立即撤销接受权，迟到结果不复活。
+- 临时图在工程刷新后仍有效时可继续展示，但必须重新订阅精修，不能因已有图片停在临时状态。
+
+同机同素材、10 个 cell 中心 `6,18,…,114 s` 的解码层诊断：原准确路径约 **15 s**；
+关键帧临时图路径约 **0.65 s**（单格约 51–56 ms）。线程数增加仍需约 11 s，不能解决首屏；
+D3D11 实验也仍约 7 s，未纳入生产实现。
+
+生产 owner 两阶段路径（含缩放、P0/P1 与交付，新建 owner/空 owner cache，OS 文件缓存未清空）
+另测三次：首图 **222.94 / 207.45 / 240.71 ms**，可见集铺满 **920.13 / 906.10 / 950.63 ms**，
+准确精修完成 **17.24 / 17.74 / 18.81 s**；每次只打开一个 decoder。
+再以同文件真实 `FULL_SCAN` 并发测一次：首图 **256.35 ms**、可见集铺满 **1171.47 ms**、
+准确精修 **23.19 s**，仍只打开一个 filmstrip decoder；精修结束时 FULL_SCAN 仍在运行。
+这些诊断数字不含 Qt 窗口显示耗时，不能宣称 FilmCraft 性能等效。
+正式 owner 级测量工具新增 `timeline_progressive_filmstrip`，分别记录首图、可见集铺满与准确完成，
+建议按 `--visible-seconds 120 --filmstrip-samples 10` 复测；真实 QML 两阶段自动验收见 Filmstrip Contract §10。
+物理窗口/DPI/严格计时与 §11.3 同机 FilmCraft 对照继续未完成。
+
+## 12. 连续滚动、拖动与播放的交互优先调度（2026-11-05 交付）
+
+状态：**DELIVERED（实现 + 确定性回归 + 同机真实素材测量）**；§11 的“铺满 1.17 s”只证明宽视口
+**首屏**时间，不能代表连续滚动、缩放、拖动与播放流畅。本节记录用户指出的真实调度缺陷、修复与
+仍未达到的目标。规范文本由 [Filmstrip §4.2/§6/§7](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md) 与
+[Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有。
+
+### 12.1 已复现并修复的调度缺陷
+
+| 缺陷 | 根因 | 修复 |
+| --- | --- | --- |
+| 一个 work 连续处理整组 identity，滚动后仍占用唯一 worker | work 只有 `cancel_event` 与整组 identity，中途无让出点 | 每交付一个 identity 后比较等待队列的**秩** `(phase, priority)`；存在更优 work 时释放 decoder、把自身放回队列尾部并让出执行槽，不交付失败、不取消订阅 |
+| 滚动后只要还有一个重叠订阅，整个旧 work 继续运行 | 只有 `work.subscribers` 为空才 `cancel_event` | 逐 identity 检查“是否仍被本 work 的订阅者需要”；已撤销的 cell 不进 decoder，work 只解码仍可见部分 |
+| 已取消格子仍可能继续解码 | 同上，取消只撤接受权 | 同上；恢复的 work 跳过 `work.decoded` 中已交付 identity，不重复工作 |
+| 新视口临时图排在旧视口精修与无效解码之后 | 队列只按 P0/P1 排序，运行中的整组精修不被打断 | 秩的首分量是**阶段**：仍欠临时图的 work 先于任何精修 work；配合上面的让出点，新视口首图最多等一次已在飞的解码 |
+
+确定性回归（`tests/media/test_timeline_filmstrip.py`）：
+`test_revoked_cells_stop_decoding_after_an_overlapping_subscription_remains`、
+`test_running_refinement_yields_to_a_new_viewports_preview`（断言解码顺序为旧视口 4 张临时图 → 在飞的一次
+准确解码 → 新视口临时图 → 旧视口其余准确解码）、`test_prefetch_work_never_precedes_the_visible_viewport`。
+三者在旧实现上失败、在新实现上通过。
+
+### 12.2 相邻视口预取
+
+`_TimelineRenderProjection` 的每个 filmstrip plan 现在给出可见窗口两侧各至多 6 个**同一 source 网格**的
+`prefetch_cells`；Qt runtime 用 `PREFETCH`（P2）订阅解码，不投影给 leaf、不保存 `QImage`、不计入“铺满”，
+视口变化即 `mark_stale`。像素只进入 owner 的 LRU，因此回到已加载区域是缓存命中（后台 revision 复核 +
+立即交付），而不是重新解码。预取绝不与可见视口共用解码游程（分组键带 `prefetch` 后缀）。
+
+### 12.3 后台线程上限与并发实测（2026-11-05 记录，2026-11-06 勘误）
+
+`movix.media._decode_budget` 当时只提供 `max(1, min(4, cpu//3))` 的**单个后台 decoder 的 codec 线程上限**，
+由物理 `FULL_SCAN`（`_pyav._probe_video`）与 Timeline/缩略图取样 decoder（`_frame_sampling.VideoSampleDecoder`）
+各自应用。它**不是全局并发预算**：两个后台 decoder 仍然叠加，Preview 的 native session 也不受它约束。
+真正的全局协调规则见 §13.3。
+
+同机、同素材（`屏幕录制 2026-11-01 135759.mp4`，4K 30 fps，1.02 GB）、120 s 可见窗口 10 个 cell、
+一次性冷进程内的三次对照（`tests/.tmp/perf-fix-20261105/measure_concurrent*.py`，工具临时脚本，未提交）：
+
+| 场景 | 首图 | 可见集铺满 | 准确精修完成 | FULL_SCAN 墙钟 |
+| --- | --- | --- | --- | --- |
+| 空闲（无后台扫描） | 318 ms | 1283 ms | 20.7 s | — |
+| 扫描 6 线程（改动前的上限） | 1496 ms | 3420 ms | 41.9 s | 66.9 s |
+| 扫描 4 线程（选定上限） | 259 ms | 1354 ms | — | 59.8 s |
+| 扫描 1 线程 | 517 ms | 2645 ms | 114 s | 159 s |
+
+结论：干扰主要来自**解码线程竞争**而非磁盘；把单个后台 decoder 限制到 4 线程让并发首图回到 259 ms，
+代价是完整校验约 +28% 墙钟；1 线程虽然首图更慢但把扫描拖到 159 s，不采用。
+
+勘误：本表空闲行的 **首图 318 ms 当时并未达到 §6 的 ≤300 ms 目标**，本节与 §12 标题的“已交付”只表示
+调度/预取实现完成，不表示宽视口首屏指标达成；可见集铺满 1283/1354 ms 同样没有达到 ≤1 s。两项指标在
+§13.2 用同一素材复测（首图 153.6–159.4 ms、铺满 642.8–671.7 ms 空闲；786.4–902.8 ms 并发扫描）后
+才达成，且仍受下文证据边界约束。
+
+### 12.4 Preview 播放吞吐实测（含被否决的路线，2026-11-06 勘误）
+
+当时的 `preview_playback` 阶段测量的是 `open_preview_video_session`——它只服务转场准入，**不是正式
+Preview 播放路径**。正式 Workspace Preview 由 Rust `NativeVideoExecutor` 解码、共享 compositor 合成后
+再交给 Qt；因此下表数字**低估**了真实 Preview 成本，不能作为 Preview 吞吐结论：
+
+| 当时测量的边界 | 每帧 p50 | 折算 | 30 fps 预算 33.3 ms |
+| --- | --- | --- | --- |
+| 4K 3840×2088 30 fps（`open_preview_video_session`，非播放路径） | 50.2 ms（三次中位） / 59.5 ms（改动前） | 20 fps | 不满足 |
+| 1280×720 25 fps（同一非播放路径） | 3.9 ms | 257 fps | 满足 |
+
+该阶段已改为测量正式路径（`NativeVideoExecutor` + `movix.ui.qt.real_media._build_qt_frame` + 监视器缩放
+绘制），并输出 executor 的分段计数器；真实播放数据与结论见 §13.1。
+
+已交付的解码层改动仍然有效：native 解码 session 在 `avcodec_open2` 之前显式设置 bounded codec threading
+（`thread_count = clamp(cores, 1, 8)`、`FF_THREAD_FRAME | FF_THREAD_SLICE`），并复用 RGB24 输出帧。
+
+被否决的路线（有测量支撑，不要重复试验）：
+
+- **硬件解码**：本机 PyAV `d3d11va` 对同一 4K 素材为 **41.3 ms/帧**，而同一 FFmpeg 软件解码为
+  **24.1 ms/帧**（NV12 回读 + 转换开销大于解码收益）。因此本轮不引入第二个 backend、不增加硬件能力选择
+  shadow owner；仅当目标素材是软件解码难以实时的 codec（如 10-bit HEVC/AV1）时才值得重开。
+- **降低 Preview 分辨率**：全局在解码后降采样会改变 zoom/crop 后的可见细节，属于产品画质决策；
+  本轮不采用，先记录阈值条件（见 §13.4）。
+
+### 12.5 未达标与下一步条件（2026-11-06 更新）
+
+本节原结论已由 §13 取代：4K 30 fps 连续播放的剩余开销在 §13.1 逐段测量后被确认主要在原生合成器的
+逐像素路径与跨语言 24 MB 拷贝，两步消除后本机 4K 画布 1:1 播放达到 **37.7 fps（p50 26.5 ms，p95
+29.2–30.7 ms）**；并发完整校验下 Timeline 可见集铺满 **786.4–902.8 ms**，两项目标达成。仍未达成的
+是 1080p 画布下的 4K 源重采样播放（p95 36.0 ms）与 §13.4 列出的剩余条件。
+
+## 13. 播放数据传递与交互优先并发（2026-11-06 交付）
+
+状态：**DELIVERED（实现 + 聚焦回归 + 同机真实素材测量）**。录制素材同 §12：
+`C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`，3840×2088、30 fps、1.02 GB、H.264。
+规范文本由 [Filmstrip §6](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md) 与
+[色彩契约 §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有。
+
+### 13.1 正式 Preview 逐段测量与冗余拷贝消除
+
+测量对象是唯一正式路径：`NativeVideoExecutor`（decode → YUV→RGB24 → 共享 compositor）→
+`movix.ui.qt.real_media._build_qt_frame`（payload 交接 + QImage）→ 监视器缩放绘制。
+工具为 `tools/perf/media_interaction_baseline` 的 `preview_playback` 阶段（已改为驱动该路径），
+分段数字取自 executor 的诊断计数器 `stage_decode/io/convert/pack/compose`。
+
+冷/热定义：cold = 新进程 + 新建 executor 的第一帧（含容器打开与首次 seek，p50 214–228 ms）；
+warm = 同进程其后 89 帧。3 个独立冷进程 × 90 帧，4K 画布 1:1，监视器视口 1280×720，`QGuiApplication`
+offscreen，PyAV 17.1.0 / Python 3.13.14：
+
+| 场景 | total p50 | total p95 | 折算 | 结论 |
+| --- | --- | --- | --- | --- |
+| 4K 画布 1:1，空闲（3 次） | 26.45 / 26.56 / 26.44 ms | 29.20 / 30.12 / 30.69 ms | 37.7–37.8 fps | 达成 33.3 ms 预算 |
+| 4K 画布 1:1，并发 `FULL_SCAN`（3 次） | 27.60 / 27.03 / 26.77 ms | 30.58 / 29.32 / 29.74 ms | 36.2–37.4 fps | 达成，扫描不影响播放 |
+| 4K 画布 1:1，33.3 ms 节拍 120 帧 | 27.17 ms（+扫描 27.46） | 29.87（+扫描 29.62） | 36.8 fps | 每帧都在 33.3 ms 内完成：节拍余量 p50 5.35 ms、p95 7.66 ms，除冷启动首帧（216–228 ms）外无迟到帧 |
+| 1080p 画布，4K 源 1/2 缩放，空闲 | 29.87 ms | 36.00 ms | 33.5 fps | p95 未达 33.3 ms |
+| 1080p 画布，同上，并发扫描 | 31.97 ms | 35.93 ms | 31.3 fps | p95 未达 33.3 ms |
+
+4K 画布 1:1 的 warm 分段（每帧，executor 三次中位）：container I/O 0.13 ms、YUV→RGB24 3.42–3.45 ms、
+RGB24 打包拷贝 3.42–3.51 ms、共享 compositor 2.37–2.49 ms、原生侧合计 18.0–18.3 ms；Qt 桥接
+（payload 交接 + QImage 构建）4.25–4.30 ms；监视器缩放绘制 3.75–4.03 ms。原生侧约 8.8 ms 落在
+`avcodec_send_packet`/队列等待上（帧线程化解码的等待发生在这里，不是 `avcodec_receive_frame`），
+本轮的计数器不细分该边界。
+
+改动前同一 harness（4K 画布 1:1）测得：原生侧 71.6 ms，其中 compositor **51.8 ms**；Qt 桥接 19.7 ms
+（含一次多余的 payload 读取）+ 监视器绘制 4.4 ms。证据确认的冗余与消除：
+
+| 冗余 | 证据 | 处理 |
+| --- | --- | --- |
+| 单层满画布 1:1 也走逐像素 f64 双线性路径 | compositor 51.8 ms/帧；同一采样在 scale=1、position=0、PAR=1、无旋转/镜像/crop 时每个画布像素中心精确落在自身像素、四个权重为 (1,0,0,0) | `compose_single_layer` 增加 `identity_single_layer` 快速路径：满足全部恒等条件时按行段 `copy_from_slice`，opacity≠1 时沿用同一 `clamp_round_half_up(source*opacity)` 公式。2.37–2.49 ms/帧 |
+| `prepare_layer` 无条件 `layer.raster.clone()` + `mapped_payload.to_vec()`（每帧两次 24 MB 克隆） | 两处都在未启用 display transform/grade/LUT/effects 时仍是**整帧拷贝** | `PreparedLayer.payload: Cow<'_, [u8]>`：未变换时借用解码栅格，只有真正改变像素的阶段才拥有新缓冲 |
+| Qt 侧 `bytes(delivery.payload)` 与 `QImage(...).copy()`：每帧两份 24 MB | 4K payload 的 Rust `bytes` getter 8.5–21.8 ms（随分配状态波动，且 `QImage.copy()` 另加 3.8 ms） | 新增 `NativeVideoDelivery.payload_array`：`PyByteArray::new` **仍把 Rust payload 复制一次**（4K 实测 3.9 ms），`QImage` 直接包装该 bytearray 并删除 `.copy()`。消除的是**随后的 QImage 拷贝**，不是 Rust→Python 的那一次复制 |
+
+缓冲区生命周期/线程安全不变式：`payload_array` 由 `PyByteArray::new` 从 Rust `Delivery.payload` 复制
+生成，**这一次 Rust→Python 复制仍然存在**（Rust 侧缓冲随后释放），因此每次交付得到的是独立的 Python
+bytearray，既不与上一帧共享，也不会被后续交付覆写。`QImage` 只持有该缓冲的裸指针、不拥有所有权；
+`QtAVPreviewFrame` 同时保存 `image` 与该 bytearray（`raster` 字段），所以缓冲寿命恰好覆盖所有仍可能读取
+这张图像的地方（面板只保留最新一帧并立即转成 `QPixmap`）。Qt 桥接是唯一读取者且从不写入，bytearray 的
+Python 可变性因此不构成产品语义。接受权仍由 generation/serial/`_qt_av_frame_matches_state` 决定，
+迟到结果照旧丢弃。
+
+### 13.2 Timeline 宽视口首屏与铺满（无扫描 / 并发扫描）
+
+`tools/perf/media_interaction_baseline`（`--visible-seconds 120 --filmstrip-samples 10`，cell 中心
+6/18/…/114 s，缩略图 96×54，新建 owner + 空 owner cache，OS 文件缓存未清空，每场景 3 次冷进程）：
+
+| 场景 | 首图 | 可见集铺满 | 准确精修完成 | decoder opens |
+| --- | --- | --- | --- | --- |
+| 空闲 | 153.6 / 156.2 / 159.4 ms | 642.8 / 649.3 / 671.7 ms | 11.52 / 11.73 / 11.77 s | 1 |
+| 并发真实 `FULL_SCAN` | 177.6 / 205.2 / 206.1 ms | 786.4 / 851.8 / 902.8 ms | 12.90 / 12.91 / 13.41 s | 1 |
+
+两次都满足 ≤300 ms 首图与 ≤1 s 铺满；并发扫描相对空闲只增加约 24 % 铺满时间与约 11 % 精修时间。
+临时图→准确图、逐 identity 撤销、执行槽让出、暖 decoder 与 LRU 复用语义未变。
+
+### 13.3 交互优先的总并发协调（真正的全局规则）
+
+§12.3 的每个 decoder 线程上限**不是**全局预算。本轮在同一既有 owner
+（`movix.media._decode_budget`，现在是 `movix.media` 的公开协调面）中落实唯一的交互优先规则：
+
+- `InteractiveDecodeLease`（`interactive_decode_priority(reason)`）表示“有一个交互解码正在进行”；
+  它只是运行期状态，不进入 Project/history/dirty/revision/observation，也不写任何文档字段。
+- `wait_for_background_decode_turn(max_wait=0.25 s)`：任何后台解码步骤在开始前调用；有交互租约时等
+  到租约释放或上界到期再继续。上界保证长时间播放只降低后台速率、不会让完整校验永久停滞。
+- 交互侧：正式 Preview 在 Qt 解码桥上按每个在飞 authoritative 请求持有一个租约（frame/error/
+  finished/cancel/close 都会释放）；Timeline 可见（P0/P1）与预取（P2）work 每次解码步骤持租约，
+  其中 P2 预取先申请后台回合再持租约。
+- 后台侧：物理 `FULL_SCAN`（`_pyav._probe_video`，每 15 帧一个门）、代表缩略图与 Timeline 预取都
+  经过该门。Per-decoder 线程上限仍然保留，但它只约束“一个后台 decoder 能用多少线程”。
+- 诊断：`decode_priority_snapshot()` 返回活动租约数、累计申请数、后台让位次数与累计让位秒数；
+  仅用于测量，不是产品状态。
+
+确定性回归：`tests/media/test_decode_budget.py`（租约/让位/上界/幂等/上下文释放）、
+`tests/media/test_decode_priority_coordination.py`（可见 work 持租约、预取与 `FULL_SCAN` 让位、
+真实扫描线程在租约期间不推进）、`tests/ui/test_qt_media_priority_semantic.py`（真实 Workspace
+播放期间存在租约、暂停与关闭标签后归零、滚动离开再返回从 owner 缓存恢复）。
+
+### 13.4 未达标与剩余瓶颈（测量确认）
+
+- ~~1080p 画布下的 4K 源重采样播放未达成~~：§14 已用有像素级等价证明的轴对齐缩放路径收口
+  （compose 12.0 → 5.8–6.2 ms，warm p99 ≤ 30.1 ms，超预算 ≤ 0.11 %）。
+- **跨语言 24 MB 边界仍是每帧固定成本**（3.9–4.3 ms 拷贝 + 分配）：要进一步降低只能改成共享缓冲
+  所有权协议（谁拥有、何时可覆写、迟到消费者如何处理），属跨语言契约变更，需单独决定。
+- **约 8.8 ms 原生侧未细分开销**位于 `avcodec_send_packet`/队列等待，当前计数器不区分它与 seek；
+  若要让 10-bit HEVC/AV1 或更高帧率素材也实时，需先补这一层的分段测量。
+- 代理媒体与硬件解码维持 §12.4 的否决结论：本素材软件解码可实时，不引入第二产品路径。
+- 依旧未覆盖：物理窗口/DPI/RHI/严格 present、物理声音、FilmCraft 同机对照、磁盘级缩略图缓存
+  （按用户判断后置，不解决首屏铺满与播放吞吐）。
+
+## 14. 1080p 工程播放收口：轴对齐缩放与精确对半内核（2026-11-06 交付）
+
+状态：**DELIVERED（实现 + 像素等价回归 + 同机 6×30 s 真实素材测量）**。素材同 §13：
+`C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`，3840×2088、30 fps、1.02 GB、H.264；
+工程画布 **1920×1080**，Clip `scale = 1/2`（等比缩放填入 1080p 画布，即用户常用设置）。
+规范文本由 [Effects / Compositing Contract §6.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有。
+
+### 14.1 现有依赖评估（先说结论：不能复用）
+
+共享 compositor 的取样由 Contract 固定：每画布像素中心逆映射到连续源栅格坐标、四个固定 tap、
+透明边界不钳制、coverage 归一化、`alpha = coverage · opacity`、仅最后一次性 `round_half_up`。
+项目唯一可用的缩放依赖是 FFmpeg/libswscale（经 `ffmpeg-next`, 现有 decode 颜色转换已在用）。
+同机、同一 3840×2088 合成栅格、同一 1920×1080 目标逐字节比较：
+
+| 实现 | 与 Contract 取样的差异 | 同条件耗时（含 Python 入口开销） |
+| --- | --- | --- |
+| libswscale（PyAV `VideoFrame.reformat`，bilinear） | **6 183 264 / 6 220 800 字节不同（99.4%），max |Δ| = 223** | 25.1 ms |
+| 共享 compositor（本契约实现） | 参考实现本身 | 15.9 ms |
+
+即 libswscale 既不是同一组像素（边缘钳制、定点系数、内部 YUV 往返），也不更快，因此本轮**不引入**
+第二套缩放实现，也没有新增依赖。证据脚本：`tests/.tmp/perf-close-20261105/evaluate_scaling_dependency.py`。
+
+### 14.2 实现（三处，均不改变像素）
+
+| 改动 | 等价性论证 | 效果（3840×2088 → 1920×1080） |
+| --- | --- | --- |
+| 轴对齐可分离循环：逐列预计算 `(x0, fx, 1-fx)`、逐行预计算 `fy`，每行只读取一次上下两条源行段；`coverage` 恰为 `1.0` 时省去 `sum / coverage`（IEEE-754 中除以精确 1.0 是恒等） | 权重表达式、累加顺序、`alpha = coverage · opacity`、唯一一次 `clamp(floor(v + 1/2))` 与规范公式逐字相同；除法只在除数为精确 1.0 时省去 | 12.0 → 10.0 ms |
+| 行段 worker 上限由固定 4 提高到 `min(可用 CPU 数, 8)`（`MAX_ROW_WORKERS`）；输出 < 768 KiB 或行数 < 64 仍在调用线程串行 | 行段互不重叠、组内/层间顺序不变、每次调用返回前 join 全部 worker，因此只改变同一帧内的工作划分 | 10.0 → 6.9–7.4 ms（实测 1/4/8 worker = 21.1/6.9/6.1 ms） |
+| 精确对半相位内核：`fx = fy = 0.5`（二分下采样）时四个权重都恰为 `0.25`，改用整数四分之一和 `q = a00 + a01 + a10 + a11`（≤ 1020）再 `× 0.25` | 0.25 是精确二进制小数，`0.25·v` 与任意中间和都是 ≤ 1020 的 0.25 倍数、在 f64 中精确可表示，因此与规范求和逐位相同；`coverage = ((0.25+0.25)+0.25)+0.25 = 1.0` 精确成立，取整与 opacity 处理不变 | 6.9–7.4 → **5.8–6.2 ms** |
+
+通用路径（任意角度、任意 `scale`/`PAR`、亚像素相位、Clip 镜像、effect 生成的 RGBA、边缘不钳制、
+转场组、混合模式）一律保留原实现；二分内核只在 `fx`/`fy` **恰好**为 `0.5` 时启用。
+合计 compositor 单帧成本 **12.0 → 5.8–6.2 ms（约 2×）**，帧像素逐字节不变。
+
+### 14.3 像素等价回归
+
+`native/movix_native/src/compositor.rs` 新增（参考实现直接调用未改动的通用取样 `sample_prepared`）：
+
+- `axis_aligned_scale_matches_the_reference_sampler`：源尺寸 1×1/3×2/4×4/5×3/7×5/8×6 × 画布
+  1×1/3×2/7×5/16×9/17×11/31×17 × 缩放 1/2、1/3、2/3、3/7、1、5/4、17/13、2 × 六组亚像素位置
+  （含负值与越界放置）× 四组源像素比 × 四组不透明度 × Clip 镜像开关，共 **1 万组以上**逐字节对照
+  （其中 > 2000 组走新的不透明轴对齐循环，其余覆盖边缘/越界 tap 与零权重规则）；
+- `axis_aligned_scale_matches_the_reference_with_effects`：effect 生成的 RGBA 直通 alpha 路径；
+- `uniform_half_scale_is_the_exact_quarter_sum`：2×2 → 1×1 的二分相位必须输出精确四分之一和
+  （`(10+40+70+100)/4 = 55` 等），亚像素偏移后回到通用路径且仍与参考实现一致；
+- `axis_aligned_opaque_loop_is_not_the_identity_copy` 与
+  `single_layer_identity_gate_rejects_every_non_identity_mapping`：快速路径退出条件。
+
+对照样例（证明测试有效）：把 `coverage == 1.0` 的判据故意改成 `coverage != 0.0` 后，
+`axis_aligned_scale_matches_the_reference_sampler` 立即失败
+（`source 3x2, canvas 3x2, scale 5/4, position -1/4, aspect 2/1, opacity 1/1, mirror true`）。
+`cargo test` **230 passed**。
+
+### 14.4 同机测量（1920×1080 工程，3 个独立进程 × 30 s）
+
+协议：每个进程新建 executor，按 30 fps 节拍（33.3333 ms）连续 900 帧（30 s）；cold = 该进程第一帧
+（含容器打开与首次 seek），warm = 其后 899 帧；`QGuiApplication` offscreen，监视器视口 1280×720；
+`compose` 取自 executor 的分段计数器。绝对路径见文末证据边界。
+
+| 场景 | cold 首帧 | warm p50 | warm p95 | warm p99 | 超预算帧 | 超预算比例 | 最长连续超预算 | 折算 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 空闲 #1 | 223.0 ms | 26.67 ms | 29.12 ms | 30.05 ms | 0 / 899 | 0 % | 0 | 37.5 fps |
+| 空闲 #2 | 220.0 ms | 26.59 ms | 28.92 ms | 29.71 ms | 0 / 899 | 0 % | 0 | 37.6 fps |
+| 空闲 #3 | 221.1 ms | 26.53 ms | 28.55 ms | 29.43 ms | 0 / 899 | 0 % | 0 | 37.7 fps |
+| 并发真实 `FULL_SCAN` #1 | 222.6 ms | 26.59 ms | 28.56 ms | 29.58 ms | 0 / 899 | 0 % | 0 | 37.6 fps |
+| 并发真实 `FULL_SCAN` #2 | 224.3 ms | 26.84 ms | 28.83 ms | 29.75 ms | 0 / 899 | 0 % | 0 | 37.3 fps |
+| 并发真实 `FULL_SCAN` #3 | 220.9 ms | 26.63 ms | 28.68 ms | 29.39 ms | 1 / 899 | 0.11 % | 1 | 37.5 fps |
+
+同批 4K 画布 1:1 回归（30 s）：cold 221.6 ms，warm p50 28.76 / p95 31.51 / p99 32.40 ms，
+超预算 0/899，compose 2.50 ms，34.8 fps。1080p 每帧分段：compose **5.82–6.22 ms**（改动前 11.99–12.06）。
+
+### 14.5 Timeline 指标未被影响（同批复测）
+
+| 场景 | 首图 | 可见集铺满 | 准确精修完成 | decoder opens |
+| --- | --- | --- | --- | --- |
+| 空闲（3 次） | 158.1 ms（150.8–163.4） | 661.2 ms（653.7–684.8） | 11.59–11.85 s | 1 |
+| 并发真实 `FULL_SCAN`（3 次） | 216.5 ms（183.4–219.2） | 878.5 ms（809.9–878.6） | 12.85–13.00 s | 1 |
+
+两项仍在目标内（≤300 ms / ≤1 s），临时图→准确图、逐格撤销、让出与缓存复用语义未变。
+
+### 14.6 重复性与剩余边界
+
+- 本机尾部对**机器状态敏感**：同一构建在先前一轮（后台仍有 `cargo build`/pytest 残留时）实测到
+  1080p p95 32.2–33.9 ms、超预算 0.1–7 %。本轮表格是在机器安静、同一构建、连续 6 个 30 s 进程下取得的
+  结果；另有一次"零合成"探针（compose 0.28 ms）给出 p95 26.66 / p99 28.15 / 超预算 0.7 %，说明剩余
+  尾部来自解码管线与系统调度抖动，而不是合成器。
+- 因此结论是：**在 1920×1080 工程、本机安静状态下，正式 Preview 路径的 30 fps 预算已满足**
+  （warm p99 ≤ 30.05 ms、超预算 ≤ 0.11 %、无连续掉帧），但这不是对任意后台负载的硬保证。
+- 仍未改变：跨语言 24 MB 边界仍有一次 Rust→Python 复制（§13.1）、原生侧约 8–10 ms 落在
+  `avcodec_send_packet`/队列等待且未再细分、合成器仍是标量 f64（本轮未做 SIMD；若未来需要在更弱
+  机器或更高帧率上留余量，这是下一个可测的杠杆）。
+- 不引入代理媒体、硬件解码、GPU 路线或第二解码 owner；磁盘缩略图缓存仍按用户判断后置。
+- 物理窗口 present/DPI/RHI、物理声音、FilmCraft 同机对照仍为 `DEFERRED`；本文所有毫秒数来自
+  offscreen `QGuiApplication` + 真实解码/合成路径，不是物理呈现验收。

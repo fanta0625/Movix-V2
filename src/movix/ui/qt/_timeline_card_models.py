@@ -304,7 +304,10 @@ class _TimelineFilmstripSamplesModel(_TimelineKeyedRows, QAbstractListModel):
         return self._rows[index.row()].get(role)
 
     def _has_ready(self) -> bool:
-        return any(row.get(self.StateRole) == "ready" for row in self._rows)
+        return any(
+            row.get(self.StateRole) in {"preview", "ready"}
+            for row in self._rows
+        )
 
     def _sample_count(self) -> int:
         return len(self._rows)

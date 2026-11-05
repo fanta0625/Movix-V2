@@ -25,8 +25,10 @@ import argparse
 from fractions import Fraction
 import json
 from pathlib import Path
+import importlib.util
 import statistics
 import sys
+import threading
 import time
 from typing import Callable
 
@@ -429,6 +431,354 @@ def _filmstrip(
         owner._executor.shutdown(wait=True)
 
 
+def _progressive_filmstrip(
+    path: Path, probe, observation, scope: MediaObservationScope,
+    *, samples: int, visible_seconds: float, timeout: float,
+) -> dict[str, object]:
+    """Measure fresh-owner cell centres, distinguishing fill from accuracy."""
+    offset = _physical_stream(
+        observation, _video_stream(probe).container_stream_index
+    ).presentation_offset
+    step = Fraction(visible_seconds) / max(samples, 1)
+    requests = tuple(
+        TimelineFilmstripSampleRequest(
+            scope=scope, generation=1, progressive=True,
+            identity=_filmstrip_identity(
+                path, probe, observation,
+                source_time=(
+                    offset + Time.seconds(step * Fraction(2 * i + 1, 2))
+                ),
+            ),
+            priority=(TimelineFilmstripSamplePriority.INTERACTIVE if i == 0
+                      else TimelineFilmstripSamplePriority.VISIBLE),
+        )
+        for i in range(samples)
+    )
+    owner = TimelineFilmstripOwner(max_workers=1)
+    deliveries = []
+    start = time.perf_counter()
+
+    def accept(delivery):
+        deliveries.append((time.perf_counter() - start, delivery))
+
+    try:
+        owner.subscribe_batch(requests, accept)
+        deadline = time.monotonic() + timeout
+        while sum(item.lifecycle.value == "ready"
+                  for _elapsed, item in tuple(deliveries)) < samples:
+            assert time.monotonic() < deadline, (
+                "progressive filmstrip timed out"
+            )
+            assert not any(item.lifecycle.value == "failed"
+                           for _elapsed, item in tuple(deliveries)), deliveries
+            time.sleep(0.005)
+        first_pixels = {}
+        exact = []
+        for elapsed, delivery in tuple(deliveries):
+            if delivery.result.artifact is not None:
+                first_pixels.setdefault(delivery.request.identity, elapsed)
+            if delivery.lifecycle.value == "ready":
+                exact.append(elapsed)
+        return {
+            "first_image_ms": round(min(first_pixels.values()) * 1000, 2),
+            "visible_fill_ms": round(max(first_pixels.values()) * 1000, 2),
+            "accurate_complete_ms": round(max(exact) * 1000, 2),
+            "decoder_opens": owner.decoder_open_count,
+            "samples": samples,
+            "visible_seconds": visible_seconds,
+            "sampling": "cell centres; P0 first cell, P1 remaining cells",
+        }
+    finally:
+        owner.close()
+        owner._executor.shutdown(wait=True)
+
+
+def _preview_request(
+    path: Path,
+    *,
+    probe,
+    observation,
+    canvas,
+    sample_time: Time,
+    generation: int,
+    scale: Fraction,
+):
+    """Build the one-layer Program Preview demand the Workspace would issue."""
+
+    from movix.core import (
+        ClipBlendMode,
+        ClipTransform,
+        ConformPolicy,
+        ProgramCanvas,
+        TimeRange,
+    )
+    from movix.program import (
+        ProgramExecutionWindowVideo,
+        ProgramExecutionWindowVideoSample,
+        ProgramSourceKey,
+    )
+    from movix.ui import PreviewLayerRequest, PreviewRequest
+
+    stream = _video_stream(probe)
+    target = local_media_target(str(path))
+    binding = _binding(observation, stream.container_stream_index)
+    video = ProgramExecutionWindowVideo(
+        track_id="perf-track",
+        clip_id="perf-clip",
+        element_id="perf-element",
+        source=ProgramSourceKey(
+            asset_id="perf-asset",
+            stream_id="perf-stream",
+            kind=StreamKind.VIDEO,
+        ),
+        timeline_range=TimeRange(Time.zero(), Time.seconds(600)),
+        source_range=TimeRange(Time.zero(), Time.seconds(600)),
+        conform=ConformPolicy.NONE,
+        frame_rate=None,
+        declared_duration=Time.seconds(600),
+        display_transform=stream.display_transform,
+        transform=ClipTransform(scale=scale),
+        opacity=Fraction(1),
+        blend_mode=ClipBlendMode.NORMAL,
+        media_target=target,
+        binding=binding,
+        media_revision=1,
+    )
+    sample = ProgramExecutionWindowVideoSample(
+        video=video,
+        program_time=sample_time,
+        source_time=sample_time,
+        sample_time=sample_time,
+        source_frame=None,
+    )
+    layer = PreviewLayerRequest(
+        track_id=video.track_id,
+        clip_id=video.clip_id,
+        element_id=video.element_id,
+        asset_id=video.source.asset_id,
+        stream_id=video.source.stream_id,
+        media_target=target,
+        binding=binding,
+        source_revision=1,
+        source_time=sample_time,
+        sample_time=sample_time,
+        source_frame=None,
+        display_transform=video.display_transform,
+        transform=video.transform,
+        opacity=video.opacity,
+        blend_mode=video.blend_mode,
+        window_sample=sample,
+        source_pixel_aspect_ratio=stream.pixel_aspect_ratio or Fraction(1, 1),
+    )
+    return PreviewRequest(
+        generation=generation,
+        timeline_id="perf-timeline",
+        timeline_time=sample_time,
+        canvas=canvas,
+        layers=(layer,),
+    )
+
+
+def _preview_playback(
+    path: Path,
+    probe,
+    observation,
+    *,
+    frames: int,
+    frame_rate: Fraction,
+    canvas_spec: str = "match-source",
+    viewport: str = "1280x720",
+    pacing_ms: float = 0.0,
+) -> dict[str, object]:
+    """Measure the production Program Preview frame path end to end.
+
+    The demand is submitted to the Rust ``NativeVideoExecutor`` the formal
+    Workspace Preview drives, and each delivery is then converted by the real
+    Qt bridge (``movix.ui.qt.real_media._build_qt_frame``) and painted scaled
+    into the monitor viewport. That makes the reported cost the actual Preview
+    per-frame cost: decode, YUV->RGB color conversion, RGB24 copy, shared
+    compositor, payload handoff, QImage build and the display consumption step.
+    The per-stage split comes from the executor's own diagnostic counters, so a
+    slow frame can be attributed instead of guessed.
+    """
+
+    if importlib.util.find_spec("PySide6") is None:
+        return {"skipped": True, "reason": "PySide6 is not installed"}
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QGuiApplication, QImage, QPainter
+
+    from movix.core import ProgramCanvas
+    from movix.ui.qt import real_media
+
+    application = QGuiApplication.instance() or QGuiApplication([])
+    stream = _video_stream(probe)
+    width = int(stream.coded_width_pixels or 0)
+    height = int(stream.coded_height_pixels or 0)
+    if width <= 0 or height <= 0:
+        return {"skipped": True, "reason": "unknown coded source size"}
+    if canvas_spec == "match-source":
+        canvas = ProgramCanvas(width, height, Fraction(1, 1))
+    else:
+        canvas_width, canvas_height = canvas_spec.split("x")
+        canvas = ProgramCanvas(
+            int(canvas_width), int(canvas_height), Fraction(1, 1)
+        )
+    viewport_width, viewport_height = (
+        int(value) for value in viewport.split("x")
+    )
+    module = real_media.load_native_module()
+    executor = module.NativeVideoExecutor(1, 1)
+    totals = {"total": [], "rust": [], "bridge": [], "consume": []}
+    intervals: list[float] = []
+    composed = 0
+    stages = (0, 0, 0, 0, 0)
+    deadline = None
+    previous_end = None
+    try:
+        for index in range(frames):
+            request = _preview_request(
+                path,
+                probe=probe,
+                observation=observation,
+                canvas=canvas,
+                sample_time=Time.seconds(
+                    Fraction(1, 1) + Fraction(index, 1) / frame_rate
+                ),
+                generation=1,
+                scale=Fraction(1, 1),
+            )
+            demand = real_media.encode_native_video_demand(module, request)
+            if pacing_ms > 0:
+                if deadline is None:
+                    deadline = time.perf_counter()
+                wait = deadline - time.perf_counter()
+                if wait > 0:
+                    time.sleep(wait)
+                deadline += pacing_ms / 1000.0
+            started = time.perf_counter()
+            delivery = executor.submit(demand, index + 1)
+            if delivery is None:
+                while True:
+                    candidate = executor.run_next()
+                    if candidate is None:
+                        raise AssertionError("Preview executor closed early")
+                    if (
+                        candidate.kind == "frame"
+                        and candidate.serial == index + 1
+                    ):
+                        delivery = candidate
+                        break
+            arrived = time.perf_counter()
+            frame = real_media._build_qt_frame(request, delivery)
+            built = time.perf_counter()
+            image = QImage(
+                viewport_width,
+                viewport_height,
+                QImage.Format.Format_RGB888,
+            )
+            painter = QPainter(image)
+            painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform, True
+            )
+            painter.drawImage(
+                QRectF(0, 0, viewport_width, viewport_height), frame.image
+            )
+            painter.end()
+            consumed = time.perf_counter()
+            totals["total"].append((consumed - started) * 1000.0)
+            totals["rust"].append((arrived - started) * 1000.0)
+            totals["bridge"].append((built - arrived) * 1000.0)
+            totals["consume"].append((consumed - built) * 1000.0)
+            if previous_end is not None:
+                intervals.append((started - previous_end) * 1000.0)
+            previous_end = consumed
+            composed = max(composed, int(executor.frames_composed))
+            stages = (
+                executor.stage_decode_nanos,
+                executor.stage_io_nanos,
+                executor.stage_convert_nanos,
+                executor.stage_pack_nanos,
+                executor.stage_compose_nanos,
+            )
+    finally:
+        executor.close()
+    application.processEvents()
+    if not totals["total"]:
+        return {"skipped": True, "reason": "no Preview frames were produced"}
+    per_frame = max(1, composed)
+    stage_ms = {
+        name: round(value / 1_000_000.0 / per_frame, 3)
+        for name, value in zip(
+            ("decode", "io", "color_conversion", "rgb24_copy", "compositor"),
+            stages,
+        )
+    }
+    budget = 1000.0 / float(frame_rate)
+
+    def _summary(values: list[float]) -> dict[str, float]:
+        ordered = sorted(values)
+        return {
+            "p50": round(statistics.median(ordered), 2),
+            "p95": round(ordered[max(0, int(len(ordered) * 0.95) - 1)], 2),
+            "max": round(ordered[-1], 2),
+            "n": len(ordered),
+        }
+
+    total = _summary(totals["total"])
+    return {
+        "frames": frames,
+        "frames_composed": composed,
+        "source": f"{width}x{height}",
+        "canvas": f"{canvas.width_pixels}x{canvas.height_pixels}",
+        "viewport": f"{viewport_width}x{viewport_height}",
+        "pacing_ms": pacing_ms,
+        "per_frame_stage_ms": stage_ms,
+        "per_frame_stage_sum_ms": round(sum(stage_ms.values()), 2),
+        "wall_ms": {name: _summary(values) for name, values in totals.items()},
+        "submit_interval_ms": _summary(intervals) if intervals else None,
+        "late_frames": sum(
+            1 for value in totals["total"] if value > budget
+        ),
+        "sustained_fps": round(1000.0 / total["p50"], 1) if total["p50"] else None,
+        "program_frame_budget_ms": round(budget, 2),
+        "holds_program_frame_rate": bool(total["p50"] <= budget),
+        "scope": (
+            "production NativeVideoExecutor + Qt bridge + monitor paint; "
+            "stage split from the executor diagnostic counters"
+        ),
+    }
+
+
+def _simultaneous_full_scan(
+    path: Path,
+    scope: MediaObservationScope,
+    timeout: float,
+):
+    """Run the physical FULL_SCAN observation while another stage runs."""
+
+    request = _observation_request(path, scope)
+    owner = MediaObservationOwner()
+    results: list[object] = []
+    started = time.perf_counter()
+
+    def run() -> None:
+        owner.subscribe_batch(
+            MediaObservationBatchRequest((request,)), results.append
+        )
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + timeout
+    while not results and time.monotonic() < deadline:
+        time.sleep(0.01)
+    wall = (time.perf_counter() - started) * 1000.0
+    thread.join(timeout=5.0)
+    owner.close()
+    if not results:
+        return {"status": "timeout", "wall_ms": None}
+    return {"status": results[0].lifecycle.value, "wall_ms": round(wall, 1)}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Movix media interaction baseline (diagnostic).",
@@ -448,6 +798,36 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-full-scan",
         action="store_true",
         help="skip the physical full verification (expensive on 4K material)",
+    )
+    parser.add_argument(
+        "--preview-frames",
+        type=int,
+        default=60,
+        help="Preview frames to time on the production path (0 disables)",
+    )
+    parser.add_argument(
+        "--preview-canvas",
+        default="match-source",
+        help="'match-source' or WxH for the Program canvas",
+    )
+    parser.add_argument(
+        "--preview-viewport",
+        default="1280x720",
+        help="monitor viewport the accepted frame is painted into",
+    )
+    parser.add_argument(
+        "--preview-pacing",
+        type=float,
+        default=0.0,
+        help="target submit interval in ms (0 = back to back)",
+    )
+    parser.add_argument(
+        "--concurrent-scan",
+        action="store_true",
+        help=(
+            "run a full verification beside the Preview stage, plus the "
+            "simultaneous-scan filmstrip variants"
+        ),
     )
     parser.add_argument("--timeout", type=float, default=900.0)
     arguments = parser.parse_args(argv)
@@ -500,6 +880,59 @@ def main(argv: list[str] | None = None) -> int:
         scroll_seconds=arguments.scroll_seconds,
         timeout=arguments.timeout,
     )
+    report["timeline_progressive_filmstrip"] = _progressive_filmstrip(
+        path, probe, observation, scope,
+        samples=arguments.filmstrip_samples,
+        visible_seconds=arguments.visible_seconds,
+        timeout=arguments.timeout,
+    )
+    if arguments.concurrent_scan:
+        scan = threading.Thread(
+            target=lambda: report.__setitem__(
+                "timeline_filmstrip_scan_competition",
+                _simultaneous_full_scan(
+                    path, _scope("filmstrip-scan"), arguments.timeout
+                ),
+            ),
+            daemon=True,
+        )
+        scan.start()
+        # Let the scan own its decoder threads before the Timeline demand is
+        # issued, which is the reported wide-viewport case.
+        time.sleep(0.2)
+        report["timeline_progressive_filmstrip_with_scan"] = (
+            _progressive_filmstrip(
+                path, probe, observation, _scope("filmstrip"),
+                samples=arguments.filmstrip_samples,
+                visible_seconds=arguments.visible_seconds,
+                timeout=arguments.timeout,
+            )
+        )
+        scan.join(timeout=arguments.timeout)
+    if arguments.preview_frames > 0:
+        stream = _video_stream(probe)
+        if arguments.concurrent_scan:
+            scan_before = time.perf_counter()
+            report["preview_scan_competition"] = _simultaneous_full_scan(
+                path, _scope("preview-scan"), arguments.timeout
+            )
+            del scan_before
+        report["preview_playback"] = _preview_playback(
+            path,
+            probe,
+            observation,
+            frames=arguments.preview_frames,
+            frame_rate=(
+                stream.frame_rate
+                if stream.frame_rate is not None
+                else Fraction(30, 1)
+            ),
+            canvas_spec=arguments.preview_canvas,
+            viewport=arguments.preview_viewport,
+            pacing_ms=arguments.preview_pacing,
+        )
+    else:
+        report["preview_playback"] = {"skipped": True}
     report["duration_seconds"] = round(time.time() - run_started, 2)
     report["comparison"] = {
         "filmcraft": "not measured in this run",

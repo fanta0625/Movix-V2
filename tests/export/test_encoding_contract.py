@@ -203,12 +203,19 @@ def test_source_color_requires_complete_declared_bt709_limited() -> None:
         ("matrix",),
     ),
 )
-def test_v2_does_not_authorize_unconfirmed_missing_fields(
+def test_v2_missing_hd_fields_become_the_documented_default_assumption(
     missing_fields: tuple[str, ...],
 ) -> None:
+    """V2 implements the documented SDR default, V1 keeps requiring consent."""
+
     spec = resolve_encoding_spec(
         _plan(),
         STANDARD_H264_SDR_V2,
+        LIBX264_REFERENCE_V1,
+    )
+    strict = resolve_encoding_spec(
+        _plan(),
+        STANDARD_H264_SDR_V1,
         LIBX264_REFERENCE_V1,
     )
     changes = {
@@ -221,17 +228,24 @@ def test_v2_does_not_authorize_unconfirmed_missing_fields(
         changes["dynamic_range"] = SourceColorFieldState.UNSPECIFIED
     observation = replace(_bt709_observation(), **changes)
 
+    # V1 is unchanged: an unconfirmed missing field is never authorized.
     with pytest.raises(ExportBackendError):
-        validate_source_color(observation, spec)
+        validate_source_color(observation, strict)
 
-    decision = validate_source_color(
+    decision = validate_source_color(observation, spec)
+    assert decision.assumed_bt709_limited
+    assert decision.assumed_fields == tuple(sorted(missing_fields))
+    assert decision.confirmed_fields == ()
+
+    # An explicit confirmation still wins and is not reported as assumed.
+    confirmed = validate_source_color(
         observation,
         spec,
         confirmed_missing_fields=missing_fields,
     )
-    assert not decision.assumed_bt709_limited
-    assert decision.assumed_fields == ()
-    assert decision.confirmed_fields == tuple(sorted(missing_fields))
+    assert not confirmed.assumed_bt709_limited
+    assert confirmed.assumed_fields == ()
+    assert confirmed.confirmed_fields == tuple(sorted(missing_fields))
     assert spec.profile_revision == 2
     assert spec.source_color_policy is (
         SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED

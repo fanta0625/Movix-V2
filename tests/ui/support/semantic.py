@@ -3022,6 +3022,29 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline Qt Quick view has no root object")
         return root
 
+    def filmstrip_image_states(self) -> tuple[tuple[str, int, bool], ...]:
+        """Observe loaded images in the Repeater visual tree."""
+        from PySide6.QtQml import QQmlEngine, QQmlExpression
+
+        pending = [self.qml_root]
+        states = []
+        while pending:
+            item = pending.pop()
+            pending.extend(item.childItems())
+            if item.objectName() == "timelineFilmstripImage":
+                # QQuickImageBase::Status has no PySide converter; evaluate
+                # its numeric value in the item's existing QML context.
+                expression = QQmlExpression(
+                    QQmlEngine.contextForObject(item), item, "Number(status)"
+                )
+                status, _undefined = expression.evaluate()
+                states.append((
+                    item.property("source").toString(),
+                    int(status),
+                    item.property("visible"),
+                ))
+        return tuple(states)
+
     def _quick_item(self, object_name: str) -> Any:
         from PySide6.QtQuick import QQuickItem
 

@@ -116,6 +116,52 @@ def _with_facts(program, facts: VideoColorFacts):
     return _request(program, asset=replace(asset, observation=observation))
 
 
+def _missing_hd_facts(**values) -> VideoColorFacts:
+    return replace(
+        _missing_facts(**values),
+        pixel_format="yuv420p",
+        coded_width_pixels=3_840,
+        coded_height_pixels=2_088,
+    )
+
+
+def test_missing_hd_sdr_metadata_is_ready_without_confirmation() -> None:
+    program = _bound_program()
+    result = preflight.evaluate_program_consumer_preflight(
+        _with_facts(program, _missing_hd_facts())
+    )
+    assert isinstance(result, preflight.ProgramPreflightReady)
+
+
+def test_default_interpretation_never_admits_a_conflict_or_hdr() -> None:
+    conflict = preflight.evaluate_program_consumer_preflight(
+        _with_facts(_bound_program(), replace(
+            _conflict_facts(),
+            coded_width_pixels=3_840,
+            coded_height_pixels=2_088,
+        ))
+    )
+    assert isinstance(conflict, preflight.ProgramPreflightBlocked)
+    assert conflict.issues[0].code is (
+        preflight.ProgramPreflightBlockedCode.COLOR_CONFLICT
+    )
+
+    hdr = preflight.evaluate_program_consumer_preflight(
+        _with_facts(_bound_program(), replace(
+            color_facts(),
+            transfer="smpte2084",
+            transfer_state=ColorFieldState.TARGET,
+            raw_transfer=16,
+            coded_width_pixels=3_840,
+            coded_height_pixels=2_088,
+        ))
+    )
+    assert isinstance(hdr, preflight.ProgramPreflightBlocked)
+    assert hdr.issues[0].code is (
+        preflight.ProgramPreflightBlockedCode.COLOR_UNSUPPORTED
+    )
+
+
 def test_missing_blocks_preview_until_confirmed() -> None:
     blocked = preflight.evaluate_program_consumer_preflight(
         _with_facts(_bound_program(), _missing_facts())

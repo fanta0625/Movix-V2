@@ -30,6 +30,7 @@ from movix.core import (
     VideoDisplayTransform,
 )
 
+from ._decode_budget import apply_background_decode_budget
 from ._pyav import (
     _display_transform,
     _frame_display_matrix,
@@ -128,6 +129,10 @@ class VideoSampleDecoder:
         try:
             _check_cancelled(cancel_event)
             stream = select_bound_pyav_stream(container, source.binding)
+            # Sparse timeline samples must decode the intervening GOP. The
+            # shared background budget keeps long 4K GOPs from running serially
+            # without letting a thumbnail worker claim the cores Preview needs.
+            apply_background_decode_budget(stream)
             header = _stream_header(stream)
             signature = _signature_for_binding(
                 source.revision_signature,
@@ -196,7 +201,6 @@ class VideoSampleDecoder:
             raise RuntimeError("video sample decoder is closed")
         if not isinstance(source_time, Time) or source_time < Time.zero():
             raise ValueError("source_time must be a non-negative Time")
-        signature = self._signature
         cancel_event = self._cancel_event
         _check_cancelled(cancel_event)
         if not self._continues_forward(source_time):
@@ -211,6 +215,53 @@ class VideoSampleDecoder:
                 ),
             )
         self._last_target = source_time
+        return self._sample_from_frame(selected_frame, selected_time)
+
+    def decode_keyframe_preview(self, source_time: Time) -> DecodedVideoSample:
+        """Return a nearby sync frame, never an accurate covering sample.
+
+        Discard policy is restored before reuse. The next accurate request must
+        seek afresh: a keyframe-only iterator cannot prove frame coverage.
+        """
+        if self._closed or self._container is None:
+            raise RuntimeError("video sample decoder is closed")
+        if not isinstance(source_time, Time) or source_time < Time.zero():
+            raise ValueError("source_time must be a non-negative Time")
+        _check_cancelled(self._cancel_event)
+        context = self._stream.codec_context
+        previous_policy = context.skip_frame
+        try:
+            context.skip_frame = "NONKEY"
+            self._seek_to(source_time)
+            for frame in self._frames:
+                _check_cancelled(self._cancel_event)
+                if not frame.key_frame:
+                    continue
+                pts = _frame_presentation_time(frame)
+                if pts is None:
+                    continue
+                selected_time = Time.seconds(
+                    pts - self._signature.first_presentation_time.to_fraction()
+                    + self._source.presentation_offset.to_fraction()
+                )
+                if selected_time < Time.zero():
+                    continue
+                return self._sample_from_frame(frame, selected_time)
+            raise _media_error(
+                "media_frame_unavailable", "No keyframe preview is available"
+            )
+        finally:
+            context.skip_frame = previous_policy
+            self._last_target = None
+            self._frames = None
+            self._previous = None
+            self._pending = None
+
+    def _sample_from_frame(
+        self, selected_frame: object, selected_time: Time,
+    ) -> DecodedVideoSample:
+        signature = self._signature
+        cancel_event = self._cancel_event
         rgb_bytes, width, height = _frame_to_rgb_bytes(selected_frame)
         if (
             width != signature.coded_width_pixels

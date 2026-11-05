@@ -6,6 +6,7 @@ from enum import Enum
 from fractions import Fraction
 
 from movix.core import LocalSemanticMediaTarget
+from movix.media import qualifies_for_default_sdr_interpretation
 
 from .errors import ExportBackendErrorCode, ExportPhase, _export_backend_error
 from .models import ExportChromaSubsampling
@@ -239,6 +240,43 @@ def _source_pixel_aspect_supported(observation: SourceColorObservation) -> bool:
     return Fraction(1, MAX_SOURCE_PIXEL_ASPECT) <= ratio <= MAX_SOURCE_PIXEL_ASPECT
 
 
+def _default_sdr_assumption_applies(
+    observation: SourceColorObservation,
+    fields: dict[str, SourceColorFieldState],
+) -> bool:
+    """Whether the documented SDR BT.709 default may resolve this source.
+
+    Qualification is the one `STANDARD_H264_SDR_V2` already declares: 8-bit
+    4:2:0 at or above 720p in either orientation, with a bounded pixel aspect
+    ratio. A field the file actually reports must already be the SDR target; an
+    explicit HDR/wide-gamut/full-range/10-bit signal is `CONFLICTING` and is
+    never assumed to be SDR.
+    """
+
+    if not any(
+        value is SourceColorFieldState.UNSPECIFIED for value in fields.values()
+    ):
+        return False
+    if any(
+        value
+        not in {
+            SourceColorFieldState.UNSPECIFIED,
+            SourceColorFieldState.TARGET,
+        }
+        for value in (*fields.values(), observation.dynamic_range)
+    ):
+        return False
+    if observation.chroma_subsampling is not ExportChromaSubsampling.YUV420:
+        return False
+    if not _source_pixel_aspect_supported(observation):
+        return False
+    return qualifies_for_default_sdr_interpretation(
+        bit_depth=observation.bit_depth,
+        width=observation.width,
+        height=observation.height,
+    )
+
+
 def validate_source_color(
     observation: SourceColorObservation,
     spec: ResolvedEncodingSpec,
@@ -301,6 +339,19 @@ def validate_source_color(
         and dynamic_range_resolved
         and all(field in confirmed for field in missing_fields)
     )
+    # `ASSUME_UNSPECIFIED_HD_BT709_LIMITED` is the documented default
+    # interpretation: an 8-bit 4:2:0 source at or above 720p that declares
+    # nothing at all is normalized as BT.709 limited by the same shared
+    # boundary Preview uses, and the decision is recorded as an assumption in
+    # the receipt instead of pretending the file declared it.
+    assumable = (
+        spec.source_color_policy
+        is SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED
+        and envelope_supported
+        and not has_conflict
+        and not fully_declared_target
+        and _default_sdr_assumption_applies(observation, fields)
+    )
     if envelope_supported and (
         (fully_declared_target and dynamic_range_resolved)
         or all_missing_confirmed
@@ -308,6 +359,11 @@ def validate_source_color(
         return SourceColorDecision(
             assumed_fields=(),
             confirmed_fields=tuple(sorted(missing_fields)),
+        )
+    if assumable:
+        return SourceColorDecision(
+            assumed_fields=tuple(sorted(missing_fields)),
+            confirmed_fields=(),
         )
     raise _export_backend_error(
         ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,

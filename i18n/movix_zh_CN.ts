@@ -4,6 +4,10 @@
 <context>
     <name>ReferencePreviewPanel</name>
     <message>
+        <source>Preview needs input color confirmation. Select the Clip, open Color, then use Check Input Color and Confirm BT.709 (limited).</source>
+        <translation>预览需要确认输入颜色。选中时间线片段，打开“调色”，点击“检查输入颜色”，再点击“确认 BT.709（有限范围）”。</translation>
+    </message>
+    <message>
         <location filename="../src/movix/ui/qt/preview_panel.py" line="115"/>
         <location filename="../src/movix/ui/qt/preview_panel.py" line="135"/>
         <source>Program preview stage</source>
@@ -3636,6 +3640,7 @@ Declared duration limit: %3 frames</source>
     <message><source>Input color: no single video Clip selected.</source><translation>输入颜色：未选择单个视频片段。</translation></message>
     <message><source>Input color: BT.709 (limited) - supported.</source><translation>输入颜色：BT.709（有限范围）— 受支持。</translation></message>
     <message><source>Input color: metadata missing ({fields}). Confirm BT.709 (limited) to continue.</source><translation>输入颜色：缺少元数据（{fields}）。确认 BT.709（有限范围）以继续。</translation></message>
+    <message><source>Input color: BT.709 (limited) - default interpretation for metadata the media did not report ({fields}).</source><translation>输入颜色：BT.709（有限范围）— 对媒体未声明的元数据（{fields}）采用默认解释。</translation></message>
     <message><source>Input color: conflicting metadata ({fields}). Re-import, relink or replace the media.</source><translation>输入颜色：元数据冲突（{fields}）。请重新导入、重新链接或替换媒体。</translation></message>
     <message><source>Input color: unsupported signal ({details}) outside SDR BT.709.</source><translation>输入颜色：信号（{details}）超出 SDR BT.709 支持范围。</translation></message>
     <message><source>Input color: the metadata cannot be classified.</source><translation>输入颜色：元数据无法分类。</translation></message>

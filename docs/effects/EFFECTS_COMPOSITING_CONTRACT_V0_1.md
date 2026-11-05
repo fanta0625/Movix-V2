@@ -524,6 +524,32 @@ out(p) = clamp(floor(A_n + 1/2), 0, 255)     # 逐通道、仅最终一次 round
   `g_rgb += (1-w)·color`、`g_alpha += 1-w`。组权重之和必须为 1。这样透明/半透明边缘、双方 Clip Opacity 与下层画面都按预乘线性插值参与，**不得**用“下层先铺满、上层再按进度覆盖”或两层各自 opacity 的近似替代。普通非转场层等价于权重 1 的单层组。
 - **透明边界，不钳制**：任一坐标 `< 0` 或 `>= W'_i`/`H'_i` 的越界 tap 按 alpha 0 处理并从 `a_i` 中排除（等价于其 `I_k = 0`），**不得**钳到边缘像素。这是与既有 `scale_rgb24` corner-align/边缘钳制的关键区别。
 - **零权重 tap**：`fx = 0`（或 `fy = 0`）使 `x1`（或 `y1`）两个 tap 的权重为 0；权重为 0 的 tap 对 `a_i` 与 `c_i` 均无贡献，其越界与否不改变结果。`fx`/`fy` 严格在 `(0,1)` 时四个 tap 都参与。
+- **单层恒等快速路径（2026-11-06）**：当某一层同时满足“display raster 尺寸等于输出画布、`P = 1`、
+  `scale = 1`、`θ = 0`、无 Clip 镜像、无 effect（`rgba` 为空）、`Normal` 混合、`position` 恰好为 0”时，
+  上式对每个画布像素给出 `q_i = (x, y)`、`fx = fy = 0`、`a_i = 1`、`c_i = rgb_i(x, y)`，因此实现可以直接
+  按行段复制该层 display raster（`opacity ≠ 1` 时仍按同一 `out = clamp(floor(rgb·o + 1/2), 0, 255)` 公式）。
+  这只是跳过逐像素浮点求值的等价实现，**不改变任何像素**；任一条件不满足（含半像素偏移、任意 scale、
+  非 1 像素比、任意角度、source-metadata 与 Clip 镜像的区别）就必须走上面的规范公式，不得扩大该捷径的
+  适用条件。回归：`native/movix_native/src/compositor.rs` 的 `identity_is_byte_exact`、
+  `single_layer_identity_gate_rejects_every_non_identity_mapping`、`opacity_accepts_non_unit_numerators`。
+- **轴对齐缩放的等价实现（2026-11-06）**：轴对齐（`sin = 0`、`cos = 1`）时上式可分离，实现按列预计算
+  `(x0, fx, 1-fx)`、按行预计算 `fy`，只在 `coverage == 1.0` 时省去 `sum / coverage`（IEEE-754 中
+  除以精确 1.0 是恒等），并让每一行只读取一次上下两条源行段。它使用与规范公式**完全相同**的权重表达式、
+  累加顺序、`alpha = coverage · opacity` 与唯一一次 `clamp(floor(v + 1/2), 0, 255)`，因此是同一组像素的
+  更快写法，不是另一种插值；`rgba`（effect）图层仍走原来的通用采样。轴对齐且**精确对半**的相位
+  （`fx = fy = 0.5`，即二分下采样）另走一条等价内核：四个权重都恰为 `0.25`、每个乘积与每个中间和都是
+  可精确表示的 0.25 倍数，因此整数四分之一和 `q = a00 + a01 + a10 + a11`（≤ 1020）再乘 `0.25` 与上式
+  逐位相同（仍保留 `coverage = 1.0`、`alpha = opacity` 与唯一一次取整）；该内核只在 `fx`/`fy` **恰好**
+  等于 `0.5` 时启用，其余相位走上面的轴对齐通用循环。回归：同文件的
+  `axis_aligned_scale_matches_the_reference_sampler`（源码尺寸 1×1/3×2/4×4/5×3/7×5/8×6 × 画布
+  1×1/3×2/7×5/16×9/17×11/31×17 × 缩放 1/2、1/3、2/3、3/7、1、5/4、17/13、2 × 六组亚像素位置 ×
+  四组像素比 × 四组不透明度 × 镜像开关，共 1 万组以上逐字节对照，参考实现直接调用未改动的
+  `sample_prepared`）、`axis_aligned_scale_matches_the_reference_with_effects`、
+  `uniform_half_scale_is_the_exact_quarter_sum` 与
+  `axis_aligned_opaque_loop_is_not_the_identity_copy`。
+- **行段并行上限（2026-11-06）**：大画布合成的行段 worker 上限由固定 4 提高到
+  `min(可用 CPU 数, 8)`（`MAX_ROW_WORKERS`）；小画布（输出 < 768 KiB 或行数 < 64）仍在调用线程串行执行，
+  行段互不重叠、组内/层间顺序与每次调用前 join 的语义不变，因此不改变任何像素，只改变同一帧内的工作划分。
 - **`a_i = 0`**：所有四个 tap 都越界（或权重为 0）时 `a_i = 0`，该层在该像素不贡献颜色或 alpha（`α_i = 0`），等价于层外；**不得**先用黑填充该像素再合成。
 - **边缘 alpha 内建**：`a_i < 1` 在源显示矩形边缘（部分 tap 越界）或 effect 产生透明/部分透明源像素时出现，必须进入 `α_i`；漏掉它即为合成错误。
 - **源像素 alpha**：无 effect 时每层 display raster 的 `as_k = 1`，上式退化为既有公式并保持逐字节行为；存在 effect stack 时该层栅格是直通 alpha RGBA24（0..255），`as_k = alpha_k / 255`。crop 只把区域外 alpha 置 0，blur 在 premultiplied 空间处理透明边缘，mask 把“effect 后”与“effect 前”按覆盖率混合；因此层外与 effect 透明区域都按 source-over 透出下层，不铺黑。

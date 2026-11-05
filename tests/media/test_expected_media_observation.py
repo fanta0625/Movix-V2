@@ -24,6 +24,7 @@ from movix.core import (
 from movix.media import CadenceProbeMode, MediaError
 from movix.media import _expected_media_observation as observation
 from movix.media._pyav import _stream_header
+from movix.media import color as color_module
 from movix.media.probe import MediaProbe, ProbedAudioStream, ProbedVideoStream
 from tests.media.support import color_facts
 
@@ -209,13 +210,29 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         "MediaObservationScope",
         "MediaObservationWorkKey",
     }
-    assert len(public_media.__all__) == 186
-    assert len(set(public_media.__all__)) == 186
+    color_names = {
+        "default_sdr_assumed_fields",
+        "qualifies_for_default_sdr_interpretation",
+    }
+    # The interaction-priority coordination is the global admission rule for
+    # background media decode; it is public because every background owner and
+    # the Qt Preview bridge share it.
+    coordination_names = {
+        "InteractiveDecodeLease",
+        "decode_priority_snapshot",
+        "interactive_decode_priority",
+        "wait_for_background_decode_turn",
+    }
+    assert coordination_names <= set(public_media.__all__)
+    assert len(public_media.__all__) == 192
+    assert len(set(public_media.__all__)) == 192
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)
         source = observation_owner if owner_value is not None else observation
         assert getattr(public_media, name) is getattr(source, name)
+    for name in color_names:
+        assert getattr(public_media, name) is getattr(color_module, name)
     assert not hasattr(public_media, "ExpectedMediaBaseline")
     assert not hasattr(public_media, "PhysicalStreamSignature")
     assert not hasattr(observation, "MediaRevisionSignature")

@@ -11,6 +11,10 @@ from typing import Any, TypeAlias
 
 from movix.core import FrameRate, Time, VideoDisplayTransform, VideoFrameRateMode
 
+from ._decode_budget import (
+    apply_background_decode_budget,
+    wait_for_background_decode_turn,
+)
 from .color import VideoColorFacts
 from .errors import MediaError, _media_error
 from .probe import (
@@ -312,6 +316,10 @@ def _stream_header(stream: Any) -> _StreamHeader:
     )
 
 
+_BACKGROUND_GATE_FRAME_INTERVAL = 15
+"""Frames between background decode turns (about half a second at 30 fps)."""
+
+
 def _probe_video(
     av: ModuleType,
     path: Path,
@@ -327,6 +335,9 @@ def _probe_video(
     except Exception:
         container.close()
         raise
+    # The physical full verification is the longest background decode; bound it
+    # so it cannot starve Program Preview on the same machine.
+    apply_background_decode_budget(stream)
     context = getattr(stream, "codec_context", None)
     codec_color_values = {
         "primaries": getattr(context, "color_primaries", None),
@@ -347,6 +358,12 @@ def _probe_video(
         try:
             for frame in container.decode(stream):
                 _check_cancelled(cancel_event)
+                # The full scan is the longest background decode on the same
+                # file the user is scrubbing: defer one step whenever an
+                # interactive decode is in flight instead of competing with it
+                # for codec threads.
+                if decoded_frame_count % _BACKGROUND_GATE_FRAME_INTERVAL == 0:
+                    wait_for_background_decode_turn()
                 decoded_frame_count += 1
                 if first_frame_color_values is None:
                     first_frame_color_values = {
@@ -477,6 +494,8 @@ def _probe_video(
                 ),
                 size_bytes=size_bytes,
                 modified_time_ns=modified_time_ns,
+                coded_width_pixels=header.coded_width_pixels,
+                coded_height_pixels=header.coded_height_pixels,
             ),
         ),
         tuple(diagnostics),
@@ -941,6 +960,14 @@ def observe_video_color_with_pyav(
         ),
         size_bytes=size_bytes,
         modified_time_ns=modified_time_ns,
+        coded_width_pixels=_optional_positive_int(
+            getattr(context, "width", None)
+            or getattr(frame, "width", None)
+        ),
+        coded_height_pixels=_optional_positive_int(
+            getattr(context, "height", None)
+            or getattr(frame, "height", None)
+        ),
     )
 
 
@@ -959,6 +986,8 @@ def _build_video_color_facts(
     pixel_format: str | None,
     size_bytes: int,
     modified_time_ns: int,
+    coded_width_pixels: int | None = None,
+    coded_height_pixels: int | None = None,
 ) -> VideoColorFacts:
     """Classify container/first-frame values into one exact color fact set."""
 
@@ -1019,6 +1048,8 @@ def _build_video_color_facts(
         range_state=range_state,
         bit_depth=bit_depth,
         pixel_format=pixel_format,
+        coded_width_pixels=coded_width_pixels,
+        coded_height_pixels=coded_height_pixels,
         raw_primaries=raw_primaries,
         raw_transfer=raw_transfer,
         raw_matrix=raw_matrix,

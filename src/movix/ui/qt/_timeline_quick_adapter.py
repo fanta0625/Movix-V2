@@ -10799,7 +10799,7 @@ def _qml_filmstrip_sample(
         "x": float(sample.local_x),
         "width": float(sample.local_width),
     }
-    if sample.state == "ready":
+    if sample.state in {"preview", "ready"}:
         payload["source"] = (
             f"image://{_FILMSTRIP_IMAGE_PROVIDER_NAME}/{sample.token}"
         )

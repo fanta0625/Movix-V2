@@ -7009,6 +7009,11 @@ class ReferencePreviewPanel(QWidget):
 
 
 _PLAYBACK_ERROR_LABELS = {
+    "color_confirmation_required": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Preview needs input color confirmation. Select the Clip, open Color, "
+        "then use Check Input Color and Confirm BT.709 (limited).",
+    ),
     "invalid_project": QT_TRANSLATE_NOOP(
         "ReferencePreviewPanel", "The preview project is invalid."
     ),

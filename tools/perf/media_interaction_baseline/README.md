@@ -11,6 +11,9 @@ owners without Qt:
 | `observation_reuse` | `MediaObservationOwner` | cold full observation vs retained observation reuse, physical scan count, hits/misses/bypasses |
 | `media_panel_card` | `RepresentativeThumbnailOwner` | first-frame card thumbnail latency (cold and cached) |
 | `timeline_filmstrip` | `TimelineFilmstripOwner` | P0 single sample, visible-set completion, warm decoder reuse, decoder opens, scroll cancel-and-fill, cancelled subscriptions |
+| `timeline_progressive_filmstrip` | fresh `TimelineFilmstripOwner` | cell-centre sampling with P0/P1; first image, all visible cells filled (temporary pixels allowed), and all accurate images completed, including resize and delivery |
+| `preview_playback` | `NativeVideoExecutor` + `movix.ui.qt.real_media._build_qt_frame` + monitor paint | the production Preview frame path end to end, with the executor's per-stage split (decode / I/O / color conversion / RGB24 copy / compositor), the Qt bridge and the display step (`--preview-frames`, default 60; 0 disables) |
+| `*_with_scan` (opt-in) | the same owners beside a live `MediaObservationOwner` FULL_SCAN | whether background verification still distorts Preview or Timeline interaction (`--concurrent-scan`) |
 
 It is an observation harness, not a product path: nothing in `src/` imports it,
 the default product path carries no sampling, no timer and no disk logging. No
@@ -40,7 +43,24 @@ Options:
 - `--timeout S` — per phase delivery timeout (default 900).
 
 Reports are JSON with `quick_index`, `full_verification`, `observation_reuse`,
-`media_panel_card`, `timeline_filmstrip`, `environment` and `comparison`.
+`media_panel_card`, `timeline_filmstrip`, `timeline_progressive_filmstrip`,
+`preview_playback`, the optional `*_scan_competition` entries, `environment`
+and `comparison`.
+
+`preview_playback` reports wall time for the executor delivery, the Qt bridge
+(`payload` handoff + `QImage` build) and the monitor paint separately, plus the
+executor's `stage_decode/io/convert/pack/compose` counters divided by the frames
+it composed. Treat `wall_ms.rust.p50` as the production per-frame cost on this
+machine; the stage counters do not attribute `avcodec_send_packet`/queue waits,
+so their sum is lower than `rust`. Run it in its own process when a p95 is
+needed: phases that ran earlier in the same process still influence later
+samples.
+
+For a two-minute viewport like the reported slow case, use
+`--visible-seconds 120 --filmstrip-samples 10`. The progressive measurement
+requests centres (6, 18, …, 114 seconds), keeps temporary previews separate from
+accurate completion, and starts with a fresh owner/cache. It does not reset the
+OS file cache. A six-second window cannot establish wide-viewport performance.
 
 ## Evidence boundary
 

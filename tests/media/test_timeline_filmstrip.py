@@ -139,6 +139,7 @@ def _request(
     *,
     scope: MediaObservationScope | None = None,
     generation: int = 1,
+    progressive: bool = False,
     priority: TimelineFilmstripSamplePriority = (
         TimelineFilmstripSamplePriority.VISIBLE
     ),
@@ -148,6 +149,7 @@ def _request(
         generation=generation,
         identity=identity,
         priority=priority,
+        progressive=progressive,
     )
 
 
@@ -171,6 +173,155 @@ def _await_samples(owner, requests, *, timeout: float = 15.0):
         completed.wait(0.02)
     assert len(deliveries) == len(requests), "filmstrip samples did not complete"
     return subscriptions, deliveries
+
+
+def test_keyframe_preview_restores_exact_sampling() -> None:
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    identity = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+    )
+    with VideoSampleDecoder(identity.source, cancel_event=Event()) as decoder:
+        original_policy = decoder._stream.codec_context.skip_frame
+        preview = decoder.decode_keyframe_preview(
+            identity.source_presentation_time
+        )
+        assert preview.source_presentation_time >= Time.zero()
+        assert decoder._stream.codec_context.skip_frame == original_policy
+        actual = decoder.decode_at(identity.source_presentation_time)
+    with VideoSampleDecoder(identity.source, cancel_event=Event()) as decoder:
+        expected = decoder.decode_at(identity.source_presentation_time)
+    assert actual == expected
+
+
+def test_progressive_viewport_fills_before_refinement_and_caches_only_exact(
+    monkeypatch,
+) -> None:
+    import movix.media.timeline_filmstrip as implementation
+
+    entered_preview = Event()
+    release_preview = Event()
+    entered_exact = Event()
+    release_exact = Event()
+    complete = Event()
+    original = implementation.VideoSampleDecoder
+
+    class GatedDecoder(original):
+        def decode_keyframe_preview(self, source_time):
+            entered_preview.set()
+            assert release_preview.wait(10)
+            return super().decode_keyframe_preview(source_time)
+
+        def decode_at(self, source_time):
+            entered_exact.set()
+            assert release_exact.wait(10)
+            return super().decode_at(source_time)
+
+    monkeypatch.setattr(implementation, "VideoSampleDecoder", GatedDecoder)
+    base = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time.zero()
+    )
+    requests = tuple(
+        _request(
+            replace(base, source_presentation_time=Time(index, 10)),
+            progressive=True,
+            priority=(TimelineFilmstripSamplePriority.INTERACTIVE if index == 0
+                      else TimelineFilmstripSamplePriority.VISIBLE),
+        )
+        for index in range(3)
+    )
+    deliveries = []
+
+    def accept(delivery):
+        deliveries.append(delivery)
+        if sum(item.lifecycle is MediaSampleLifecycle.READY
+               for item in deliveries) == 3:
+            complete.set()
+
+    owner = TimelineFilmstripOwner()
+    try:
+        subscriptions = owner.subscribe_batch(requests, accept)
+        assert entered_preview.wait(10)
+        release_preview.set()
+        assert entered_exact.wait(10)
+        assert len(deliveries) == 3
+        assert all(item.lifecycle is MediaSampleLifecycle.PENDING
+                   and item.result.artifact.is_preview for item in deliveries)
+        assert not owner._cache
+        for subscription in subscriptions:
+            assert owner.observe(subscription).result.artifact.is_preview
+        late = []
+        late_subscription = owner.subscribe_batch(
+            (requests[0],), late.append
+        )[0]
+        assert late[0].result.artifact.is_preview
+        assert owner.observe(late_subscription).result.artifact.is_preview
+        release_exact.set()
+        assert complete.wait(10)
+        owner._executor.shutdown(wait=True)
+        assert len(late) == 2
+        assert late[-1].lifecycle is MediaSampleLifecycle.READY
+        assert all(
+            not artifact.is_preview for artifact in owner._cache.values()
+        )
+        finals = [item for item in deliveries
+                  if item.lifecycle is MediaSampleLifecycle.READY]
+        for delivery in finals:
+            with original(delivery.request.identity.source,
+                          cancel_event=Event()) as decoder:
+                sample = decoder.decode_at(
+                    delivery.request.identity.source_presentation_time
+                )
+                expected = owner._build_artifact(delivery.request.identity,
+                                                 sample, decoder)
+            assert delivery.result.artifact == expected
+    finally:
+        release_preview.set()
+        release_exact.set()
+        _close_filmstrip_owner(owner)
+
+
+@pytest.mark.parametrize("termination", ["cancel", "mark_stale", "close"])
+def test_progressive_preview_revocation_suppresses_late_refinement(
+    monkeypatch, termination,
+) -> None:
+    import movix.media.timeline_filmstrip as implementation
+
+    entered = Event()
+    release = Event()
+    original = implementation.VideoSampleDecoder
+
+    class GatedDecoder(original):
+        def decode_at(self, source_time):
+            entered.set()
+            assert release.wait(10)
+            return super().decode_at(source_time)
+
+    monkeypatch.setattr(implementation, "VideoSampleDecoder", GatedDecoder)
+    request = _request(_identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time(1, 5)), progressive=True)
+    owner = TimelineFilmstripOwner()
+    deliveries = []
+    try:
+        subscription = owner.subscribe_batch((request,), deliveries.append)[0]
+        assert entered.wait(10)
+        assert deliveries[0].result.artifact.is_preview
+        if termination == "close":
+            owner.close()
+        else:
+            assert getattr(owner, termination)(subscription)
+        release.set()
+        owner._executor.shutdown(wait=True)
+        assert len(deliveries) == 2
+        assert deliveries[-1].lifecycle in {
+            MediaSampleLifecycle.CANCELLED, MediaSampleLifecycle.STALE,
+            MediaSampleLifecycle.CLOSED,
+        }
+        assert not owner._cache
+        assert owner.active_work_count == 0
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
 
 
 def test_real_filmstrip_samples_exact_requested_times() -> None:
@@ -1006,7 +1157,7 @@ def test_forward_samples_continue_the_open_decode_run(
 
 
 def test_forward_decode_matches_independent_decoders() -> None:
-    """Continuing a decode run selects exactly the same frames and pixels."""
+    """Parallel forward decode matches default-thread independent seeks."""
 
     from movix.media._frame_sampling import VideoSampleDecoder
 
@@ -1021,6 +1172,8 @@ def test_forward_decode_matches_independent_decoders() -> None:
     for value, expected in zip(times, forward):
         independent = VideoSampleDecoder(source, Event())
         try:
+            independent._stream.thread_type = "SLICE"
+            independent._stream.codec_context.thread_count = 0
             actual = independent.decode_at(value)
         finally:
             independent.close()
@@ -1174,4 +1327,173 @@ def test_interactive_sample_is_served_before_queued_visible_work(
         assert owner.decoder_open_count == 2
     finally:
         release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_revoked_cells_stop_decoding_after_an_overlapping_subscription_remains(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling most of a work must not keep decoding the revoked cells.
+
+    A neighbour cell that is still subscribed keeps the work (and its single
+    decoder run) alive; the cells whose subscription was revoked must not be
+    decoded at all.
+    """
+
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    decoded: list[Fraction] = []
+    started = Event()
+    release = Event()
+    real_decode = VideoSampleDecoder.decode_at
+
+    class GatedDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time, *args, **kwargs):
+            decoded.append(source_time.to_fraction())
+            if len(decoded) == 1:
+                started.set()
+                assert release.wait(10.0)
+            return real_decode(self, source_time, *args, **kwargs)
+
+    monkeypatch.setattr(filmstrip_module, "VideoSampleDecoder", GatedDecoder)
+    path = (MEDIA_ROOT / "av_cfr_offset.mp4").resolve()
+    times = (Time.zero(), Time(1, 10), Time(2, 10), Time(3, 10))
+    requests = tuple(
+        _request(_identity_for_path(path, 0, source_time=value))
+        for value in times
+    )
+    owner = TimelineFilmstripOwner(max_workers=1)
+    deliveries: list[object] = []
+    try:
+        subscriptions = owner.subscribe_batch(requests, deliveries.append)
+        assert started.wait(10.0)
+        for subscription in subscriptions[1:]:
+            assert owner.cancel(subscription)
+        release.set()
+        deadline = time.monotonic() + 15.0
+        while owner.active_work_count and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert owner.active_work_count == 0
+        # Only the still-subscribed cell reached the decoder.
+        assert decoded == [Fraction(0)]
+        assert [
+            item.lifecycle
+            for item in deliveries
+            if item.lifecycle is MediaSampleLifecycle.READY
+        ]
+        assert owner.cancelled_subscription_count == 3
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_running_refinement_yields_to_a_new_viewports_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new viewport's temporary images never wait for a whole old refinement.
+
+    The refinement work is mid-group (it has already refined one cell) when the
+    new viewport subscribes; the running work must hand its worker over after
+    the decode in flight instead of refining the rest of the old group first.
+    """
+
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    order: list[tuple[str, Fraction]] = []
+    entered_refine = Event()
+    release_refine = Event()
+    real_preview = VideoSampleDecoder.decode_keyframe_preview
+    real_decode = VideoSampleDecoder.decode_at
+
+    class GatedDecoder(VideoSampleDecoder):
+        def decode_keyframe_preview(self, source_time, *args, **kwargs):
+            order.append(("preview", source_time.to_fraction()))
+            return real_preview(self, source_time)
+
+        def decode_at(self, source_time, *args, **kwargs):
+            order.append(("exact", source_time.to_fraction()))
+            if len(order) == 5:
+                entered_refine.set()
+                assert release_refine.wait(10.0)
+            return real_decode(self, source_time, *args, **kwargs)
+
+    monkeypatch.setattr(filmstrip_module, "VideoSampleDecoder", GatedDecoder)
+    wide_path = (MEDIA_ROOT / "av_cfr_offset.mp4").resolve()
+    wide = tuple(
+        _request(
+            _identity_for_path(wide_path, 0, source_time=Time(index, 10)),
+            progressive=True,
+            scope=_scope("wide"),
+        )
+        for index in range(4)
+    )
+    other = _request(
+        _identity_for_path(
+            (MEDIA_ROOT / "av_sync_preview.mp4").resolve(),
+            0,
+            source_time=Time.zero(),
+        ),
+        progressive=True,
+        scope=_scope("other"),
+    )
+    owner = TimelineFilmstripOwner(max_workers=1)
+    deliveries: list[object] = []
+    try:
+        owner.subscribe_batch(wide, deliveries.append)
+        assert entered_refine.wait(10.0), "refinement never started"
+        other_deliveries: list[object] = []
+        other_done = Event()
+
+        def accept_other(delivery):
+            other_deliveries.append(delivery)
+            if delivery.result.artifact is not None:
+                other_done.set()
+
+        owner.subscribe(other, accept_other)
+        release_refine.set()
+        assert other_done.wait(20.0), "new viewport preview was blocked"
+        # Temporary images of the new viewport land right after the decode the
+        # old work already had in flight, not after the old group's refinement.
+        assert [name for name, _ in order[:6]] == [
+            "preview",
+            "preview",
+            "preview",
+            "preview",
+            "exact",
+            "preview",
+        ]
+        assert order[5][1] == Time.zero().to_fraction()
+    finally:
+        release_refine.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_prefetch_work_never_precedes_the_visible_viewport() -> None:
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        visible = _request(
+            _identity_for_path(
+                (MEDIA_ROOT / "av_sync_preview.mp4").resolve(),
+                0,
+                source_time=Time.zero(),
+            )
+        )
+        prefetch = _request(
+            _identity_for_path(
+                (MEDIA_ROOT / "av_cfr_offset.mp4").resolve(),
+                0,
+                source_time=Time(2, 5),
+            ),
+            priority=TimelineFilmstripSamplePriority.PREFETCH,
+        )
+        subscriptions, deliveries = _await_samples(
+            owner, (visible, prefetch)
+        )
+        assert len(subscriptions) == 2
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        assert deliveries[Time(2, 5)].lifecycle is MediaSampleLifecycle.READY
+        assert owner.prefetch_identity_count() == 0
+    finally:
         _close_filmstrip_owner(owner)

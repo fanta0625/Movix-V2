@@ -112,8 +112,12 @@ _MARKER_HIT_LANE_HEIGHT: Final[int] = 14
 _FILMSTRIP_CELL_SCREEN_PX: Final[int] = 80
 _FILMSTRIP_MAX_CELLS_PER_CARD: Final[int] = 64
 _FILMSTRIP_MAX_SAMPLE_PIXELS: Final[int] = 512
+# Neighbouring-viewport prefetch is bounded per card and per side. It only
+# spends decode budget on cells the user is about to scroll into, and it is
+# always scheduled after the visible viewport (see the filmstrip owner).
+_FILMSTRIP_PREFETCH_CELLS_PER_SIDE: Final[int] = 6
 _TIMELINE_FILMSTRIP_SAMPLE_STATES: Final[frozenset[str]] = frozenset(
-    {"pending", "ready", "failed"}
+    {"pending", "preview", "ready", "failed"}
 )
 
 # Waveform peaks are sampled on a fixed source-sample grid in ``movix.media``
@@ -322,11 +326,11 @@ class _TimelineFilmstripSample:
             raise TypeError("filmstrip sample token must be a string")
         if self.state not in _TIMELINE_FILMSTRIP_SAMPLE_STATES:
             raise ValueError("filmstrip sample state is not supported")
-        if self.state == "ready":
+        if self.state in {"preview", "ready"}:
             _identity(self.token, "filmstrip sample token")
         elif self.token != "":
             raise ValueError(
-                "non-ready filmstrip sample must not expose a token"
+                "pending or failed filmstrip sample must not expose a token"
             )
         _identity(self.sample_key, "filmstrip sample key")
         _fraction_scalar(self.local_x, "filmstrip sample local_x")
@@ -412,7 +416,14 @@ class _TimelineFilmstripSource:
 
 @dataclass(frozen=True, slots=True)
 class _TimelineFilmstripPlan:
-    """Private viewport-dependent filmstrip plan for one card."""
+    """Private viewport-dependent filmstrip plan for one card.
+
+    ``cells`` are the visible samples the leaf draws. ``prefetch_cells`` are
+    the same grid cells just outside the visible window (bounded on both
+    sides); they are never projected to the leaf and exist only so a scroll
+    into the neighbouring viewport finds already decoded pixels instead of an
+    empty strip.
+    """
 
     card_visual_key: str
     primary_clip_id: EntityId
@@ -422,6 +433,7 @@ class _TimelineFilmstripPlan:
     sample_height_pixels: int
     cells: tuple[_TimelineFilmstripCell, ...]
     element_id: EntityId | None = None
+    prefetch_cells: tuple[_TimelineFilmstripCell, ...] = ()
 
 
 def _audio_level_position(level_db: Fraction) -> Fraction:
@@ -3736,22 +3748,20 @@ def _filmstrip_plans(
             first_cell + _FILMSTRIP_MAX_CELLS_PER_CARD,
         )
         cells: list[_TimelineFilmstripCell] = []
-        for index in range(first_cell, last_cell):
+
+        def _cell_at(index: int) -> _TimelineFilmstripCell | None:
+            """Build one grid cell; visibility is the caller's decision."""
+
             cell_source_start = step_source * index
             cell_source_end = cell_source_start + step_source
             if cell_source_end <= source_start or cell_source_start >= source_end:
-                continue
+                return None
             local_x = (cell_source_start - source_start) * pixels_per_second
             if local_x < 0:
                 local_x = Fraction(0)
             if local_x >= source.card_width:
-                break
+                return None
             local_width = min(step_content_x, source.card_width - local_x)
-            cell_start_x = source.card_x + local_x
-            if cell_start_x >= visible_end:
-                break
-            if cell_start_x + local_width <= visible_start:
-                continue
             center_source = cell_source_start + step_source / 2
             # The requested sample time is the cell centre snapped to the
             # nearest exact edit-rate frame, exactly like the contract's
@@ -3767,26 +3777,50 @@ def _filmstrip_plans(
                 source,
                 frame_duration,
             )
-            cells.append(
-                _TimelineFilmstripCell(
-                    timeline_time=clamped_time,
-                    local_x=local_x,
-                    local_width=local_width,
-                    # The sample identity is the absolute source grid cell
-                    # (zoom step + grid index), which is invariant under
-                    # scroll, Clip move, left/right trim and slip and changes
-                    # with zoom - exactly the point where the media sample is
-                    # re-derived. The grid index alone can repeat across zoom
-                    # levels, so the step is part of the key.
-                    sample_key=(
-                        f"{card_visual_key}|{step_source}|{index}"
-                    ),
-                    source_time=(
-                        source.source_start
-                        + (clamped_time - source.timeline_start)
-                    ),
-                )
+            return _TimelineFilmstripCell(
+                timeline_time=clamped_time,
+                local_x=local_x,
+                local_width=local_width,
+                # The sample identity is the absolute source grid cell
+                # (zoom step + grid index), which is invariant under
+                # scroll, Clip move, left/right trim and slip and changes
+                # with zoom - exactly the point where the media sample is
+                # re-derived. The grid index alone can repeat across zoom
+                # levels, so the step is part of the key.
+                sample_key=f"{card_visual_key}|{step_source}|{index}",
+                source_time=(
+                    source.source_start
+                    + (clamped_time - source.timeline_start)
+                ),
             )
+
+        for index in range(first_cell, last_cell):
+            cell = _cell_at(index)
+            if cell is None:
+                continue
+            cell_start_x = source.card_x + cell.local_x
+            if cell_start_x >= visible_end:
+                break
+            if cell_start_x + cell.local_width <= visible_start:
+                continue
+            cells.append(cell)
+        prefetch_cells: list[_TimelineFilmstripCell] = []
+        # One bounded margin on each side of the visible window. Cells that
+        # already belong to the visible plan are never prefetched again.
+        prefetch_first_cell = max(
+            _floor_fraction(source_start / step_source),
+            first_cell - _FILMSTRIP_PREFETCH_CELLS_PER_SIDE,
+        )
+        prefetch_last_cell = min(
+            _ceil_fraction(source_end / step_source),
+            last_cell + _FILMSTRIP_PREFETCH_CELLS_PER_SIDE,
+        )
+        for index in range(prefetch_first_cell, prefetch_last_cell):
+            if first_cell <= index < last_cell:
+                continue
+            cell = _cell_at(index)
+            if cell is not None:
+                prefetch_cells.append(cell)
         plans[card_visual_key] = _TimelineFilmstripPlan(
             card_visual_key=card_visual_key,
             primary_clip_id=source.primary_clip_id,
@@ -3796,6 +3830,7 @@ def _filmstrip_plans(
             sample_height_pixels=sample_height,
             cells=tuple(cells),
             element_id=source.element_id,
+            prefetch_cells=tuple(prefetch_cells),
         )
     return plans
 

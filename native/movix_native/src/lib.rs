@@ -29,7 +29,7 @@ use ffmpeg_next as ffmpeg;
 use pyo3::exceptions::PyValueError;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyList};
+use pyo3::types::{PyByteArray, PyBytes, PyList};
 
 use audio::{AudioSpec, BlockingIo, SampleFormat};
 use caption::{
@@ -953,6 +953,18 @@ impl NativeVideoDelivery {
         PyBytes::new(py, &self.payload)
     }
 
+    /// The same raster as a transferable ``bytearray``.
+    ///
+    /// The Qt bridge copies a delivered frame into its own image and displays
+    /// it immediately; a ``bytearray`` lets it wrap the buffer without the
+    /// second full-frame copy that ``bytes`` plus ``QImage.copy()`` costs.
+    /// The buffer is owned by the delivery: the bridge keeps it alive for as
+    /// long as the image can be read and never writes to it.
+    #[getter]
+    fn payload_array<'py>(&self, py: Python<'py>) -> Bound<'py, PyByteArray> {
+        PyByteArray::new(py, self.payload.as_slice())
+    }
+
     #[getter]
     fn code(&self) -> &str {
         &self.code
@@ -1084,6 +1096,37 @@ impl NativeVideoExecutor {
     #[getter]
     fn sessions_opened(&self) -> usize {
         self.inner.sessions_opened()
+    }
+
+    /// Cumulative per-stage nanoseconds of the frames this executor composed.
+    #[getter]
+    fn stage_decode_nanos(&self) -> u64 {
+        self.inner.stage_decode_nanos()
+    }
+
+    #[getter]
+    fn stage_io_nanos(&self) -> u64 {
+        self.inner.stage_io_nanos()
+    }
+
+    #[getter]
+    fn stage_convert_nanos(&self) -> u64 {
+        self.inner.stage_convert_nanos()
+    }
+
+    #[getter]
+    fn stage_pack_nanos(&self) -> u64 {
+        self.inner.stage_pack_nanos()
+    }
+
+    #[getter]
+    fn stage_compose_nanos(&self) -> u64 {
+        self.inner.stage_compose_nanos()
+    }
+
+    #[getter]
+    fn frames_composed(&self) -> usize {
+        self.inner.frames_composed()
     }
 }
 

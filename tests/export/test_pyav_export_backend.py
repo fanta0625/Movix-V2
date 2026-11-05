@@ -357,7 +357,27 @@ def _confirm_missing_color(project: Project) -> None:
     )
 
 
-def test_v1_and_v2_reject_unspecified_hd_without_confirmation(
+def test_v1_rejects_unspecified_hd_without_confirmation(tmp_path: Path) -> None:
+    project, timeline_id = make_backend_project(
+        media_name="export_unspecified_hd_720p.mp4",
+        audio_index=None,
+        duration=Time(2, 25),
+    )
+    request = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "v1-rejected.mp4",
+        profile_family=STANDARD_H264_SDR_V1,
+    )
+    with pytest.raises(ExportBackendError) as rejected:
+        export_with_pyav(request)
+    assert rejected.value.code is (
+        ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+    )
+    assert not Path(request.target_path).exists()
+
+
+def test_v2_unspecified_hd_records_the_documented_default_assumption(
     tmp_path: Path,
 ) -> None:
     project, timeline_id = make_backend_project(
@@ -365,23 +385,43 @@ def test_v1_and_v2_reject_unspecified_hd_without_confirmation(
         audio_index=None,
         duration=Time(2, 25),
     )
-    for family, name in (
-        (STANDARD_H264_SDR_V1, "v1-rejected.mp4"),
-        (STANDARD_H264_SDR_V2, "v2-rejected.mp4"),
-    ):
-        request = make_backend_request(
-            project,
-            timeline_id,
-            tmp_path / name,
-            profile_family=family,
-        )
-        with pytest.raises(ExportBackendError) as rejected:
-            export_with_pyav(request)
-        assert rejected.value.code is (
-            ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
-        )
-        assert not Path(request.target_path).exists()
+    request = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "v2-assumed.mp4",
+        profile_family=STANDARD_H264_SDR_V2,
+    )
+    receipt = export_with_pyav(request)
 
+    assert Path(request.target_path).is_file()
+    # The decision is recorded, never presented as a declared fact, and the
+    # Project keeps no invented interpretation.
+    assert project.color_interpretations == ()
+    assert len(receipt.color_assumptions) == 1
+    assumption = receipt.color_assumptions[0]
+    assert assumption.code == "assumed_bt709_limited"
+    assert assumption.assumed_fields == (
+        "matrix",
+        "primaries",
+        "range",
+        "transfer",
+    )
+    assert (assumption.asset_id, assumption.core_stream_id) == (
+        "asset-selected",
+        "video-selected",
+    )
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.color_range == "limited"
+
+
+def test_v2_explicit_confirmation_is_kept_out_of_the_assumption_report(
+    tmp_path: Path,
+) -> None:
+    project, timeline_id = make_backend_project(
+        media_name="export_unspecified_hd_720p.mp4",
+        audio_index=None,
+        duration=Time(2, 25),
+    )
     _confirm_missing_color(project)
     confirmed = make_backend_request(
         project,

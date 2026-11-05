@@ -14,6 +14,8 @@
 //! executor and the Export PyAV backend call this one implementation through
 //! the `movix.media` pure-value entry so there is no second compositor.
 
+use std::borrow::Cow;
+
 use crate::executor::{
     finalize_frame, FrameData, MAX_CANVAS_DIMENSION, MAX_CANVAS_FRAME_BYTES,
     MAX_CANVAS_WORKING_BYTES,
@@ -401,8 +403,11 @@ impl EffectSpec {
 }
 
 /// One display-transformed layer plus its exact sampling geometry.
-struct PreparedLayer {
-    payload: Vec<u8>,
+struct PreparedLayer<'a> {
+    /// The display-oriented RGB24 raster. An untouched layer borrows the
+    /// caller's decoded raster; the transform/grade/LUT/effect stages own a
+    /// new buffer only when they actually change pixels.
+    payload: Cow<'a, [u8]>,
     rgba: Option<Vec<u8>>,
     width: usize,
     height: usize,
@@ -422,10 +427,10 @@ struct PreparedLayer {
     display_extent_h: f64,
 }
 
-fn prepare_layer(
-    layer: &CompositorLayer,
+fn prepare_layer<'a>(
+    layer: &'a CompositorLayer,
     cancel: &dyn Fn() -> bool,
-) -> Result<PreparedLayer, DecodeError> {
+) -> Result<PreparedLayer<'a>, DecodeError> {
     if layer.width == 0 || layer.height == 0 {
         return Err(compositor_error("Composited source raster must be non-empty"));
     }
@@ -479,16 +484,17 @@ fn prepare_layer(
         }
     }
     let opacity = rational_to_f64(layer.opacity);
-    let transformed;
-    let (display_width, display_height, payload) =
+    // The unchanged display transform borrows the decoded raster: cloning a 4K
+    // frame per layer was a full extra frame copy on every Preview frame.
+    let (display_width, display_height, payload): (usize, usize, Cow<'_, [u8]>) =
         if !layer.mirrored_horizontally && layer.display_rotation_degrees_cw == 0 {
             (
                 layer.width as usize,
                 layer.height as usize,
-                layer.raster.clone(),
+                Cow::Borrowed(layer.raster.as_slice()),
             )
         } else {
-            transformed = finalize_frame(
+            let transformed = finalize_frame(
                 FrameData {
                     presentation: Rational::from_i64(0),
                     width: layer.width,
@@ -503,7 +509,7 @@ fn prepare_layer(
             (
                 transformed.width as usize,
                 transformed.height as usize,
-                transformed.payload,
+                Cow::Owned(transformed.payload),
             )
         };
     let source_par = rational_to_f64(layer.source_pixel_aspect);
@@ -538,41 +544,35 @@ fn prepare_layer(
         return Err(compositor_error("Clip rotation must be finite"));
     }
     let (cos, sin) = clip_rotation(rotation);
-    let graded;
-    let graded_payload: &[u8] = match &layer.grade {
-        Some(grade) if !grade.is_neutral() => {
-            graded = apply_color_grade(
-                &payload,
-                display_width,
-                display_height,
-                grade,
-                cancel,
-            )?;
-            &graded
-        }
-        _ => &payload,
+    // Each stage replaces the raster only when it is active, so a neutral grade,
+    // an unused LUT and an empty effect stack keep the borrowed raster.
+    let graded: Cow<'_, [u8]> = match &layer.grade {
+        Some(grade) if !grade.is_neutral() => Cow::Owned(apply_color_grade(
+            &payload,
+            display_width,
+            display_height,
+            grade,
+            cancel,
+        )?),
+        _ => payload,
     };
     // Creative LUT stage: after the Clip basic grade and before the effect
     // stack, so geometry, alpha and mask semantics never depend on it.
-    let mapped;
-    let mapped_payload: &[u8] = match &layer.lut {
-        Some(lut) if !lut.is_neutral() => {
-            mapped = apply_lut(
-                graded_payload,
-                display_width,
-                display_height,
-                lut,
-                cancel,
-            )?;
-            &mapped
-        }
-        _ => graded_payload,
+    let mapped: Cow<'_, [u8]> = match &layer.lut {
+        Some(lut) if !lut.is_neutral() => Cow::Owned(apply_lut(
+            &graded,
+            display_width,
+            display_height,
+            lut,
+            cancel,
+        )?),
+        _ => graded,
     };
     let rgba = if layer.effects.is_empty() {
         None
     } else {
         Some(apply_effects(
-            mapped_payload,
+            &mapped,
             display_width,
             display_height,
             &layer.effects,
@@ -580,7 +580,7 @@ fn prepare_layer(
         )?)
     };
     Ok(PreparedLayer {
-        payload: mapped_payload.to_vec(),
+        payload: mapped,
         rgba,
         width: display_width,
         height: display_height,
@@ -608,7 +608,7 @@ fn prepare_layer(
 /// out-of-bounds/zero-weight rules match Contract section 6.5.
 #[inline]
 fn sample_prepared(
-    prepared: &PreparedLayer,
+    prepared: &PreparedLayer<'_>,
     canvas_center_x: f64,
     canvas_center_y: f64,
     pixel_x: f64,
@@ -636,7 +636,7 @@ fn sample_prepared(
 
 #[inline]
 fn sample_raster(
-    prepared: &PreparedLayer,
+    prepared: &PreparedLayer<'_>,
     raster_x: f64,
     raster_y: f64,
 ) -> Option<(f64, [f64; 3])> {
@@ -707,7 +707,7 @@ fn sample_raster(
     ))
 }
 
-impl PreparedLayer {
+impl PreparedLayer<'_> {
     /// Return one display raster pixel as (RGB, alpha in [0, 1]).
     ///
     /// The un-effected path keeps the RGB24 raster and reports full alpha, so
@@ -745,6 +745,14 @@ impl PreparedLayer {
 /// Bounded CPU parallelism within one frame, never a second frame scheduler.
 /// The caller alone polls its cancellation callback (which may own Python's
 /// GIL); row workers see only an atomic cancellation flag and disjoint output.
+/// Largest number of row workers one composition may use.
+///
+/// Large canvases (a 4K source scaled into a 1080p Program canvas) are bound by
+/// this per-pixel sampling, so the band count follows the host up to this
+/// ceiling; a smaller host never gets more workers than it has cores, and
+/// canvases below the parallel threshold stay on the calling thread.
+const MAX_ROW_WORKERS: usize = 8;
+
 fn render_row_bands<T: Send, F>(
     output: &mut [T],
     row_stride: usize,
@@ -756,7 +764,7 @@ where
 {
     let rows = output.len() / row_stride;
     let workers = std::thread::available_parallelism()
-        .map(|value| value.get().min(4))
+        .map(|value| value.get().clamp(1, MAX_ROW_WORKERS))
         .unwrap_or(1);
     if output.len() < 256 * 1024 * 3 || rows < 64 || workers == 1 {
         return render(0, output, cancel);
@@ -821,7 +829,7 @@ where
 
 fn compose_group(
     members: &[CompositorLayer],
-    prepared: &[PreparedLayer],
+    prepared: &[PreparedLayer<'_>],
     output_width: i64,
     _output_height: i64,
     canvas_center_x: f64,
@@ -1196,7 +1204,7 @@ pub(crate) fn compose_canvas_layers_with_scratch(
                 cancel,
             )?;
         } else {
-            let prepared: Vec<PreparedLayer> = members
+            let prepared: Vec<PreparedLayer<'_>> = members
                 .iter()
                 .map(|layer| prepare_layer(layer, cancel))
                 .collect::<Result<_, _>>()?;
@@ -1705,8 +1713,50 @@ fn clamp_round_half_up(value: f64) -> u8 {
     }
 }
 
+/// The source raster for a layer that maps 1:1 onto every canvas pixel.
+///
+/// Returns `None` unless the whole sampling chain is provably the identity:
+/// the prepared raster has canvas dimensions with unit pixel aspect, the Clip
+/// transform is an unrotated scaled-by-one placement at the canvas centre, the
+/// layer is opaque and un-effected, and no blend or mirror applies. Under those
+/// conditions every canvas pixel centre maps to exactly one source pixel with
+/// zero interpolation weight, so copying the raster is the same pixels the
+/// general path computes (and it keeps the layer opacity multiply exact).
+fn identity_single_layer<'a>(
+    prepared: &'a PreparedLayer<'_>,
+    width: usize,
+    _height: usize,
+    center_x: f64,
+    center_y: f64,
+) -> Option<&'a [u8]> {
+    if prepared.rgba.is_some()
+        || prepared.blend_mode != BLEND_NORMAL
+        || prepared.width != width
+        || prepared.height != _height
+        || prepared.par_x != 1.0
+        || prepared.par_y != 1.0
+        || prepared.scale != 1.0
+        || prepared.cos != 1.0
+        || prepared.sin != 0.0
+        || prepared.clip_mirrored_horizontally
+    {
+        return None;
+    }
+    let expected_x = center_x + prepared.position_x;
+    let expected_y = center_y + prepared.position_y;
+    if prepared.source_center_x != expected_x || prepared.source_center_y != expected_y {
+        return None;
+    }
+    let bytes = width * _height * 3;
+    let source = prepared.payload.as_ref();
+    if source.len() != bytes {
+        return None;
+    }
+    Some(source)
+}
+
 fn compose_single_layer(
-    prepared: &PreparedLayer,
+    prepared: &PreparedLayer<'_>,
     width: usize,
     height: usize,
     center_x: f64,
@@ -1715,6 +1765,31 @@ fn compose_single_layer(
 ) -> Result<Vec<u8>, DecodeError> {
     let mut output = vec![0; width * height * 3];
     if prepared.opacity == 0.0 {
+        return Ok(output);
+    }
+    if let Some(source) = identity_single_layer(prepared, width, height, center_x, center_y) {
+        // Byte-exact shortcut for the common case: a canvas-sized layer at
+        // scale 1, no rotation, no mirror and no PAR correction samples every
+        // pixel centre exactly on itself with a zero-weight bilinear kernel,
+        // so the general path only ever reproduces the source bytes.
+        let row_bytes = width * 3;
+        let opacity = prepared.opacity;
+        render_row_bands(&mut output, row_bytes, cancel, |first_row, band, cancel| {
+            if first_row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                return Err(DecodeError::Cancelled);
+            }
+            let start = first_row * row_bytes;
+            if opacity == 1.0 {
+                band.copy_from_slice(&source[start..start + band.len()]);
+            } else {
+                let len = band.len();
+                let source_band = &source[start..start + len];
+                for (target, value) in band.iter_mut().zip(source_band) {
+                    *target = clamp_round_half_up(*value as f64 * opacity);
+                }
+            }
+            Ok(())
+        })?;
         return Ok(output);
     }
     if prepared.sin != 0.0 || prepared.cos != 1.0 {
@@ -1747,7 +1822,7 @@ fn compose_single_layer(
     }
     // Axis-aligned geometry is separable. Reuse column coordinates without
     // changing the floating-point operation order used by sample_prepared.
-    let columns: Vec<(f64, i64, f64)> = (0..width)
+    let columns: Vec<AxisColumn> = (0..width)
         .map(|x| {
             let delta = x as f64 + 0.5 - center_x - prepared.position_x;
             let source_x = if prepared.clip_mirrored_horizontally {
@@ -1758,9 +1833,153 @@ fn compose_single_layer(
             };
             let coordinate = source_x / prepared.par_x - 0.5;
             let floor = coordinate.floor();
-            (coordinate, floor as i64, coordinate - floor)
+            let fx = coordinate - floor;
+            AxisColumn {
+                x: coordinate,
+                x0: floor as i64,
+                fx,
+                one_minus_fx: 1.0 - fx,
+            }
         })
         .collect();
+    // Exact halving in x and y is the common "4K source in a 1080p Project"
+    // geometry. When every column has `fx == 0.5` and the row has `fy == 0.5`
+    // the four canonical weights are all exactly 0.25, every product is exact,
+    // and the canonical tap sum is a whole multiple of 0.25 that no
+    // intermediate rounding can change, so the integer sum below is the same
+    // value the reference formula produces.
+    let uniform_half_x = columns.iter().all(|axis| axis.fx == 0.5);
+    if prepared.rgba.is_none() {
+        // Opaque display raster: the hot axis-aligned case. Every value below is
+        // computed with the exact expressions of `sample_rgb_interior` and the
+        // canonical `alpha = coverage * opacity` plus one final
+        // `round_half_up`, so this loop produces the same pixels as the
+        // reference path. Hoisting the per-column/per-row factors, reading each
+        // source row band once and skipping the division when coverage is
+        // exactly 1.0 only removes repeated work.
+        let opacity = prepared.opacity;
+        let source_width = prepared.width;
+        let source_height = prepared.height;
+        let source_row_bytes = source_width * 3;
+        let source = prepared.payload.as_ref();
+        let source_width_i64 = prepared.width as i64;
+        render_row_bands(&mut output, width * 3, cancel, |first_row, band, cancel| {
+            for local_row in 0..band.len() / (width * 3) {
+                let row = first_row + local_row;
+                if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                let delta = row as f64 + 0.5 - center_y - prepared.position_y;
+                let y = (prepared.source_center_y + delta / prepared.scale) / prepared.par_y
+                    - 0.5;
+                if y <= -1.0 || y >= prepared.height as f64 {
+                    continue;
+                }
+                let y_floor = y.floor();
+                let y0 = y_floor as i64;
+                let fy = y - y_floor;
+                let one_minus_fy = 1.0 - fy;
+                let interior_row = y0 >= 0 && y0 + 1 < source_height as i64;
+                let top_row = usize::try_from(y0)
+                    .ok()
+                    .map(|index| &source[index * source_row_bytes..]);
+                let bottom_row = usize::try_from(y0 + 1)
+                    .ok()
+                    .map(|index| &source[index * source_row_bytes..]);
+                let band_row = &mut band[local_row * width * 3..(local_row + 1) * width * 3];
+                if uniform_half_x && fy == 0.5 && interior_row {
+                    let top = top_row.expect("interior row has a top source band");
+                    let bottom = bottom_row.expect("interior row has a bottom source band");
+                    let alpha = opacity;
+                    for (column, axis) in columns.iter().enumerate() {
+                        if axis.x0 < 0 || axis.x0 + 1 >= source_width_i64 {
+                            let Some((coverage, color)) =
+                                sample_raster(prepared, axis.x, y)
+                            else {
+                                continue;
+                            };
+                            let alpha = coverage * opacity;
+                            let offset = column * 3;
+                            for channel in 0..3 {
+                                band_row[offset + channel] =
+                                    clamp_round_half_up(color[channel] * alpha);
+                            }
+                            continue;
+                        }
+                        let x0 = axis.x0 as usize;
+                        let a = &top[x0 * 3..x0 * 3 + 6];
+                        let b = &bottom[x0 * 3..x0 * 3 + 6];
+                        let offset = column * 3;
+                        for channel in 0..3 {
+                            let quarters = a[channel] as u32
+                                + a[channel + 3] as u32
+                                + b[channel] as u32
+                                + b[channel + 3] as u32;
+                            let value = quarters as f64 * 0.25;
+                            band_row[offset + channel] =
+                                clamp_round_half_up(value * alpha);
+                        }
+                    }
+                    continue;
+                }
+                for (column, axis) in columns.iter().enumerate() {
+                    if axis.x <= -1.0 || axis.x >= prepared.width as f64 {
+                        continue;
+                    }
+                    let offset = column * 3;
+                    let interior = interior_row
+                        && axis.x0 >= 0
+                        && axis.x0 + 1 < source_width_i64;
+                    if !interior {
+                        let Some((coverage, color)) = sample_raster(prepared, axis.x, y)
+                        else {
+                            continue;
+                        };
+                        let alpha = coverage * opacity;
+                        for channel in 0..3 {
+                            band_row[offset + channel] =
+                                clamp_round_half_up(color[channel] * alpha);
+                        }
+                        continue;
+                    }
+                    let x0 = axis.x0 as usize;
+                    let top = top_row.expect("interior row has a top source band");
+                    let bottom = bottom_row.expect("interior row has a bottom source band");
+                    let a = &top[x0 * 3..x0 * 3 + 6];
+                    let b = &bottom[x0 * 3..x0 * 3 + 6];
+                    let w00 = axis.one_minus_fx * one_minus_fy;
+                    let w10 = axis.fx * one_minus_fy;
+                    let w01 = axis.one_minus_fx * fy;
+                    let w11 = axis.fx * fy;
+                    let coverage = ((w00 + w10) + w01) + w11;
+                    let alpha = coverage * opacity;
+                    if coverage == 1.0 {
+                        // `sum / 1.0` is the identity in IEEE-754, so the
+                        // canonical expression reduces to the tap sum here.
+                        for channel in 0..3 {
+                            let sum = w00 * a[channel] as f64
+                                + w10 * a[channel + 3] as f64;
+                            let sum = sum + w01 * b[channel] as f64;
+                            let sum = sum + w11 * b[channel + 3] as f64;
+                            band_row[offset + channel] =
+                                clamp_round_half_up(sum * alpha);
+                        }
+                    } else {
+                        for channel in 0..3 {
+                            let sum = w00 * a[channel] as f64
+                                + w10 * a[channel + 3] as f64;
+                            let sum = sum + w01 * b[channel] as f64;
+                            let color = (sum + w11 * b[channel + 3] as f64) / coverage;
+                            band_row[offset + channel] =
+                                clamp_round_half_up(color * alpha);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        return Ok(output);
+    }
     render_row_bands(&mut output, width * 3, cancel, |first_row, band, cancel| {
         for local_row in 0..band.len() / (width * 3) {
             let row = first_row + local_row;
@@ -1774,34 +1993,34 @@ fn compose_single_layer(
             }
             let y0 = y.floor() as i64;
             let fy = y - y.floor();
-            for (column, &(x, x0, fx)) in columns.iter().enumerate() {
-                if x <= -1.0 || x >= prepared.width as f64 {
+            for (column, axis) in columns.iter().enumerate() {
+                if axis.x <= -1.0 || axis.x >= prepared.width as f64 {
                     continue;
                 }
-                let sample = if x0 >= 0
+                let sample = if axis.x0 >= 0
                     && y0 >= 0
-                    && x0 + 1 < prepared.width as i64
+                    && axis.x0 + 1 < prepared.width as i64
                     && y0 + 1 < prepared.height as i64
                 {
                     match &prepared.rgba {
                         Some(rgba) => sample_rgba_interior(
                             rgba,
                             prepared.width,
-                            x0 as usize,
+                            axis.x0 as usize,
                             y0 as usize,
-                            fx,
+                            axis.fx,
                             fy,
                         ),
                         None => Some(sample_rgb_interior(
                             prepared,
-                            x0 as usize,
+                            axis.x0 as usize,
                             y0 as usize,
-                            fx,
+                            axis.fx,
                             fy,
                         )),
                     }
                 } else {
-                    sample_raster(prepared, x, y)
+                    sample_raster(prepared, axis.x, y)
                 };
                 let Some((coverage, color)) = sample else {
                     continue;
@@ -1818,10 +2037,21 @@ fn compose_single_layer(
     Ok(output)
 }
 
+/// One precomputed axis-aligned output column.
+///
+/// `one_minus_fx` is the same `1.0 - fx` the canonical tap weights use, stored
+/// once per column instead of once per output pixel.
+struct AxisColumn {
+    x: f64,
+    x0: i64,
+    fx: f64,
+    one_minus_fx: f64,
+}
+
 /// Four fully in-bounds opaque RGB taps, in the canonical accumulation order.
 #[inline]
 fn sample_rgb_interior(
-    prepared: &PreparedLayer,
+    prepared: &PreparedLayer<'_>,
     x: usize,
     y: usize,
     fx: f64,
@@ -2382,7 +2612,8 @@ mod tests {
         );
         assert!(matches!(result, Err(DecodeError::ImageConversionFailed { .. })));
         let workers = std::thread::available_parallelism()
-            .map(|value| value.get().min(4)).unwrap_or(1);
+            .map(|value| value.get().clamp(1, MAX_ROW_WORKERS))
+            .unwrap_or(1);
         assert_eq!(finished.load(std::sync::atomic::Ordering::SeqCst), workers);
     }
 
@@ -2393,6 +2624,303 @@ mod tests {
         let output = compose_canvas_layers(4, 3, one(), &[layer], &never_cancel())
             .expect("identity compose");
         assert_eq!(output, source);
+    }
+
+    /// One deterministic, non-symmetric raster so every tap position and every
+    /// channel is distinguishable.
+    fn scale_probe_raster(width: u32, height: u32) -> Vec<u8> {
+        let mut payload = Vec::with_capacity((width * height * 3) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                payload.push(((x * 37 + y * 11) % 251) as u8);
+                payload.push(((x * 13 + y * 29) % 241) as u8);
+                payload.push(((x * 7 + y * 53) % 239) as u8);
+            }
+        }
+        payload
+    }
+
+    /// The contract formula for the axis-aligned case, sampled by the generic
+    /// per-pixel oracle instead of the optimized loop.
+    ///
+    /// `sample_prepared` is the unchanged canonical sampler: with `cos = 1` and
+    /// `sin = 0` its inverse map reduces to exactly the axis-aligned
+    /// expressions. Comparing against it proves that hoisting the per-column
+    /// and per-row factors, reading each source row band once and skipping the
+    /// division when `coverage == 1.0` produce the same bytes as the reference
+    /// sampling path.
+    fn reference_axis_aligned(
+        prepared: &PreparedLayer<'_>,
+        width: usize,
+        height: usize,
+        center_x: f64,
+        center_y: f64,
+    ) -> Vec<u8> {
+        let mut output = vec![0u8; width * height * 3];
+        if prepared.opacity == 0.0 {
+            return output;
+        }
+        for row in 0..height {
+            for column in 0..width {
+                let Some((coverage, color)) = sample_prepared(
+                    prepared,
+                    center_x,
+                    center_y,
+                    column as f64 + 0.5,
+                    row as f64 + 0.5,
+                ) else {
+                    continue;
+                };
+                let alpha = coverage * prepared.opacity;
+                let offset = (row * width + column) * 3;
+                for channel in 0..3 {
+                    output[offset + channel] = clamp_round_half_up(color[channel] * alpha);
+                }
+            }
+        }
+        output
+    }
+
+    #[test]
+    fn axis_aligned_scale_matches_the_reference_sampler() {
+        let ratios = [
+            (1, 2),
+            (1, 3),
+            (2, 3),
+            (3, 7),
+            (1, 1),
+            (5, 4),
+            (17, 13),
+            (2, 1),
+        ];
+        let positions = [
+            (0, 1),
+            (1, 4),
+            (-1, 4),
+            (3, 2),
+            (-5, 6),
+            (-7, 3),
+        ];
+        let canvases = [(1, 1), (3, 2), (7, 5), (16, 9), (17, 11), (31, 17)];
+        let sources = [(1, 1), (3, 2), (4, 4), (5, 3), (8, 6), (7, 5)];
+        let aspects = [(1, 1), (2, 1), (1, 2), (5, 4)];
+        let opacities = [(1, 1), (3, 4), (1, 2), (1, 3)];
+        let mut cases = 0usize;
+        let mut interior_cases = 0usize;
+        for (source_width, source_height) in sources {
+            let raster = scale_probe_raster(source_width, source_height);
+            for (scale_num, scale_den) in ratios {
+                for (position_num, position_den) in positions {
+                    for (canvas_width, canvas_height) in canvases {
+                        for (aspect_num, aspect_den) in aspects {
+                            for (opacity_num, opacity_den) in opacities {
+                                for mirrored in [false, true] {
+                                    let mut layer = identity_layer(
+                                        raster.clone(),
+                                        source_width,
+                                        source_height,
+                                    );
+                                    layer.scale = Rational::new(scale_num, scale_den);
+                                    layer.position_x =
+                                        Rational::new(position_num, position_den);
+                                    layer.position_y = Rational::new(
+                                        position_num * 3,
+                                        position_den * 2,
+                                    );
+                                    layer.source_pixel_aspect =
+                                        Rational::new(aspect_num, aspect_den);
+                                    layer.opacity =
+                                        Rational::new(opacity_num, opacity_den);
+                                    layer.clip_mirrored_horizontally = mirrored;
+                                    let prepared =
+                                        prepare_layer(&layer, &never_cancel())
+                                            .expect("prepare scale probe");
+                                    let center_x = canvas_width as f64 / 2.0;
+                                    let center_y = canvas_height as f64 / 2.0;
+                                    let optimized = compose_single_layer(
+                                        &prepared,
+                                        canvas_width,
+                                        canvas_height,
+                                        center_x,
+                                        center_y,
+                                        &never_cancel(),
+                                    )
+                                    .expect("optimized compose");
+                                    let reference = reference_axis_aligned(
+                                        &prepared,
+                                        canvas_width,
+                                        canvas_height,
+                                        center_x,
+                                        center_y,
+                                    );
+                                    assert_eq!(
+                                        optimized,
+                                        reference,
+                                        "axis-aligned mismatch: source {}x{}, \
+                                         canvas {}x{}, scale {}/{}, position {}/{}, \
+                                         aspect {}/{}, opacity {}/{}, mirror {}",
+                                        source_width,
+                                        source_height,
+                                        canvas_width,
+                                        canvas_height,
+                                        scale_num,
+                                        scale_den,
+                                        position_num,
+                                        position_den,
+                                        aspect_num,
+                                        aspect_den,
+                                        opacity_num,
+                                        opacity_den,
+                                        mirrored,
+                                    );
+                                    cases += 1;
+                                    if prepared.rgba.is_none() && !mirrored {
+                                        interior_cases += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(cases > 10_000, "expected a wide differential matrix");
+        assert!(interior_cases > 2_000);
+    }
+
+    #[test]
+    fn axis_aligned_scale_matches_the_reference_with_effects() {
+        // The effected layer samples RGBA instead of the opaque raster, so the
+        // same matrix must hold for the straight-alpha interior path too.
+        for (canvas_width, canvas_height) in [(7, 5), (17, 11)] {
+            for (scale_num, scale_den) in [(1, 2), (3, 7), (5, 4)] {
+                let raster = scale_probe_raster(8, 6);
+                let mut layer = identity_layer(raster, 8, 6);
+                layer.scale = Rational::new(scale_num, scale_den);
+                layer.position_x = Rational::new(1, 3);
+                layer.opacity = Rational::new(3, 4);
+                layer.effects = vec![chroma_key_effect(
+                    [Rational::new(1, 5), Rational::new(2, 5), Rational::new(1, 10)],
+                    Rational::new(1, 3),
+                    Rational::new(1, 4),
+                )];
+                let prepared =
+                    prepare_layer(&layer, &never_cancel()).expect("prepare effected probe");
+                assert!(prepared.rgba.is_some());
+                let center_x = canvas_width as f64 / 2.0;
+                let center_y = canvas_height as f64 / 2.0;
+                let optimized = compose_single_layer(
+                    &prepared,
+                    canvas_width,
+                    canvas_height,
+                    center_x,
+                    center_y,
+                    &never_cancel(),
+                )
+                .expect("optimized effected compose");
+                let reference = reference_axis_aligned(
+                    &prepared,
+                    canvas_width,
+                    canvas_height,
+                    center_x,
+                    center_y,
+                );
+                assert_eq!(optimized, reference);
+            }
+        }
+    }
+
+    #[test]
+    fn uniform_half_scale_is_the_exact_quarter_sum() {
+        // A 2x2 source placed in a 1x1 canvas at scale 1/2 samples every pixel
+        // centre exactly between four source pixels: fx = fy = 0.5, so all four
+        // canonical weights are exactly 0.25 and the canonical tap sum is a
+        // whole multiple of 0.25 that no intermediate rounding can change.
+        let raster = vec![
+            10, 20, 30, 40, 50, 60, //
+            70, 80, 90, 100, 110, 120,
+        ];
+        let mut layer = identity_layer(raster, 2, 2);
+        layer.scale = Rational::new(1, 2);
+        let output = compose_canvas_layers(1, 1, one(), &[layer], &never_cancel())
+            .expect("uniform half scale");
+        assert_eq!(output, vec![55, 65, 75]);
+        // A sub-pixel offset leaves the uniform phase, so the general path must
+        // stay in charge and still agree with the reference sampler.
+        let mut shifted = identity_layer(
+            vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+            2,
+            2,
+        );
+        shifted.scale = Rational::new(1, 2);
+        shifted.position_x = Rational::new(1, 5);
+        let prepared = prepare_layer(&shifted, &never_cancel()).expect("prepare");
+        let optimized = compose_single_layer(
+            &prepared,
+            1,
+            1,
+            0.5,
+            0.5,
+            &never_cancel(),
+        )
+        .expect("shifted compose");
+        assert_eq!(
+            optimized,
+            reference_axis_aligned(&prepared, 1, 1, 0.5, 0.5)
+        );
+    }
+
+    #[test]
+    fn axis_aligned_opaque_loop_is_not_the_identity_copy() {
+        // Guard the exit condition: whenever the layer is not an exact canvas
+        // sized 1:1 placement, the fast copy must not claim the work.
+        let mut layer = identity_layer(scale_probe_raster(8, 6), 8, 6);
+        let prepared = prepare_layer(&layer, &never_cancel()).expect("prepare");
+        assert!(identity_single_layer(&prepared, 8, 6, 4.0, 3.0).is_some());
+        assert!(identity_single_layer(&prepared, 16, 12, 8.0, 6.0).is_none());
+        layer.scale = Rational::new(1, 2);
+        let prepared = prepare_layer(&layer, &never_cancel()).expect("prepare");
+        assert!(identity_single_layer(&prepared, 8, 6, 4.0, 3.0).is_none());
+    }
+
+    #[test]
+    fn single_layer_identity_gate_rejects_every_non_identity_mapping() {
+        // The copy shortcut is only allowed when the sampling chain is provably
+        // the identity; each of these changes one term of the mapping.
+        fn selected(layer: CompositorLayer) -> bool {
+            let prepared = prepare_layer(&layer, &never_cancel()).expect("prepare");
+            identity_single_layer(&prepared, 4, 3, 2.0, 1.5).is_some()
+        }
+        assert!(selected(identity_layer(identity_4x3(), 4, 3)));
+        let mut positioned = identity_layer(identity_4x3(), 4, 3);
+        positioned.position_x = Rational::new(1, 4);
+        assert!(!selected(positioned));
+        let mut scaled = identity_layer(identity_4x3(), 4, 3);
+        scaled.scale = Rational::new(1, 2);
+        assert!(!selected(scaled));
+        let mut par = identity_layer(identity_4x3(), 4, 3);
+        par.source_pixel_aspect = Rational::new(2, 1);
+        assert!(!selected(par));
+        // A source-metadata mirror is already applied inside the prepared
+        // display raster, so a canvas-sized placement of it is still a copy.
+        let mut mirrored = identity_layer(identity_4x3(), 4, 3);
+        mirrored.mirrored_horizontally = true;
+        assert!(selected(mirrored));
+        let mut clip_mirrored = identity_layer(identity_4x3(), 4, 3);
+        clip_mirrored.clip_mirrored_horizontally = true;
+        assert!(!selected(clip_mirrored));
+        let mut rotated = identity_layer(identity_4x3(), 4, 3);
+        rotated.rotation_degrees_cw = Rational::new(15, 1);
+        assert!(!selected(rotated));
+        let mut blended = identity_layer(identity_4x3(), 4, 3);
+        blended.blend_mode = BLEND_MULTIPLY;
+        assert!(!selected(blended));
+        let mut sized = identity_layer(identity_4x3(), 4, 3);
+        sized.scale = Rational::new(1, 1);
+        sized.width = 4;
+        sized.height = 3;
+        let prepared = prepare_layer(&sized, &never_cancel()).expect("prepare");
+        assert!(identity_single_layer(&prepared, 8, 6, 4.0, 3.0).is_none());
     }
 
     #[test]

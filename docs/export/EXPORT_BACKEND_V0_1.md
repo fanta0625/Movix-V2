@@ -49,7 +49,7 @@ Windows candidate provider_id       = ffmpeg.h264_mf
 Windows candidate provider_revision = 1
 ```
 
-`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。两者自Color admission起都不授权未确认缺失字段：policy 只是profile身份与诊断值；只有声明为BT.709 limited，或由持久用户解释显式confirm的缺失字段，才通过。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
+`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。V1 只接受全部声明为 BT.709 limited 的源，或由持久用户解释显式 confirm 的缺失字段。V2 在同一确认路径之外，另外把 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 的**唯一默认解释**实现为可审计决定：8-bit、4:2:0、coded 栅格 ≥1280×720（横竖互换）、且只有缺失（无 conflict/unsupported）时，未声明字段作为 `SourceColorDecision.assumed_fields` 被 BT.709 limited 补齐，并在 `ExportReceipt.color_assumptions` 写入 `code=assumed_bt709_limited`、字段列表、Asset/Stream 身份与栅格。除该条件外的缺失字段仍需显式 confirm。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
 
 当前Workspace产品构造点唯一显式使用：
 
@@ -93,7 +93,7 @@ chroma subsampling  = 4:2:0
 - `ColorConversionPolicy.EXPLICIT_BT709_LIMITED`：backend 明确转换；
 - `encoder_input_pixel_format`：libx264 为 `yuv420p`，h264_mf 为 `nv12`。
 
-`STANDARD_H264_SDR_V1(profile_revision=1)`与`STANDARD_H264_SDR_V2(profile_revision=2)`执行同一颜色确认政策：primaries、transfer、matrix、range要么全部明确为BT.709 limited，要么其中缺失的字段全部由该Asset/Stream的持久`VideoColorInterpretation`在该媒体revision上显式confirm。冲突、不支持、未知、旧revision或绑定不匹配一律返回`export_source_color_unsupported`。
+`STANDARD_H264_SDR_V1(profile_revision=1)`执行严格颜色政策：primaries、transfer、matrix、range要么全部明确为BT.709 limited，要么其中缺失的字段全部由该Asset/Stream的持久`VideoColorInterpretation`在该媒体revision上显式confirm。`STANDARD_H264_SDR_V2(profile_revision=2)`在此基础上额外接受 §4.3 默认解释覆盖的缺失字段并把它写进 receipt assumption；该 assumption 不冒充用户确认，`origin=confirmed` 的持久解释优先。冲突、不支持、未知、旧revision或绑定不匹配一律返回`export_source_color_unsupported`。
 
 `SourceColorObservation`以`UNSPECIFIED/TARGET/CONFLICTING`三态保存dynamic-range派生、primaries、transfer、matrix与range，并保留原始FFmpeg整数值；不得再把缺失和明确冲突都压成`None`。缺失字段的确认必须满足：
 

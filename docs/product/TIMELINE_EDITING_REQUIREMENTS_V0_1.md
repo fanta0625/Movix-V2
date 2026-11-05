@@ -368,9 +368,10 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 以下条款细化`TE-REQ-079`–`TE-REQ-086`，共享取样与编码关键帧边界见[Media §11.5](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md#115-共享媒体取样与证据复用)。本节不改变既有媒体owner或Qt单一render-envelope边界，不表示filmstrip已实现。
 
 - `TE-REQ-120`：可见Video Clip应按自身source mapping显示连续采样画面，空间不足时减少样本并保留名称、选中态与编辑命中面；被上层视频遮挡的Clip仍展示自己的素材，不使用Program合成画面代替。linked A/V继续使用同一composite card，不因影片带增加第二Audio卡。
-- `TE-REQ-121`：打开工程、滚动与缩放时，卡片结构、选择与合法编辑不等待影片带完整生成。可见区域逐步补齐真实图片；已有图片只有在新时间映射与生成条件仍可证明有效时才可继续使用，否则显示诚实占位。滚动不应改变同一Clip在相同zoom下既定取样位置；不得以生成整个素材的影片带作为显示当前区域的前提。
+- `TE-REQ-121`：打开工程、滚动与缩放时，卡片结构、选择与合法编辑不等待影片带完整生成。可见区域优先以附近关键帧临时图铺满，再自动替换为准确时刻的图片；临时图须有可见状态标记，不改变请求时刻、剪辑与播放精度。已有图片只有在新时间映射与生成条件仍可证明有效时才可继续使用，否则显示诚实占位。滚动不应改变同一Clip在相同zoom下既定取样位置；不得以生成整个素材的影片带作为显示当前区域的前提。
 - `TE-REQ-122`：Move可在source mapping不变时复用样本，但须在新节目位置正确排列；Trim、Slip、Split等已交付编辑后按新范围重新接受样本，不能把旧请求结果贴到错误Clip或split side。源offset、conform及display transform必须参与正确映射；未来speed/time mapping接入时沿用该要求，本条不新增变速能力。
 - `TE-REQ-123`：快速滚动、缩放、切标签、关闭、媒体变更及Preview/Export竞争期间，派生工作有界，等待/失败/降级可辨，迟到结果不回跳覆盖当前画面；取消和清缓存不阻塞已合法的结构编辑。具体采样密度、尺寸/DPR、批量策略、内存或磁盘缓存范围及预算仍由`TE-REQ-086`所指设计确定，不在此锁定线程数、数据库、provider或固定性能阈值。
+- `TE-REQ-124`（2026-11-05）：用户连续滚动、缩放、拖动或播放时，交互不得等待派生媒体队列：当前视口与当前交互优先；已撤销的格不得继续解码；正在进行的旧视口精修必须能让出新视口所需的临时图；可证明有效的既有图片继续显示并在原位替换，媒体变化或来源失效时诚实撤销。可返回已加载区域时，有效缓存立即可见。本条不锁定线程数、缓存字节或 provider，也不降低最终准确取样、播放或导出口径。
 
 音频波形（waveform）用户结果：可见的 linked A/V composite card 在影片带之上以卡面下部约40%可用高度的连续填充峰值包络叠加显示其 linked Audio member（在标准64 logical-px轨高下波峰可用高度不低于20 logical px，对更矮卡片按实际高度安全夹取不越界）；基线靠近卡底、单边只向上展开，每个时间桶取 `max(|min|, |max|)`，负向瞬态与静音线清晰可读。独立 Audio Clip 在其卡片可用区域内以水平中线绘制上下双边包络，分别保留真实 `min`/`max`，不强制镜像对称。两种外观消费同一份底层峰值数据，因此 Unlink 后切换为双边、Undo 后恢复单边，仅呈现方式变化不触发重复媒体解码，也不改变 source mapping、内容或声音。首版使用固定振幅比例，不逐 Clip 自动归一化；真实静音显示平线，`pending`/`offline`/`failed` 不得伪装为静音或 ready。波形使用唯一 Theme owner 的语义 `waveform` token，与底部 V/A 状态标签、selection/hover/rejection 边框及拉手共存，不恢复整卡染色遮罩、不遮挡边框、不改变 card/hit surface/编辑几何。取样网格（精确源采样值 + base bucket 聚合极值 + 逐采样覆盖位图）、声道/振幅政策、artifact identity/缓存与失效由[Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)拥有。
 

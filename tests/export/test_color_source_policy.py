@@ -54,22 +54,50 @@ def test_complete_supported_source_is_accepted_without_assumption() -> None:
     assert decision.confirmed_fields == ()
 
 
-@pytest.mark.parametrize("family", [STANDARD_H264_SDR_V1, STANDARD_H264_SDR_V2])
-def test_missing_metadata_is_rejected_without_confirmation(family) -> None:
+def test_v1_missing_metadata_is_rejected_without_confirmation() -> None:
     observation = _observation(
         primaries=SourceColorFieldState.UNSPECIFIED,
         raw_primaries=2,
     )
     with pytest.raises(Exception) as error:
-        validate_source_color(observation, _spec(family))
+        validate_source_color(observation, _spec(STANDARD_H264_SDR_V1))
     assert (
         getattr(error.value, "code", None)
         is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
     )
 
 
-@pytest.mark.parametrize("family", [STANDARD_H264_SDR_V1, STANDARD_H264_SDR_V2])
-def test_missing_metadata_is_accepted_only_after_explicit_confirmation(family) -> None:
+def test_v2_missing_hd_metadata_becomes_a_recorded_assumption() -> None:
+    observation = _observation(
+        primaries=SourceColorFieldState.UNSPECIFIED,
+        raw_primaries=2,
+    )
+    decision = validate_source_color(observation, _spec(STANDARD_H264_SDR_V2))
+    assert decision.assumed_fields == ("primaries",)
+    assert decision.confirmed_fields == ()
+    assert decision.assumed_bt709_limited
+
+    untagged = _observation(
+        primaries=SourceColorFieldState.UNSPECIFIED,
+        transfer=SourceColorFieldState.UNSPECIFIED,
+        matrix=SourceColorFieldState.UNSPECIFIED,
+        range=SourceColorFieldState.UNSPECIFIED,
+        dynamic_range=SourceColorFieldState.UNSPECIFIED,
+        raw_primaries=2,
+        raw_transfer=2,
+        raw_matrix=2,
+        raw_range=0,
+    )
+    decision = validate_source_color(untagged, _spec(STANDARD_H264_SDR_V2))
+    assert decision.assumed_fields == (
+        "matrix",
+        "primaries",
+        "range",
+        "transfer",
+    )
+
+
+def test_v1_missing_metadata_is_accepted_only_after_confirmation() -> None:
     observation = _observation(
         primaries=SourceColorFieldState.UNSPECIFIED,
         transfer=SourceColorFieldState.UNSPECIFIED,
@@ -78,14 +106,53 @@ def test_missing_metadata_is_accepted_only_after_explicit_confirmation(family) -
         dynamic_range=SourceColorFieldState.UNSPECIFIED,
     )
     with pytest.raises(Exception):
-        validate_source_color(observation, _spec(family))
+        validate_source_color(observation, _spec(STANDARD_H264_SDR_V1))
     decision = validate_source_color(
         observation,
-        _spec(family),
+        _spec(STANDARD_H264_SDR_V1),
         confirmed_missing_fields=("primaries", "transfer"),
     )
     assert decision.assumed_fields == ()
     assert decision.confirmed_fields == ("primaries", "transfer")
+
+
+def test_v2_assumption_never_applies_below_hd_or_to_unsupported() -> None:
+    for observation in (
+        _observation(
+            primaries=SourceColorFieldState.UNSPECIFIED,
+            raw_primaries=2,
+            width=640,
+            height=360,
+        ),
+        _observation(
+            primaries=SourceColorFieldState.UNSPECIFIED,
+            raw_primaries=2,
+            bit_depth=10,
+        ),
+        _observation(
+            primaries=SourceColorFieldState.UNSPECIFIED,
+            raw_primaries=2,
+            chroma_subsampling=None,
+        ),
+    ):
+        with pytest.raises(Exception) as error:
+            validate_source_color(observation, _spec(STANDARD_H264_SDR_V2))
+        assert (
+            getattr(error.value, "code", None)
+            is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+        )
+
+
+def test_v2_default_assumption_never_overrides_a_declared_hdr_signal() -> None:
+    hdr = _observation(
+        primaries=SourceColorFieldState.UNSPECIFIED,
+        raw_primaries=2,
+        transfer=SourceColorFieldState.CONFLICTING,
+        raw_transfer=16,
+        dynamic_range=SourceColorFieldState.CONFLICTING,
+    )
+    with pytest.raises(Exception):
+        validate_source_color(hdr, _spec(STANDARD_H264_SDR_V2))
 
 
 def test_conflicting_and_unsupported_sources_never_become_supported() -> None:

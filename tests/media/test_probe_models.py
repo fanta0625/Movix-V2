@@ -50,6 +50,10 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "open_preview_video_session",
         "import_probed_asset",
         "local_media_target",
+        "InteractiveDecodeLease",
+        "decode_priority_snapshot",
+        "interactive_decode_priority",
+        "wait_for_background_decode_turn",
         "FinalizedAssetMedia",
         "binding_mismatch_failure",
         "finalize_asset_media",
@@ -203,11 +207,13 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "encode_audio_limiter",
         "measure_audio_loudness",
         "local_media_path",
+        "default_sdr_assumed_fields",
+        "qualifies_for_default_sdr_interpretation",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 186
-    assert len(set(media.__all__)) == 186
+    assert len(media.__all__) == 192
+    assert len(set(media.__all__)) == 192
     for name in expected:
         assert getattr(media, name) is not None
 

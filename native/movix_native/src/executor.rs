@@ -28,9 +28,10 @@
 //!   prewarmed may consume the cached frame.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use pyo3::prelude::*;
 
@@ -1326,6 +1327,16 @@ struct Shared {
     retained_sessions: AtomicUsize,
     sessions_opened: AtomicUsize,
     yielded_speculatives: AtomicUsize,
+    /// Diagnostic per-stage costs of the last batch, in nanoseconds.  They
+    /// exist so a measurement harness can attribute one Preview frame to the
+    /// codec, container I/O, color conversion, RGB24 copy and shared
+    /// compositor instead of reporting a single opaque wall time.
+    stage_decode: AtomicU64,
+    stage_io: AtomicU64,
+    stage_convert: AtomicU64,
+    stage_pack: AtomicU64,
+    stage_compose: AtomicU64,
+    frames_composed: AtomicUsize,
 }
 
 /// A live executor worker.  Dropping/closing it stops the worker thread.
@@ -1344,6 +1355,12 @@ impl VideoExecutor {
             retained_sessions: AtomicUsize::new(0),
             sessions_opened: AtomicUsize::new(0),
             yielded_speculatives: AtomicUsize::new(0),
+            stage_decode: AtomicU64::new(0),
+            stage_io: AtomicU64::new(0),
+            stage_convert: AtomicU64::new(0),
+            stage_pack: AtomicU64::new(0),
+            stage_compose: AtomicU64::new(0),
+            frames_composed: AtomicUsize::new(0),
         });
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || worker_loop(worker_shared));
@@ -1464,6 +1481,36 @@ impl VideoExecutor {
 
     pub fn yielded_speculatives(&self) -> usize {
         self.shared.yielded_speculatives.load(Ordering::SeqCst)
+    }
+
+    /// Cumulative nanoseconds spent inside FFmpeg decode.
+    pub fn stage_decode_nanos(&self) -> u64 {
+        self.shared.stage_decode.load(Ordering::SeqCst)
+    }
+
+    /// Cumulative nanoseconds spent in container I/O (`av_read_frame`).
+    pub fn stage_io_nanos(&self) -> u64 {
+        self.shared.stage_io.load(Ordering::SeqCst)
+    }
+
+    /// Cumulative nanoseconds spent in the YUV -> RGB24 color conversion.
+    pub fn stage_convert_nanos(&self) -> u64 {
+        self.shared.stage_convert.load(Ordering::SeqCst)
+    }
+
+    /// Cumulative nanoseconds spent copying the converted RGB24 payload.
+    pub fn stage_pack_nanos(&self) -> u64 {
+        self.shared.stage_pack.load(Ordering::SeqCst)
+    }
+
+    /// Cumulative nanoseconds spent in the shared Program compositor.
+    pub fn stage_compose_nanos(&self) -> u64 {
+        self.shared.stage_compose.load(Ordering::SeqCst)
+    }
+
+    /// Number of frames this executor composed and delivered.
+    pub fn frames_composed(&self) -> usize {
+        self.shared.frames_composed.load(Ordering::SeqCst)
     }
 }
 
@@ -1874,6 +1921,29 @@ fn ensure_session(
     Ok(())
 }
 
+/// Add the per-session stage delta to the batch totals.
+///
+/// Called once per decoded layer, so the totals describe the real cost of the
+/// frames this executor delivered rather than an average over idle time.
+fn accumulate_stage(
+    shared: &Shared,
+    before: &crate::session::StageNanos,
+    after: &crate::session::StageNanos,
+) {
+    shared
+        .stage_decode
+        .fetch_add(after.decode.saturating_sub(before.decode), Ordering::SeqCst);
+    shared
+        .stage_io
+        .fetch_add(after.io.saturating_sub(before.io), Ordering::SeqCst);
+    shared
+        .stage_convert
+        .fetch_add(after.convert.saturating_sub(before.convert), Ordering::SeqCst);
+    shared
+        .stage_pack
+        .fetch_add(after.pack.saturating_sub(before.pack), Ordering::SeqCst);
+}
+
 fn decode_task(
     shared: &Shared,
     sessions: &mut HashMap<DecodeContextIdentity, VideoSourceSession>,
@@ -1907,11 +1977,14 @@ fn decode_task(
         // Reset the previous interrupt before a new decode: only a cancel that
         // arrives after this point may abort it.
         let session = sessions.get_mut(&identity).expect("session inserted above");
+        let stage_before = session.stage_nanos();
         let decode_result = session.decode_native(
             layer.sample_time,
             task.demand.generation,
             &mut || composition_cancel(),
         )?;
+        let stage_after = session.stage_nanos();
+        accumulate_stage(&shared, &stage_before, &stage_after);
         if presentation.is_none() {
             presentation = Some(decode_result.presentation);
         }
@@ -1959,6 +2032,7 @@ fn decode_task(
         });
     }
     let canvas = task.demand.top_contribution();
+    let compose_started = Instant::now();
     let payload = compose_canvas_layers_with_scratch(
         canvas.canvas_width_pixels,
         canvas.canvas_height_pixels,
@@ -1967,6 +2041,11 @@ fn decode_task(
         &composition_cancel,
         accumulator,
     )?;
+    shared.stage_compose.fetch_add(
+        compose_started.elapsed().as_nanos() as u64,
+        Ordering::SeqCst,
+    );
+    shared.frames_composed.fetch_add(1, Ordering::SeqCst);
     let (output_width, output_height) = canvas_raster_size(
         canvas.canvas_width_pixels,
         canvas.canvas_height_pixels,
@@ -2589,6 +2668,12 @@ mod tests {
             retained_sessions: AtomicUsize::new(0),
             sessions_opened: AtomicUsize::new(0),
             yielded_speculatives: AtomicUsize::new(0),
+            stage_decode: AtomicU64::new(0),
+            stage_io: AtomicU64::new(0),
+            stage_convert: AtomicU64::new(0),
+            stage_pack: AtomicU64::new(0),
+            stage_compose: AtomicU64::new(0),
+            frames_composed: AtomicUsize::new(0),
         }
     }
 

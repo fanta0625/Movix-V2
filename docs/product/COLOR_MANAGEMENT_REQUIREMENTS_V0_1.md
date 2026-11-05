@@ -397,7 +397,7 @@
 | 冲突 / 缺口 | R1g 产品要求 | 当前来源或实际行为 | 本文处理 |
 | --- | --- | --- | --- |
 | 完整Color管理 vs固定Export颜色合同 | 输入解释、统一program intent、Program/Export一致、用户确认与持久审计 | 当前`OutputColorContract`只固定有限SDR/BT.709输出包络，不表达完整输入/节目/监看产品语义 | 登记实现缺口；不修改Export Contract，不从当前字段反推完整产品政策 |
-| 用户确认missing vs backend V2受限假设 | missing必须在产品表面由用户绑定fresh observation明确确认 | `STANDARD_H264_SDR_V2`可对特定HD源补齐缺失字段并在receipt记录assumption，但当前没有完整用户确认/Project持久闭环 | 不把receipt当确认；后续实现需显式评审二者如何一致 |
+| 用户确认missing vs backend V2受限假设 | 普通受支持SDR素材导入后即可预览，不要求先手动确认颜色；仅颜色 metadata 缺失时采用唯一、可追溯的受支持默认解释并提示，Preview 与 Export 消费同一解释；明确 HDR/不支持/冲突不得被静默当作普通 SDR | 已按此结论实现（2026-11-05）：`movix.media` 唯一默认解释政策（8-bit、≥1280×720、MISSING-only ⇒ BT.709 limited），事实仍报告 missing，不写 Project；Preview/Workspace 显示 assumed 字段，Export `STANDARD_H264_SDR_V2` 把同一决定写入 `ExportReceipt.color_assumptions`；SD、10-bit、HDR、wide-gamut、full-range 与 conflict 仍阻塞或要求显式确认（[Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)） | 不再需要“确认 vs 假设”二选一评审；后续 HDR/广色域支持需另立条目，不得放宽本节条件 |
 | Media原始色彩报告缺失 | Media拥有raw metadata及unknown/conflict，Color消费 | 当前`movix.media`公开probe模型尚未报告完整色彩metadata；相关三态主要存在于private Export decode/validation路径 | 登记Media/Color交接缺口；不移动代码或选择owner/type |
 | 持久Color意图 vs Core/Project JSON | input interpretation、program intent和P1参数保存、重开、历史、dirty | 当前Core/Project JSON没有Color模型；Canvas仍session-only | 登记模型/格式缺口；不设计schema或把UI/Export当truth |
 | 统一Project history vs有限Timeline history | Color确认、校色、reset进入每标签单线性历史 | 当前`TimelineEditSession`只覆盖有限Clip编辑；完整snapshot dirty不等于统一事务序列 | 继承`OPEN-054`；不选择history owner/API |

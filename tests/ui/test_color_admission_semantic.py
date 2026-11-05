@@ -59,6 +59,7 @@ def test_missing_input_color_blocks_program_until_explicit_confirmation(
         )
         assert not preview.has_preview_image()
         assert not preview.play_enabled()
+        assert "Select the Clip, open Color" in preview.root.preview_text
         preview.show_scopes()
         assert preview.scopes_measurement() is None
         assert "Ready" not in preview.scopes_status()

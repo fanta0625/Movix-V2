@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from threading import Event, RLock
 from typing import Callable
@@ -34,6 +34,10 @@ from movix.core import (
     VideoDisplayTransform,
 )
 
+from ._decode_budget import (
+    interactive_decode_priority,
+    wait_for_background_decode_turn,
+)
 from ._frame_sampling import (
     DecodedVideoSample,
     SampleDecodeCancelled,
@@ -60,17 +64,21 @@ TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION = 1
 class TimelineFilmstripSamplePriority(IntEnum):
     """Closed scheduling order for Timeline filmstrip work.
 
-    ``INTERACTIVE`` (P0) is the sample the user is looking at right now; it is
+    ``INTERACTIVE`` (P0) is the sample the user is looking at right now and is
     served before any queued visible work. ``VISIBLE`` (P1) is every other
-    sample the accepted viewport actually plans. Because the render projection
-    only plans cells inside the visible window and the owner already cancels
-    every sample that leaves the plan, there is no separate "fill" or
-    "neighbour prefetch" class: those would either duplicate P1 or spend work
-    on samples no consumer can draw.
+    sample the accepted viewport plans. ``PREFETCH`` (P2) is a neighbouring
+    viewport the consumer asked for ahead of the current scroll; it is always
+    served last and never blocks a visible cell.
+
+    A work is additionally ordered by phase: a work that still owes its
+    temporary keyframe images ranks before every work that is refining, so a
+    new viewport can be filled while a previous viewport is still being
+    refined.
     """
 
     INTERACTIVE = 0
     VISIBLE = 1
+    PREFETCH = 2
 
 
 _DEFAULT_CACHE_ENTRIES = 2_048
@@ -177,8 +185,11 @@ class TimelineFilmstripSampleRequest:
     priority: TimelineFilmstripSamplePriority = (
         TimelineFilmstripSamplePriority.VISIBLE
     )
+    progressive: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.progressive, bool):
+            raise TypeError("progressive must be a bool")
         if not isinstance(self.scope, MediaObservationScope):
             raise TypeError("scope must be a MediaObservationScope")
         _require_revision(self.generation, "generation")
@@ -194,15 +205,18 @@ class TimelineFilmstripSampleRequest:
 
 @dataclass(frozen=True, slots=True)
 class TimelineFilmstripSampleArtifact:
-    """Decoded RGB pixels for one exact sample identity."""
+    """Decoded pixels with actual PTS and explicit temporary-preview quality."""
 
     identity: TimelineFilmstripSampleIdentity
     source_presentation_time: Time
     width_pixels: int
     height_pixels: int
     rgb_bytes: bytes
+    is_preview: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.is_preview, bool):
+            raise TypeError("is_preview must be a bool")
         if not isinstance(self.identity, TimelineFilmstripSampleIdentity):
             raise TypeError(
                 "identity must be a TimelineFilmstripSampleIdentity"
@@ -247,6 +261,17 @@ class TimelineFilmstripSampleResult:
                 raise ValueError(
                     "ready result requires an artifact and no failure"
                 )
+            if self.artifact.is_preview:
+                raise ValueError("ready result requires an accurate artifact")
+        elif (
+            self.state is MediaSampleState.LOADING and self.artifact is not None
+        ):
+            if (
+                not self.request.progressive
+                or not self.artifact.is_preview
+                or self.failure_code is not None
+            ):
+                raise ValueError("loading pixels must be a progressive preview")
         elif self.artifact is not None:
             raise ValueError("non-ready result cannot contain an artifact")
         if self.failure_code is not None:
@@ -326,6 +351,19 @@ class _Work:
         TimelineFilmstripSamplePriority.VISIBLE
     )
     future: Future[None] | None = None
+    previews: dict[
+        TimelineFilmstripSampleIdentity, TimelineFilmstripSampleArtifact
+    ] = field(default_factory=dict)
+    preview_complete: bool = False
+    progressive: bool = False
+    prefetch: bool = False
+
+    @property
+    def order(self) -> tuple[int, int]:
+        """Scheduling rank: phase first, then consumer priority."""
+
+        owed_preview = self.progressive and not self.preview_complete
+        return (0 if owed_preview else 1, int(self.priority))
 
 
 class TimelineFilmstripOwner:
@@ -537,10 +575,19 @@ class TimelineFilmstripOwner:
                 # cache hit becomes a bounded background verify+serve work.
                 work = self._inflight.get(identity)
                 if work is not None and identity not in work.decoded:
+                    pending_delivery = _pending_delivery(subscription)
+                    preview = work.previews.get(identity)
+                    if request.progressive and preview is not None:
+                        pending_delivery = _delivery(
+                            subscription, MediaSampleLifecycle.PENDING,
+                            _result(request, MediaSampleState.LOADING,
+                                    artifact=preview),
+                        )
+                        immediate.append((continuation, pending_delivery))
                     subscriber = _Subscriber(
                         subscription,
                         continuation,
-                        _pending_delivery(subscription),
+                        pending_delivery,
                     )
                     work.subscribers[subscription.subscription_id] = subscriber
                     self._subscribers[subscription.subscription_id] = (
@@ -551,6 +598,12 @@ class TimelineFilmstripOwner:
                 group_key = pending_group_by_identity.get(identity)
                 if group_key is None:
                     group_key = (_group_key(identity), request.priority)
+                    # A prefetch work must never share a decoder run with the
+                    # viewport the user is actually looking at.
+                    if request.priority is (
+                        TimelineFilmstripSamplePriority.PREFETCH
+                    ):
+                        group_key = (*group_key, "prefetch")
                     pending_group_by_identity[identity] = group_key
                 pending.setdefault(group_key, []).append(subscription)
             for grouped in pending.values():
@@ -596,6 +649,13 @@ class TimelineFilmstripOwner:
                     subscribers={},
                     decoded=set(),
                     priority=first.request.priority,
+                    progressive=any(
+                        item.request.progressive for item in grouped
+                    ),
+                    prefetch=(
+                        first.request.priority
+                        is TimelineFilmstripSamplePriority.PREFETCH
+                    ),
                 )
                 self._works[work.token] = work
                 for subscription in grouped:
@@ -654,17 +714,59 @@ class TimelineFilmstripOwner:
         self._running.add(work.token)
 
     def _next_waiting_locked(self) -> _Work | None:
-        """Take the highest-priority queued work, FIFO inside one priority.
+        """Take the best-ranked queued work, FIFO inside one rank.
 
-        A lower-priority work that is already running is never presented as
-        preempted: only the queue order is owned here.
+        Rank is ``(phase, priority)``: temporary keyframe images of any
+        viewport before accurate refinement, and the current interaction before
+        the rest of the viewport. A running work is never reported as
+        preempted; it yields its own slot between identities when a better
+        ranked work is waiting (see ``_yield_slot_locked``).
         """
 
+        best: _Work | None = None
+        best_order: tuple[int, int] | None = None
         for priority in TimelineFilmstripSamplePriority:
-            queue = self._waiting[priority]
-            if queue:
-                return queue.popleft()
-        return None
+            for work in self._waiting[priority]:
+                order = work.order
+                if best_order is None or order < best_order:
+                    best = work
+                    best_order = order
+        if best is None:
+            return None
+        self._waiting[best.priority].remove(best)
+        return best
+
+    def _has_better_ranked_waiting_locked(self, work: _Work) -> bool:
+        """Whether a queued work outranks ``work`` and should get its slot."""
+
+        limit = work.order
+        for queue in self._waiting.values():
+            for queued in queue:
+                if queued.order < limit:
+                    return True
+        return False
+
+    def _yield_slot_locked(self, work: _Work) -> bool:
+        """Hand the execution slot to a better ranked queued work.
+
+        A work keeps its decoded identities and subscribers; only the worker is
+        released. Nothing is delivered or failed here, so a partial refinement
+        can never be mistaken for a finished one.
+        """
+
+        if self._closed or work.cancel_event.is_set():
+            return False
+        if self._works.get(work.token) is not work:
+            return False
+        if not _has_undecoded(work):
+            # Nothing left to decode: finishing is cheaper than a requeue.
+            return False
+        if not self._has_better_ranked_waiting_locked(work):
+            return False
+        self._running.discard(work.token)
+        self._waiting[work.priority].append(work)
+        self._pump_locked()
+        return True
 
     def _pump_locked(self) -> None:
         while len(self._running) < self._max_workers:
@@ -768,10 +870,20 @@ class TimelineFilmstripOwner:
         decoder: VideoSampleDecoder | None = None
         decoder_is_reusable = False
         failure_code: str | None = None
+        yielded = False
+        preview_phase = work.progressive and not work.preview_complete
         try:
             for identity in work.identities:
                 if work.cancel_event.is_set():
                     break
+                if identity in work.decoded:
+                    # Resumed after yielding: this cell is already published.
+                    continue
+                if not _wants(work, identity):
+                    # Every subscriber for this cell left the plan. Its
+                    # cancellation must stop the decode here instead of using
+                    # a worker on pixels no consumer can draw.
+                    continue
                 cached = self._peek_cached(identity)
                 if cached is not None:
                     # Cache hits are only trusted after this bounded background
@@ -788,14 +900,38 @@ class TimelineFilmstripOwner:
                         work.source,
                         work.cancel_event,
                     )
+                # The accepted viewport is what the user is looking at, so its
+                # decode step holds the interactive priority for as long as it
+                # runs; a neighbouring-viewport prefetch is background work and
+                # defers to any interactive decode already in flight.
+                if work.prefetch:
+                    wait_for_background_decode_turn()
                 try:
-                    sample = decoder.decode_at(identity.source_presentation_time)
+                    with interactive_decode_priority(
+                        "timeline_filmstrip_prefetch"
+                        if work.prefetch
+                        else "timeline_filmstrip_visible"
+                    ):
+                        if preview_phase:
+                            sample = decoder.decode_keyframe_preview(
+                                identity.source_presentation_time
+                            )
+                        else:
+                            sample = decoder.decode_at(
+                                identity.source_presentation_time
+                            )
                 except (SampleDecodeCancelled, CancelledError):
                     break
                 except MediaError as error:
+                    if preview_phase:
+                        # An unavailable sync picture does not decide whether
+                        # accurate decoding can succeed. No pixels are invented.
+                        continue
                     failure_code = error.code
                     break
                 except Exception:
+                    if preview_phase:
+                        continue
                     failure_code = "media_decode_failed"
                     break
                 try:
@@ -804,13 +940,25 @@ class TimelineFilmstripOwner:
                     # delivered as current evidence.
                     decoder.ensure_revision_current()
                     artifact = self._build_artifact(identity, sample, decoder)
+                    if preview_phase:
+                        artifact = replace(artifact, is_preview=True)
                 except MediaError as error:
                     failure_code = error.code
                     break
-                for callback, delivery in self._record_sample(
+                record = self._record_sample
+                if preview_phase:
+                    record = self._record_preview
+                for callback, delivery in record(
                     work, identity, artifact
                 ):
                     _invoke_callback(callback, delivery)
+                # Refinement of a wide viewport is many long-GOP decodes. Hand
+                # the worker over as soon as a newer viewport owes temporary
+                # images instead of holding it for the whole group.
+                with self._lock:
+                    if self._yield_slot_locked(work):
+                        yielded = True
+                        break
             decoder_is_reusable = failure_code is None
         except MediaError as error:
             failure_code = error.code
@@ -823,8 +971,52 @@ class TimelineFilmstripOwner:
                     decoder,
                     reusable=decoder_is_reusable,
                 )
-            for callback, delivery in self._finish_work(work, failure_code):
-                _invoke_callback(callback, delivery)
+            rescheduled = yielded
+            if (
+                not yielded and preview_phase and failure_code is None
+                and not work.cancel_event.is_set()
+            ):
+                with self._lock:
+                    if (
+                        self._works.get(work.token) is work and not self._closed
+                        and not work.cancel_event.is_set() and work.subscribers
+                        and _has_undecoded(work)
+                    ):
+                        work.preview_complete = True
+                        self._running.discard(work.token)
+                        self._waiting[work.priority].append(work)
+                        self._pump_locked()
+                        rescheduled = True
+            if not rescheduled:
+                for callback, delivery in self._finish_work(work, failure_code):
+                    _invoke_callback(callback, delivery)
+
+    def _record_preview(
+        self, work: _Work, identity: TimelineFilmstripSampleIdentity,
+        artifact: TimelineFilmstripSampleArtifact,
+    ) -> list[tuple[Callable[[TimelineFilmstripSampleDelivery], None],
+                    TimelineFilmstripSampleDelivery]]:
+        callbacks = []
+        with self._lock:
+            if (
+                self._closed or work.cancel_event.is_set()
+                or self._works.get(work.token) is not work
+            ):
+                return callbacks
+            work.previews[identity] = artifact
+            for subscriber in work.subscribers.values():
+                request = subscriber.subscription.request
+                if request.identity != identity or not request.progressive:
+                    continue
+                delivery = _delivery(
+                    subscriber.subscription, MediaSampleLifecycle.PENDING,
+                    _result(
+                        request, MediaSampleState.LOADING, artifact=artifact
+                    ),
+                )
+                subscriber.pending = delivery
+                callbacks.append((subscriber.continuation, delivery))
+        return callbacks
 
     def _acquire_decoder(
         self,
@@ -941,9 +1133,14 @@ class TimelineFilmstripOwner:
     ]:
         callbacks = []
         with self._lock:
-            if self._closed or identity in work.decoded:
+            if (
+                self._closed or identity in work.decoded
+                or work.cancel_event.is_set()
+                or self._works.get(work.token) is not work
+            ):
                 return callbacks
             work.decoded.add(identity)
+            work.previews.pop(identity, None)
             self._store(identity, artifact)
             for subscription_id, subscriber in tuple(
                 work.subscribers.items()
@@ -1139,9 +1336,35 @@ class TimelineFilmstripOwner:
         )
         return True
 
+    def prefetch_identity_count(self) -> int:
+        """Works currently held only for neighbouring-viewport prefetch."""
+
+        with self._lock:
+            return sum(
+                1 for work in self._works.values() if work.prefetch
+            )
+
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("timeline filmstrip owner is closed")
+
+
+def _wants(work: _Work, identity: TimelineFilmstripSampleIdentity) -> bool:
+    """Whether any remaining subscriber of ``work`` still wants this cell."""
+
+    return any(
+        subscriber.subscription.request.identity == identity
+        for subscriber in work.subscribers.values()
+    )
+
+
+def _has_undecoded(work: _Work) -> bool:
+    """Whether ``work`` still owes pixels for at least one wanted cell."""
+
+    return any(
+        identity not in work.decoded and _wants(work, identity)
+        for identity in work.identities
+    )
 
 
 def _group_key(

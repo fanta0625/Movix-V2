@@ -82,6 +82,7 @@ from movix.core import (
 from movix.media import (
     AssetMediaObservation,
     AssetObservedMedia,
+    CadenceProbeMode,
     ColorReadinessState,
     MediaLocationObservation,
     MediaObservationBatchDelivery,
@@ -1072,6 +1073,8 @@ class _WorkspaceSourceRuntime(QObject):
         )
         if token == "checking":
             return SourceMediaStatus.EMPTY
+        if token == "verifying":
+            return SourceMediaStatus.UNVERIFIED
         if token in {
             SourceMediaStatus.MATCH,
             SourceMediaStatus.UNVERIFIED,
@@ -1116,6 +1119,11 @@ class _WorkspaceSourceRuntime(QObject):
                 target.resolved_location_key,
             ),
             scope=self._observation_scope(),
+            cadence_probe_mode=(
+                CadenceProbeMode.FULL_SCAN
+                if asset.validation.is_full_scan_ready
+                else CadenceProbeMode.NONE
+            ),
         )
         return MediaObservationBatchRequest(requests=(request,))
 

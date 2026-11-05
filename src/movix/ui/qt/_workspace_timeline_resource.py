@@ -207,6 +207,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         ] = {}
         self._filmstrip_images: dict[str, QImage] = {}
         self._filmstrip_states: dict[str, str] = {}
+        self._filmstrip_prefetch_requests: dict[
+            str, TimelineFilmstripSampleRequest
+        ] = {}
         self._filmstrip_publish_pending = False
         self._filmstrip_suspended = False
         self._filmstrip_retry_scheduled = False
@@ -523,6 +526,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         subscriptions = tuple(self._filmstrip_subscriptions.values())
         self._filmstrip_subscriptions.clear()
         self._filmstrip_requests.clear()
+        self._filmstrip_prefetch_requests.clear()
         if not keep_images:
             self._accepted_media.clear()
             self._filmstrip_images.clear()
@@ -537,7 +541,12 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         if callable(clear_images):
             # Only the retained token set is kept; the provider is told the
             # exact live set below, so a keep_images revoke publishes first.
-            clear_images({} if not keep_images else self._filmstrip_images)
+            clear_images({
+                (token + "-preview"
+                 if self._filmstrip_states.get(token) == "preview" else token):
+                image
+                for token, image in self._filmstrip_images.items()
+            } if keep_images else {})
 
     def _cancel_waveform(self, *, stale: bool, keep_data: bool) -> None:
         self._waveform_generation += 1
@@ -877,8 +886,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         ready, not permanently failed and not currently subscribed).
         """
 
-        desired, visuals = self._filmstrip_plan_state()
-        signature = tuple(sorted(desired))
+        visible, visuals, prefetch = self._filmstrip_plan_state()
+        desired = dict(visible)
+        desired.update(prefetch)
+        signature = tuple(sorted(visible))
         if signature != self._filmstrip_desired_signature:
             self._filmstrip_desired_signature = signature
             self._filmstrip_retry_attempts = 0
@@ -898,18 +909,20 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 continue
             subscription = self._filmstrip_subscriptions.pop(token)
             self._filmstrip_requests.pop(token, None)
+            self._filmstrip_prefetch_requests.pop(token, None)
             self._filmstrip_owner.mark_stale(subscription)
-        self._filmstrip_requests = dict(desired)
+        self._filmstrip_requests = dict(visible)
+        self._filmstrip_prefetch_requests = dict(prefetch)
         new_tokens = [
             token
             for token in desired
             if token not in self._filmstrip_subscriptions
-            and token not in self._filmstrip_images
+            and self._filmstrip_states.get(token) != "ready"
             and self._filmstrip_states.get(token) != "failed"
         ]
         if new_tokens:
             new_requests = tuple(
-                self._filmstrip_requests[token] for token in new_tokens
+                desired[token] for token in new_tokens
             )
             subscriptions = self._filmstrip_owner.subscribe_batch(
                 new_requests,
@@ -920,10 +933,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             # different order than the request list.
             for subscription in subscriptions:
                 token = _filmstrip_token(subscription.request.identity)
-                if token not in self._filmstrip_requests:
+                if token not in desired:
                     continue
                 self._filmstrip_subscriptions[token] = subscription
-        return desired, visuals, self._has_unresolved(desired)
+        return visible, visuals, self._has_unresolved(visible)
 
     @Slot()
     def _on_filmstrip_capacity(self) -> None:
@@ -946,7 +959,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
     ) -> bool:
         return any(
             token not in self._filmstrip_subscriptions
-            and token not in self._filmstrip_images
+            and self._filmstrip_states.get(token) != "ready"
             and self._filmstrip_states.get(token) != "failed"
             for token in desired
         )
@@ -986,14 +999,16 @@ class _WorkspaceTimelineResourceRuntime(QObject):
     ) -> tuple[
         dict[str, TimelineFilmstripSampleRequest],
         tuple[_TimelineFilmstripVisual, ...],
+        dict[str, TimelineFilmstripSampleRequest],
     ]:
         projection = getattr(self._render_owner, "projection", None)
         if projection is None:
-            return {}, ()
+            return {}, (), {}
         plans: dict[str, _TimelineFilmstripPlan] = projection._filmstrip_plans
         scope = None if self._plan is None else self._plan.scope
         playhead = getattr(projection, "_playhead", None)
         desired: dict[str, TimelineFilmstripSampleRequest] = {}
+        prefetch: dict[str, TimelineFilmstripSampleRequest] = {}
         visuals: list[_TimelineFilmstripVisual] = []
         for card_visual_key in sorted(plans):
             plan = plans[card_visual_key]
@@ -1011,6 +1026,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                         scope=scope,
                         generation=self._filmstrip_generation,
                         identity=identity,
+                        progressive=True,
                         priority=(
                             TimelineFilmstripSamplePriority.INTERACTIVE
                             if cell.sample_key == interactive_key
@@ -1019,18 +1035,41 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                     )
                 desired[token] = existing
                 if token in self._filmstrip_images:
-                    samples.append(_filmstrip_sample("ready", cell, token))
+                    state = self._filmstrip_states.get(token, "ready")
+                    image_token = (
+                        token + "-preview" if state == "preview" else token
+                    )
+                    samples.append(_filmstrip_sample(state, cell, image_token))
                 elif self._filmstrip_states.get(token) == "failed":
                     samples.append(_filmstrip_sample("failed", cell))
                 else:
                     samples.append(_filmstrip_sample("pending", cell))
+            if scope is not None:
+                for cell in plan.prefetch_cells:
+                    identity = self._filmstrip_identity(
+                        plan, cell.timeline_time
+                    )
+                    if identity is None:
+                        continue
+                    token = _filmstrip_token(identity)
+                    if token in desired or token in self._filmstrip_images:
+                        continue
+                    existing = self._filmstrip_prefetch_requests.get(token)
+                    if existing is None:
+                        existing = TimelineFilmstripSampleRequest(
+                            scope=scope,
+                            generation=self._filmstrip_generation,
+                            identity=identity,
+                            priority=TimelineFilmstripSamplePriority.PREFETCH,
+                        )
+                    prefetch[token] = existing
             visuals.append(
                 _TimelineFilmstripVisual(
                     card_visual_key=card_visual_key,
                     samples=tuple(samples),
                 )
             )
-        return desired, tuple(visuals)
+        return desired, tuple(visuals), prefetch
 
     def _filmstrip_identity(
         self,
@@ -1092,14 +1131,22 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return
         token = _filmstrip_token(delivery.request.identity)
         request = self._filmstrip_requests.get(token)
-        if request is None or request != delivery.request:
+        prefetch = self._filmstrip_prefetch_requests.get(token)
+        if request is None:
+            self._accept_filmstrip_prefetch(token, prefetch, delivery)
             return
-        if delivery.lifecycle is MediaSampleLifecycle.READY:
+        if request != delivery.request:
+            return
+        if delivery.lifecycle in {
+            MediaSampleLifecycle.PENDING, MediaSampleLifecycle.READY,
+        }:
             artifact = delivery.result.artifact
             if artifact is None:
                 return
             self._filmstrip_images[token] = _qimage_from_artifact(artifact)
-            self._filmstrip_states[token] = "ready"
+            self._filmstrip_states[token] = (
+                "preview" if artifact.is_preview else "ready"
+            )
         elif delivery.lifecycle is MediaSampleLifecycle.FAILED:
             if (
                 delivery.result.failure_code
@@ -1110,15 +1157,37 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 self._schedule_filmstrip_retry()
                 return
             self._filmstrip_states[token] = "failed"
+            self._filmstrip_images.pop(token, None)
         else:
             return
-        self._filmstrip_subscriptions.pop(token, None)
+        if delivery.lifecycle is not MediaSampleLifecycle.PENDING:
+            self._filmstrip_subscriptions.pop(token, None)
         # Real progress earns a fresh retry budget so capacity freed by this
         # completion can recover the remaining queued samples by itself.
         self._filmstrip_retry_attempts = 0
         if self._has_unresolved(self._filmstrip_requests):
             self._schedule_filmstrip_retry()
         self._schedule_filmstrip_publish()
+
+    def _accept_filmstrip_prefetch(
+        self,
+        token: str,
+        request: TimelineFilmstripSampleRequest | None,
+        delivery: TimelineFilmstripSampleDelivery,
+    ) -> None:
+        """Retire a neighbouring-viewport prefetch without projecting pixels.
+
+        Prefetched pixels stay in the owner's bounded cache; the leaf never
+        receives them and the runtime keeps no QImage for a cell the user
+        cannot see. A scroll into that region then hits the cache.
+        """
+
+        if request is None or request != delivery.request:
+            return
+        if delivery.lifecycle is MediaSampleLifecycle.PENDING:
+            return
+        self._filmstrip_subscriptions.pop(token, None)
+        self._filmstrip_prefetch_requests.pop(token, None)
 
     def _schedule_filmstrip_publish(self) -> None:
         """Coalesce accepted samples into one envelope per event-loop tick."""
@@ -1133,7 +1202,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._filmstrip_publish_pending = False
         if self._closed or not self._active:
             return
-        _, visuals = self._filmstrip_plan_state()
+        _, visuals, _prefetch = self._filmstrip_plan_state()
         self._publish_filmstrip_visuals(visuals)
 
     def _publish_filmstrip_visuals(
@@ -1144,12 +1213,14 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             sample.token
             for visual in visuals
             for sample in visual.samples
-            if sample.state == "ready"
+            if sample.state in {"preview", "ready"}
         }
         images = {
-            token: self._filmstrip_images[token]
+            token: self._filmstrip_images[
+                token.removesuffix("-preview")
+            ]
             for token in live
-            if token in self._filmstrip_images
+            if token.removesuffix("-preview") in self._filmstrip_images
         }
         set_images = getattr(self._render_view, "_set_filmstrip_images", None)
         if callable(set_images):
@@ -1644,7 +1715,7 @@ def _filmstrip_sample(
     token: str = "",
 ) -> _TimelineFilmstripSample:
     return _TimelineFilmstripSample(
-        token=token if state == "ready" else "",
+        token=token if state in {"preview", "ready"} else "",
         state=state,
         local_x=cell.local_x,
         local_width=cell.local_width,

@@ -32,12 +32,77 @@
 
 - 归因：只读打开用户本机 `test/测试用/test02.movix`，第一段为 480×270、16fps 素材，以约 3.85 倍静态缩放合成至 1920×1080、30fps Canvas；无关键帧、转场或有效字幕。真实 Workspace/offscreen + 真实 native/音频 backend 的 16 秒观察记录 35 次 `FRAME → LOADING`、32 次 `hard_video_rebuffer`，位置只推进约 9.98 秒。9 秒临时副本对照仅把 scale 改为 1 即不再出现这两类事件；原设置重复观察仍为 20 次/18 次。工程与素材未修改。
 - 实现：共享 Rust compositor 对单层 RGB 或特效处理后的 RGBA 图层直接生成最终 Canvas，覆盖 Clip rotation 与混合模式（透明底上的单层混合仍由原公式决定），省去全画布 `f64` 累加缓冲与二次遍历；轴对齐图层预计算列坐标，内部四 tap 采用确定边界的 RGB/RGBA 取样，边缘仍复用原透明边界取样。RGBA 分支按各 tap 的真实 alpha 累积 coverage，保持裁剪透明区域、模糊边缘和遮罩。空 Canvas 直接分配规范黑底。多层与转场共用快速取样，Normal 模式不计算无用的 backdrop 除法，转场权重在像素循环外转换。保持四 tap 顺序、coverage/opacity、单次量化、颜色/display transform、资源上限；不改变公共 API、Program、Preview 状态机、同步阈值或 Export 输出规格。
-- 大画布计算：compositor 内部用标准库 scoped threads 分配互不重叠的行段，每次至多 `min(可用 CPU 数, 4)` 个临时 worker，小画布仍原线程执行；组内/层间顺序不变，每次调用返回前 join 全部 worker。原 cancellation callback（可能持有 Python GIL）只由原调用线程轮询，worker 只读原子取消标记；没有新帧队列、长期线程池、第二播放调度器或外部依赖。相同行段机制覆盖单层、通用图层、转场及最终量化；线程启动/执行失败走既有 image conversion failure 边界。
+- 大画布计算：compositor 内部用标准库 scoped threads 分配互不重叠的行段，每次至多 `min(可用 CPU 数, 8)` 个临时 worker（2026-11-06 由固定 4 提高，见下节），小画布仍原线程执行；组内/层间顺序不变，每次调用返回前 join 全部 worker。原 cancellation callback（可能持有 Python GIL）只由原调用线程轮询，worker 只读原子取消标记；没有新帧队列、长期线程池、第二播放调度器或外部依赖。相同行段机制覆盖单层、通用图层、转场及最终量化；线程启动/执行失败走既有 image conversion failure 边界。
 - 对照：同机、同一真实源帧、相同原工程参数，12 次共享合成调用中位数从 98.72ms 降至约 26.54ms。两次各 16 秒的原工程回放均无 `hard_video_rebuffer`，位置推进 15.46/15.43 秒，`FRAME → LOADING` 分别为 1/0 次（第一轮一次约 32ms）。采样沿用现有工具的被动 owner instrumentation；由于工具仍查询旧播放按钮名，诊断进程仅把按钮查找改为当前 `movix-preview-play-pause`，实际 Play 经 `WorkspaceDriver` 触发。上述为应用级/offscreen 观察，不是物理 present、声音或全负载性能承诺。
 - 特效补齐：首轮只优化 RGB，用户复验发现添加任意特效后再次频繁加载；代码确认 enabled effect 会生成 RGBA 并绕过首轮路径。扩展后，以同一真实源帧、原 scale/Canvas，Crop left=0.1、Blur radius=4、Sharpen amount=1 各 6 次热调用中位数分别由 87.66/87.58/91.59ms 降至 27.12/31.64/34.10ms，三幅完整 1080p 输出与优化前逐字节一致。三种特效各自注入只读原工程的任务临时副本，经真实 Workspace 语义 Driver 连续播放 12 秒，均无 `FRAME → LOADING`、late video drop 或 `hard_video_rebuffer`；Crop 一轮另有一次 `audio_output_underrun`，不将其隐去或宣称声音通过。原工程保存内容没有这些效果，故本次代表性参数不等于用户未保存的全部参数或特效叠加负载。
 - 通用路径对照：同机同一真实素材、相同 scale 与 1080p Canvas，各 6 次热调用中位数：普通单层 23.89→11.27ms、旋转 1° 81.30→16.38ms、单层 Multiply 82.04→11.26ms、双层 Normal 138.95→48.45ms、50% Cross Dissolve 146.79→48.10ms、50% Fade 107.93→40.13ms、空 Canvas 38.52→2.07ms；七种完整输出与本批修改前逐字节一致。旋转/Multiply/双层/10秒 Fade/10秒 Cross Dissolve 各经真实 Workspace Driver 播放 12 秒，均无 `hard_video_rebuffer`；旋转一轮有一次 late drop 与 `FRAME → LOADING`，其余四类为零。双层/转场的单次合成仍超过 30fps 的 33ms 帧预算，不能据此声称所有组合达到严格实时帧率；物理 present、声音和更高分辨率/更多层的容量仍未测量。
 - 回归：新增 216 组缩放/透明度/PAR/display rotation/位移逐字节对照、24 组特效/顺序叠加/feather·invert ellipse mask 对照，以及大画布旋转/混合结果、行段绝对坐标、caller-only 取消、worker failure/join 回归，并验证极端离屏坐标；完整 Rust 173 项通过。共享合成、转场/effect、真实 Export、Preview 像素与稳定帧、字幕/图文黑底、真实解码/预取/硬切/close、A/V coordinator 聚焦 Python 回归 231 项通过，无跳过。release native 已重建安装。原工程和本机媒体不转成 fixture；任务临时原始数据不作为长期契约。
 - 如需物理复验：重启正式 `movix "test/测试用/test02.movix"`，从第一段中间连续播放，检查加载提示、声音连续性、Pause/Resume/seek 及控制台 traceback；本轮自动证据不覆盖物理声音、DPI 或正式 Preview present interval。
+
+## 解码线程预算与被否决的硬件路线（2026-11-05）
+
+- 归因：native Preview 解码 session 在 `avcodec_open2` 之前没有设置 `thread_count`/`thread_type`，
+  FFmpeg 因此使用自己的单线程默认值，4K H.264 的解码+RGB24 转换在真实素材上约 57 ms/帧（≈17 fps）。
+- 实现：`native/movix_native/src/session.rs` 在打开 decoder 之前显式设置
+  `thread_count = clamp(cores, 1, 8)` 与 `FF_THREAD_FRAME | FF_THREAD_SLICE`，并复用同一个 RGB24
+  输出帧（每次转换不再分配 24 MB）。同机同素材三次中位：**57.3 ms → 50.2 ms/帧**（≈17→20 fps）。
+  该预算独立于 `movix.media._decode_budget` 的后台预算（后者服务完整校验与 filmstrip），
+  因为 Preview 是交互路径。`cargo test --release` 225 项与真实 Preview session 回归通过。
+- 被否决：本机 PyAV `d3d11va` 对同一 4K 素材为 **41.3 ms/帧**，同 FFmpeg 软件解码为 **24.1 ms/帧**，
+  即 4K NV12 回读 + 转换的开销超过解码收益。因此本轮**不**引入硬件解码、第二 backend 或能力选择
+  shadow owner；只在目标素材由软件解码确实无法实时（如 10-bit HEVC/AV1）时重开。
+- 该条当时的“50.2 ms/20 fps”测的是 `open_preview_video_session`（只服务转场准入），**不是正式播放路径**；
+  正式路径的真实成本与后续修复见下一节，本条的播放结论已被取代。
+
+## 正式 Preview 帧路径测量与交互优先（2026-11-06）
+
+- 归因：正式 Preview 由 Rust `NativeVideoExecutor` 解码与共享 compositor 合成，再经 Qt 桥接成 `QImage`
+  并缩放绘制。逐段测量（同机、4K 3840×2088 30 fps 真实素材、4K 画布 1:1、视口 1280×720，3 个冷进程
+  × 90 帧）显示改动前原生侧 71.6 ms/帧，其中 **compositor 51.8 ms**——单层满画布 1:1 仍走逐像素
+  `f64` 双线性路径，且 `prepare_layer` 每帧做两次 24 MB 克隆；Qt 桥接另有 19.7 ms（`bytes(payload)`
+  与 `QImage.copy()` 两份拷贝）。
+- 实现：①`compose_single_layer` 增加可证明恒等的快速路径（画布尺寸一致、scale 1、PAR 1、无旋转、
+  无 Clip 镜像、无特效/混合），按行段 `copy_from_slice`，opacity≠1 时沿用同一
+  `clamp_round_half_up(source*opacity)` 公式；②`PreparedLayer.payload` 改为 `Cow<[u8]>`，未变换/
+  无 grade/LUT/effects 时借用解码栅格；③native 交付新增 `bytearray` 缓冲（`PyByteArray::new` 仍复制
+  一次 Rust payload，消除的是随后 `QImage` 的那次拷贝），由 `QtAVPreviewFrame.raster` 与之同寿命保活，
+  `QImage` 不再 `.copy()`。
+- 结果（warm，p50/p95）：4K 画布空闲 26.5/29.2–30.7 ms（37.7 fps），并发真实 `FULL_SCAN`
+  26.8–27.6/29.3–30.6 ms；33.3 ms 节拍跑 120 帧时每帧都在预算内完成（节拍余量 p50 5.35 ms、
+  p95 7.66 ms），只有冷启动首帧 216–228 ms 超出。分段：I/O 0.13 ms、YUV→RGB24 3.4 ms、
+  RGB24 拷贝 3.4–3.5 ms、compositor 2.4 ms、原生侧合计 18.0–18.3 ms、Qt 桥接 4.3 ms、监视器绘制 4.0 ms。
+- 未达成：1080p 画布把 4K 源重采样下去时 p95 35.9–36.0 ms（compositor 逐像素双线性 11.6–12.1 ms）；
+  原生侧约 8.8 ms 落在 `avcodec_send_packet`/队列等待且当前计数器未细分；跨语言 24 MB 边界的 3.9–4.3 ms
+  若要继续降低需要共享缓冲所有权协议。证据与完整表格见
+  [优化计划 §13](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md)。
+- 交互优先：`movix.media` 的 `InteractiveDecodeLease` / `wait_for_background_decode_turn` 是全局规则；
+  正式 Preview 在 Qt 解码桥按在飞请求持租约，`FULL_SCAN`/filmstrip 预取/代表缩略图在解码前让位
+  （0.25 s 上界，保证扫描仍推进）。它不改变 Preview 的 generation/serial 接受权、迟到丢弃或音频路径。
+- 证据边界：以上为 offscreen `QGuiApplication` + 语义 Driver 诊断，不含物理 present、DPI、RHI、
+  声音与系统级调度；未宣称剪映或 FilmCraft 等效。
+
+## 1920×1080 工程播放收口（2026-11-06）
+
+- 剩余缺口：4K 素材放进 1920×1080 工程（Clip `scale = 1/2`）时，compose 逐像素双线性占 12 ms，
+  warm p95 36 ms，超过 30 fps 的 33.3 ms 预算。
+- 依赖评估（先做，避免自造第二套缩放）：项目唯一缩放依赖 ffmpeg/libswscale 在同机同一栅格上与
+  Contract 取样**逐字节不同**（6 183 264/6 220 800 字节，max |Δ| = 223），且同条件更慢（25.1 vs 15.9 ms），
+  因此不替换、不新增依赖。
+- 实现（像素逐字节不变）：①轴对齐循环逐列/逐行提升权重、每行只读一次源行段、`coverage` 恰为 1.0 时
+  省去除法；②行段 worker 上限 4 → `min(CPU, 8)`（小画布仍串行、行段仍互不重叠、仍每次 join）；
+  ③精确对半相位（`fx = fy = 0.5`）用整数四分之一和内核（0.25 是精确二进制小数，四数与中间和都在 f64
+  中精确，等价于规范求和）。compose 12.0 → 5.8–6.2 ms。通用路径（旋转/亚像素/effect RGBA/边缘/转场/
+  混合）不变。
+- 回归：新增 1 万组以上差分矩阵（源尺寸/画布/非整数缩放/亚像素位置/像素比/不透明度/镜像），参考实现
+  直接调用未改动的通用取样；外加 effect RGBA 路径、二分相位精确四分之一和、快速路径退出条件。
+  `cargo test` 230 passed；shared compositor / preview / filmstrip / export 聚焦 Python 回归 151 passed。
+- 测量（3 独立进程 × 30 s，30 fps 节拍 900 帧，4K 源→1080p 画布）：cold 220.0–224.3 ms；
+  warm p50 26.53–26.84、p95 28.55–29.12、p99 29.39–30.05 ms；超预算 0–1/899（≤0.11 %），
+  最长连续 1；并发真实 `FULL_SCAN` 三组同水平（p99 29.39–29.75 ms）。4K 画布 1:1 回归
+  p50 28.76 / p95 31.51 / p99 32.40，超预算 0/899。同批 Timeline 首图 158 ms、铺满 661 ms（空闲）/
+  216 ms、878 ms（并发扫描）保持达标。
+- 仍不宣称：物理 present/DPI/RHI、物理声音与 FilmCraft 等效；尾部对机器状态敏感（后台构建时同构建
+  曾测得 p95 32–34 ms），"零合成"探针的 p95 26.7 ms 说明剩余尾部来自解码管线与系统调度。
 
 ## 本轮测量与判断
 

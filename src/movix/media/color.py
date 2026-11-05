@@ -34,6 +34,7 @@ from movix.core import (
 from .errors import _media_error
 
 __all__ = [
+    "DEFAULT_SDR_ASSUMED_RANGE",
     "ColorFieldState",
     "ColorReadiness",
     "ColorReadinessState",
@@ -41,12 +42,30 @@ __all__ = [
     "VideoColorState",
     "ColorGradeKernel",
     "color_grade_kernel",
+    "default_sdr_assumed_fields",
+    "qualifies_for_default_sdr_interpretation",
     "derive_color_interpretation",
     "encode_native_color_grade",
     "observe_video_color",
     "resolve_color_readiness",
     "white_balance_gains",
 ]
+
+# The one documented first-generation SDR default interpretation. A source that
+# reports no primaries/transfer/matrix at all is normalized as limited-range
+# BT.709 by the single shared decode/composite boundary, so the same
+# interpretation has to be the recorded decision instead of an unconfirmed
+# assumption nobody names. Conflict, unsupported (HDR/wide-gamut/>8-bit/full
+# range) and unknown observations never reach this default.
+DEFAULT_SDR_ASSUMED_RANGE = ColorRange.LIMITED
+
+# Qualification borrowed unchanged from the export `STANDARD_H264_SDR_V2`
+# source color policy: an unspecified color signal is only assumed to be
+# BT.709 limited for 8-bit material at or above 720p (either orientation).
+# Below that, BT.601-era SD material would be silently mislabelled, so the
+# explicit confirmation path stays in force.
+DEFAULT_SDR_ASSUMPTION_MIN_LONG_SIDE = 1280
+DEFAULT_SDR_ASSUMPTION_MIN_SHORT_SIDE = 720
 
 
 class ColorFieldState(str, Enum):
@@ -121,6 +140,8 @@ class VideoColorFacts:
     range_state: ColorFieldState
     bit_depth: int | None = None
     pixel_format: str | None = None
+    coded_width_pixels: int | None = None
+    coded_height_pixels: int | None = None
     raw_primaries: int | None = None
     raw_transfer: int | None = None
     raw_matrix: int | None = None
@@ -205,6 +226,7 @@ class ColorReadiness:
     interpretation: VideoColorInterpretation | None = None
     matrix: ColorMatrix | None = None
     range: ColorRange | None = None
+    assumed_fields: tuple[ColorMetadataField, ...] = ()
 
     @property
     def is_ready(self) -> bool:
@@ -215,10 +237,27 @@ class ColorReadiness:
         return self.state is ColorReadinessState.CONFIRMATION_REQUIRED
 
     @property
+    def uses_default_assumption(self) -> bool:
+        """Whether the documented SDR default resolved at least one field."""
+
+        return bool(self.assumed_fields)
+
+    @property
     def blocking_reason(self) -> str | None:
         if self.state is ColorReadinessState.READY:
             return None
         return self.state.value
+
+
+def _interpretation_resolves(
+    interpretation: VideoColorInterpretation,
+    field: ColorMetadataField,
+) -> bool:
+    """Whether this persistent interpretation resolves one missing field."""
+
+    if interpretation.origin is not ColorInterpretationOrigin.CONFIRMED:
+        return False
+    return field in interpretation.confirmed_fields
 
 
 def _interpretation_covers_missing_fields(
@@ -230,10 +269,69 @@ def _interpretation_covers_missing_fields(
     missing = facts.missing_fields
     if not missing:
         return True
-    if interpretation.origin is not ColorInterpretationOrigin.CONFIRMED:
+    return all(
+        _interpretation_resolves(interpretation, field) for field in missing
+    )
+
+
+def qualifies_for_default_sdr_interpretation(
+    *,
+    bit_depth: int | None,
+    width: int | None,
+    height: int | None,
+) -> bool:
+    """Whether this raster may use the documented SDR BT.709 default.
+
+    The single qualification shared by Preview admission and Export's
+    ``ASSUME_UNSPECIFIED_HD_BT709_LIMITED`` policy: 8-bit material at or above
+    720p in either orientation. Below that, BT.601-era SD material would be
+    silently mislabelled, so the explicit confirmation path stays in force.
+    """
+
+    if bit_depth is not None and bit_depth != 8:
         return False
-    confirmed = set(interpretation.confirmed_fields)
-    return all(field in confirmed for field in missing)
+    if width is None or height is None or width <= 0 or height <= 0:
+        # Without a proven raster the default cannot be qualified.
+        return False
+    long_side = max(width, height)
+    short_side = min(width, height)
+    return (
+        long_side >= DEFAULT_SDR_ASSUMPTION_MIN_LONG_SIDE
+        and short_side >= DEFAULT_SDR_ASSUMPTION_MIN_SHORT_SIDE
+    )
+
+
+def default_sdr_assumed_fields(
+    facts: VideoColorFacts,
+) -> tuple[ColorMetadataField, ...]:
+    """Fields the documented first-generation SDR default may resolve.
+
+    The default interpretation is limited-range BT.709, which is exactly the
+    normalization the single shared decode/composite boundary performs for
+    Preview and Export. It applies only when every metadata field that the
+    file omits is *absent* - never when the file reports a conflicting,
+    unsupported or unclassifiable signal - and only for 8-bit material at or
+    above 720p in either orientation.
+
+    The returned fields are the reservation the caller must report: the raw
+    observation keeps saying "missing", and the decision records which fields
+    the default supplied.
+    """
+
+    if not isinstance(facts, VideoColorFacts):
+        raise TypeError("facts must be a VideoColorFacts")
+    if facts.state is not VideoColorState.MISSING:
+        return ()
+    missing = facts.missing_fields
+    if not missing:
+        return ()
+    if not qualifies_for_default_sdr_interpretation(
+        bit_depth=facts.bit_depth,
+        width=facts.coded_width_pixels,
+        height=facts.coded_height_pixels,
+    ):
+        return ()
+    return missing
 
 
 def _interpretation_matches_facts(
@@ -319,7 +417,14 @@ def resolve_color_readiness(
                 facts,
                 interpretation=interpretation,
             )
-        if not _interpretation_covers_missing_fields(interpretation, facts):
+        unresolved = tuple(
+            field
+            for field in facts.missing_fields
+            if not _interpretation_resolves(interpretation, field)
+        )
+        assumable = default_sdr_assumed_fields(facts)
+        assumed = tuple(field for field in unresolved if field in assumable)
+        if len(assumed) != len(unresolved):
             return ColorReadiness(
                 ColorReadinessState.CONFIRMATION_REQUIRED,
                 facts,
@@ -331,6 +436,7 @@ def resolve_color_readiness(
             interpretation=interpretation,
             matrix=interpretation.matrix,
             range=interpretation.range,
+            assumed_fields=assumed,
         )
     if facts.state is VideoColorState.COMPLETE_SUPPORTED:
         # A complete, supported observation is ready without a user action.
@@ -341,6 +447,19 @@ def resolve_color_readiness(
             facts,
             matrix=ColorMatrix(facts.matrix or "bt709"),
             range=facts.range or ColorRange.LIMITED,
+        )
+    assumed = default_sdr_assumed_fields(facts)
+    if assumed and len(assumed) == len(facts.missing_fields):
+        # Only the color metadata is missing and the material is inside the
+        # supported SDR HD envelope: the documented default interpretation is
+        # the decision, and it is named so Preview and Export report the same
+        # thing instead of each falling back silently.
+        return ColorReadiness(
+            ColorReadinessState.READY,
+            facts,
+            matrix=ColorMatrix.BT709,
+            range=DEFAULT_SDR_ASSUMED_RANGE,
+            assumed_fields=assumed,
         )
     return ColorReadiness(
         ColorReadinessState.CONFIRMATION_REQUIRED,

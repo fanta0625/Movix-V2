@@ -50,6 +50,7 @@ from movix.media import (
     local_media_path,
     encode_native_effect,
     encode_native_lut,
+    interactive_decode_priority,
     paint_caption_on_canvas,
     resolve_caption_font_for_preview,
 )
@@ -237,6 +238,10 @@ class QtAVPreviewFrame:
     media_path: Path | None
     caption: QtPreviewCaptionPaint | None = None
     graphics: QtPreviewGraphicsPaint | None = None
+    # The raster buffer this image reads from. ``QImage`` can wrap an existing
+    # buffer without copying, so the accepted frame keeps the buffer alive next
+    # to the image instead of paying a second full-frame copy per Preview frame.
+    raster: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +298,11 @@ class _PreviewVideoDecodeThread(QThread):
         self._latest_serial = 0
         self._promotions = 0
         self._closed = False
+        # One interactive priority lease per authoritative request that is
+        # still being decoded. It tells every background media decoder (the
+        # physical verification scan, Timeline prefetch) to defer while the
+        # frame the user is watching is being produced.
+        self._leases: dict[int, object] = {}
 
     def submit(
         self,
@@ -330,7 +340,12 @@ class _PreviewVideoDecodeThread(QThread):
                 _decode_error(error),
             )
             return
-        ready = executor.submit(demand, serial)
+        self._take_lease(serial)
+        try:
+            ready = executor.submit(demand, serial)
+        except BaseException:
+            self._drop_lease(serial)
+            raise
         if ready is not None:
             # Authority is established by Rust before an exact prepared frame
             # leaves its private slot. Deliver it in this call so the owner can
@@ -360,7 +375,12 @@ class _PreviewVideoDecodeThread(QThread):
         except Exception as error:
             self._defer_failure(request, serial, _decode_error(error))
             return
-        ready = executor.submit_prepared(demand, serial)
+        self._take_lease(serial)
+        try:
+            ready = executor.submit_prepared(demand, serial)
+        except BaseException:
+            self._drop_lease(serial)
+            raise
         if ready is not None:
             self._handle_delivery(ready)
             completed = self._take_request(serial)
@@ -426,12 +446,14 @@ class _PreviewVideoDecodeThread(QThread):
             executor = self._executor
             if self._closed or executor is None:
                 return
+        self._release_all_leases()
         executor.cancel(generation)
 
     def request_close(self) -> None:
         with self._condition:
             self._closed = True
             executor = self._executor
+        self._release_all_leases()
         if executor is not None:
             # Non-blocking: the bounded join and timeout detach stay in the
             # Qt thread so close never blocks the UI thread.
@@ -538,6 +560,7 @@ class _PreviewVideoDecodeThread(QThread):
             request = self._lookup_request(delivery.serial)
             if request is None:
                 return
+            self._drop_lease(delivery.serial)
             if bool(getattr(delivery, "promoted", False)):
                 self._promotions += 1
             frame = _build_qt_frame(request, delivery)
@@ -548,6 +571,7 @@ class _PreviewVideoDecodeThread(QThread):
             request = self._lookup_request(delivery.serial)
             if request is None:
                 return
+            self._drop_lease(delivery.serial)
             self._signals.error_ready.emit(
                 _PlaybackVideoFailure(
                     request=request,
@@ -563,6 +587,7 @@ class _PreviewVideoDecodeThread(QThread):
             )
         elif kind == "finished":
             request = self._take_request(delivery.serial)
+            self._drop_lease(delivery.serial)
             if request is None:
                 return
             self._signals.finished.emit(
@@ -572,6 +597,24 @@ class _PreviewVideoDecodeThread(QThread):
                     cancelled=bool(delivery.cancelled),
                 )
             )
+
+    def _take_lease(self, serial: int) -> None:
+        lease = interactive_decode_priority("preview_frame")
+        with self._condition:
+            previous = self._leases.pop(serial, None)
+            if not self._closed:
+                self._leases[serial] = lease
+                lease = None
+        if previous is not None:
+            previous.release()
+        if lease is not None:
+            lease.release()
+
+    def _drop_lease(self, serial: int) -> None:
+        with self._condition:
+            lease = self._leases.pop(serial, None)
+        if lease is not None:
+            lease.release()
 
     def _lookup_request(self, serial: int) -> PreviewRequest | None:
         with self._condition:
@@ -618,7 +661,15 @@ class _PreviewVideoDecodeThread(QThread):
 
         QTimer.singleShot(0, deliver)
 
+    def _release_all_leases(self) -> None:
+        with self._condition:
+            leases = tuple(self._leases.values())
+            self._leases.clear()
+        for lease in leases:
+            lease.release()
+
     def _close_executor(self) -> None:
+        self._release_all_leases()
         with self._condition:
             executor = self._executor
         if executor is not None:
@@ -1120,24 +1171,28 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
     # the accepted raster, so it must not be replaced by the raw decoded bytes.
     overlay = painted if painted is not None else graphics_payload
     if overlay is None:
+        # The native delivery hands over a mutable transfer buffer; the image
+        # wraps it directly and the accepted frame below keeps it alive.
+        raster = delivery.payload_array
         image = QImage(
-            bytes(delivery.payload),
+            raster,
             delivery.width,
             delivery.height,
             delivery.line_size,
             QImage.Format.Format_RGB888,
-        ).copy()
+        )
     else:
         # The shared caption stage returned the same Program raster with the
         # cue composited on top; Qt only displays what the native stage
         # produced and never owns caption pixels.
+        raster = overlay
         image = QImage(
             overlay,
             delivery.width,
             delivery.height,
             delivery.width * 3,
             QImage.Format.Format_RGB888,
-        ).copy()
+        )
     if image.isNull():
         raise _MediaDecodeError(
             "media_image_conversion_failed",
@@ -1166,6 +1221,7 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
         media_path=media_path,
         caption=None if caption is None else caption[1],
         graphics=graphics_record,
+        raster=raster,
     )
 
 
@@ -1606,7 +1662,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
         height,
         width * 3,
         QImage.Format.Format_RGB888,
-    ).copy()
+    )
     if image.isNull():
         raise _MediaDecodeError(
             "media_image_conversion_failed",
@@ -1626,6 +1682,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
         media_path=None,
         caption=caption_record,
         graphics=graphics_record,
+        raster=payload,
     )
 
 

@@ -101,10 +101,36 @@ resolve_color_readiness(facts, interpretation)：
 - 有解释但与当前 facts/revision 不匹配 → STALE；
 - 有匹配解释 → READY，decode 使用解释中的 matrix/range；
 - 无解释且 COMPLETE_SUPPORTED → READY，调用方可据此派生并持久化 derived 解释；
-- 无解释且 MISSING → CONFIRMATION_REQUIRED，不存在 assumed/auto-pass 分支；
-- 有解释且 facts 仍有 MISSING 时，只有 `origin=confirmed` 且 `confirmed_fields` 完整覆盖当前每个 missing 字段才 READY；DERIVED 或部分确认不授权剩余缺失字段。完整受支持 metadata 不要求用户确认。
+- 无解释且 MISSING，但满足 §4.3 的默认解释条件 → READY，`assumed_fields` 记录被默认解释补齐的字段；
+- 有解释且 facts 仍有 MISSING 时，只有 `origin=confirmed` 且 `confirmed_fields` 完整覆盖当前每个 missing 字段才 READY；`origin=confirmed` 未覆盖的字段同样由 §4.3 的默认解释补齐并记入 `assumed_fields`；DERIVED 解释不授权任何缺失字段；
+- 其余 MISSING 情形（不满足 §4.3 条件）→ CONFIRMATION_REQUIRED。
 
-正式 Program Preview 与 Export 共用同一 admission：消费单次 `MediaObservationOwner` batch 的 fresh color facts，逐 Video source 匹配 exact Asset/Stream、container binding（index/format id）和媒体 revision，再调用上面的 readiness。任何 `CONFIRMATION_REQUIRED`、`CONFLICT_BLOCKED`、`UNSUPPORTED_BLOCKED`、`UNKNOWN_BLOCKED`、`STALE` 或 binding mismatch 都以 typed blocked 结果拒绝，不产生 fresh Program 帧或 scopes；Export 不启动 job。profile 的 `source_color_policy`、receipt assumption 或 native/swscale 默认值都不能绕过该门。
+完整受支持 metadata 不要求用户确认。
+
+### 4.3 缺失 metadata 的受支持默认解释（2026-11-05 交付）
+
+产品结论：普通受支持 SDR 素材导入后必须可预览、可编辑，不得因为文件未声明 primaries/
+transfer/matrix 而要求用户先手动进入调色确认。为此本代把“解码归一化本来就执行的 BT.709
+limited”提升为**显式、可追溯的默认解释**，而不是隐式 fallback。
+
+- 适用条件（三条同时满足，缺一不可）：观测总体状态为 MISSING（无 conflict、无 unsupported）；
+  `bit_depth == 8`；coded 栅格在任一方向上满足 ≥1280×720（横竖互换均可）。条件与 Export
+  `STANDARD_H264_SDR_V2` 的 `assume_unspecified_hd_bt709_limited` 政策逐条相同。
+- 不适用时保持原语义：`CONFIRMATION_REQUIRED`，用户仍可显式确认；SD 素材、10-bit/广色域/HDR、
+  full range、observed conflict 一律不被静默当作普通 SDR。
+- 事实与解释分离：`AssetObservedMedia.video_color[].facts` 仍如实报告 `MISSING`，默认解释只体现
+  在 `ColorReadiness`（`assumed_fields`、`uses_default_assumption`、`matrix=BT709`、
+  `range=LIMITED`）与 Export 的结构化 assumption 中。默认解释不写入 Project：
+  `Sequence.color_interpretations` 不因素材缺失 metadata 而被自动填充，因此不产生隐含的
+  history/dirty/revision 变化；用户显式确认的 `origin=confirmed` 解释优先，并覆盖默认解释。
+- 可追溯性：Preview/Workspace 状态文案显示“对媒体未声明的字段采用 BT.709（有限范围）默认
+  解释（字段列表）”；Export 把同一决定写入 `ExportReceipt.color_assumptions`
+  （`code=assumed_bt709_limited`、`assumed_fields`、Asset/Stream 身份与栅格）。两条消费者读同一
+  `movix.media` 政策，不得各自定义默认值。
+- 归一化不变：§6 的 BT.709 limited 归一化本来就是 Preview/Export 唯一实现，本节只是把该事实
+  变成可报告、可审计的决定。
+
+正式 Program Preview 与 Export 共用同一 admission：消费单次 `MediaObservationOwner` batch 的 fresh color facts，逐 Video source 匹配 exact Asset/Stream、container binding（index/format id）和媒体 revision，再调用上面的 readiness。任何 `CONFIRMATION_REQUIRED`、`CONFLICT_BLOCKED`、`UNSUPPORTED_BLOCKED`、`UNKNOWN_BLOCKED`、`STALE` 或 binding mismatch 都以 typed blocked 结果拒绝，不产生 fresh Program 帧或 scopes；Export 不启动 job。profile 的 `source_color_policy`、receipt assumption 或 native/swscale 默认值都不能绕过该门；唯一例外是 §4.3 定义的唯一默认解释，它由 `movix.media` 政策产生并被两个消费者共同读取。
 
 “Check Input Color”显式观测：COMPLETE_SUPPORTED 派生并持久化 derived 解释；MISSING 只显示确认入口，用户点击“Confirm BT.709 (limited)”才形成 `origin=confirmed`、带 `confirmed_fields` 和媒体 revision 指纹的持久解释。确认只解决 missing 字段；已有 CONFLICTING/UNSUPPORTED/UNKNOWN、旧 revision 或 binding 变化不能由确认覆盖。解释在实际消费前必须与 fresh facts 重新比对；媒体 revision 或绑定变化后，旧 Preview 帧、旧 scopes 和迟到结果失效并重新阻塞。
 
@@ -132,7 +158,7 @@ Source Monitor 若继续显示受限源，必须持续显示“restricted view /
 - Preview：native 解码 session 对 swscale 显式设置 BT.709 系数与 limited source range，输出 tight RGB24（full-range 0..255）。不依赖 swscale 的分辨率启发式。
 - Export：PyAV 解码后用显式 colorspace 配置（iall=bt709、irange=tv）转换到 RGB24；随后调用同一 compositor。
 - 两条路径都以“同一语义”为目标；由于编码/色彩转换实现不同，允许有界的、逐通道的差异，但不得一端静默 bypass 或使用不同 matrix/range。
-- 缺失事实不产生新的隐式 matrix：只使用 §4.2 的已确认解释；未确认时 Program/Export 阻塞，不存在 assumed 分支。
+- 缺失事实不产生新的隐式 matrix：使用 §4.2 的已确认解释或 §4.3 的唯一默认解释；两者都不适用时 Program/Export 阻塞。
 
 ## 7. 基础校色公式
 
@@ -194,7 +220,8 @@ Source Monitor 若继续显示受限源，必须持续显示“restricted view /
 10. 真实 Workspace 控件完成 Check/Confirm/Grade/Reset/Bypass/Save/Reopen 与 scopes 的完整流程；
 11. scopes 排除 overlay、seek 后 stale 丢弃、切标签隔离与关闭/取消释放；
 12. fixture generator、语言向量、公共导入面与依赖边；
-13. fresh facts admission：missing 未确认、conflict、unsupported、unknown、stale、binding mismatch 在 Preview 与 Export 均阻塞；Confirm 只解决 missing；Source Monitor 持续受限警告；active Export 的冻结解释不被后续修改影响。
+13. fresh facts admission：conflict、unsupported、unknown、stale、binding mismatch 与“missing 但不在 §4.3 默认解释条件内”在 Preview 与 Export 均阻塞；Confirm 只解决 missing；Source Monitor 持续受限警告；active Export 的冻结解释不被后续修改影响。
+14. §4.3 默认解释：`tests/media/test_input_color.py`（HD 门槛、横竖、10-bit、conflict/HDR 拒绝、部分确认只补剩余字段、事实仍为 MISSING、不写 Project）、`tests/preflight/test_color_admission.py`（HD missing 直接 ready；conflict/HDR 仍 blocked）、`tests/export/test_color_source_policy.py`（V1 严格 / V2 记录 assumed_fields、SD 与深色域拒绝）、`tests/export/test_pyav_export_backend.py`（真实 720p 未标记素材导出写入 `ExportReceipt.color_assumptions`，且 Project 保持无解释）。
 
 ## 12. 受控 LUT 滤镜（`COLR-UC-001`，2026-10-28 交付）
 

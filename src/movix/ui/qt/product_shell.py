@@ -6824,6 +6824,22 @@ class WorkspaceWindow(QMainWindow):
                 is ColorInterpretationOrigin.CONFIRMED
                 else self.tr("derived")
             )
+            if readiness.uses_default_assumption:
+                # The default interpretation is a named decision, not a silent
+                # fallback: the user always sees which fields the media did not
+                # report and that Preview/Export use BT.709 limited for them.
+                assumed = ", ".join(
+                    field.value for field in readiness.assumed_fields
+                )
+                return (
+                    self.tr(
+                        "Input color: BT.709 (limited) - default "
+                        "interpretation for metadata the media did not "
+                        "report ({fields})."
+                    ).format(fields=assumed),
+                    False,
+                    interpretation is not None,
+                )
             if interpretation is None:
                 return (
                     self.tr("Input color: BT.709 (limited) - supported."),

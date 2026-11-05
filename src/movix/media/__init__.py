@@ -56,6 +56,8 @@ from .color import (
     ColorReadinessState,
     VideoColorFacts,
     VideoColorState,
+    qualifies_for_default_sdr_interpretation,
+    default_sdr_assumed_fields,
     derive_color_interpretation,
     encode_native_color_grade,
     observe_video_color,
@@ -110,6 +112,12 @@ from .animation import (
     probe_animation_target,
     render_animation_frame,
     render_animation_sticker,
+)
+from ._decode_budget import (
+    InteractiveDecodeLease,
+    decode_priority_snapshot,
+    interactive_decode_priority,
+    wait_for_background_decode_turn,
 )
 from .graphics_rendering import (
     AnimationStickerRaster,
@@ -278,6 +286,10 @@ __all__ = [
     "decode_audio_with_pyav",
     "import_probed_asset",
     "local_media_target",
+    "InteractiveDecodeLease",
+    "decode_priority_snapshot",
+    "interactive_decode_priority",
+    "wait_for_background_decode_turn",
     "FinalizedAssetMedia",
     "binding_mismatch_failure",
     "finalize_asset_media",
@@ -402,6 +414,8 @@ __all__ = [
     "ColorReadinessState",
     "VideoColorFacts",
     "VideoColorState",
+    "qualifies_for_default_sdr_interpretation",
+    "default_sdr_assumed_fields",
     "derive_color_interpretation",
     "encode_native_color_grade",
     "observe_video_color",

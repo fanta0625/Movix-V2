@@ -368,6 +368,11 @@ Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久
 | Export / Burn-in / delivery | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
 | 转场 handle 精确 admission（`_inspect_transition_media`，含 Paste 转场） | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
 
+输入颜色不是本节的证据等级：颜色 admission 由 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)
+独立决定。普通可支持 SDR 素材（8-bit、≥1280×720）缺失颜色 metadata 时使用唯一 BT.709 limited 默认
+解释，因此导入后即可预览；明确的 HDR/不支持/冲突仍独立阻塞。媒体证据等级不足与颜色阻塞互为独立门禁，
+不得把其中一个当成另一个的替代。
+
 Preview/Export 门禁由共享 `movix.preflight` 在 Program 消费者 evidence 上执行
 （`ProgramAssetEvidence.validation` 与消费者声明的 `ProvisionalMediaPolicy`）。除正式 Preview 外
 所有消费者使用 `REQUIRE_FULL_SCAN`，因此 Export、Delivery、Burn-in 与精确转场 handle 得到同一
@@ -438,8 +443,11 @@ owner）；filmstrip 调度归 [Timeline Filmstrip §6](TIMELINE_FILMSTRIP_SAMPL
   其后续 refresh 仍按强制重建同一 plan（不会在用户等待期间退化为缓存复用）；已存在 Asset 的
   Relink/Replace/Stream Reselect（media facts 变化）同样按强制重新观察，而**新导入**的 Asset
   不是强制请求——同一未变文件的重复导入仍可复用 retained 结果，这是本批的性能目标之一。
-- Media Panel 仍以 `FULL_SCAN` observation 作为卡片证据；它与背景完整校验共享同一 work key，
-  因此首次导入只做一次物理完整观察，之后的重规划由 retained cache 服务。
+- Media Panel 对未完成完整校验的 Asset 使用 `NONE` 快速 observation，立即异步生成卡片首帧，
+  不等待后台 `FULL_SCAN`。Source Monitor 与普通放置（拖放、Append/Insert/Overwrite）同样按
+  Asset 证据等级观察：未 READY 使用 `NONE`，READY 使用 `FULL_SCAN`；快速事实仅准入
+  unverified 素材，不声明完整 cadence。显式 Recheck 仍强制 `FULL_SCAN`。后台完整校验由既有
+  validation owner 订阅，READY 后卡片重规划复用 retained 完整 observation。
 
 ### 10.2 显式重试（Media Panel Recheck）
 
