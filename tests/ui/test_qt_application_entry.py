@@ -115,11 +115,20 @@ class _FakeWindow:
     closed = True
     result = None
 
-    def __init__(self, *, _diagnostics_runtime=None):
+    def __init__(
+        self,
+        *,
+        _diagnostics_runtime=None,
+        _timeline_filmstrip_cache_directory=None,
+    ):
         _FakeThemeOwner.events.append("window")
         _FakeTranslationOwner.events.append("window")
         type(self).instances.append(self)
         self.diagnostics_runtime = _diagnostics_runtime
+        # The production entry injects the derived filmstrip cache directory;
+        # the fake records it so the wiring stays asserted instead of silently
+        # accepting an unknown keyword.
+        self.filmstrip_cache_directory = _timeline_filmstrip_cache_directory
         self.workspace = SimpleNamespace(
             observe=lambda: SimpleNamespace(
                 status=SimpleNamespace(value="closed" if type(self).closed else "active")
@@ -251,6 +260,9 @@ def test_theme_is_applied_before_window_and_only_one_of_each_is_created(fake_app
     assert _FakeApplication.organization_names == ["Movix"]
     assert _FakeApplication.application_names == ["Movix"]
     assert _FakeWindow.show_calls == 1
+    # The single production entry injects the per-user derived filmstrip cache;
+    # a plain Workspace keeps it disabled so tests and tools never write it.
+    assert _FakeWindow.instances[0].filmstrip_cache_directory is not None
     assert _FakeApplication.exec_calls == 1
     assert (
         _FakeThemeOwner.instances[0].diagnostics_observer

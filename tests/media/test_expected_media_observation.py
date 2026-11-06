@@ -224,8 +224,16 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         "wait_for_background_decode_turn",
     }
     assert coordination_names <= set(public_media.__all__)
-    assert len(public_media.__all__) == 192
-    assert len(set(public_media.__all__)) == 192
+    # The derived Timeline filmstrip sample quality grade and the derived
+    # on-disk cache location are public: consumers must be able to distinguish a
+    # temporary borrowed image from exact evidence and to manage the cache.
+    filmstrip_cache_names = {
+        "TimelineFilmstripSampleQuality",
+        "default_timeline_filmstrip_cache_root",
+    }
+    assert filmstrip_cache_names <= set(public_media.__all__)
+    assert len(public_media.__all__) == 194
+    assert len(set(public_media.__all__)) == 194
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)

@@ -716,3 +716,138 @@ Python 可变性因此不构成产品语义。接受权仍由 generation/serial/
 - 不引入代理媒体、硬件解码、GPU 路线或第二解码 owner；磁盘缩略图缓存仍按用户判断后置。
 - 物理窗口 present/DPI/RHI、物理声音、FilmCraft 同机对照仍为 `DEFERRED`；本文所有毫秒数来自
   offscreen `QGuiApplication` + 真实解码/合成路径，不是物理呈现验收。
+
+## 15. Timeline 缩略图连续交互（2026-11-06 交付）
+
+状态：**DELIVERED（缺陷定位 + 实现 + 确定性回归 + 同机真实素材测量）**。规范文本由
+[Filmstrip §3/§4.2/§6/§7/§9](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md) 拥有；本节只保留实测瓶颈、
+优化前后对照、剩余边界与证据来源。
+
+### 15.1 真实瓶颈（测量确认，不是首屏解码耗时）
+
+同机素材与前几节相同（`屏幕录制 2026-11-01 135759.mp4`，3840×2088、30 fps、1.02 GB），正式
+`_TimelineRenderProjectionOwner` + `_TimelineQuickAdapter`（真 QML leaf，offscreen）+ 真实
+`_WorkspaceTimelineResourceRuntime` + 真实 `TimelineFilmstripOwner`；视口 900×360、80 px cell、
+`horizontal_scale = 1/25`（可见约 41 s，10 格，每格约 4 s）。测量脚本是本任务临时文件
+`tests/.tmp/timeline-continuous-20261106/measure_continuous.py`（不入库、非契约证据）。
+
+用户反馈「单次视口 1 s 内铺满但连续滚动仍卡」的真实原因是**四个调度/复用缺陷**，首屏解码成本
+只在冷启动时占主导：
+
+| 缺陷 | 证据（优化前） | 影响 |
+| --- | --- | --- |
+| 预取格转为可见格后交付被永久拒绝 | `scroll_forward` 可见格覆盖率从 1.0 单调降到 0.1；可见请求已换成 `VISIBLE/progressive`，但 owner 上的订阅仍是 `PREFETCH/非渐进`，`request != delivery.request` 使每次交付被丢弃，token 又因「已有订阅」不再重订阅 | 连续滚动越滚越空，且空掉的格子在该次可见期间**永不恢复** |
+| 「合并」实为 debounce | 30 次输入只发生 5 次 plan；每次变化都用新 token 重排 48 ms 计时器，间隔接近窗口的变化流使 plan 永不执行 | 新区域从不规划，滚动期间空白 |
+| 无临时图，缩放清空整条 | `zoom_in/zoom_out` 覆盖率 0.0（整屏 pending 直到准确解码完成）；每次缩放都换网格，`sample_key` 全变，carry-over 全部失效 | 缩放期间一片空白，缩放体验远差于滚动 |
+| 预取无方向/无闸门，且可占住可见格 | 预取对称 ±6 格，非渐进 work 在可见格附着后仍保持后台秩（`wait_for_background_decode_turn` 0.25 s 等待） | 反向滚动仍在解码无用侧；可见格排在后台秩之后 |
+| 无磁盘缓存 | 重开或返回已加载区域必须重新解码；冷 10 格准确完成 3.9–4.2 s | 跨会话/跨标签重复成本 |
+
+### 15.2 实现（同批修既有机制，不新增调度器）
+
+1. **订阅请求对账**：`_reconcile_filmstrip` 对「当前仍有该 token 的订阅，但订阅携带的 request 与
+   期望 request 不同」的 token 先 `mark_stale` 再重订阅；owner 在把订阅者附着到在飞 work 时
+   `_promote_work_locked` 提升该 work 的 `(phase, priority)`：新订阅者要求渐进阶段时开启未完成
+   的临时图阶段，不再是最低优先级时退出预取语义（不再等待后台回合）。这与既有逐格撤销、让出、
+   迟到拒绝语义叠加，不新增 work 身份或 cache 键。
+2. **视口规划改为节流（leading + trailing）**：距上次规划 ≥48 ms 的变化立即规划（避免缩放换网格
+   时画出「整屏 pending」的中间帧），窗口内的后续变化只更新「待规划」，由唯一一个可取消计时器在
+   窗口末尾规划**当时最新**的 accepted viewport。窗口内最多一次全量重规划，且连续变化流不会饥饿。
+3. **同 source group 的临时图复用**：请求携带 `nearby_source_tolerance`（该计划的精确 source 步长）。
+   - runtime 在 plan/reconcile 同一轮内**同步**为仍无图片的可见格借用最近已接受图片（当前 plan 的
+     已接受格 + 有界「最近显示」缓存，默认 96 项 / 24 MiB Qt 像素），记录 `NEIGHBOUR_PREVIEW`
+     等级与 `origin` token；准确结果到达后原位替换并清除等级/来源；临时图绝不覆盖已 exact 的格子。
+   - owner 在自己的 preview 阶段也做同一复用（供非 Qt 消费者与排队期间使用），并为借用的格子跳过
+     关键帧解码，把解码容量留给真正缺图的格子。
+   - 距离上限是 `max(目标网格步长, 来源样本所属计划的网格步长)`：一张图最多覆盖它自己计划格的宽度，
+     因此缩放时旧网格的图可以临时铺满更细的网格，但绝不会把一张远处图片无限铺满整条胶片带。
+     不同素材、旧 `media_revision`、不兼容 display/颜色解释或不同派生尺寸一律不合格。
+4. **方向性、被闸门约束的预取**：runtime 按相邻两次 accepted viewport 的位移与耗时估算每秒跨过的
+   格数，只订阅领先侧 2–6 格、落后侧 0 格（静止时两侧各 2 格，缩放时不预取）；反向滚动在下一个
+   plan 即替换该子集。**只要可见集仍有未完成样本，就不订阅预取**，因此预取永不与可见需求、精修或
+   Preview 争抢解码容量。
+5. **有界磁盘派生缓存**：`<app-data>/Movix/filmstrip`，键 = `sha256(repr(identity))`，文件含 magic、
+   栅格尺寸、payload SHA-256 与真实 PTS；原子 `os.replace` 发布；默认 256 MiB 预算 + mtime 淘汰；
+   读/写/revision 复核只在 owner worker 线程；损坏/缺失/超预算一律按 miss 重抽；只缓存 `ACCURATE`，
+   临时图永不入盘。产品入口 `movix.ui.qt.application` 注入该目录，普通 `Workspace()`（测试/工具）
+   默认关闭，测试可显式传 `_timeline_filmstrip_cache_directory`。
+6. **GUI 线程成本**：`_filmstrip_identity` 按 `(projection, generation, accepted media)` 记忆化，
+   交付触发的重规划不再对每格重跑 Core 映射；owner LRU 与 runtime「最近显示」都有显式字节/条目预算，
+   可见集 QImage 与 provider 纹理只随当前 plan 存留。
+
+### 15.3 优化前后对照（同一输入序列）
+
+序列：冷填充 → 前向滚动 30 次（每次 1 格 ≈ 50 ms 节拍）→ 反向滚动 30 次 → 连续放大 16 次 →
+连续缩小 16 次 → 返回已加载区域。指标：**用户可见覆盖率**（leaf 上 `preview|ready` 的可见格比例，
+与真实绘制同源）、输入到铺满/精确完成的时间、plan 次数、输入延迟、decoder 打开次数。
+
+| 阶段 | 指标 | 优化前 | 优化后（空闲） | 优化后（并发真实 `FULL_SCAN`） |
+| --- | --- | --- | --- | --- |
+| 冷填充（10 格） | 首图 | 10.1 ms | 15.5 ms | 18.8 ms |
+| | 全部准确 | 3.92 s | 4.56 s | 4.38 s |
+| 前向滚动 | 平均覆盖率 | **0.153** | **1.000** | **1.000** |
+| | 覆盖率 < 50 % 的采样比例 | 83 % | 0 % | 0 % |
+| | 最后一次输入到铺满 | 541 ms | **0 ms**（plan 内同步借用） | 0 ms |
+| | 最后一次输入到全部准确 | 13.56 s | 14.70 s | 14.41 s |
+| | 每 30 次输入的计划次数 | 5 | 33 | 33 |
+| 反向滚动 | 平均覆盖率 | 0.155 | 1.000 | 1.000 |
+| 连续放大 | 平均覆盖率 | **0.000** | **0.798** | 0.800 |
+| | 最后一次输入到铺满 | 414 ms | 132 ms | 159 ms |
+| 连续缩小 | 平均覆盖率 | 0.000 | 1.000 | 1.000 |
+| 返回已加载区域 | 覆盖率 / 额外 decoder | 1.000 / 0 | 1.000 / 0 | 1.000 / 0 |
+| 输入延迟 | 中位 / p95（滚动） | 4.9 / 21.4 ms | 11.3 / 27.1 ms | 12.2 / 33.3 ms |
+| 整个序列 | decoder 打开次数 | 1 | 9 | 17 |
+
+读法（不夸大）：
+
+- 覆盖率提升来自「订阅对账 + 节流 + 同步借用」，不是把一张远处图片铺满：借用的来源必须同 source
+  group 且距离不超过它自己计划格的宽度，`origin` 与等级逐 token 记录，准确结果到达后原位替换。
+- 滚动期间每次输入的主线程成本上升（中位 4.9 → 11.3 ms，p95 21.4 → 27.1 ms），原因是**优化前
+  几乎不规划**（5/33），省下的规划成本正好是滚动期一片空白的原因；现在每个 48 ms 窗口最多一次
+  全量规划（摊销约 5.5 ms/次，其中 QML envelope 应用约 3 ms）。屏幕上的空白比例从 83 % 降到 0 %，
+  这是本轮用主线程预算换来的用户可见结果。
+- `decoder 打开次数` 从 1 增加到 9–17 是**撤销语义**的结果：被 revoke 的 work 在帧选择中途取消时
+  关闭 decoder（避免继承不完整的解码游程，保持 `§5` 的准确选帧不变量），下一个 work 重新打开容器。
+  它不改变白名单内的并发（仍只有一个 worker、一个在飞 decoder），也不是持续增长的泄漏：
+  序列结束后 `active_works=0`、`waiting_works=0`、owner LRU 460 KB / 30 项。
+- 并发真实 `FULL_SCAN`（38.6 s 墙钟）对覆盖率与首图没有可见影响，滚动铺满仍是 0 ms。
+
+### 15.4 磁盘缓存证据（同机、同目录、新进程）
+
+先用同一序列填充缓存（30 项 / 463 800 B），再用**新进程、空内存 LRU** 重跑同一序列：
+
+| 指标 | 空磁盘缓存 | 磁盘命中 |
+| --- | --- | --- |
+| 冷填充 10 格全部准确 | 4.56 s / 1 次 decoder 打开 | **0.112 s / 0 次 decoder 打开** |
+| 冷填充首图 | 15.5 ms | 11.8 ms（含文件读取与 revision 复核） |
+| 前向滚动后全部准确 | 14.70 s | **0.096 s** |
+| 磁盘命中 / 写入 / 失败 | — | 30 / 0 / 0 |
+| 目录占用 | — | 30 项 / 463 800 B |
+
+即缓存命中场景不重新解码、不触发 observation、不触发 `FULL_SCAN`；删除或损坏目录只回落为一次
+重新解码（见 Filmstrip §9 失效矩阵与 `tests/media/test_timeline_filmstrip.py`）。
+
+### 15.5 确定性回归（新增）
+
+- `tests/ui/test_qt_timeline_filmstrip.py`：
+  `test_scrolling_into_a_prefetched_cell_fills_it`（预取格转可见后必须真正补齐，且每个可见 token
+  仍只有一个与当前请求逐值相等的订阅）、`test_zoom_borrows_neighbour_pictures_then_replaces_them`
+  （缩放借用最近图片 → 等级/来源逐 token 记录 → 精修原位替换）、
+  `test_viewport_plan_throttle_is_not_a_debounce`（间隔小于窗口的连续变化流中至少规划一次）。
+- `tests/ui/test_qt_timeline_resource_runtime.py::test_viewport_plan_coalesces_to_one_settled_replan`
+  更新为节流语义：前沿立即规划、窗口内不重复、窗口末尾按最新视口规划一次、revoke 使待规划失效。
+- `tests/media/test_timeline_filmstrip.py`：邻居复用的质量等级/来源身份/时间距离上限/同 source group
+  约束；磁盘缓存命中（0 decoder 打开、字节与真实 PTS 逐值一致）、损坏文件按 miss 重抽、字节预算
+  淘汰、目录删除后可重建。
+
+### 15.6 未完成项与证据边界
+
+- 本轮所有数字来自 offscreen `QGuiApplication` + 真实解码/投影/QML 模型与纹理路径，**不是**物理窗口
+  present、DPI、RHI、真实鼠标手感或严格性能证据；正式 `movix` 可见窗口人工复验仍 `DEFERRED`。
+- 连续缩放的覆盖率（0.80）仍低于滚动（1.00）：新网格比「最近显示」缓存更细时，边缘格必须等一次
+  关键帧解码；这是 `§3` 距离上限的直接后果，不通过放大容忍距离或复用链条来伪造。
+- 精修尾部（10 格 4K 准确解码约 14 s）仍由长 GOP seek 决定，本轮只保证它不再阻塞交互、有进展、
+  有完成边界；把准确精修改为后台批处理或降低准确采样密度属于新的质量决策，未在本轮改变。
+- 关闭仍然会关闭在飞 work 与暖 decoder；磁盘缓存的**跨进程写锁/预热扫描**未做（`os.replace` 已保证
+  不会读到半成品，最坏情况是同一键被重复写入一次）。
+- 磁盘缓存在普通 `Workspace()`（测试、工具、`examples`）默认关闭，只有正式入口注入用户目录，
+  因此测试不会把派生图片写进用户目录。

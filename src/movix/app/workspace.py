@@ -1397,6 +1397,7 @@ class Workspace:
         _identity_port: _ProjectPathIdentityPort | None = None,
         _identity_factory: Callable[[str], EntityId] | None = None,
         _project_recovery: ProjectRecoveryOwner | None = None,
+        _timeline_filmstrip_cache_directory: Path | None = None,
     ) -> None:
         self._lock = RLock()
         self._workspace_id = _new_id("workspace")
@@ -1424,7 +1425,14 @@ class Workspace:
         self._media_observation_owner = MediaObservationOwner()
         self._transition_handle_owner = TransitionHandleOwner()
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
-        self._timeline_filmstrip_owner = TimelineFilmstripOwner()
+        # The derived filmstrip cache is deletable and rebuildable: it never
+        # enters Project, history, dirty or revision state, and an unavailable
+        # location only costs a re-decode. The product entry injects the
+        # per-user location; a plain Workspace (tests, tools) keeps it off so no
+        # derived file is ever written outside an explicit directory.
+        self._timeline_filmstrip_owner = TimelineFilmstripOwner(
+            disk_cache_directory=_timeline_filmstrip_cache_directory,
+        )
         self._timeline_waveform_owner = TimelineWaveformOwner()
         self._project_recovery_owner = _project_recovery
 

@@ -213,9 +213,11 @@ from .timeline_filmstrip import (
     TimelineFilmstripSampleDelivery,
     TimelineFilmstripSampleIdentity,
     TimelineFilmstripSamplePriority,
+    TimelineFilmstripSampleQuality,
     TimelineFilmstripSampleRequest,
     TimelineFilmstripSampleResult,
     TimelineFilmstripSampleSubscription,
+    default_timeline_filmstrip_cache_root,
 )
 from .timeline_waveform import (
     TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION,
@@ -349,9 +351,11 @@ __all__ = [
     "TimelineFilmstripSampleDelivery",
     "TimelineFilmstripSampleIdentity",
     "TimelineFilmstripSamplePriority",
+    "TimelineFilmstripSampleQuality",
     "TimelineFilmstripSampleRequest",
     "TimelineFilmstripSampleResult",
     "TimelineFilmstripSampleSubscription",
+    "default_timeline_filmstrip_cache_root",
     "TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION",
     "WAVEFORM_BASE_BUCKET_SAMPLES",
     "WAVEFORM_CHUNK_BUCKETS",

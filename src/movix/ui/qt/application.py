@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Sequence
 
 from movix.app._local_diagnostics import create_local_diagnostics_runtime
+from movix.media import default_timeline_filmstrip_cache_root
 
 from ._fatal_diagnostics import (
     _FatalDiagnosticsApplication as QApplication,
@@ -146,7 +147,15 @@ def _run_application(
                 )
             return 1
         try:
-            window = WorkspaceWindow(_diagnostics_runtime=diagnostics_runtime)
+            window = WorkspaceWindow(
+                _diagnostics_runtime=diagnostics_runtime,
+                # The derived filmstrip cache is a product resource: the single
+                # production entry injects the per-user directory, while tests
+                # and tools keep it disabled unless they pass their own.
+                _timeline_filmstrip_cache_directory=(
+                    default_timeline_filmstrip_cache_root()
+                ),
+            )
             window._install_semantic_theme_owner(theme_owner)
         except Exception:
             theme_owner._restore_application_visuals()

@@ -1497,3 +1497,300 @@ def test_prefetch_work_never_precedes_the_visible_viewport() -> None:
         assert owner.prefetch_identity_count() == 0
     finally:
         _close_filmstrip_owner(owner)
+
+
+def _progressive_request(
+    identity: TimelineFilmstripSampleIdentity,
+    *,
+    tolerance: Time,
+    progressive: bool = True,
+) -> TimelineFilmstripSampleRequest:
+    return TimelineFilmstripSampleRequest(
+        scope=_scope(),
+        generation=1,
+        identity=identity,
+        priority=TimelineFilmstripSamplePriority.VISIBLE,
+        progressive=progressive,
+        nearby_source_tolerance=tolerance,
+    )
+
+
+def test_neighbour_cached_image_fills_a_new_cell_then_exact_replaces_it() -> None:
+    """A missing cell borrows a nearby accurate sample, never as evidence."""
+
+    from movix.media import TimelineFilmstripSampleQuality
+
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        first = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        # One grid step (1 s) away: the adjacent planned cell.
+        second = replace(
+            first, source_presentation_time=Time(2, 5)
+        )
+        _await_samples(
+            owner,
+            (_request(first),),
+        )
+        assert owner.cache_size == 1
+        opened = owner.decoder_open_count
+        previews: list[object] = []
+        exact: list[object] = []
+        done = Event()
+
+        def accept(delivery):
+            if delivery.lifecycle is MediaSampleLifecycle.PENDING:
+                previews.append(delivery)
+            elif delivery.lifecycle is MediaSampleLifecycle.READY:
+                exact.append(delivery)
+                done.set()
+
+        owner.subscribe_batch(
+            (_progressive_request(second, tolerance=Time.seconds(1)),),
+            accept,
+        )
+        deadline = time.monotonic() + 10.0
+        while not previews and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert previews, "the neighbouring cached image was never delivered"
+        artifact = previews[0].result.artifact
+        assert artifact is not None
+        assert artifact.quality is (
+            TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW
+        )
+        assert artifact.identity == second
+        assert artifact.origin_identity == first
+        # The temporary image reports the exact source frame it shows, never
+        # the requested (exact) sample time.
+        assert artifact.source_presentation_time <= Time(1, 5)
+        assert done.wait(15.0)
+        final = exact[-1].result.artifact
+        assert final is not None
+        assert final.quality is TimelineFilmstripSampleQuality.ACCURATE
+        assert final.identity == second
+        assert final.origin_identity is None
+        assert owner.decoder_open_count >= opened
+        assert owner.active_subscription_count == 0
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_neighbour_reuse_is_bounded_by_its_tolerance() -> None:
+    """A far cached image is never stretched over a distant cell."""
+
+    from movix.media import TimelineFilmstripSampleQuality
+
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        first = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        distant = replace(first, source_presentation_time=Time(2, 5))
+        _await_samples(owner, (_request(first),))
+        qualities: list[object] = []
+        done = Event()
+
+        def accept(delivery):
+            artifact = delivery.result.artifact
+            if artifact is not None:
+                qualities.append(artifact.quality)
+            if delivery.lifecycle is MediaSampleLifecycle.READY:
+                done.set()
+
+        owner.subscribe_batch(
+            (
+                _progressive_request(
+                    distant, tolerance=Time.seconds(Fraction(1, 100))
+                ),
+            ),
+            accept,
+        )
+        assert done.wait(15.0)
+        # 0.2 s apart is outside the 0.01 s tolerance: no borrowed image at all,
+        # while a genuinely decoded sync picture is still allowed.
+        assert qualities
+        assert all(
+            quality is not TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW
+            for quality in qualities
+        )
+        assert qualities[-1] is TimelineFilmstripSampleQuality.ACCURATE
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_neighbour_reuse_never_crosses_a_source_group() -> None:
+    """Another Asset, revision or raster size never supplies temporary pixels."""
+
+    from movix.media import TimelineFilmstripSampleQuality
+
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        first = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        _await_samples(owner, (_request(first),))
+        different_size = replace(
+            first,
+            source_presentation_time=Time(2, 5),
+            display_width_pixels=first.display_width_pixels + 8,
+        )
+        different_revision = replace(
+            first,
+            source_presentation_time=Time(2, 5),
+            media_revision=first.media_revision + 1,
+        )
+        for identity in (different_size, different_revision):
+            deliveries: list[object] = []
+            subscription = owner.subscribe_batch(
+                (_progressive_request(identity, tolerance=Time.seconds(2)),),
+                deliveries.append,
+            )[0]
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                current = owner.observe(subscription)
+                if current is None or current.lifecycle is not (
+                    MediaSampleLifecycle.PENDING
+                ):
+                    break
+                time.sleep(0.01)
+            assert not any(
+                delivery.result.artifact is not None
+                and delivery.result.artifact.quality
+                is TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW
+                for delivery in deliveries
+            ), "a temporary image crossed its source group"
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_disk_cache_restores_samples_without_decoding(tmp_path) -> None:
+    """A reopened owner serves accurate pixels from disk, never a decode."""
+
+    import movix.media.timeline_filmstrip as implementation
+
+    identity = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+    )
+    cache_dir = tmp_path / "filmstrip-cache"
+    first_owner = TimelineFilmstripOwner(
+        disk_cache_directory=cache_dir,
+        max_disk_cache_bytes=8 * 1024 * 1024,
+    )
+    try:
+        _, deliveries = _await_samples(first_owner, (_request(identity),))
+        artifact = deliveries[Time(1, 5)].result.artifact
+        assert artifact is not None
+        assert first_owner.disk_cache_write_count == 1
+        entries, total_bytes = first_owner.disk_cache_usage()
+        assert entries == 1 and total_bytes > 0
+    finally:
+        _close_filmstrip_owner(first_owner)
+
+    class CountingDecoder(implementation.VideoSampleDecoder):
+        instances = 0
+
+        def __init__(self, *args, **kwargs) -> None:
+            type(self).instances += 1
+            super().__init__(*args, **kwargs)
+
+    monkeypatch_target = implementation.VideoSampleDecoder
+    implementation.VideoSampleDecoder = CountingDecoder
+    second_owner = TimelineFilmstripOwner(
+        disk_cache_directory=cache_dir,
+        max_disk_cache_bytes=8 * 1024 * 1024,
+    )
+    try:
+        _, deliveries = _await_samples(second_owner, (_request(identity),))
+        restored = deliveries[Time(1, 5)].result.artifact
+        assert restored is not None
+        assert restored.rgb_bytes == artifact.rgb_bytes
+        assert restored.source_presentation_time == (
+            artifact.source_presentation_time
+        )
+        assert second_owner.disk_cache_hit_count == 1
+        assert CountingDecoder.instances == 0
+        assert second_owner.decoder_open_count == 0
+    finally:
+        _close_filmstrip_owner(second_owner)
+        implementation.VideoSampleDecoder = monkeypatch_target
+
+
+
+
+def test_disk_cache_ignores_corrupt_entries_and_rederives(tmp_path) -> None:
+    identity = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+    )
+    cache_dir = tmp_path / "filmstrip-cache"
+    owner = TimelineFilmstripOwner(disk_cache_directory=cache_dir)
+    try:
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        expected = deliveries[Time(1, 5)].result.artifact
+        assert expected is not None
+        files = sorted(cache_dir.glob("*.fs"))
+        assert len(files) == 1
+        payload = bytearray(files[0].read_bytes())
+        payload[-1] ^= 0xFF
+        files[0].write_bytes(bytes(payload))
+    finally:
+        _close_filmstrip_owner(owner)
+
+    reopened = TimelineFilmstripOwner(disk_cache_directory=cache_dir)
+    try:
+        _, deliveries = _await_samples(reopened, (_request(identity),))
+        artifact = deliveries[Time(1, 5)].result.artifact
+        assert artifact is not None
+        assert artifact.rgb_bytes == expected.rgb_bytes
+        # The corrupt file was a miss, not a failure, and it was replaced.
+        assert reopened.disk_cache_hit_count == 0
+        assert reopened.disk_cache_write_count == 1
+        entries, total = reopened.disk_cache_usage()
+        assert entries == 1 and total > 0
+    finally:
+        _close_filmstrip_owner(reopened)
+
+
+def test_disk_cache_evicts_to_its_byte_budget(tmp_path) -> None:
+    cache_dir = tmp_path / "filmstrip-cache"
+    identity = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time.zero()
+    )
+    owner = TimelineFilmstripOwner(
+        disk_cache_directory=cache_dir,
+        max_disk_cache_bytes=1,
+    )
+    try:
+        _await_samples(owner, (_request(identity),))
+        assert owner.disk_cache_write_count == 1
+        entries, total = owner.disk_cache_usage()
+        assert entries == 0
+        assert total == 0
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_disk_cache_is_a_pure_derived_resource(tmp_path) -> None:
+    """The cache never enters the Project: deleting it costs one re-decode."""
+
+    import shutil
+
+    cache_dir = tmp_path / "filmstrip-cache"
+    identity = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time(3, 5)
+    )
+    owner = TimelineFilmstripOwner(disk_cache_directory=cache_dir)
+    try:
+        _await_samples(owner, (_request(identity),))
+    finally:
+        _close_filmstrip_owner(owner)
+    shutil.rmtree(cache_dir)
+
+    reopened = TimelineFilmstripOwner(disk_cache_directory=cache_dir)
+    try:
+        _, deliveries = _await_samples(reopened, (_request(identity),))
+        assert deliveries[Time(3, 5)].lifecycle is MediaSampleLifecycle.READY
+        assert reopened.disk_cache_hit_count == 0
+        assert reopened.decoder_open_count == 1
+    finally:
+        _close_filmstrip_owner(reopened)

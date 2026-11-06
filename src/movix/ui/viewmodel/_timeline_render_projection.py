@@ -434,6 +434,10 @@ class _TimelineFilmstripPlan:
     cells: tuple[_TimelineFilmstripCell, ...]
     element_id: EntityId | None = None
     prefetch_cells: tuple[_TimelineFilmstripCell, ...] = ()
+    # Exact source-time distance between two adjacent planned cells at this
+    # zoom. The Qt runtime uses it as the explicit bound for reusing a nearby
+    # cached image as a temporary placeholder (at most one cell away).
+    source_step_seconds: Fraction = Fraction(0)
 
 
 def _audio_level_position(level_db: Fraction) -> Fraction:
@@ -3831,6 +3835,7 @@ def _filmstrip_plans(
             cells=tuple(cells),
             element_id=source.element_id,
             prefetch_cells=tuple(prefetch_cells),
+            source_step_seconds=step_source,
         )
     return plans
 

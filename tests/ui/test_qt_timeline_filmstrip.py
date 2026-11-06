@@ -2160,3 +2160,258 @@ def test_pending_to_ready_updates_the_sample_in_place(
     assert count > 0
     assert ":ready:" in summary
     adapter.close()
+
+
+def _publish_test_viewport(
+    owner,
+    adapter,
+    *,
+    offset_x=Fraction(0, 1),
+    scale=Fraction(1, 1),
+):
+    from movix.core import Time, TimeRange
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+    )
+
+    envelope = owner.envelope
+    content_width = Fraction(900, 1) / scale
+    payload = _TimelineViewportPayload(
+        horizontal_scale=scale,
+        offset=(offset_x, Fraction(0, 1)),
+        logical_viewport_size=(Fraction(900, 1), Fraction(360, 1)),
+        normalized_dpr=Fraction(1, 1),
+        visible_time_range=TimeRange(
+            Time.seconds(offset_x / 500),
+            Time.seconds((offset_x + content_width) / 500),
+        ),
+    )
+    published = owner.publish_viewport(
+        payload,
+        tab_id="tab-filmstrip",
+        session_id="session-filmstrip",
+        runtime_id="runtime-filmstrip",
+        runtime_generation=1,
+        current_tab_id="tab-filmstrip",
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert published is not None
+    assert adapter._set_render_envelope(published)
+    return published
+
+
+def _all_visible_ready(runtime) -> bool:
+    samples = [
+        sample
+        for visual in runtime.filmstrip_visuals
+        for sample in visual.samples
+    ]
+    return bool(samples) and all(sample.state == "ready" for sample in samples)
+
+
+def _filmstrip_runtime(qt_application):
+    from movix.media import MediaObservationOwner, TimelineFilmstripOwner
+    from movix.ui.qt._workspace_timeline_resource import (
+        _WorkspaceTimelineResourceRuntime,
+    )
+
+    project = _real_filmstrip_project()
+    render_owner, adapter = _rendered_timeline(project)
+    observation_owner = MediaObservationOwner(max_workers=2)
+    filmstrip_owner = TimelineFilmstripOwner()
+    runtime = _WorkspaceTimelineResourceRuntime(
+        tab_id="tab-filmstrip",
+        session_id="session-filmstrip",
+        runtime_id="runtime-filmstrip",
+        runtime_generation=1,
+        project=project,
+        project_revision=0,
+        session=_session(project),
+        render_owner=render_owner,
+        render_view=adapter,
+        observation_owner=observation_owner,
+        filmstrip_owner=filmstrip_owner,
+        parent=adapter,
+    )
+    _wait_until(
+        qt_application,
+        lambda: runtime.accepted_evidence is not None,
+        timeout=60.0,
+    )
+    runtime.on_viewport_changed()
+    return (
+        project,
+        render_owner,
+        adapter,
+        runtime,
+        observation_owner,
+        filmstrip_owner,
+    )
+
+
+def _dispose_runtime(application, adapter, runtime, observation_owner, owner):
+    runtime.close()
+    adapter.close()
+    owner.close()
+    owner._executor.shutdown(wait=True)
+    observation_owner.close()
+    application.processEvents()
+
+
+def test_scrolling_into_a_prefetched_cell_fills_it(qt_application) -> None:
+    """A cell that was only prefetched must not stay blank when it appears."""
+
+    (
+        _project,
+        render_owner,
+        adapter,
+        runtime,
+        observation_owner,
+        filmstrip_owner,
+    ) = _filmstrip_runtime(qt_application)
+    try:
+        _wait_until(
+            qt_application, lambda: _all_visible_ready(runtime), timeout=60.0
+        )
+        # Idle viewport: the bounded prefetch margin is subscribed.
+        runtime.on_viewport_changed()
+        _wait_until(
+            qt_application,
+            lambda: bool(runtime._filmstrip_prefetch_requests),
+            timeout=30.0,
+        )
+        prefetched = set(runtime._filmstrip_prefetch_requests)
+        assert prefetched
+
+        _publish_test_viewport(
+            render_owner, adapter, offset_x=Fraction(320, 1)
+        )
+        runtime.on_viewport_changed()
+        newly_visible = set(runtime._filmstrip_requests) & prefetched
+        assert newly_visible, "the scrolled viewport reuses prefetched cells"
+        _wait_until(
+            qt_application,
+            lambda: all(
+                runtime._filmstrip_states.get(token) in {"preview", "ready"}
+                for token in newly_visible
+            ),
+            timeout=30.0,
+        )
+        # Every visible cell still has exactly one authoritative subscription.
+        for token, subscription in runtime._filmstrip_subscriptions.items():
+            expected = runtime._filmstrip_requests.get(
+                token
+            ) or runtime._filmstrip_prefetch_requests.get(token)
+            assert subscription.request == expected
+    finally:
+        _dispose_runtime(
+            qt_application,
+            adapter,
+            runtime,
+            observation_owner,
+            filmstrip_owner,
+        )
+
+
+def test_zoom_borrows_neighbour_pictures_then_replaces_them(
+    qt_application,
+) -> None:
+    """Zoom keeps pictures from the remembered grid, never as exact evidence."""
+
+    (
+        _project,
+        render_owner,
+        adapter,
+        runtime,
+        observation_owner,
+        filmstrip_owner,
+    ) = _filmstrip_runtime(qt_application)
+    try:
+        _wait_until(
+            qt_application, lambda: _all_visible_ready(runtime), timeout=60.0
+        )
+        before = {
+            token: image for token, image in runtime._filmstrip_images.items()
+        }
+        assert before
+
+        _publish_test_viewport(render_owner, adapter, scale=Fraction(2, 1))
+        runtime.on_viewport_changed()
+        borrowed = {
+            token: quality
+            for token, quality in runtime._filmstrip_qualities.items()
+            if quality == "NEIGHBOUR_PREVIEW"
+        }
+        assert borrowed, "a zoom re-grid must keep pictures on screen"
+        for token in borrowed:
+            origin = runtime._filmstrip_origins[token]
+            assert origin != token
+            assert token not in before or origin in before
+        states = {
+            sample.state
+            for visual in render_owner.envelope.snapshot.filmstrip_visuals
+            for sample in visual.samples
+        }
+        assert "preview" in states
+        # Exact refinement replaces every borrowed picture.
+        _wait_until(
+            qt_application, lambda: _all_visible_ready(runtime), timeout=90.0
+        )
+        assert not runtime._filmstrip_qualities
+        assert not runtime._filmstrip_origins
+    finally:
+        _dispose_runtime(
+            qt_application,
+            adapter,
+            runtime,
+            observation_owner,
+            filmstrip_owner,
+        )
+
+
+def test_viewport_plan_throttle_is_not_a_debounce(qt_application) -> None:
+    """A change stream faster than the window must never starve planning."""
+
+    (
+        _project,
+        render_owner,
+        adapter,
+        runtime,
+        observation_owner,
+        filmstrip_owner,
+    ) = _filmstrip_runtime(qt_application)
+    try:
+        counts: list[float] = []
+        original = runtime._plan_filmstrip
+
+        def counted():
+            counts.append(time.monotonic())
+            original()
+
+        runtime._plan_filmstrip = counted
+        started = time.monotonic()
+        for index in range(20):
+            _publish_test_viewport(
+                render_owner, adapter, offset_x=Fraction(index * 8, 1)
+            )
+            runtime.on_viewport_changed_coalesced()
+            qt_application.processEvents()
+            time.sleep(0.005)
+        burst = time.monotonic() - started
+        during = [value for value in counts if value - started < burst]
+        assert during, "a continuous change stream planned nothing at all"
+        _wait_until(
+            qt_application,
+            lambda: len(counts) >= 2,
+            timeout=5.0,
+        )
+    finally:
+        _dispose_runtime(
+            qt_application,
+            adapter,
+            runtime,
+            observation_owner,
+            filmstrip_owner,
+        )

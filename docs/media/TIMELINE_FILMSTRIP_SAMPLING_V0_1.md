@@ -21,7 +21,6 @@ Timeline 投影与正式入口接线。
 非目标（延期，不得为填充画面而伪造）：
 
 - 音频 waveform；
-- 磁盘级 filmstrip 缓存与跨重启复用；
 - 面向 AI/RAG 的镜头检测、转写、OCR、embedding 或分析数据库；
 - 变速/speed mapping（`TE-REQ-080` 要求未来接入时沿用本文的「按新映射重新接受」语义，但本轮不新增变速能力）；
 - 正式性能阈值、固定 SLA、线程/进程拓扑或数据库选型。
@@ -63,11 +62,25 @@ display_width_pixels, display_height_pixels, implementation_revision
 - `TimelineFilmstripSampleRequest` 在 identity 之上追加 `scope`（tab/session/runtime/project revision/…）与
   `generation`；**接受权与可复用性分离**：cache 命中不等于请求仍有接受权，Qt 侧每次交付仍要校验当前 generation 与当前 plan。
 - `progressive` 默认 `False`；正式 Timeline 为 `True`。渐进订阅可先收到 `PENDING/LOADING` 的
-  `is_preview=True` artifact（含附近关键帧的真实 presentation time），订阅仍有效；最终 `READY`
-  必须是 `is_preview=False` 的准确 artifact。准确订阅不收到临时图；两者共享同一 work/最终 cache，
-  不因消费方式建立第二媒体身份。临时图只存于在飞 work 与当前视图，不写入准确 LRU。
+  临时 artifact，订阅仍有效；最终 `READY` 必须是 `quality=ACCURATE` 的准确 artifact。准确订阅
+  不收到临时图；两者共享同一 work/最终 cache，不因消费方式建立第二媒体身份。临时图只存于在飞 work、
+  当前视图与有界的「最近显示」图片缓存，绝不写入准确 LRU 或磁盘派生缓存。
+- 临时图有闭合的质量等级 `TimelineFilmstripSampleQuality`：
+  - `ACCURATE`：覆盖请求时刻的真实帧，是唯一可发布为 `READY` 的等级；
+  - `KEYFRAME_PREVIEW`：本次请求真正解码到的同步画面（`§5`），`source_presentation_time` 记录其真实 PTS；
+  - `NEIGHBOUR_PREVIEW`：像素来自**另一个**附近准确样本。此时 artifact 的 `identity` 仍是请求的准确
+    目标身份，`origin_identity` 指出来源样本身份，`source_presentation_time` 是来源帧的真实 PTS。
+    二者不得混淆：`ACCURATE`/`KEYFRAME_PREVIEW` 的 `origin_identity` 必须为 `None`。
+- 附近复用由请求上的 `nearby_source_tolerance` 显式限额（精确 `Time`，仅渐进订阅可带）：来源必须与目标
+  同属一个 source group（Asset/Stream/`media_revision`/binding/revision signature/presentation offset/
+  display transform/派生尺寸/实现版本逐值相同，第二素材、旧 revision 与不兼容颜色解释一律不合格），
+  且 `|Δ source_presentation_time|` 不超过
+  `max(目标网格步长, 来源样本所属计划的网格步长)`。因此一张临时图最多覆盖它自己计划格的宽度，绝不会把
+  远处图片铺满整条胶片带。
 - token 由 identity 的规范 repr 的 SHA-1 前 24 位十六进制派生（`fs-…`），是 leaf 唯一可见的样本身份；token 不泄露 path。
 - 缓存命中还要求 `revision_signature` 与实际文件 stat 一致；解码前后各校验一次 revision（见 §6）。
+- 内存命中、磁盘命中与解码结果共用同一 `identity`；磁盘文件名是其 `repr(identity)` 的 SHA-256，
+  临时图（`KEYFRAME_PREVIEW`/`NEIGHBOUR_PREVIEW`）永不写入磁盘缓存（见 §7）。
 
 ## 4. Clip / viewport 到取样位置与 source presentation time
 
@@ -98,11 +111,18 @@ display_width_pixels, display_height_pixels, implementation_revision
   裁剪边界可能产生一个从新 `source_start` 开始的 partial cell，它是一个新取样（不承诺所有旧样本都保留）。
 - 只规划与当前 visible content 窗口相交的 cell 供 leaf 绘制；**纵向不可见轨道不产生 plan**，单 card 上限
   `_FILMSTRIP_MAX_CELLS_PER_CARD = 64`。不先生成整个素材的影片带（`TE-REQ-121`）。
-- 相邻视口预取（2026-11-05）：同一 plan 另给出可见窗口两侧各至多
-  `_FILMSTRIP_PREFETCH_CELLS_PER_SIDE = 6` 个**同一 source 网格**的 `prefetch_cells`，限制在该 card 自己的
-  source 范围内。它们不投影给 leaf、不占 runtime 的 QImage 驻留、不参与「视口是否铺满」判定，也从不以
-  `PENDING`/`ready` 出现在卡片上；只以 `PREFETCH` work 解码并进入 owner 的 LRU 缓存。视口变化后旧预取请求
-  按普通 plan 差异 `mark_stale`，因此预取总是随当前视口方向调整。
+- 相邻视口预取（2026-11-05，2026-11-06 修订）：同一 plan 另给出可见窗口两侧各至多
+  `_FILMSTRIP_PREFETCH_CELLS_PER_SIDE = 6` 个**同一 source 网格**的候选 `prefetch_cells`，限制在该 card
+  自己的 source 范围内。它们不投影给 leaf、不占 runtime 的 QImage 驻留、不参与「视口是否铺满」判定，也
+  从不以 `PENDING`/`ready` 出现在卡片上；只以 `PREFETCH` work 解码并进入 owner 的 LRU 缓存。
+  runtime 只订阅其中**有界的方向性子集**：按相邻两次 accepted viewport 的位移与耗时估算每秒跨过的格数，
+  领先侧 2–6 格、落后侧 0 格；方向静止时两侧各 2 格；缩放（网格变化）时不预取。反向滚动在下一个 plan
+  即替换该子集，旧预取请求按普通 plan 差异 `mark_stale`。预取是机会性后台工作：只要当前可见集仍有未完成
+  样本，runtime 就**不订阅**败取集，避免与可见需求、精修和 Preview 竞争解码容量。
+- 临时图同批铺满（2026-11-06）：plan 与 reconcile 在同一轮内为仍无图片的可见格借用**同 source group**
+  的最近已接受图片（包括当前 plan 的已接受格与有界「最近显示」缓存），时间距离上限见 §3；借用只改变
+  runtime 的 QImage 引用与 `NEIGHBOUR_PREVIEW` 等级，不建立第二订阅、不改样本身份、不改 plan 几何。
+  精确结果到达后原位替换并清除临时等级与来源。
 - cell 取样时间取 cell 中心，并用 edit rate 取最近帧；再夹在 `[clip.start, clip.end - frame_duration]` 内，
   避免边界帧落到 Clip 之外。
 - 样本解码尺寸 = `min(512, ceil(cell_screen_px * dpr)) x min(512, ceil(card_height * dpr))`，按**目标 cell 比例**中心裁剪后缩放到 cell
@@ -139,6 +159,10 @@ display_width_pixels, display_height_pixels, implementation_revision
   一个 decoder 顺序解码；cache 命中立即以 `READY` 交付（fire-and-forget，不阻塞订阅方）。一个 work 内的 identity 按 `source_presentation_time` 升序解码，使前向解码游程可以继续；交付仍逐 subscription 绑定各自 identity 与接受权，与订阅顺序无关。
 - 暖 decoder 复用：owner 保留最多 `max_idle_decoders`（默认 2，可配置为 0 关闭）个已完成 work 的已打开 decoder，按 `VideoSampleSource`（target/binding/revision signature/offset/display transform）索引。下一次同源 work 取用前在该 worker 线程重新验证当前文件 revision 并重绑当前 work 的 cancel port；验证失败或取消中的项直接关闭并新建 decoder，不使 work 失败、不继承上一 work 的取消。owner `close` 关闭全部保留的 decoder。复用不改变样本身份、缓存键或接受权，只减少容器打开与流事实校验次数。
 - work 按 identity 去重：同一 identity 已在飞行且尚未解码时，新订阅者附着在同一 work 上；已解码则命中 cache。
+  附着同时**提升该 work 的秩**：新订阅者要求更高优先级或渐进阶段时，work 改用自己的新 `(phase, priority)`
+  重新入队、开启未完成的临时图阶段，并（不再是最低优先级时）退出预取语义（不再申请后台回合）。
+  否则「先被预取、随后进入视口」的格子会一直排在精修之后、且永远拿不到临时图，表现为连续滚动后
+  可见格长期空白。提升只改调度秩与阶段，不改订阅、identity、cache 键或取消语义。
 - 渐进 work 先交付整组临时图，再释放 decoder、把同一 work 放回等待队列执行准确精修；
   在飞身份与订阅保持不变。等待中的临时图阶段优先于准确精修，同阶段仍按 P0/P1、同级 FIFO，
   不宣告抢占正在执行的解码。迟到的渐进订阅者可取得该 work 已有临时图，随后取得最终结果。
@@ -197,8 +221,11 @@ display_width_pixels, display_height_pixels, implementation_revision
   但 Replace/Relink/Reselect、媒体失效或 `close_scope` 也不会让旧 revision 的图冒充当前样本。
 - 原子发布：单个 settled viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 filmstrip（不靠下一 tick 补回），
   使 leaf 不会观察到「全部 pending」的中间帧；新进入区域仍按需异步补齐。快速连续的 viewport 变化（`TE-REQ-039A` 平滑 follow pan、
-  滚轮/滚动条连发）不在每个中间 offset 上逐帧重规划，而是合并到**最后一个 settled accepted viewport** 上执行一次同样的原子对账；
-  期间已接受像素保留在屏，最终 viewport 仍完整补齐，且过期中间 plan 不会建立订阅或覆盖最新结果。
+  滚轮/滚动条连发）按**节流**（throttle，非 debounce）合并：每次变化标记「有待规划 viewport」，
+  距上次规划已超过 48 ms 时立即规划（前沿），否则由唯一一个可取消计时器在窗口末尾规划**当时最新的**
+  accepted viewport。因此连续出现间隔小于窗口的变化流也保证每窗口至少规划一次，不会因「每次变化都重置计时器」
+  而永久饥饿；窗口内最多一次全量重规划。期间已接受像素保留在屏，最终 viewport 仍完整补齐，
+  且过期中间 plan 不会建立订阅或覆盖最新结果。
 - 失败恢复：owner 把 `MediaError.code` 映射为 `MediaSampleState`（offline/changed/binding_mismatch/unsupported/
   decode_failure）；Qt 侧把该 token 记为 `failed`，不再自动重试同一 identity（避免失败风暴）。媒体 revision 或
   mapping 变化会生成新 identity/token，从而自然重试。
@@ -212,8 +239,22 @@ display_width_pixels, display_height_pixels, implementation_revision
 - 缓存命中仍需重新校验当前文件 revision（stat + expected baseline）；不匹配时丢弃旧像素并作为 miss 重新解码，
   绝不把旧图当成当前证据交付（`MA-SC-053`）。缓存命中**不在调用线程同步校验**：它进入一个“verify+serve”work，
   文件 I/O 只在有界后台线程执行，交付前仍逐值校验接受权；Qt 规划/滚动线程因此不做文件 I/O。
-- 本轮**没有磁盘缓存**：不写用户目录、不建立持久 artifact、不跨重启复用。重开工程按需重建（`TE-REQ-085`、
-  `TE-REQ-123`、`PPC-REQ-063`/`PPC-REQ-065`）。进程内的已打开 decoder 同理只是有界预热（默认 2 个），不是派生物或工程真相。
+- **磁盘派生缓存（2026-11-06）**：`<app-data>/Movix/filmstrip`（`MOVIX_FILMSTRIP_CACHE_DIR` 可覆盖，
+  不可用即禁用）保存准确样本的 RGB24 像素，跨重启与跨标签复用。它是**可删除、可重建的派生资源**：
+  不进入 Project/history/dirty/revision，不参与恢复，删除只需重新解码。
+  - 键 = `sha256(repr(identity))`（含 Asset/Stream/binding/revision signature/`media_revision`/请求时间/
+    presentation offset/display transform/派生尺寸/实现版本），文件内另有 magic、栅格尺寸、payload
+    SHA-256 与**该帧真实 presentation time**；任何一项不符、长度不符或摘要不符都按 miss 处理并删除该文件，
+    绝不把损坏或替换过的文件当作像素来源。
+  - 原子发布：同目录 `.tmp` + `os.replace`；中断只留下可回收的临时文件（超过 1 小时清理）。
+  - 有界：默认 256 MiB 总预算（`max_disk_cache_bytes`），超限时按 mtime 最旧优先淘汰；写入后立即收敛。
+  - 读写与 revision 复核**只在 owner 的 worker 线程**执行（GUI 线程不接触磁盘）；任何读/写失败只按 miss 处理，
+    继续走既有解码生成路径，不影响工程可用性；只缓存 `ACCURATE` 结果，临时图永不入盘。
+  - 只存像素与元数据，不触发 observation、不触发 `FULL_SCAN`、不做整文件哈希或全片预解码。
+- Qt 侧「最近显示」内存（2026-11-06）：runtime 另持有最近显示的已接受图片（默认 96 项 / 24 MiB Qt 像素，
+  按 LRU 淘汰，切标签/失效/关闭即清空），只作为临时图借用来源；可见集的 QImage 只保留当前 plan 实际引用的
+  token，provider/纹理同样只随当前 plan 存留。显示不会从 owner LRU 移除条目，因此回到已加载区域是缓存命中，
+  不经重新解码。
 - Qt 侧驻留：runtime 把已接受样本转成 `QImage`，通过 `_TimelineFilmstripImageProvider`（注册在唯一
   `QQuickView` engine 上）以 opaque token 暴露给 QML `Image`。每次 publication 只保留当前 leaf 实际引用的 token，
   其余从 provider 删除；`revoke`/`close`/切标签清空全部图片并取消 work。
@@ -267,14 +308,15 @@ display_width_pixels, display_height_pixels, implementation_revision
 
 | 触发 | Project/history | filmstrip 行为 |
 | --- | --- | --- |
-| 冷打开 / tab 激活 | 不变 | 先显示 pending；accepted observation 后按当前 visible plan 渐进补齐 |
+| 冷打开 / tab 激活 | 不变 | 先显示 pending；accepted observation 后按当前 visible plan 渐进补齐；磁盘命中样本按 READY 直接恢复（不重新解码） |
 | scroll / zoom | 不变 | 重新规划可见 cell；仍有效的 identity 命中 cache 并在同一次发布中 carry-over（scroll 保留重叠、zoom 重新取样），新区域渐进补齐；旧 token 从 plan 与 provider 淘汰；leaf 不出现整屏 ready→pending→ready |
 | Project 编辑（任意 Clip） | 单次结构化编辑 | 重新建立接受权（subscription revoke/restart）并先做 freshness 对账，但**不无条件清空**仍有效的图片：按完整样本身份逐样本 carry-over，plan 未变的 card 直接保留已接受像素，越界/变化范围重新取样（不承诺全部旧样本保留） |
 | move（source mapping 不变） | 单次结构化编辑 | source time 不变、只改 card 位置；像素直接复用并正确对齐 |
 | trim（左侧/右短）/ slip / split | 单次结构化编辑 | 仍落在范围内的 cell 按真实 source mapping 保持 identity 并复用；越界/变化范围重新取样；不承诺全部旧样本保留 |
 | delete / Undo / Redo | 单次结构化编辑 | 删除对象的 card 消失，其 token 不在 plan；缓存可保留但不再被引用，且不复活对象 |
 | Relink / Replace / Reselect | 单次结构化编辑 | 新 revision/binding 进入 identity，旧 token 全部失效并重建 |
-| 切标签 / 关标签 / 窗口关闭 | session/生命周期 | 先 revoke acceptance，取消 work、清空图片；迟到交付无接受权 |
+| 切标签 / 关标签 / 窗口关闭 | session/生命周期 | 先 revoke acceptance，取消 work、清空图片与「最近显示」缓存；迟到交付无接受权；已发布的准确派生文件保留（可删除、可重建） |
+| 派生缓存目录被删除/损坏 | 不变 | 全部按 miss 重新解码；损坏文件在读时删除；不影响工程打开、保存或播放 |
 | Preview / Export 竞争 | 不变 | 派生 work 有界，不阻塞结构编辑或 Save；线程池上限即资源边界 |
 
 ## 10. 测试策略与已登记证据
@@ -318,6 +360,14 @@ runtime 索引中互斥（同一 token 只能是其中之一）、无关工程�
   **选择/其他 Clip 移动不重建 card/sample delegate**、**插入/删除 card 不重建已有 card/sample delegate**、
   **pending->ready 只更新 role 而不重建 sample delegate**、**媒体 revision 变化立即失效已接受像素**、
   以及**滚动操作期间（而不是只在稳定后）观察已加载样本仍发布 ready**。
+- 连续交互（2026-11-06）：`tests/ui/test_qt_timeline_filmstrip.py` 覆盖
+  **预取格转为可见格后必须真正补齐**（先记录 `PREFETCH` 订阅，滚动后这些 token 成为可见需求并在
+  `preview|ready` 内完成，且每个可见 token 仍只有一个与当前请求逐值相等的订阅）、
+  **缩放借用最近图片并原位替换**（同一 plan 内同步借用、`NEIGHBOUR_PREVIEW` 与 `origin` 逐 token 记录、
+  精修完成后临时等级与来源清空）、以及**节流规划不饥饿**（间隔小于窗口的连续变化流中至少发生一次规划）。
+  `tests/media/test_timeline_filmstrip.py` 覆盖邻居复用的质量等级/来源身份/时间距离上限/同 source group
+  约束，以及磁盘缓存的命中（0 decoder 打开，字节与真实 PTS 逐值一致）、损坏文件按 miss 重抽、字节预算淘汰、
+  目录删除后可重建。
 - 正式 Workspace 语义驱动：`tests/ui/test_qt_timeline_filmstrip_semantic.py` 用真实素材与真实 `movix` 窗口，
   通过真实水平/垂直滚动条“按住拖动”在按住期间逐次断言连续规划的重叠 cell 的 sample delegate 与 provider 图片对象保持不变；
   真实右 trim 在把手仍按住时做同样断言；真实 Media Panel 拖入前置新素材、删除与 Undo 后
@@ -331,8 +381,9 @@ offscreen 通过不升级为正式产品证据。
 
 本轮没有阻塞实施的未决项。以下为显式延期并附重开条件：
 
-- **磁盘缓存 / 跨重启复用**：需要真实的容量政策、失效与并发契约，以及 Performance `OPEN-076` 预算接线；
-  当前只在内存 LRU 内重建。
+- ~~磁盘缓存 / 跨重启复用~~：已由 §7 落地（内容寻址、原子发布、字节预算、worker-only I/O、
+  删除/损坏即重抽）。仍未做的只有：跨进程共享写入锁与后台预热扫描；需要多进程并发证据与 Performance
+  `OPEN-076` 预算接线后再评估，当前多进程同时写同一键由 `os.replace` 保证不会读到半成品。
 - **AI / RAG 上下文**：需要 AI 任务授权与 scope 设计；本轮只提供 identity/时间/来源/失效语义。
 - **变速 / speed mapping**：已由 [Clip 时间映射 Contract](../core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) 落地。样本身份经 `ResolvedElementSample.source_time` 取得映射后的真实源时刻，恒定变速与定格不需要第二套 identity：速度改变即改变源时刻，旧样本自然失效；定格 Clip 的全部取样点解析到同一持帧。
 - **正式性能阈值与 DPR 矩阵**：需要 Product 锁定设备、负载与 cold/warm 口径后形成正式证据；

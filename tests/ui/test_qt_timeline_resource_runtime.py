@@ -476,11 +476,14 @@ def test_viewport_plan_coalesces_to_one_settled_replan(
     qt_application: object,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A burst of viewport changes must plan once, on the latest viewport.
+    """A burst of viewport changes is throttled to the latest viewport.
 
     The smooth follow pan publishes one accepted offset per 16 ms step; the
     resource runtime must not re-plan (and re-subscribe samples) for each
-    intermediate offset, but must still fill the final viewport.  Revoke
+    intermediate offset, but must still fill the final viewport. Planning is a
+    throttle, not a debounce: the first change after a pause runs immediately
+    (so a zoom re-grid never paints an all-pending frame) and the rest of the
+    burst is collapsed into one trailing plan of the latest viewport. Revoke
     cancels any plan that has not run yet.
     """
 
@@ -519,12 +522,15 @@ def test_viewport_plan_coalesces_to_one_settled_replan(
         )
         calls.clear()
         runtime.on_viewport_changed_coalesced()
+        # Leading edge: the first change after a pause plans right away.
+        assert calls == ["filmstrip", "waveform"]
+        calls.clear()
         runtime.on_viewport_changed_coalesced()
         runtime.on_viewport_changed_coalesced()
-        # Nothing is planned while the offset stream is still moving.
+        # Inside the throttle window the stream is coalesced, not re-planned.
         assert calls == []
         assert runtime._viewport_plan_pending is True
-        # The single deferred plan runs on the settled viewport.
+        # The single deferred plan runs on the latest accepted viewport.
         _wait_until(
             qt_application,
             lambda: calls == ["filmstrip", "waveform"],

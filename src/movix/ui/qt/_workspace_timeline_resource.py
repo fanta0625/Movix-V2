@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
+from fractions import Fraction
 import hashlib
+import time
 try:
     from PySide6.QtCore import QObject, QTimer, Qt, Signal, Slot
     from PySide6.QtGui import QImage
@@ -38,6 +41,7 @@ from movix.media import (
     TimelineFilmstripSampleArtifact,
     TimelineFilmstripSampleDelivery,
     TimelineFilmstripSampleIdentity,
+    TimelineFilmstripSampleQuality,
     TimelineFilmstripSamplePriority,
     TimelineFilmstripSampleRequest,
     TimelineFilmstripSampleSubscription,
@@ -103,6 +107,14 @@ class _TimelineResourceSignals(QObject):
     waveform_delivery = Signal(object)
     waveform_capacity = Signal()
 
+
+# Bounded ""recently shown"" filmstrip image memory. It keeps frames that the
+# user has just seen (or scrolled past) available for the neighbouring-cell
+# temporary fill, including across a zoom that re-derives the whole grid, without
+# growing with the timeline. Bytes are Qt image pixels only; the provider/texture
+# copy is bounded by the visible plan and never outlives it.
+_FILMSTRIP_RECENT_MAX_ENTRIES = 96
+_FILMSTRIP_RECENT_MAX_BYTES = 24 * 1024 * 1024
 
 # Bounded recovery for Timeline filmstrip capacity backpressure.
 _FILMSTRIP_RETRY_DELAY_MS = 250
@@ -189,7 +201,8 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._closed = False
         self._active = False
         self._viewport_plan_pending = False
-        self._viewport_plan_token = 0
+        self._viewport_plan_scheduled = False
+        self._filmstrip_last_plan_time = 0.0
         self._generation = 0
         self._plan: _TimelineMediaObservationPlan | None = None
         self._subscription: MediaObservationBatchSubscription | None = None
@@ -207,8 +220,42 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         ] = {}
         self._filmstrip_images: dict[str, QImage] = {}
         self._filmstrip_states: dict[str, str] = {}
+        # Quality grade of the currently accepted temporary image, so a
+        # neighbour reuse and a decoded sync picture are never confused. Exact
+        # pixels always classify as "ready" and carry no grade.
+        self._filmstrip_qualities: dict[str, str] = {}
+        # The accepted image a temporary cell was borrowed from, so a temporary
+        # picture is always traceable to the exact sample it actually shows.
+        self._filmstrip_origins: dict[str, str] = {}
+        # The planned source step each accepted token was sampled at. It bounds
+        # how far one temporary image may stand in for another cell: an image
+        # planned for a wide cell may cover the adjacent cells of a narrower
+        # zoom grid, never more than its own planned cell width.
+        self._filmstrip_token_steps: dict[str, Fraction] = {}
+        # Bounded "recently shown" images (identity + pixels) used as temporary
+        # fill sources across plan changes (scroll and zoom).
+        self._filmstrip_recent: OrderedDict[
+            str, tuple[TimelineFilmstripSampleIdentity, QImage, int]
+        ] = OrderedDict()
+        self._filmstrip_recent_bytes = 0
+        # Per-plan visible cell metadata (identity and neighbour tolerance),
+        # used for the synchronous temporary fill. Keyed by the cell's
+        # projection sample key.
+        self._filmstrip_plan_meta: dict[
+            str, tuple[TimelineFilmstripSampleIdentity, Time | None]
+        ] = {}
         self._filmstrip_prefetch_requests: dict[
             str, TimelineFilmstripSampleRequest
+        ] = {}
+        self._filmstrip_prefetch_lead = 2
+        self._filmstrip_prefetch_trail = 2
+        self._filmstrip_prefetch_sign = 0
+        self._filmstrip_prefetch_state: tuple[
+            object, object, float
+        ] | None = None
+        self._filmstrip_identity_token: tuple[object, ...] | None = None
+        self._filmstrip_identities: dict[
+            tuple[str, str], TimelineFilmstripSampleIdentity | None
         ] = {}
         self._filmstrip_publish_pending = False
         self._filmstrip_suspended = False
@@ -341,29 +388,40 @@ class _WorkspaceTimelineResourceRuntime(QObject):
 
         if self._closed or not self._active:
             return
-        self._viewport_plan_token += 1
         self._viewport_plan_pending = False
-        self._plan_filmstrip()
-        self._plan_waveform()
+        self._run_viewport_plan()
 
     def on_viewport_changed_coalesced(self) -> None:
-        """Defer the visible-sample re-plan to the settled viewport.
+        """Throttle the visible-sample re-plan to a settled viewport.
 
         A smooth follow pan or a wheel scroll publishes many intermediate
         offsets; planning each one would re-subscribe and re-decode samples
-        that scroll straight back out.  Only the latest accepted viewport is
-        planned, once the change stream stops.  Retained pixels/peaks stay
-        visible meanwhile and the final viewport is filled normally.
+        that scroll straight back out. This is a *throttle*, not a debounce: the
+        first change in a window schedules exactly one plan, and later changes
+        only update the pending viewport. A continuous stream therefore always
+        plans at least once per interval (a debounce would starve forever when
+        events arrive just faster than the interval) while still running at
+        most one full re-plan per interval.
         """
 
         if self._closed or not self._active:
             return
         self._viewport_plan_pending = True
-        self._viewport_plan_token += 1
-        token = self._viewport_plan_token
+        if self._viewport_plan_scheduled:
+            return
+        elapsed_ms = (
+            time.monotonic() - self._filmstrip_last_plan_time
+        ) * 1000.0
+        if elapsed_ms >= _VIEWPORT_PLAN_COALESCE_MS:
+            # Leading edge: the first change after a pause plans in this turn so
+            # the leaf never paints the intermediate all-pending frame that a
+            # zoom grid change produces.
+            self.flush_viewport_plan()
+            return
+        self._viewport_plan_scheduled = True
         QTimer.singleShot(
             _VIEWPORT_PLAN_COALESCE_MS,
-            lambda: self._flush_coalesced_viewport_plan(token),
+            self._flush_coalesced_viewport_plan,
         )
 
     def flush_viewport_plan(self) -> None:
@@ -371,19 +429,25 @@ class _WorkspaceTimelineResourceRuntime(QObject):
 
         if not self._viewport_plan_pending:
             return
-        self._viewport_plan_token += 1
         self._viewport_plan_pending = False
         if self._closed or not self._active:
             return
-        self._plan_filmstrip()
-        self._plan_waveform()
+        self._run_viewport_plan()
 
-    def _flush_coalesced_viewport_plan(self, token: int) -> None:
-        if token != self._viewport_plan_token:
+    @Slot()
+    def _flush_coalesced_viewport_plan(self) -> None:
+        self._viewport_plan_scheduled = False
+        if not self._viewport_plan_pending:
             return
         self._viewport_plan_pending = False
         if self._closed or not self._active:
             return
+        self._run_viewport_plan()
+
+    def _run_viewport_plan(self) -> None:
+        """Plan visible derived samples for the latest accepted viewport."""
+
+        self._filmstrip_last_plan_time = time.monotonic()
         self._plan_filmstrip()
         self._plan_waveform()
 
@@ -480,8 +544,8 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return
         self._generation += 1
         self._active = False
-        self._viewport_plan_token += 1
         self._viewport_plan_pending = False
+        self._viewport_plan_scheduled = False
         subscription = self._subscription
         self._subscription = None
         self._gate = None
@@ -523,6 +587,8 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._filmstrip_retry_scheduled = False
         self._filmstrip_retry_attempts = 0
         self._filmstrip_desired_signature = None
+        self._filmstrip_identity_token = None
+        self._filmstrip_identities.clear()
         subscriptions = tuple(self._filmstrip_subscriptions.values())
         self._filmstrip_subscriptions.clear()
         self._filmstrip_requests.clear()
@@ -531,6 +597,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             self._accepted_media.clear()
             self._filmstrip_images.clear()
             self._filmstrip_states.clear()
+            self._filmstrip_qualities.clear()
+            self._filmstrip_origins.clear()
+            self._filmstrip_recent.clear()
+            self._filmstrip_recent_bytes = 0
         for subscription in subscriptions:
             if stale:
                 self._filmstrip_owner.mark_stale(subscription)
@@ -832,6 +902,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         if self._closed or not self._active or self._filmstrip_suspended:
             return
         self._reconcile_accepted_media()
+        self._refresh_filmstrip_prefetch_budget()
         desired, visuals, unresolved = self._reconcile_filmstrip()
         self._publish_filmstrip_visuals(visuals)
         if unresolved:
@@ -871,6 +942,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             }:
                 continue
             del self._accepted_media[asset_id]
+            self._drop_recent_filmstrip_images(asset_id)
 
     def _reconcile_filmstrip(
         self,
@@ -887,6 +959,12 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         """
 
         visible, visuals, prefetch = self._filmstrip_plan_state()
+        if self._has_unresolved(visible):
+            # Prefetch is opportunistic background work: while the accepted
+            # viewport still owes a visible cell, it must not hold decoder
+            # capacity or subscriptions. The margin is (re)subscribed by the
+            # plan that finds the viewport filled.
+            prefetch = {}
         desired = dict(visible)
         desired.update(prefetch)
         signature = tuple(sorted(visible))
@@ -904,12 +982,43 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             for token, state in self._filmstrip_states.items()
             if token in keep
         }
+        self._filmstrip_qualities = {
+            token: quality
+            for token, quality in self._filmstrip_qualities.items()
+            if token in keep
+        }
+        self._filmstrip_origins = {
+            token: origin
+            for token, origin in self._filmstrip_origins.items()
+            if token in keep
+        }
+        # Synchronous fill: a cell that still has no picture borrows the nearest
+        # accepted sample of the same card/source group when it is at most one
+        # planned cell away. This is a pure in-memory reference to pixels that
+        # are already accepted for this plan, so scrolling and zooming keep the
+        # strip continuous with no decode latency; the exact refinement that is
+        # already subscribed replaces it in place.
+        self._fill_neighbour_placeholders()
         for token in tuple(self._filmstrip_subscriptions):
             if token in keep:
                 continue
             subscription = self._filmstrip_subscriptions.pop(token)
             self._filmstrip_requests.pop(token, None)
             self._filmstrip_prefetch_requests.pop(token, None)
+            self._filmstrip_owner.mark_stale(subscription)
+        # A subscription is only reusable while its exact request still is the
+        # desired one. A cell that was prefetched (accurate, background
+        # priority) and then becomes visible must be re-subscribed with its
+        # visible request; otherwise its deliveries would be rejected forever
+        # and the cell would stay blank for the whole time it is on screen.
+        stale_requests = [
+            token
+            for token, subscription in self._filmstrip_subscriptions.items()
+            if token in desired
+            and subscription.request != desired[token]
+        ]
+        for token in stale_requests:
+            subscription = self._filmstrip_subscriptions.pop(token)
             self._filmstrip_owner.mark_stale(subscription)
         self._filmstrip_requests = dict(visible)
         self._filmstrip_prefetch_requests = dict(prefetch)
@@ -1007,17 +1116,28 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         plans: dict[str, _TimelineFilmstripPlan] = projection._filmstrip_plans
         scope = None if self._plan is None else self._plan.scope
         playhead = getattr(projection, "_playhead", None)
+        lead_budget, trail_budget = self._filmstrip_prefetch_budget()
+        plan_meta: dict[
+            str, tuple[TimelineFilmstripSampleIdentity, Time | None]
+        ] = {}
+        token_steps: dict[str, Fraction] = {}
         desired: dict[str, TimelineFilmstripSampleRequest] = {}
         prefetch: dict[str, TimelineFilmstripSampleRequest] = {}
-        visuals: list[_TimelineFilmstripVisual] = []
+        card_cells: list[
+            tuple[str, tuple[_TimelineFilmstripCell, ...]]
+        ] = []
         for card_visual_key in sorted(plans):
             plan = plans[card_visual_key]
             interactive_key = _interactive_sample_key(plan.cells, playhead)
-            samples: list[_TimelineFilmstripSample] = []
+            tolerance = (
+                None
+                if plan.source_step_seconds <= 0
+                else Time.seconds(plan.source_step_seconds)
+            )
+            card_cells.append((card_visual_key, plan.cells))
             for cell in plan.cells:
                 identity = self._filmstrip_identity(plan, cell.timeline_time)
                 if identity is None or scope is None:
-                    samples.append(_filmstrip_sample("pending", cell))
                     continue
                 token = _filmstrip_token(identity)
                 existing = self._filmstrip_requests.get(token)
@@ -1032,20 +1152,34 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                             if cell.sample_key == interactive_key
                             else TimelineFilmstripSamplePriority.VISIBLE
                         ),
+                        # A temporary image may come from at most the adjacent
+                        # planned cell of the exact same source group, so one
+                        # picture is never stretched over distant cells.
+                        nearby_source_tolerance=tolerance,
                     )
                 desired[token] = existing
-                if token in self._filmstrip_images:
-                    state = self._filmstrip_states.get(token, "ready")
-                    image_token = (
-                        token + "-preview" if state == "preview" else token
-                    )
-                    samples.append(_filmstrip_sample(state, cell, image_token))
-                elif self._filmstrip_states.get(token) == "failed":
-                    samples.append(_filmstrip_sample("failed", cell))
-                else:
-                    samples.append(_filmstrip_sample("pending", cell))
+                plan_meta[cell.sample_key] = (identity, tolerance)
+                token_steps[token] = plan.source_step_seconds
             if scope is not None:
+                visible_indices = [
+                    index
+                    for index in (
+                        _filmstrip_cell_index(cell) for cell in plan.cells
+                    )
+                    if index is not None
+                ]
                 for cell in plan.prefetch_cells:
+                    index = _filmstrip_cell_index(cell)
+                    if (
+                        index is None
+                        or not _prefetch_cell_is_wanted(
+                            index,
+                            visible_indices,
+                            lead_budget,
+                            trail_budget,
+                        )
+                    ):
+                        continue
                     identity = self._filmstrip_identity(
                         plan, cell.timeline_time
                     )
@@ -1063,6 +1197,41 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                             priority=TimelineFilmstripSamplePriority.PREFETCH,
                         )
                     prefetch[token] = existing
+        # Fill still-empty visible cells synchronously *before* the leaf visuals
+        # are built, so one plan both borrows the nearby accepted image and
+        # publishes it: the strip never lags a plan behind the scroll.
+        self._filmstrip_plan_meta = plan_meta
+        # Steps survive across plans for remembered fill sources (a zoom grid
+        # change must still know how wide the old cell was); the map is pruned
+        # to the current plan plus the bounded remembered set.
+        retained_steps = set(token_steps) | set(self._filmstrip_recent)
+        self._filmstrip_token_steps = {
+            token: step
+            for token, step in self._filmstrip_token_steps.items()
+            if token in retained_steps
+        }
+        self._filmstrip_token_steps.update(token_steps)
+        self._fill_neighbour_placeholders()
+        visuals: list[_TimelineFilmstripVisual] = []
+        for card_visual_key, cells in card_cells:
+            samples: list[_TimelineFilmstripSample] = []
+            for cell in cells:
+                entry = plan_meta.get(cell.sample_key)
+                identity = None if entry is None else entry[0]
+                if identity is None:
+                    samples.append(_filmstrip_sample("pending", cell))
+                    continue
+                token = _filmstrip_token(identity)
+                if token in self._filmstrip_images:
+                    state = self._filmstrip_states.get(token, "ready")
+                    image_token = (
+                        token + "-preview" if state == "preview" else token
+                    )
+                    samples.append(_filmstrip_sample(state, cell, image_token))
+                elif self._filmstrip_states.get(token) == "failed":
+                    samples.append(_filmstrip_sample("failed", cell))
+                else:
+                    samples.append(_filmstrip_sample("pending", cell))
             visuals.append(
                 _TimelineFilmstripVisual(
                     card_visual_key=card_visual_key,
@@ -1071,7 +1240,214 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             )
         return desired, tuple(visuals), prefetch
 
+    def _drop_recent_filmstrip_images(self, asset_id: str) -> None:
+        """Drop remembered fill sources of an Asset whose evidence went stale."""
+
+        for token in tuple(self._filmstrip_recent):
+            identity, _image, byte_size = self._filmstrip_recent[token]
+            if identity.asset_id != asset_id:
+                continue
+            del self._filmstrip_recent[token]
+            self._filmstrip_recent_bytes -= byte_size
+        if self._filmstrip_recent_bytes < 0:
+            self._filmstrip_recent_bytes = 0
+
+    def _remember_filmstrip_image(
+        self,
+        token: str,
+        identity: TimelineFilmstripSampleIdentity,
+        image: QImage,
+    ) -> None:
+        """Keep one recently shown image inside a bounded Qt-image budget."""
+
+        existing = self._filmstrip_recent.pop(token, None)
+        if existing is not None:
+            self._filmstrip_recent_bytes -= existing[2]
+        byte_size = int(image.sizeInBytes())
+        self._filmstrip_recent[token] = (identity, image, byte_size)
+        self._filmstrip_recent_bytes += byte_size
+        while (
+            len(self._filmstrip_recent) > _FILMSTRIP_RECENT_MAX_ENTRIES
+            or self._filmstrip_recent_bytes > _FILMSTRIP_RECENT_MAX_BYTES
+        ):
+            _evicted_token, evicted = self._filmstrip_recent.popitem(
+                last=False
+            )
+            self._filmstrip_recent_bytes -= evicted[2]
+        if self._filmstrip_recent_bytes < 0:
+            self._filmstrip_recent_bytes = 0
+
+    def _fill_neighbour_placeholders(self) -> None:
+        """Borrow the nearest accepted in-plan image for still-empty cells."""
+
+        groups: dict[
+            tuple[object, ...],
+            list[tuple[str, Fraction, Fraction, QImage]],
+        ] = {}
+
+        def _add_source(
+            token: str,
+            identity: TimelineFilmstripSampleIdentity,
+            image: QImage,
+        ) -> None:
+            groups.setdefault(
+                _filmstrip_source_group(identity), []
+            ).append(
+                (
+                    token,
+                    identity.source_presentation_time.to_fraction(),
+                    self._filmstrip_token_steps.get(token, Fraction(0)),
+                    image,
+                )
+            )
+
+        for identity, _tolerance in self._filmstrip_plan_meta.values():
+            token = _filmstrip_token(identity)
+            image = self._filmstrip_images.get(token)
+            if image is not None:
+                _add_source(token, identity, image)
+        for token, (identity, image, _byte_size) in (
+            self._filmstrip_recent.items()
+        ):
+            _add_source(token, identity, image)
+        if not groups:
+            return
+        for identity, tolerance in self._filmstrip_plan_meta.values():
+            token = _filmstrip_token(identity)
+            if token in self._filmstrip_images:
+                continue
+            if self._filmstrip_states.get(token) == "failed":
+                continue
+            if tolerance is None or tolerance <= Time.zero():
+                continue
+            candidates = groups.get(_filmstrip_source_group(identity))
+            if not candidates:
+                continue
+            target = identity.source_presentation_time.to_fraction()
+            target_step = tolerance.to_fraction()
+            best_token: str | None = None
+            best_distance: Fraction | None = None
+            best_image: QImage | None = None
+            for (
+                source_token,
+                source_time,
+                source_step,
+                source_image,
+            ) in candidates:
+                distance = abs(source_time - target)
+                # An image may stand in for at most its own planned cell width,
+                # and never beyond the current grid's adjacent cell.
+                limit = max(target_step, source_step)
+                if distance > limit:
+                    continue
+                if best_distance is None or distance < best_distance:
+                    best_token = source_token
+                    best_distance = distance
+                    best_image = source_image
+            if best_token is None or best_image is None:
+                continue
+            image = best_image
+            self._filmstrip_images[token] = image
+            self._filmstrip_states[token] = "preview"
+            self._filmstrip_qualities[token] = "NEIGHBOUR_PREVIEW"
+            self._filmstrip_origins[token] = best_token
+
+    def _filmstrip_prefetch_budget(self) -> tuple[int, int]:
+        """Return ``(higher_index_cells, lower_index_cells)`` for prefetch.
+
+        A scroll reserves the bounded decode margin on the side the Timeline is
+        moving towards, sized by the observed cell speed, and drops the margin
+        behind the pointer. Reversing direction therefore replaces the previous
+        margin at the next plan instead of decoding both sides. Zoom changes the
+        sample grid, so they reserve nothing: every visible cell is re-derived
+        anyway and the worker is left to the visible plan.
+        """
+
+        sign = self._filmstrip_prefetch_sign
+        lead = self._filmstrip_prefetch_lead
+        trail = self._filmstrip_prefetch_trail
+        if sign > 0:
+            return lead, trail
+        if sign < 0:
+            return trail, lead
+        return lead, lead
+
+    def _refresh_filmstrip_prefetch_budget(self) -> None:
+        payload = getattr(self._render_owner, "_viewport_payload", None)
+        if payload is None:
+            return
+        now = time.monotonic()
+        previous = self._filmstrip_prefetch_state
+        self._filmstrip_prefetch_state = (
+            payload.offset_x,
+            payload.horizontal_scale,
+            now,
+        )
+        if previous is None:
+            self._filmstrip_prefetch_sign = 0
+            self._filmstrip_prefetch_lead = 2
+            self._filmstrip_prefetch_trail = 2
+            return
+        previous_offset, previous_scale, previous_time = previous
+        if payload.horizontal_scale != previous_scale:
+            self._filmstrip_prefetch_sign = 0
+            self._filmstrip_prefetch_lead = 0
+            self._filmstrip_prefetch_trail = 0
+            return
+        elapsed = max(now - previous_time, 0.001)
+        delta = payload.offset_x - previous_offset
+        if delta == 0:
+            self._filmstrip_prefetch_sign = 0
+            self._filmstrip_prefetch_lead = 2
+            self._filmstrip_prefetch_trail = 2
+            return
+        cells_per_second = (
+            float(abs(delta)) * float(payload.horizontal_scale)
+            / 80.0
+            / elapsed
+        )
+        lead = 2 + int(cells_per_second * 0.25)
+        self._filmstrip_prefetch_sign = 1 if delta > 0 else -1
+        self._filmstrip_prefetch_lead = max(2, min(6, lead))
+        self._filmstrip_prefetch_trail = 0
+
     def _filmstrip_identity(
+        self,
+        plan: _TimelineFilmstripPlan,
+        timeline_time: Time,
+    ) -> TimelineFilmstripSampleIdentity | None:
+        """Resolve one cell's sample identity, memoized per accepted plan.
+
+        The Qt runtime re-plans on every accepted sample delivery, capacity
+        notification and viewport settle. Resolution goes through the Core
+        Element mapping, so it is memoized per ``(projection, card, time)`` and
+        invalidated by any new projection, filmstrip generation or accepted
+        media evidence. Re-planning therefore never re-resolves unchanged cells
+        on the GUI thread.
+        """
+
+        projection = getattr(self._render_owner, "projection", None)
+        fingerprint = (
+            id(projection),
+            self._filmstrip_generation,
+            tuple(
+                sorted(
+                    (asset_id, id(media[0]))
+                    for asset_id, media in self._accepted_media.items()
+                )
+            ),
+        )
+        if fingerprint != self._filmstrip_identity_token:
+            self._filmstrip_identity_token = fingerprint
+            self._filmstrip_identities.clear()
+        cache_key = (plan.card_visual_key, repr(timeline_time))
+        if cache_key in self._filmstrip_identities:
+            return self._filmstrip_identities[cache_key]
+        identity = self._resolve_filmstrip_identity(plan, timeline_time)
+        self._filmstrip_identities[cache_key] = identity
+        return identity
+
+    def _resolve_filmstrip_identity(
         self,
         plan: _TimelineFilmstripPlan,
         timeline_time: Time,
@@ -1143,10 +1519,34 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             artifact = delivery.result.artifact
             if artifact is None:
                 return
-            self._filmstrip_images[token] = _qimage_from_artifact(artifact)
+            if artifact.is_preview and (
+                self._filmstrip_states.get(token) == "ready"
+            ):
+                # A temporary image (keyframe or a nearby cached sample) must
+                # never replace exact pixels that are already accepted.
+                return
+            image = _qimage_from_artifact(artifact)
+            self._filmstrip_images[token] = image
             self._filmstrip_states[token] = (
                 "preview" if artifact.is_preview else "ready"
             )
+            if (
+                artifact.quality
+                is not TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW
+            ):
+                # Only frames delivered for their own identity are remembered
+                # as fill sources, so a temporary image is never recycled into
+                # a chain that obscures where its pixels came from.
+                self._remember_filmstrip_image(
+                    token, delivery.request.identity, image
+                )
+            if artifact.is_preview:
+                self._filmstrip_qualities[token] = artifact.quality.name
+            else:
+                # Exact pixels replace the temporary image in place; its
+                # borrowed origin no longer describes what is on screen.
+                self._filmstrip_qualities.pop(token, None)
+                self._filmstrip_origins.pop(token, None)
         elif delivery.lifecycle is MediaSampleLifecycle.FAILED:
             if (
                 delivery.result.failure_code
@@ -1158,6 +1558,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 return
             self._filmstrip_states[token] = "failed"
             self._filmstrip_images.pop(token, None)
+            self._filmstrip_qualities.pop(token, None)
         else:
             return
         if delivery.lifecycle is not MediaSampleLifecycle.PENDING:
@@ -1734,6 +2135,68 @@ def _qimage_from_artifact(
         QImage.Format.Format_RGB888,
     )
     return image.copy()
+
+
+def _filmstrip_source_group(
+    identity: TimelineFilmstripSampleIdentity,
+) -> tuple[object, ...]:
+    """Exact source group a temporary image may be borrowed from.
+
+    Another Asset, another media revision, another display/colour
+    interpretation or an incompatible derived raster size never qualifies.
+    """
+
+    return (
+        identity.asset_id,
+        identity.stream_id,
+        identity.target,
+        identity.binding,
+        identity.revision_signature,
+        identity.media_revision,
+        identity.presentation_offset,
+        identity.display_transform,
+        identity.display_width_pixels,
+        identity.display_height_pixels,
+        identity.implementation_revision,
+    )
+
+
+def _filmstrip_cell_index(cell: _TimelineFilmstripCell) -> int | None:
+    """Return the absolute source-grid index of one planned cell."""
+
+    _head, separator, index = cell.sample_key.rpartition("|")
+    if separator != "|":
+        return None
+    try:
+        return int(index)
+    except ValueError:
+        return None
+
+
+def _prefetch_cell_is_wanted(
+    index: int,
+    visible_indices: list[int],
+    lead_budget: int,
+    trail_budget: int,
+) -> bool:
+    """Whether one bounded prefetch margin cell fits the current direction.
+
+    ``lead_budget`` is the number of cells reserved beyond the leading visible
+    edge (the side the Timeline is scrolling towards) and ``trail_budget`` the
+    same behind it. Reverse scrolling therefore replaces the margin instead of
+    keeping both sides decoded, and a zoom that changes the grid reserves
+    nothing.
+    """
+
+    if not visible_indices:
+        return False
+    first = min(visible_indices)
+    last = max(visible_indices)
+    if index < first:
+        return first - index <= trail_budget
+    if index > last:
+        return index - last <= lead_budget
+    return False
 
 
 __all__: list[str] = []

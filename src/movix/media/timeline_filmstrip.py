@@ -21,6 +21,9 @@ from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
+from fractions import Fraction
+import hashlib
+from pathlib import Path
 from threading import Event, RLock
 from typing import Callable
 from uuid import uuid4
@@ -37,6 +40,10 @@ from movix.core import (
 from ._decode_budget import (
     interactive_decode_priority,
     wait_for_background_decode_turn,
+)
+from ._filmstrip_disk_cache import (
+    FilmstripDiskCache,
+    default_timeline_filmstrip_cache_root,
 )
 from ._frame_sampling import (
     DecodedVideoSample,
@@ -81,10 +88,29 @@ class TimelineFilmstripSamplePriority(IntEnum):
     PREFETCH = 2
 
 
+class TimelineFilmstripSampleQuality(IntEnum):
+    """Closed quality grades of one delivered filmstrip sample.
+
+    ``ACCURATE`` is the exact frame covering the requested presentation time
+    and is the only grade that may be published as ``READY``.
+    ``KEYFRAME_PREVIEW`` is a genuinely decoded sync picture of the requested
+    source region, and ``NEIGHBOUR_PREVIEW`` pixels were decoded for a
+    different, nearby sample of the same Asset/Stream/revision/display size:
+    the artifact then carries the exact origin identity and the origin frame's
+    presentation time, so a temporary image can never masquerade as an exact
+    sample.
+    """
+
+    ACCURATE = 0
+    KEYFRAME_PREVIEW = 1
+    NEIGHBOUR_PREVIEW = 2
+
+
 _DEFAULT_CACHE_ENTRIES = 2_048
 _DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
 _DEFAULT_PENDING_WORKS = 128
 _DEFAULT_IDLE_DECODERS = 2
+_DEFAULT_DISK_CACHE_BYTES = 256 * 1024 * 1024
 _QUEUE_FULL_FAILURE_CODE = "media_filmstrip_queue_full"
 
 
@@ -186,6 +212,7 @@ class TimelineFilmstripSampleRequest:
         TimelineFilmstripSamplePriority.VISIBLE
     )
     progressive: bool = False
+    nearby_source_tolerance: Time | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.progressive, bool):
@@ -201,22 +228,46 @@ class TimelineFilmstripSampleRequest:
             raise TypeError(
                 "priority must be a TimelineFilmstripSamplePriority"
             )
+        if self.nearby_source_tolerance is not None:
+            if not isinstance(self.nearby_source_tolerance, Time):
+                raise TypeError(
+                    "nearby_source_tolerance must be a Time or None"
+                )
+            if self.nearby_source_tolerance <= Time.zero():
+                raise ValueError(
+                    "nearby_source_tolerance must be positive"
+                )
+            if not self.progressive:
+                raise ValueError(
+                    "nearby reuse requires a progressive subscription"
+                )
 
 
 @dataclass(frozen=True, slots=True)
 class TimelineFilmstripSampleArtifact:
-    """Decoded pixels with actual PTS and explicit temporary-preview quality."""
+    """Decoded pixels with actual PTS and an explicit quality grade.
+
+    ``identity`` is always the exact requested sample. For a
+    ``NEIGHBOUR_PREVIEW`` the pixels belong to ``origin_identity`` and
+    ``source_presentation_time`` is that origin frame's real presentation time,
+    so the temporary image's actual source and quality stay traceable.
+    """
 
     identity: TimelineFilmstripSampleIdentity
     source_presentation_time: Time
     width_pixels: int
     height_pixels: int
     rgb_bytes: bytes
-    is_preview: bool = False
+    quality: TimelineFilmstripSampleQuality = (
+        TimelineFilmstripSampleQuality.ACCURATE
+    )
+    origin_identity: TimelineFilmstripSampleIdentity | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.is_preview, bool):
-            raise TypeError("is_preview must be a bool")
+        if not isinstance(self.quality, TimelineFilmstripSampleQuality):
+            raise TypeError(
+                "quality must be a TimelineFilmstripSampleQuality"
+            )
         if not isinstance(self.identity, TimelineFilmstripSampleIdentity):
             raise TypeError(
                 "identity must be a TimelineFilmstripSampleIdentity"
@@ -231,6 +282,18 @@ class TimelineFilmstripSampleArtifact:
             raise TypeError("rgb_bytes must be bytes")
         if len(self.rgb_bytes) != self.width_pixels * self.height_pixels * 3:
             raise ValueError("rgb_bytes must contain exactly RGB24 pixels")
+        if self.quality is TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW:
+            _require_neighbour_origin(self)
+        elif self.origin_identity is not None:
+            raise ValueError(
+                "only a neighbour preview carries an origin identity"
+            )
+
+    @property
+    def is_preview(self) -> bool:
+        """Whether these pixels are a temporary image, not exact evidence."""
+
+        return self.quality is not TimelineFilmstripSampleQuality.ACCURATE
 
     @property
     def byte_size(self) -> int:
@@ -354,6 +417,9 @@ class _Work:
     previews: dict[
         TimelineFilmstripSampleIdentity, TimelineFilmstripSampleArtifact
     ] = field(default_factory=dict)
+    neighbour_previews: set[TimelineFilmstripSampleIdentity] = field(
+        default_factory=set
+    )
     preview_complete: bool = False
     progressive: bool = False
     prefetch: bool = False
@@ -377,6 +443,8 @@ class TimelineFilmstripOwner:
         max_cache_entries: int = _DEFAULT_CACHE_ENTRIES,
         max_cache_bytes: int = _DEFAULT_CACHE_BYTES,
         max_idle_decoders: int = _DEFAULT_IDLE_DECODERS,
+        disk_cache_directory: Path | None = None,
+        max_disk_cache_bytes: int = _DEFAULT_DISK_CACHE_BYTES,
     ) -> None:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer")
@@ -408,6 +476,18 @@ class TimelineFilmstripOwner:
             raise ValueError(
                 "max_idle_decoders must be a non-negative integer"
             )
+        if disk_cache_directory is not None and not isinstance(
+            disk_cache_directory, Path
+        ):
+            raise TypeError("disk_cache_directory must be a Path or None")
+        if (
+            isinstance(max_disk_cache_bytes, bool)
+            or not isinstance(max_disk_cache_bytes, int)
+            or max_disk_cache_bytes < 1
+        ):
+            raise ValueError(
+                "max_disk_cache_bytes must be a positive integer"
+            )
         self._lock = RLock()
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
@@ -430,6 +510,23 @@ class TimelineFilmstripOwner:
             TimelineFilmstripSampleArtifact,
         ] = OrderedDict()
         self._cache_bytes = 0
+        # Per source-group index of cached identities, so a neighbour lookup is
+        # bounded by one Asset/Stream/revision/display-size group instead of
+        # scanning the whole LRU for every cell.
+        self._cache_groups: dict[
+            tuple[object, ...], set[TimelineFilmstripSampleIdentity]
+        ] = {}
+        self._disk_cache = (
+            None
+            if disk_cache_directory is None
+            else FilmstripDiskCache(
+                disk_cache_directory,
+                max_bytes=max_disk_cache_bytes,
+            )
+        )
+        self._disk_cache_hit_count = 0
+        self._disk_cache_write_count = 0
+        self._disk_cache_failure_count = 0
         self._works: dict[str, _Work] = {}
         self._inflight: dict[TimelineFilmstripSampleIdentity, _Work] = {}
         self._waiting: dict[
@@ -523,6 +620,55 @@ class TimelineFilmstripOwner:
         with self._lock:
             return self._closed
 
+    @property
+    def disk_cache_enabled(self) -> bool:
+        return self._disk_cache is not None
+
+    @property
+    def disk_cache_hit_count(self) -> int:
+        """Samples served from the on-disk derived cache (no decode)."""
+
+        with self._lock:
+            return self._disk_cache_hit_count
+
+    @property
+    def disk_cache_write_count(self) -> int:
+        """Accurate samples published to the on-disk derived cache."""
+
+        with self._lock:
+            return self._disk_cache_write_count
+
+    @property
+    def disk_cache_failure_count(self) -> int:
+        """Cache read/write failures; every one falls back to decoding."""
+
+        with self._lock:
+            return self._disk_cache_failure_count
+
+    def disk_cache_usage(self) -> tuple[int, int]:
+        """Return ``(entries, bytes)`` of the on-disk cache by scanning it.
+
+        Diagnostic only: it performs file I/O, so callers must not run it on the
+        GUI thread.
+        """
+
+        cache = self._disk_cache
+        if cache is None:
+            return (0, 0)
+        return cache.usage()
+
+    def clear_disk_cache(self) -> None:
+        """Delete every cached derived sample (best effort, worker safe)."""
+
+        cache = self._disk_cache
+        if cache is None:
+            return
+        cache.clear()
+        with self._lock:
+            self._disk_cache_hit_count = 0
+            self._disk_cache_write_count = 0
+            self._disk_cache_failure_count = 0
+
     def subscribe(
         self,
         request: TimelineFilmstripSampleRequest,
@@ -575,6 +721,11 @@ class TimelineFilmstripOwner:
                 # cache hit becomes a bounded background verify+serve work.
                 work = self._inflight.get(identity)
                 if work is not None and identity not in work.decoded:
+                    # An identity already in flight is served by the same work,
+                    # so a cell that was only prefetched and then became
+                    # visible must promote that work instead of waiting behind
+                    # its background rank (and its non-progressive phase).
+                    self._promote_work_locked(work, request)
                     pending_delivery = _pending_delivery(subscription)
                     preview = work.previews.get(identity)
                     if request.progressive and preview is not None:
@@ -697,6 +848,44 @@ class TimelineFilmstripOwner:
         except Exception:
             return False
         return True
+
+    def _promote_work_locked(
+        self,
+        work: _Work,
+        request: TimelineFilmstripSampleRequest,
+    ) -> None:
+        """Raise an in-flight work to the rank and phase of a new subscriber.
+
+        Prefetch work is planned ahead of the scroll, so the cells it holds
+        become visible as soon as the user actually scrolls into them. Serving
+        those cells from the background rank would keep them blank for as long
+        as a refinement lasts, and a non-progressive work would never deliver a
+        temporary image at all. Promotion is acceptance-neutral: subscribers,
+        identities, cache keys and cancellation are unchanged; only the
+        scheduling rank, the background gate and the temporary-image phase
+        follow the more interactive subscriber.
+        """
+
+        if self._closed or work.cancel_event.is_set():
+            return
+        if self._works.get(work.token) is not work:
+            return
+        if request.progressive and not work.progressive:
+            work.progressive = True
+            work.preview_complete = False
+        if request.priority < work.priority:
+            if work.token not in self._running:
+                for queue in self._waiting.values():
+                    if work in queue:
+                        queue.remove(work)
+                        break
+                self._waiting[request.priority].append(work)
+            work.priority = request.priority
+        if work.priority is not TimelineFilmstripSamplePriority.PREFETCH:
+            # A promoted viewport cell is foreground work: it no longer defers
+            # to an interactive decode lease and no longer shares the prefetch
+            # decode run.
+            work.prefetch = False
 
     def _submit_locked(self, work: _Work) -> None:
         """Submit at most ``max_workers`` callables to the executor."""
@@ -830,6 +1019,7 @@ class TimelineFilmstripOwner:
     def clear_cache(self) -> None:
         with self._lock:
             self._cache.clear()
+            self._cache_groups.clear()
             self._cache_bytes = 0
 
     def close(self) -> None:
@@ -859,6 +1049,7 @@ class TimelineFilmstripOwner:
             self._capacity_listeners.clear()
             self._subscribers.clear()
             self._cache.clear()
+            self._cache_groups.clear()
             self._cache_bytes = 0
             idle_decoders = tuple(self._idle_decoders.values())
             self._idle_decoders.clear()
@@ -873,6 +1064,16 @@ class TimelineFilmstripOwner:
         yielded = False
         preview_phase = work.progressive and not work.preview_complete
         try:
+            if preview_phase:
+                # Fill still-missing cells from nearby accurate cached samples
+                # before spending the decoder: a scroll or zoom then keeps
+                # pictures on screen instead of blank cells, and the cells that
+                # already own a temporary image do not decode a sync picture
+                # again below.
+                for callback, delivery in self._deliver_neighbour_previews(
+                    work
+                ):
+                    _invoke_callback(callback, delivery)
             for identity in work.identities:
                 if work.cancel_event.is_set():
                     break
@@ -884,17 +1085,16 @@ class TimelineFilmstripOwner:
                     # cancellation must stop the decode here instead of using
                     # a worker on pixels no consumer can draw.
                     continue
-                cached = self._peek_cached(identity)
-                if cached is not None:
-                    # Cache hits are only trusted after this bounded background
-                    # revision check, never on the caller's thread.
-                    if self._cached_revision_is_current(identity):
-                        for callback, delivery in self._record_sample(
-                            work, identity, cached
-                        ):
-                            _invoke_callback(callback, delivery)
-                        continue
-                    self._drop_cached(identity)
+                if preview_phase and identity in work.previews:
+                    # A neighbouring cached image (or an earlier temporary
+                    # image of this cell) is already on screen; the exact
+                    # refinement below owns the remaining work.
+                    continue
+                served = self._serve_cached_sample(work, identity)
+                if served is not None:
+                    for callback, delivery in served:
+                        _invoke_callback(callback, delivery)
+                    continue
                 if decoder is None:
                     decoder = self._acquire_decoder(
                         work.source,
@@ -941,10 +1141,20 @@ class TimelineFilmstripOwner:
                     decoder.ensure_revision_current()
                     artifact = self._build_artifact(identity, sample, decoder)
                     if preview_phase:
-                        artifact = replace(artifact, is_preview=True)
+                        artifact = replace(
+                            artifact,
+                            quality=(
+                                TimelineFilmstripSampleQuality
+                                .KEYFRAME_PREVIEW
+                            ),
+                        )
                 except MediaError as error:
                     failure_code = error.code
                     break
+                if not preview_phase:
+                    # Accurate pixels are the only ones written to the derived
+                    # disk cache; a temporary image never impersonates them.
+                    self._write_disk_cached(artifact)
                 record = self._record_sample
                 if preview_phase:
                     record = self._record_preview
@@ -963,7 +1173,16 @@ class TimelineFilmstripOwner:
         except MediaError as error:
             failure_code = error.code
         except (SampleDecodeCancelled, CancelledError):
+            # A cancellation can interrupt the frame selection run, so the
+            # decoder is closed instead of reused: the next work must start from
+            # a proven seek rather than inherit a partial run. This costs one
+            # container open and keeps the exact-frame invariant intact.
             pass
+        except Exception:
+            # Never leave subscribers hanging on an unexpected failure: report
+            # it as a typed decode failure so the cell shows its honest state
+            # instead of staying pending forever.
+            failure_code = "media_decode_failed"
         finally:
             if decoder is not None:
                 self._release_decoder(
@@ -1078,6 +1297,43 @@ class TimelineFilmstripOwner:
         for stale in evicted:
             stale.close()
 
+    def _serve_cached_sample(
+        self,
+        work: _Work,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> list[
+        tuple[
+            Callable[[TimelineFilmstripSampleDelivery], None],
+            TimelineFilmstripSampleDelivery,
+        ]
+    ] | None:
+        """Serve one cell from the derived caches or return ``None``.
+
+        Memory first, then the bounded on-disk cache. Both are only trusted
+        after the current file revision is re-proven on this worker thread, so
+        a changed file can never be served from stale derived pixels. The
+        returned list may be empty when the work was revoked meanwhile; that
+        still means the cell is resolved and no decoder should run for it.
+        """
+
+        cached = self._peek_cached(identity)
+        if cached is not None:
+            if not self._cached_revision_is_current(identity):
+                self._drop_cached(identity)
+                return None
+            return self._record_sample(work, identity, cached)
+        if self._disk_cache is None:
+            return None
+        if not self._cached_revision_is_current(identity):
+            # The file changed or disappeared since it was observed: decode
+            # (and fail honestly) instead of trusting a derived file.
+            return None
+        restored = self._read_disk_cached(identity)
+        if restored is None:
+            return None
+        self._store(identity, restored)
+        return self._record_sample(work, identity, restored)
+
     def _peek_cached(
         self,
         identity: TimelineFilmstripSampleIdentity,
@@ -1093,8 +1349,171 @@ class TimelineFilmstripOwner:
             existing = self._cache.pop(identity, None)
             if existing is not None:
                 self._cache_bytes -= existing.byte_size
+                self._discard_group_member(identity)
                 if self._cache_bytes < 0:
                     self._cache_bytes = 0
+
+    def _nearby_cached_artifact(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+        tolerance: Time,
+    ) -> TimelineFilmstripSampleArtifact | None:
+        """Nearest accurate cached sample of the same source group within reach.
+
+        Only the exact same Asset/Stream/revision/presentation offset/display
+        transform/display size group qualifies, so a temporary image can never
+        come from another Asset, an old revision or another colour/display
+        interpretation. The distance is bounded by the caller's exact
+        tolerance (one planned grid step), which keeps one image from being
+        stretched over arbitrary distant cells.
+        """
+
+        limit = tolerance.to_fraction()
+        if limit <= 0:
+            return None
+        target = identity.source_presentation_time.to_fraction()
+        with self._lock:
+            members = self._cache_groups.get(_neighbour_group_key(identity))
+            if not members:
+                return None
+            best: TimelineFilmstripSampleArtifact | None = None
+            best_distance: Fraction | None = None
+            for candidate in members:
+                if candidate == identity:
+                    continue
+                artifact = self._cache.get(candidate)
+                if (
+                    artifact is None
+                    or artifact.quality
+                    is not TimelineFilmstripSampleQuality.ACCURATE
+                ):
+                    continue
+                distance = abs(
+                    candidate.source_presentation_time.to_fraction() - target
+                )
+                if distance > limit:
+                    continue
+                if best_distance is None or distance < best_distance:
+                    best = artifact
+                    best_distance = distance
+            return best
+
+    def _deliver_neighbour_previews(
+        self,
+        work: _Work,
+    ) -> list[
+        tuple[
+            Callable[[TimelineFilmstripSampleDelivery], None],
+            TimelineFilmstripSampleDelivery,
+        ]
+    ]:
+        """Fill still-missing cells from nearby accurate cached samples.
+
+        This is a pure cache read on the worker: no decoder is opened, so a
+        scroll or zoom that reveals new cells keeps pictures on screen while
+        the exact refinement is still queued. Cells that already own a
+        temporary image and non-progressive subscribers are left untouched.
+        """
+
+        callbacks: list[
+            tuple[
+                Callable[[TimelineFilmstripSampleDelivery], None],
+                TimelineFilmstripSampleDelivery,
+            ]
+        ] = []
+        for identity in work.identities:
+            if work.cancel_event.is_set():
+                break
+            if identity in work.decoded or identity in work.previews:
+                continue
+            tolerance = _neighbour_tolerance(work, identity)
+            if tolerance is None:
+                continue
+            nearest = self._nearby_cached_artifact(identity, tolerance)
+            if nearest is None:
+                continue
+            artifact = replace(
+                nearest,
+                identity=identity,
+                quality=TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW,
+                origin_identity=nearest.identity,
+            )
+            work.neighbour_previews.add(identity)
+            callbacks.extend(
+                self._record_preview(work, identity, artifact)
+            )
+        return callbacks
+
+    def _disk_cache_key(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> str:
+        return hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()
+
+    def _read_disk_cached(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> TimelineFilmstripSampleArtifact | None:
+        """Read one accurate sample from the derived disk cache (worker only)."""
+
+        cache = self._disk_cache
+        if cache is None:
+            return None
+        try:
+            payload = cache.read(
+                self._disk_cache_key(identity),
+                width=identity.display_width_pixels,
+                height=identity.display_height_pixels,
+            )
+        except (OSError, ValueError):
+            payload = None
+        if payload is None:
+            return None
+        (rgb_bytes, time_value, time_scale) = payload
+        try:
+            artifact = TimelineFilmstripSampleArtifact(
+                identity=identity,
+                source_presentation_time=Time(time_value, time_scale),
+                width_pixels=identity.display_width_pixels,
+                height_pixels=identity.display_height_pixels,
+                rgb_bytes=rgb_bytes,
+            )
+        except (TypeError, ValueError):
+            with self._lock:
+                self._disk_cache_failure_count += 1
+            return None
+        with self._lock:
+            self._disk_cache_hit_count += 1
+        return artifact
+
+    def _write_disk_cached(
+        self,
+        artifact: TimelineFilmstripSampleArtifact,
+    ) -> None:
+        """Publish one accurate sample to the derived disk cache (worker only)."""
+
+        cache = self._disk_cache
+        if cache is None:
+            return
+        with self._lock:
+            if self._closed:
+                return
+        try:
+            published = cache.write(
+                self._disk_cache_key(artifact.identity),
+                width=artifact.width_pixels,
+                height=artifact.height_pixels,
+                rgb_bytes=artifact.rgb_bytes,
+                time_value=artifact.source_presentation_time.value,
+                time_scale=artifact.source_presentation_time.timescale,
+            )
+        except (OSError, ValueError):
+            published = False
+        with self._lock:
+            if published:
+                self._disk_cache_write_count += 1
+            else:
+                self._disk_cache_failure_count += 1
 
     @staticmethod
     def _build_artifact(
@@ -1219,16 +1638,35 @@ class TimelineFilmstripOwner:
         existing = self._cache.pop(identity, None)
         if existing is not None:
             self._cache_bytes -= existing.byte_size
+            self._discard_group_member(identity)
         self._cache[identity] = artifact
+        self._cache_groups.setdefault(
+            _neighbour_group_key(identity), set()
+        ).add(identity)
         self._cache_bytes += artifact.byte_size
         while (
             len(self._cache) > self._max_cache_entries
             or self._cache_bytes > self._max_cache_bytes
         ):
-            _evicted_identity, evicted = self._cache.popitem(last=False)
+            evicted_identity, evicted = self._cache.popitem(last=False)
             self._cache_bytes -= evicted.byte_size
+            self._discard_group_member(evicted_identity)
         if self._cache_bytes < 0:
             self._cache_bytes = 0
+
+    def _discard_group_member(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> None:
+        """Drop one identity from the neighbour index (caller holds the lock)."""
+
+        key = _neighbour_group_key(identity)
+        members = self._cache_groups.get(key)
+        if members is None:
+            return
+        members.discard(identity)
+        if not members:
+            self._cache_groups.pop(key, None)
 
     def _drop_work_locked(self, work: _Work, *, finishing: bool = False) -> bool:
         """Revoke acceptance and release the execution slot honestly.
@@ -1379,6 +1817,71 @@ def _group_key(
     )
 
 
+def _neighbour_group_key(
+    identity: TimelineFilmstripSampleIdentity,
+) -> tuple[object, ...]:
+    """Source group a temporary neighbour image may be borrowed from.
+
+    It is the decode/group key plus the exact derived raster size and sample
+    implementation revision: pixels of another Asset, another revision, another
+    colour/display interpretation or an incompatible raster size never qualify.
+    """
+
+    return (
+        *_group_key(identity),
+        identity.media_revision,
+        identity.display_width_pixels,
+        identity.display_height_pixels,
+        identity.implementation_revision,
+    )
+
+
+def _neighbour_tolerance(
+    work: _Work,
+    identity: TimelineFilmstripSampleIdentity,
+) -> Time | None:
+    """Largest neighbour distance any subscriber of this cell allows."""
+
+    tolerance: Time | None = None
+    for subscriber in work.subscribers.values():
+        request = subscriber.subscription.request
+        if request.identity != identity or not request.progressive:
+            continue
+        candidate = request.nearby_source_tolerance
+        if candidate is None:
+            continue
+        if tolerance is None or candidate > tolerance:
+            tolerance = candidate
+    return tolerance
+
+
+def _require_neighbour_origin(
+    artifact: TimelineFilmstripSampleArtifact,
+) -> None:
+    """Validate that a neighbour temporary image stays traceable and honest."""
+
+    origin = artifact.origin_identity
+    if not isinstance(origin, TimelineFilmstripSampleIdentity):
+        raise ValueError("neighbour preview requires an origin identity")
+    if origin == artifact.identity:
+        raise ValueError("neighbour preview requires a different sample")
+    if (
+        origin.display_width_pixels,
+        origin.display_height_pixels,
+    ) != (artifact.width_pixels, artifact.height_pixels):
+        raise ValueError("neighbour preview must keep the display size")
+    if artifact.source_presentation_time > origin.source_presentation_time:
+        # The borrowed pixels always come from the origin sample's own decoded
+        # frame, which covers (and so never exceeds) its requested time.
+        raise ValueError(
+            "neighbour preview must record the origin frame time"
+        )
+    if _neighbour_group_key(origin) != _neighbour_group_key(artifact.identity):
+        raise ValueError(
+            "neighbour preview must share the sample source group"
+        )
+
+
 def _result(
     request: TimelineFilmstripSampleRequest,
     state: MediaSampleState,
@@ -1460,7 +1963,10 @@ __all__ = [
     "TimelineFilmstripSampleArtifact",
     "TimelineFilmstripSampleDelivery",
     "TimelineFilmstripSampleIdentity",
+    "TimelineFilmstripSamplePriority",
+    "TimelineFilmstripSampleQuality",
     "TimelineFilmstripSampleRequest",
     "TimelineFilmstripSampleResult",
     "TimelineFilmstripSampleSubscription",
+    "default_timeline_filmstrip_cache_root",
 ]

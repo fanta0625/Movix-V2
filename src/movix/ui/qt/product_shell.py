@@ -1330,12 +1330,18 @@ class WorkspaceWindow(QMainWindow):
         _media_audition_decoder: Callable[[object], object] | None = None,
         _delivery_owner: DeliveryTaskOwner | None = None,
         _delivery_preset_store: DeliveryPresetStore | None = None,
+        _timeline_filmstrip_cache_directory: Path | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self._project_recovery = self._create_project_recovery_owner(workspace)
         if workspace is None:
-            self._workspace = Workspace(_project_recovery=self._project_recovery)
+            self._workspace = Workspace(
+                _project_recovery=self._project_recovery,
+                _timeline_filmstrip_cache_directory=(
+                    _timeline_filmstrip_cache_directory
+                ),
+            )
         else:
             self._workspace = workspace
         self._diagnostics_runtime = _diagnostics_runtime
