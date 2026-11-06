@@ -174,6 +174,15 @@ presentation_offset = physical_start - asset_origin
 - matrix 规范化到 Core“先水平镜像，再顺时针旋转”的八种正交方向。
 - matrix 与 tag 冲突时 matrix 胜出，并产生 `display_transform_conflict` diagnostic。
 - 非 0/90/180/270 tag、shear、任意角度、perspective、translation 或其他不能精确表示的 matrix 返回 `unsupported_display_transform`，不能降级 identity。
+- 逐帧证据与有界读取（2026-11-06 修订）：matrix 仍按**每一帧**读取原始 FFmpeg side data，因此后续帧
+  才出现的 matrix、rotation 相同但 matrix 变化、镜像变化、以及 translation/shear/perspective 等不支持
+  变换都在当帧被发现并按原有 `unsupported_display_transform` 拒绝，检测能力与语义不因内存优化改变。
+  读取路径是唯一变化点：PyAV 的 `Frame.side_data` 属性会在 frame 上缓存 `SideDataContainer`，而该容器
+  又持有该 frame，形成只能由循环 GC 回收的引用环（4K 每帧约 12 MiB，一次 `FULL_SCAN` 因此保留数 GB
+  已解码帧）。因此本模块直接构造同一视图类（`av.sidedata.sidedata.SideDataContainer(frame)`），不写回
+  frame 的缓存，视图与 frame 随循环迭代按引用计数释放；不调用任何周期性 `gc.collect`，也不改变
+  `FULL_SCAN` 的流式消费。实测：4K/241 s 素材完整校验峰值从 5586 MB 降到 167 MB（仅 decoder 工作集），
+  50 帧序列读取后存活 frame 2 个（旧路径 51 个）。证据见[优化计划 §16](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#16-4k-播放内存调查与修复2026-11-06-交付)。
 
 ### 4.5 pixel aspect ratio
 

@@ -29,6 +29,18 @@ from typing import Protocol
 MAX_BACKGROUND_DECODE_THREADS = 4
 """Hard ceiling for one background decoder, whatever the host size."""
 
+MAX_INTERACTIVE_LEASE_SECONDS = 5.0
+"""Longest one interactive lease may gate background decode without refresh.
+
+A lease is opened per authoritative interactive demand and closed by the same
+owner when that demand ends.  If a delivery is lost downstream the lease would
+otherwise gate *every* background decode step forever: each step only waits
+``DEFAULT_BACKGROUND_TURN_WAIT_SECONDS``, but it waits on every step, so the
+same file's verification scan cannot make real progress.  One production frame
+demand is refreshed far faster than this bound (tens of milliseconds), so a live
+interaction is unaffected while a stale lease cannot starve verification.
+"""
+
 DEFAULT_BACKGROUND_TURN_WAIT_SECONDS = 0.25
 """Longest one background decode step defers to an interactive demand.
 
@@ -92,28 +104,53 @@ class _DecodePriorityCoordinator:
 
     def __init__(self) -> None:
         self._condition = threading.Condition()
-        self._active_leases = 0
+        self._leases: dict[int, float] = {}
+        self._next_lease_id = 0
         self._acquired = 0
+        self._expired = 0
         self._deferrals = 0
         self._deferred_seconds = 0.0
 
-    def acquire(self) -> None:
+    def acquire(self) -> int:
         with self._condition:
-            self._active_leases += 1
+            self._next_lease_id += 1
+            lease_id = self._next_lease_id
+            self._leases[lease_id] = time.monotonic()
             self._acquired += 1
+            return lease_id
 
-    def release(self) -> None:
+    def release(self, lease_id: int) -> None:
         with self._condition:
-            if self._active_leases <= 0:
-                return
-            self._active_leases -= 1
-            if self._active_leases == 0:
+            self._leases.pop(lease_id, None)
+            if not self._leases:
                 self._condition.notify_all()
+
+    def _live_leases_locked(self, now: float) -> dict[int, float]:
+        """Drop leases nobody released in time and return the live ones."""
+
+        stale = [
+            lease_id
+            for lease_id, started in self._leases.items()
+            if now - started > MAX_INTERACTIVE_LEASE_SECONDS
+        ]
+        for lease_id in stale:
+            del self._leases[lease_id]
+        if stale:
+            self._expired += len(stale)
+            if not self._leases:
+                self._condition.notify_all()
+        return self._leases
+
+    def is_live(self, lease_id: int) -> bool:
+        """Whether one lease still gates background decode."""
+
+        with self._condition:
+            return lease_id in self._live_leases_locked(time.monotonic())
 
     @property
     def interactive_leases(self) -> int:
         with self._condition:
-            return self._active_leases
+            return len(self._live_leases_locked(time.monotonic()))
 
     def wait_for_turn(
         self,
@@ -129,11 +166,11 @@ class _DecodePriorityCoordinator:
             raise ValueError("max_wait_seconds must be non-negative")
         deadline = time.monotonic() + max_wait_seconds
         with self._condition:
-            if self._active_leases == 0:
+            if not self._live_leases_locked(time.monotonic()):
                 return False
             started = time.monotonic()
             self._deferrals += 1
-            while self._active_leases > 0:
+            while self._live_leases_locked(time.monotonic()):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -145,9 +182,11 @@ class _DecodePriorityCoordinator:
         """Diagnostic counters; never product state."""
 
         with self._condition:
+            live = len(self._live_leases_locked(time.monotonic()))
             return {
-                "interactive_leases": float(self._active_leases),
+                "interactive_leases": float(live),
                 "leases_acquired": float(self._acquired),
+                "expired_leases": float(self._expired),
                 "background_deferrals": float(self._deferrals),
                 "background_deferred_seconds": round(self._deferred_seconds, 6),
             }
@@ -164,14 +203,14 @@ class InteractiveDecodeLease:
     Project, history, dirty, revision, Media observation or any saved document.
     """
 
-    __slots__ = ("_reason", "_released")
+    __slots__ = ("_reason", "_released", "_lease_id")
 
     def __init__(self, reason: str) -> None:
         if not isinstance(reason, str) or not reason:
             raise ValueError("reason must be a non-empty string")
         self._reason = reason
         self._released = False
-        _COORDINATOR.acquire()
+        self._lease_id = _COORDINATOR.acquire()
 
     @property
     def reason(self) -> str:
@@ -181,11 +220,24 @@ class InteractiveDecodeLease:
     def released(self) -> bool:
         return self._released
 
+    @property
+    def expired(self) -> bool:
+        """True once this lease stopped gating background work on its own.
+
+        Expiry only ends the *priority* the lease granted: the owner still has
+        to finish (or abandon) its work and call :meth:`release`.  Nothing else
+        is released here, and the demand itself is never cancelled by it.
+        """
+
+        if self._released:
+            return False
+        return not _COORDINATOR.is_live(self._lease_id)
+
     def release(self) -> None:
         if self._released:
             return
         self._released = True
-        _COORDINATOR.release()
+        _COORDINATOR.release(self._lease_id)
 
     def __enter__(self) -> InteractiveDecodeLease:
         return self
@@ -230,6 +282,7 @@ __all__ = [
     "DEFAULT_BACKGROUND_TURN_WAIT_SECONDS",
     "InteractiveDecodeLease",
     "MAX_BACKGROUND_DECODE_THREADS",
+    "MAX_INTERACTIVE_LEASE_SECONDS",
     "apply_background_decode_budget",
     "background_decode_step",
     "background_decode_threads",

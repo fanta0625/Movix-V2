@@ -1,10 +1,21 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 from typing import Mapping
 
 
 MediaErrorDetails = tuple[tuple[str, str], ...]
+
+_EXCEPTION_STATE_FIELDS = frozenset(
+    {
+        "__traceback__",
+        "__cause__",
+        "__context__",
+        "__suppress_context__",
+        "__notes__",
+    }
+)
+"""State the interpreter itself assigns while an exception propagates."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +56,31 @@ class MediaError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+def _media_error_setattr(
+    self: MediaError,
+    name: str,
+    value: object,
+) -> None:
+    """Keep the domain fields frozen but let the exception protocol work.
+
+    A frozen dataclass exception that refuses ``__traceback__`` breaks every
+    ``with`` block: ``contextlib`` re-raises the value and assigns that field,
+    so a typed media failure raised inside a context manager (for example a
+    decode inside the filmstrip's interactive-priority ``with``) became a
+    ``FrozenInstanceError`` and lost its code and message.
+    """
+
+    if name in _EXCEPTION_STATE_FIELDS:
+        object.__setattr__(self, name, value)
+        return
+    raise FrozenInstanceError(f"cannot assign to field {name!r}")
+
+
+# ``dataclass(frozen=True)`` owns ``__setattr__`` inside the class body, so the
+# exception-protocol allowance is installed on the finished class.
+MediaError.__setattr__ = _media_error_setattr  # type: ignore[method-assign]
 
 
 def _media_error(

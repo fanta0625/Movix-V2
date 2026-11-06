@@ -173,3 +173,34 @@ def test_preview_lease_defers_a_real_scan_thread() -> None:
         assert order == [], "the scan ran while an interactive lease was open"
     thread.join(timeout=30.0)
     assert order == ["scan"]
+
+
+def test_a_lease_that_is_never_released_stops_gating_background_decode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost delivery must not gate background decode forever.
+
+    Each background step only waits a bounded turn, but it waits on *every*
+    step, so a lease nobody releases stops the same file's verification scan
+    from making real progress.  A production frame demand refreshes its lease in
+    tens of milliseconds, so a bounded staleness window never affects a live
+    interaction.
+    """
+
+    from movix.media import _decode_budget, wait_for_background_decode_turn
+
+    monkeypatch.setattr(_decode_budget, "MAX_INTERACTIVE_LEASE_SECONDS", 0.05)
+
+    with interactive_decode_priority("stale-interactive-demand"):
+        assert decode_priority_snapshot()["interactive_leases"] >= 1
+        assert wait_for_background_decode_turn(0.01) is True
+
+        time.sleep(0.12)
+
+        # The expired lease no longer defers anything, and it is not reported
+        # as a live interactive decode either.
+        assert decode_priority_snapshot()["interactive_leases"] == 0
+        assert wait_for_background_decode_turn(0.05) is False
+
+    expired = decode_priority_snapshot()["expired_leases"]
+    assert expired >= 1

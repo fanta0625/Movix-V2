@@ -505,6 +505,14 @@ class TimelineFilmstripOwner:
             VideoSampleSource,
             VideoSampleDecoder,
         ] = OrderedDict()
+        # Every warm decoder remembers which observation scopes kept it: one
+        # warm 4K decoder holds the codec thread-frame pool plus its pending
+        # and previous frames (hundreds of MB), so closing the owning tab must
+        # release it instead of leaving it in a count-bounded pool.
+        self._idle_decoder_scopes: dict[
+            VideoSampleSource,
+            set[MediaObservationScope],
+        ] = {}
         self._cache: OrderedDict[
             TimelineFilmstripSampleIdentity,
             TimelineFilmstripSampleArtifact,
@@ -999,6 +1007,15 @@ class TimelineFilmstripOwner:
         )
 
     def close_scope(self, scope: MediaObservationScope) -> int:
+        """Close one observation scope's work and its warm decoders.
+
+        A warm decoder is only useful to the scopes that sampled it. When a tab
+        (scope) closes, a decoder nothing else references must go back to the
+        operating system instead of staying in the count-bounded warm pool,
+        where its codec thread-frame and pending/preview frames would outlive
+        the tab that caused them.
+        """
+
         if not isinstance(scope, MediaObservationScope):
             raise TypeError("scope must be a MediaObservationScope")
         with self._lock:
@@ -1007,7 +1024,7 @@ class TimelineFilmstripOwner:
                 for entry in self._subscribers.values()
                 if entry[1].subscription.request.scope == scope
             )
-        return sum(
+        terminated = sum(
             self._terminate(
                 subscription,
                 MediaSampleLifecycle.CLOSED,
@@ -1015,6 +1032,52 @@ class TimelineFilmstripOwner:
             )
             for subscription in targets
         )
+        self._release_decoders_unless(
+            lambda remaining: {
+                value for value in remaining if value != scope
+            }
+        )
+        return terminated
+
+    def close_tab(self, tab_id: str) -> None:
+        """Release every warm decoder recorded for one closed project tab.
+
+        The Timeline consumer knows its tab identity, not necessarily the last
+        observation scope it used, so a closed tab is matched on ``tab_id``.
+        A tab identity is never reused, so this cannot release a decoder that a
+        still-open tab samples.
+        """
+
+        if not isinstance(tab_id, str) or not tab_id:
+            raise ValueError("tab_id must be a non-empty string")
+        self._release_decoders_unless(
+            lambda remaining: {
+                value for value in remaining if value.tab_id != tab_id
+            }
+        )
+
+    def _release_decoders_unless(
+        self,
+        keep: Callable[
+            [frozenset[MediaObservationScope]],
+            set[MediaObservationScope],
+        ],
+    ) -> None:
+        """Keep only warm decoders whose remaining scopes satisfy ``keep``."""
+
+        released: list[VideoSampleDecoder] = []
+        with self._lock:
+            for source, scopes in tuple(self._idle_decoder_scopes.items()):
+                remaining = keep(frozenset(scopes))
+                if remaining:
+                    self._idle_decoder_scopes[source] = set(remaining)
+                    continue
+                del self._idle_decoder_scopes[source]
+                decoder = self._idle_decoders.pop(source, None)
+                if decoder is not None:
+                    released.append(decoder)
+        for decoder in released:
+            decoder.close()
 
     def clear_cache(self) -> None:
         with self._lock:
@@ -1053,6 +1116,7 @@ class TimelineFilmstripOwner:
             self._cache_bytes = 0
             idle_decoders = tuple(self._idle_decoders.values())
             self._idle_decoders.clear()
+            self._idle_decoder_scopes.clear()
             self._executor.shutdown(wait=False, cancel_futures=True)
         for decoder in idle_decoders:
             decoder.close()
@@ -1060,6 +1124,10 @@ class TimelineFilmstripOwner:
     def _run_work_and_finish(self, work: _Work) -> None:
         decoder: VideoSampleDecoder | None = None
         decoder_is_reusable = False
+        # The observation scopes that asked for these pixels are captured before
+        # the run: a subscriber that leaves mid-run must still be recorded, or
+        # the warm decoder would be attributed to nobody and released early.
+        work_scopes = _work_scopes(work)
         failure_code: str | None = None
         yielded = False
         preview_phase = work.progressive and not work.preview_complete
@@ -1185,10 +1253,17 @@ class TimelineFilmstripOwner:
             failure_code = "media_decode_failed"
         finally:
             if decoder is not None:
+                # A work that was cancelled or went stale (tab close, viewport
+                # revoke) must not refill the warm pool: its scope may already
+                # be closed, and a decoder kept warm then would outlive the tab
+                # that caused it with no consumer left to release it.
                 self._release_decoder(
                     work.source,
                     decoder,
-                    reusable=decoder_is_reusable,
+                    reusable=(
+                        decoder_is_reusable and not work.cancel_event.is_set()
+                    ),
+                    scopes=work_scopes,
                 )
             rescheduled = yielded
             if (
@@ -1252,6 +1327,7 @@ class TimelineFilmstripOwner:
 
         with self._lock:
             decoder = self._idle_decoders.pop(source, None)
+            self._idle_decoder_scopes.pop(source, None)
         if decoder is not None:
             try:
                 if decoder.cancel_event is not cancel_event:
@@ -1272,6 +1348,7 @@ class TimelineFilmstripOwner:
         decoder: VideoSampleDecoder,
         *,
         reusable: bool,
+        scopes: frozenset[MediaObservationScope] = frozenset(),
     ) -> None:
         """Return a healthy decoder to the bounded warm pool or close it."""
 
@@ -1288,10 +1365,16 @@ class TimelineFilmstripOwner:
                 if existing is not None:
                     evicted.append(existing)
                 self._idle_decoders[source] = decoder
+                # The record describes the work that last used this decoder, so
+                # closing a scope that no longer uses it cannot keep it warm.
+                self._idle_decoder_scopes[source] = set(scopes)
                 while len(self._idle_decoders) > self._max_idle_decoders:
                     _key, oldest = self._idle_decoders.popitem(last=False)
+                    self._idle_decoder_scopes.pop(_key, None)
                     evicted.append(oldest)
                 keep = True
+            if not keep:
+                self._idle_decoder_scopes.pop(source, None)
         if not keep:
             decoder.close()
         for stale in evicted:
@@ -1792,6 +1875,15 @@ def _wants(work: _Work, identity: TimelineFilmstripSampleIdentity) -> bool:
 
     return any(
         subscriber.subscription.request.identity == identity
+        for subscriber in work.subscribers.values()
+    )
+
+
+def _work_scopes(work: _Work) -> frozenset[MediaObservationScope]:
+    """Observation scopes that asked for this work's pixels."""
+
+    return frozenset(
+        subscriber.subscription.request.scope
         for subscriber in work.subscribers.values()
     )
 

@@ -1794,3 +1794,127 @@ def test_disk_cache_is_a_pure_derived_resource(tmp_path) -> None:
         assert reopened.decoder_open_count == 1
     finally:
         _close_filmstrip_owner(reopened)
+
+
+def test_close_scope_releases_the_warm_decoders_of_that_tab() -> None:
+    """A closed tab must not leave its codec working set in the warm pool.
+
+    One warm 4K decoder keeps the codec thread-frame pool plus its pending and
+    previous frames alive; the count-bounded warm pool is only useful to the
+    observation scope that sampled it, so closing that scope releases it.
+    """
+
+    owner = TimelineFilmstripOwner()
+    scope = _scope("closing-tab")
+    try:
+        identity = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        _, deliveries = _await_samples(
+            owner, (_request(identity, scope=scope),)
+        )
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        assert len(owner._idle_decoders) == 1
+
+        assert owner.close_scope(scope) == 0
+        assert len(owner._idle_decoders) == 0
+        assert not owner._idle_decoder_scopes
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_close_scope_keeps_the_warm_decoders_of_other_scopes() -> None:
+    """Only the decoders whose recorded scope closed are released."""
+
+    owner = TimelineFilmstripOwner()
+    sampled = _scope("sampled-tab")
+    other = _scope("other-tab")
+    try:
+        identity = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        _, deliveries = _await_samples(
+            owner, (_request(identity, scope=sampled),)
+        )
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        assert len(owner._idle_decoders) == 1
+
+        assert owner.close_scope(other) == 0
+        assert len(owner._idle_decoders) == 1
+
+        assert owner.close_scope(sampled) == 0
+        assert not owner._idle_decoders
+        assert not owner._idle_decoder_scopes
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_cancelled_work_does_not_refill_the_warm_decoder_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A work cancelled by its closed scope must not re-warm a decoder.
+
+    Otherwise a tab that closes while a sample is in flight would leave a warm
+    decoder behind with no scope left to release it.
+    """
+
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    started = Event()
+    release = Event()
+
+    class BlockingDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time):
+            started.set()
+            while not self.cancel_event.is_set() and not release.is_set():
+                release.wait(0.01)
+            return super().decode_at(source_time)
+
+    monkeypatch.setattr(filmstrip_module, "VideoSampleDecoder", BlockingDecoder)
+    owner = TimelineFilmstripOwner()
+    scope = _scope("in-flight-tab")
+    try:
+        identity = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        owner.subscribe_batch(
+            (_request(identity, scope=scope),), lambda _delivery: None
+        )
+        assert started.wait(10)
+        assert owner.close_scope(scope) == 1
+        release.set()
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if not owner.active_work_count:
+                break
+            time.sleep(0.02)
+        assert not owner._idle_decoders
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_close_tab_releases_the_warm_decoders_recorded_for_that_tab() -> None:
+    """The Workspace knows the tab identity, not the last observation scope."""
+
+    owner = TimelineFilmstripOwner()
+    tab_scope = _scope("closing-tab")
+    try:
+        identity = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        _, deliveries = _await_samples(
+            owner, (_request(identity, scope=tab_scope),)
+        )
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        assert len(owner._idle_decoders) == 1
+
+        owner.close_tab("another-tab")
+        assert len(owner._idle_decoders) == 1
+
+        owner.close_tab(tab_scope.tab_id)
+        assert not owner._idle_decoders
+        assert not owner._idle_decoder_scopes
+    finally:
+        _close_filmstrip_owner(owner)

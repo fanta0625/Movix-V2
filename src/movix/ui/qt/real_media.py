@@ -309,16 +309,8 @@ class _PreviewVideoDecodeThread(QThread):
         request: PreviewRequest,
         serial: int,
     ) -> None:
-        with self._condition:
-            if self._closed:
-                return
-            self._latest_serial = serial
-            self._requests[serial] = request
-            while len(self._requests) > _MAX_RETAINED_REQUESTS:
-                oldest = min(self._requests)
-                if oldest == serial:
-                    break
-                del self._requests[oldest]
+        if not self._retain_request(serial, request):
+            return
         failure = _frame_layers_failure(request)
         if failure is not None:
             self._defer_failure(request, serial, failure)
@@ -341,6 +333,7 @@ class _PreviewVideoDecodeThread(QThread):
             )
             return
         self._take_lease(serial)
+        self._release_superseded_leases(serial)
         try:
             ready = executor.submit(demand, serial)
         except BaseException:
@@ -364,11 +357,8 @@ class _PreviewVideoDecodeThread(QThread):
         request: PreviewRequest,
         serial: int,
     ) -> None:
-        with self._condition:
-            if self._closed:
-                return
-            self._latest_serial = serial
-            self._requests[serial] = request
+        if not self._retain_request(serial, request):
+            return
         try:
             demand = self._demand(request)
             executor = self._ensure_executor()
@@ -376,6 +366,7 @@ class _PreviewVideoDecodeThread(QThread):
             self._defer_failure(request, serial, _decode_error(error))
             return
         self._take_lease(serial)
+        self._release_superseded_leases(serial)
         try:
             ready = executor.submit_prepared(demand, serial)
         except BaseException:
@@ -442,11 +433,14 @@ class _PreviewVideoDecodeThread(QThread):
         executor.prewarm(demand)
 
     def cancel(self, generation: int) -> None:
+        # Cancel's contract is "this generation is over": every interactive lease
+        # handle must go, whether or not this bridge happens to hold an executor.
+        self._release_all_leases()
         with self._condition:
             executor = self._executor
-            if self._closed or executor is None:
-                return
-        self._release_all_leases()
+            closed = self._closed
+        if closed or executor is None:
+            return
         executor.cancel(generation)
 
     def request_close(self) -> None:
@@ -555,12 +549,16 @@ class _PreviewVideoDecodeThread(QThread):
         return int(executor.yielded_speculatives)
 
     def _handle_delivery(self, delivery: object) -> None:
+        self._prune_expired_leases()
         kind = delivery.kind
         if kind == "frame":
+            # Release the interactive priority lease for this serial even when
+            # its request identity was already evicted: a bounded request map
+            # must never pin a lease that starves every background decode.
             request = self._lookup_request(delivery.serial)
+            self._drop_lease(delivery.serial)
             if request is None:
                 return
-            self._drop_lease(delivery.serial)
             if bool(getattr(delivery, "promoted", False)):
                 self._promotions += 1
             frame = _build_qt_frame(request, delivery)
@@ -569,9 +567,9 @@ class _PreviewVideoDecodeThread(QThread):
             )
         elif kind == "error":
             request = self._lookup_request(delivery.serial)
+            self._drop_lease(delivery.serial)
             if request is None:
                 return
-            self._drop_lease(delivery.serial)
             self._signals.error_ready.emit(
                 _PlaybackVideoFailure(
                     request=request,
@@ -598,17 +596,53 @@ class _PreviewVideoDecodeThread(QThread):
                 )
             )
 
+    def _retain_request(self, serial: int, request: PreviewRequest) -> bool:
+        """Keep one bounded request identity and its matching priority lease.
+
+        Identities and leases are bound together: evicting an identity without
+        releasing its lease would leave a leaked interactive lease behind that
+        every background decode owner would keep deferring to.  Returns whether
+        the identity was retained, so a closed worker submits nothing.
+        """
+
+        evicted: list[int] = []
+        with self._condition:
+            if self._closed:
+                return False
+            self._latest_serial = serial
+            self._requests[serial] = request
+            while len(self._requests) > _MAX_RETAINED_REQUESTS:
+                oldest = min(self._requests)
+                if oldest == serial:
+                    break
+                del self._requests[oldest]
+                evicted.append(oldest)
+        for stale in evicted:
+            self._drop_lease(stale)
+        self._prune_expired_leases()
+        return True
+
     def _take_lease(self, serial: int) -> None:
         lease = interactive_decode_priority("preview_frame")
+        released: list[object] = []
         with self._condition:
             previous = self._leases.pop(serial, None)
-            if not self._closed:
+            if previous is not None:
+                released.append(previous)
+            if self._closed:
+                released.append(lease)
+            else:
                 self._leases[serial] = lease
-                lease = None
-        if previous is not None:
-            previous.release()
-        if lease is not None:
-            lease.release()
+                # The lease map is bounded exactly like the request identities
+                # it belongs to: a delivery the executor's bounded queue drops
+                # must not leave an interactive lease behind forever.
+                while len(self._leases) > _MAX_RETAINED_REQUESTS:
+                    oldest = min(self._leases)
+                    if oldest == serial:
+                        break
+                    released.append(self._leases.pop(oldest))
+        for entry in released:
+            entry.release()
 
     def _drop_lease(self, serial: int) -> None:
         with self._condition:
@@ -660,6 +694,39 @@ class _PreviewVideoDecodeThread(QThread):
             )
 
         QTimer.singleShot(0, deliver)
+
+    def _prune_expired_leases(self) -> None:
+        """Drop lease handles whose gating authority already expired.
+
+        Expiry ends the *background-decode deferral* only: the request itself is
+        untouched (a slow in-flight frame is still accepted and displayed), and
+        its identity stays inside the bounded request map.  This keeps the
+        bridge's handle map from holding an entry forever after an expiry it did
+        not observe.
+        """
+
+        with self._condition:
+            expired = [
+                key for key, lease in self._leases.items() if lease.expired
+            ]
+            leases = [self._leases.pop(key) for key in expired]
+        for lease in leases:
+            lease.release()
+
+    def _release_superseded_leases(self, serial: int) -> None:
+        """Keep one interactive lease: only the newest demand is being watched.
+
+        The executor is latest-wins, so an older serial can never become the
+        displayed frame.  Releasing its lease at submit time means a delivery the
+        executor's bounded queue drops cannot leave a stale lease behind that
+        gates every background decode step.
+        """
+
+        with self._condition:
+            superseded = [key for key in self._leases if key < serial]
+            leases = [self._leases.pop(key) for key in superseded]
+        for lease in leases:
+            lease.release()
 
     def _release_all_leases(self) -> None:
         with self._condition:

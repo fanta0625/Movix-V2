@@ -563,6 +563,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         if self._closed:
             return
         self.revoke(stale=False)
+        # The warm filmstrip decoders this tab caused are its own codec working
+        # set (codec thread-frame pool plus pending/previous frames), so they
+        # must not outlive it in a count-bounded workspace pool.
+        self._filmstrip_owner.close_tab(self._tab_id)
         if self._capacity_listener_token is not None:
             self._filmstrip_owner.remove_capacity_listener(
                 self._capacity_listener_token

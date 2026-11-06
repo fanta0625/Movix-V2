@@ -196,3 +196,40 @@ def test_returning_to_a_scrolled_region_restores_cached_samples(
         assert owner.cache_size >= 1
     finally:
         _dispose(window, qt_application)
+
+
+def test_closing_a_tab_releases_its_warm_filmstrip_decoders(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A closed tab must not leave its warm sample decoders behind.
+
+    The warm decoder pool is a Timeline interaction cache: one warm decoder for a
+    4K source holds the codec thread-frame pool plus its pending and previous
+    frames.  It is only useful to the observation scope that sampled it, so
+    closing the tab releases it instead of leaving it to a count bound.
+    """
+
+    window, driver, timeline = _open_workspace(
+        qt_application,
+        _filmstrip_workspace_project(tmp_path),
+    )
+    owner = window.workspace._timeline_filmstrip_owner
+    try:
+        _prepare_scrollable_filmstrip(driver, window, timeline)
+        driver.wait_for(
+            lambda: len(owner._idle_decoders) >= 1,
+            description="a warm filmstrip decoder for the open tab",
+            timeout_ms=30_000,
+        )
+        driver.close_tab(0)
+        driver.process_events()
+        driver.wait_for(
+            lambda: not owner._idle_decoders,
+            description="the closed tab's warm decoders to be released",
+            observe=lambda: sorted(owner._idle_decoder_scopes),
+            timeout_ms=15_000,
+        )
+        assert not owner._idle_decoder_scopes
+    finally:
+        _dispose(window, qt_application)

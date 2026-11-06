@@ -920,6 +920,7 @@ fn scale_rgb24(
 }
 
 /// One completed delivery for the Qt bridge.
+#[derive(Debug)]
 pub enum Delivery {
     Frame {
         serial: i64,
@@ -1213,7 +1214,25 @@ impl State {
 
     fn push(&mut self, delivery: Delivery) {
         if self.deliveries.len() >= MAX_DELIVERIES {
-            self.deliveries.pop_front();
+            // The bounded queue exists to cap *frame* memory, not to lose the
+            // end of a request. The Qt bridge releases its interactive decode
+            // lease on a frame/error/finished delivery, so a dropped terminal
+            // delivery leaves that handle to the bridge's own supersede and
+            // staleness bounds instead of an immediate release.
+            //
+            // Drop the oldest *frame* first. Only when every queued delivery is
+            // already terminal does the oldest terminal go, which keeps the
+            // newest serial's end in the queue: a superseded serial can never
+            // be displayed again, while the newest one is the demand the user
+            // is watching. Bounded, not lossless - the bridge's lease handles
+            // are bounded and expire, so losing an old terminal cannot pin an
+            // interactive lease or grow the bridge map.
+            let victim = self
+                .deliveries
+                .iter()
+                .position(|queued| matches!(queued, Delivery::Frame { .. }))
+                .unwrap_or(0);
+            self.deliveries.remove(victim);
         }
         self.deliveries.push_back(delivery);
     }
@@ -2348,6 +2367,71 @@ mod tests {
         match first {
             Delivery::Finished { serial, .. } => assert_eq!(*serial, 5),
             _ => panic!("unexpected delivery"),
+        }
+    }
+
+    #[test]
+    fn a_full_queue_drops_a_frame_before_a_terminal_delivery() {
+        let mut state = State::new();
+        state.push(Delivery::Finished {
+            serial: 1,
+            cancelled: false,
+        });
+        for serial in 2..(MAX_DELIVERIES as i64 + 1) {
+            state.push(Delivery::Frame {
+                serial,
+                promoted: false,
+                presentation: Rational::new(0, 1),
+                width: 2,
+                height: 2,
+                line_size: 6,
+                payload: vec![0; 12],
+            });
+        }
+        state.push(Delivery::Finished {
+            serial: MAX_DELIVERIES as i64 + 1,
+            cancelled: false,
+        });
+
+        assert_eq!(state.deliveries.len(), MAX_DELIVERIES);
+        // The end of serial 1 survives; the oldest superseded frame is the
+        // delivery that is dropped.
+        match state.deliveries.front().unwrap() {
+            Delivery::Finished { serial, .. } => assert_eq!(*serial, 1),
+            other => panic!("unexpected delivery: {other:?}"),
+        }
+        assert!(
+            !state.deliveries.iter().any(|queued| matches!(
+                queued,
+                Delivery::Frame { serial, .. } if *serial == 2
+            )),
+            "the oldest frame must be the evicted delivery"
+        );
+    }
+
+    #[test]
+    fn a_full_terminal_queue_keeps_the_newest_serial_end() {
+        // A superseded serial can never be displayed again, so an all-terminal
+        // queue may drop an old end; the newest serial's end must survive or the
+        // Qt bridge would never observe the demand the user is watching end.
+        let mut state = State::new();
+        for serial in 0..(MAX_DELIVERIES as i64 + 3) {
+            state.push(Delivery::Finished {
+                serial,
+                cancelled: true,
+            });
+        }
+
+        assert_eq!(state.deliveries.len(), MAX_DELIVERIES);
+        match state.deliveries.back().unwrap() {
+            Delivery::Finished { serial, .. } => {
+                assert_eq!(*serial, MAX_DELIVERIES as i64 + 2)
+            }
+            other => panic!("unexpected delivery: {other:?}"),
+        }
+        match state.deliveries.front().unwrap() {
+            Delivery::Finished { serial, .. } => assert_eq!(*serial, 3),
+            other => panic!("unexpected delivery: {other:?}"),
         }
     }
 

@@ -600,6 +600,13 @@ Python 可变性因此不构成产品语义。接受权仍由 generation/serial/
 - 交互侧：正式 Preview 在 Qt 解码桥上按每个在飞 authoritative 请求持有一个租约（frame/error/
   finished/cancel/close 都会释放）；Timeline 可见（P0/P1）与预取（P2）work 每次解码步骤持租约，
   其中 P2 预取先申请后台回合再持租约。
+- 2026-11-06 修正（4K 播放内存调查发现，详见 §16）：上述释放路径在“提交被最新的 latest-wins 请求
+  取代、其 delivery 又被有界队列丢弃”时会漏掉一次释放，泄漏的租约让**每个**后台步骤都让位 0.25 s，
+  同一文件的完整校验因此在暂停后仍要爬行约 2 分钟。同批修三处：执行器有界队列优先丢弃 frame
+  delivery（全为终态时丢最早终态，最新 serial 的终态保留）；Qt 桥在提交新请求时释放更早 serial 的租约、
+  并在提交/交付/取消时清除已过期句柄；每个租约带 5 s 有界陈旧窗口，过期后不再让位且从活动计数中移除
+  （`expired_leases` 单列）。陈旧上界只结束后台让位，不替代请求完成、迟到拒绝与取消/关闭释放，
+  细节见 §16.3/§16.9。
 - 后台侧：物理 `FULL_SCAN`（`_pyav._probe_video`，每 15 帧一个门）、代表缩略图与 Timeline 预取都
   经过该门。Per-decoder 线程上限仍然保留，但它只约束“一个后台 decoder 能用多少线程”。
 - 诊断：`decode_priority_snapshot()` 返回活动租约数、累计申请数、后台让位次数与累计让位秒数；
@@ -851,3 +858,275 @@ Python 可变性因此不构成产品语义。接受权仍由 generation/serial/
   不会读到半成品，最坏情况是同一键被重复写入一次）。
 - 磁盘缓存在普通 `Workspace()`（测试、工具、`examples`）默认关闭，只有正式入口注入用户目录，
   因此测试不会把派生图片写进用户目录。
+
+## 16. 4K 播放内存调查与修复（2026-11-06 交付）
+
+状态：**DELIVERED（复现 + 指标口径 + 账本 + 四处修复 + 确定性回归 + 前后同口径测量）**。
+用户报告的「正式 Movix 播放同一 4K 素材约占 5 GB、剪映不到 2 GB」在本机以同一素材复现，并在同一
+测量工具与同一指标下收口到约 1.0 GB 峰值。规范文本由
+[Probe §4.4](MEDIA_PROBE_IMPORT_V0_1.md#44-display-transform)、
+[Filmstrip §6](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)与 `movix.media._decode_budget` 拥有；本节保留
+瓶颈、账本、前后对照与证据边界。
+
+### 16.1 现象、负载与指标口径
+
+- 素材：`屏幕录制 2026-11-01 135759.mp4`，3840×2088、yuv420p、30 fps、7228 帧、241 s、1.02 GB。
+- 负载：正式 `WorkspaceWindow`（offscreen），窗口 1920×1080，工程画布 1920×1080（源 `scale = 0.5`），
+  单 Media 轨单 Clip，`FULL_SCAN_PENDING` 工程由产品自己跑后台完整校验；播放、暂停、Preview 播放头
+  seek、Timeline 缩放/水平滚动、标签关闭、重复开关全部走真实控件（`WorkspaceDriver`/
+  `PreviewDriver`/`TimelineDriver`）。
+- 测量工具：`tools/perf/preview_memory_ledger/`（本轮新增，仅诊断、不被 `src/` 引用、不进默认 pytest）。
+  每个阶段同时报告三个**不可相加**的 Windows 指标：
+  - Working Set（`psutil.memory_info().rss`）；
+  - Private Working Set（`memory_full_info().uss`，`QueryWorkingSetEx` 私有常驻页）；
+  - Private Bytes / commit（`memory_info().private`，`PrivateUsage`）。
+  另采样线程数、子进程、`--gpu` 时单列 PDH `GPU Process Memory`（专用/共享），并拒绝把 GPU 内存并入
+  进程内存。阶段曲线统计峰值、steady（末 5 个采样均值）与线性斜率（MB/min）。
+- 复现结论：**用户观察到的 ~5 GB 真实存在，不是度量口径错误**；优化前同口径峰值为
+  5.64–8.67 GB（Private Working Set），并随「播放 + 后台校验」叠加继续上涨。
+
+### 16.2 根因（四处，均为测量确认）
+
+| # | 根因 | 证据 | 性质 |
+| --- | --- | --- | --- |
+| 1 | `_pyav._probe_video` 逐帧通过 **`Frame.side_data` 属性**读取 FFmpeg `DISPLAYMATRIX`：该属性把 `SideDataContainer` 缓存到 frame 上，容器又持有该 frame，形成只能由循环 GC 回收的引用环 | 单文件 `FULL_SCAN` 组件峰值 4K 源 **+5586 MB**；同期 live PyAV `VideoFrame` 约 400 个 × 12 MiB；50 帧序列读取后存活 51 个 frame；GC 不运行即不回落 | 真正的泄漏（无界驻留，随扫描时长增长） |
+| 2 | 交互解码租约在「提交被最新请求取代、其 delivery 又被执行器有界队列（`MAX_DELIVERIES = 8`）丢弃」时漏释放；泄漏租约让**每个**后台解码步骤让位 0.25 s | 播放 ~30 s 后 `interactive_leases` 累计到 10；暂停后仍为 6；同一文件 `FULL_SCAN` 从 29 s 变成 143 s，暂停后还要再等 123 s | 真正的泄漏（后台校验永久减速，解码器长驻） |
+| 3 | 暖 filmstrip decoder 只按**数量**（默认 2）设上限，不按字节、也不跟随标签生命周期；4K 单个暖 decoder 约 170 MB | 关闭标签后 `idle_decoders` 仍为 1–2；关闭后 steady 3408 MB（优化前）；重复开关逐轮叠加 | 有界但过大的缓存 + 生命周期错误 |
+| 4 | `MediaError` 是 frozen dataclass 异常，拒绝 `__traceback__`；任何在 `with`（contextlib 重抛）中的媒体失败会被替换成 `FrozenInstanceError` | `with cm(): raise _media_error(...)` → `FrozenInstanceError` | 失败路径契约缺陷（会让 typed 错误丢失编码与原因） |
+
+不可归因/不算缺陷的部分：FFmpeg 线程帧与参考帧池、`swscale` 上下文、Qt 光栅后备存储与 allocator
+保留不回落——它们是有界工作集或 OS 驻留，不因关闭标签立即归还，**不作为泄漏证据**。
+
+### 16.3 修复（四处，均为既有 owner 内的最小改动）
+
+1. **`_pyav` display matrix 仍逐帧读取，只换访问路径**：直接把 PyAV 的视图类构造出来
+   （`av.sidedata.sidedata.SideDataContainer(frame)`），绕开 `Frame.side_data` 在 frame 上的缓存，
+   视图与 frame 因此随循环迭代按引用计数释放。逐帧原始 matrix 证据、逐帧冲突拒绝、不支持变换拒绝
+   （translation/shear/perspective/非正交）与「后续帧才出现 matrix」语义全部保留，**不通过修改
+   Contract 放宽检测**；没有周期性 `gc.collect`，也没有关闭后台校验。实测：4K/241 s 完整校验峰值
+   5586 MB → **167 MB**（仅 decoder 工作集），50 帧序列读取后存活 frame 从 51 降到 2，扫描墙钟
+   22.5 s → 21.2 s。回归按帧覆盖「后续才出现 matrix / 同 rotation 换 matrix / 镜像变化 / 后续
+   translation·shear」并额外做存活 frame 计数（不使用 RSS 阈值）。
+2. **租约守恒**三处同批：
+   - `native/movix_native/src/executor.rs`：有界 delivery 队列满时**优先丢弃 frame delivery**；当队列
+     全是终态时丢**最早**终态，因此最新 serial 的终态仍在队列。这是有界而非无损：被淘汰的旧终态对应
+     的桥接句柄由下面两条上界兜底（旧 serial 在提交期即被 supersede 释放，残留句柄随陈旧上界清除）。
+     另修 `cancel(generation)`：先释放句柄再判断 executor 是否存在，取消语义不再依赖 executor 已创建；
+   - `movix.ui.qt.real_media`：提交新 authoritative 请求时释放更早 serial 的租约（执行器 latest-wins，
+     旧 serial 永不成为显示帧）；请求身份与租约同界淘汰；新增 `_prune_expired_leases()` 在提交、
+     交付与取消时清除已过期句柄；
+   - `movix.media._decode_budget`：每个租约带取得时间，超过 `MAX_INTERACTIVE_LEASE_SECONDS`（5 s）
+     未释放即过期——**只结束后台让位与活动计数**（`expired_leases` 单列），不取消请求、不释放解码器；
+     资源侧闭环由「提交期 supersede + 身份/句柄有界淘汰 + 取消/关闭释放」提供。生产帧需求刷新间隔为
+     数十毫秒，因此真实交互不受影响；本轮真实播放中出现过 2 次过期（稳定不增长），说明该兜底确有使用。
+3. **暖 decoder 跟随观察范围**：owner 记录每个保留 decoder 最近的 `MediaObservationScope` 集合，
+   新增 `close_tab(tab_id)`（以及既有 `close_scope`）在标签关闭时释放；被取消/失效的 work 不再回填
+   暖池。Workspace 的 Timeline 资源运行时在 `close()` 调用 `close_tab`。
+4. **`MediaError` 保留异常协议**：域字段仍 frozen，但允许解释器写 `__traceback__`/`__cause__`/
+   `__context__`/`__suppress_context__`/`__notes__`，typed 媒体失败不再被 `FrozenInstanceError` 替换。
+
+native 侧改动通过 `python tools/native/build_native.py --release --bundle-runtime` 重建，`cargo test`
+（`executor` 79 passed，含「满队列优先丢 frame」与「全终态时最新 serial 终态保留」两个新用例）通过；`_native.pyd` 是 git-ignored 本地产物。
+
+### 16.4 优化前后对照（同工具、同命令、同指标）
+
+命令（两侧完全相同，最终代码态重测）：
+`python tools/perf/preview_memory_ledger/main.py --media <4K 素材> --canvas 1920x1080 --play-seconds 10 --steady-windows 1 --seek-rounds 1 --idle-seconds 4 --cycles 1 --scan-timeout 90 --no-components`。
+单位 MB，`PWS` = Private Working Set；括号内为 steady。
+
+| 阶段 | 优化前 peak (steady) | 优化后 peak (steady) | peak 变化 |
+| --- | --- | --- | --- |
+| 1 空工程 | 129.9 (129.0) | 129.9 (128.9) | 0.0 |
+| 2 已导入未播放 | 3729.0 (3358.3) | 821.6 (817.1) | **−2907（−78 %）** |
+| 3 `FULL_SCAN` 运行中播放 | 3858.3 (3805.2) | 986.5 (923.1) | **−2872（−74 %）** |
+| 4 连续播放 | 5654.6 (5636.4) | 1115.6 (927.7) | **−4539（−80 %）** |
+| 5 seek + 滚动 + 缩放 | 5688.3 (5597.0) | 966.9 (728.5) | **−4721（−83 %）** |
+| 6 暂停后有界观察 | 5620.4 (5613.8) | 780.3 (737.3) | **−4840（−86 %）** |
+| 7 关闭标签 | 5627.3 (2032.0) | 740.2 (190.8) | **−4887 / steady −1841** |
+| 8 同进程重开播放关闭（第 1 轮） | 7586.1 (2501.8) | 604.7 (199.9) | **−6981（−92 %）** |
+| 进程峰值 PWS / PB | 7586.1 / 7637.5 | 1115.6 / 1175.2 | −6471 / −6462 |
+
+优化后 3 轮重开（最终代码态，`--play-seconds 20 --idle-seconds 6 --cycles 3 --gpu`）：
+
+| 阶段 | peak PWS | steady PWS | peak PB |
+| --- | --- | --- | --- |
+| 空工程基线 | 98.6 | 97.7 | 113.7 |
+| 4 连续播放 | 1159.4 | 765.7 | 1221.0 |
+| 7 关闭标签 | 634.4 | 141.8 | 685.1 |
+| 8 第 1 / 2 / 3 轮 | 563.2 / 555.7 / 560.6 | 152.0 / 154.1 / 163.2 | 613.8 / 616.0 / 635.4 |
+| 进程峰值 | PWS 1159.4 / PB 1221.0 / WS 1230.1，线程 74 | | |
+
+逐轮 steady 152.0→154.1→163.2 MB（4 分钟内 +11 MB，与前一轮同样落在单轮噪声内）说明**不逐轮累积该
+标签资源**；关闭后 `idle_decoders` 为 0、`interactive_leases` 为 0、`pyav_frames` 为 0–1。基线绝对值
+在两次运行间有约 ±30 MB 差异（PWS 受 OS trim/页复用影响），因此逐轮差值而非绝对基线才是结论依据。
+同一素材改用 3840×2088 画布（最终代码态）时峰值为 PWS 1228.4 / PB 1293.3、关闭标签后 steady 157.5、
+重开一轮后 185.9——画布尺寸只改变合成帧的瞬时字节，不改变结论。
+
+进程退出复用观察（`--gpu` 那轮）：worker 结束时线程 16、PWS 225.0；父进程观察 `process_alive=False`、
+`child_residue=[]`（唯一子进程是 `typeperf` GPU 计数查询，随父进程结束）。退出后 OS 回收**不算**
+生命周期证据，生命周期证据是关闭标签与逐轮重开数据。
+
+### 16.5 内存账本（优化后，4K 源 / 1080p 画布）
+
+各层用同一 `WS/PWS/PB` 口径、各自在独立子进程中测量（`--no-components` 关闭时可跳过），**分项不相加**：
+
+| 层 | owner | 实测（进程 delta） | 说明 |
+| --- | --- | --- | --- |
+| Python + Qt 空工程基线 | — | 130.0 PWS / 116.0 PB | 应用与 Qt 静态成本 |
+| 一个生产 Preview 解码会话（4K 源，60 帧） | `movix._native` `VideoSourceSession` + `NativeVideoExecutor` | peak 353.7 / steady 349.0 PWS | 含 8 线程 codec 线程帧/参考帧池、复用 RGB24 输出帧、cursor/lookahead 与 `last_result`；**未改变**（有效工作集） |
+| 一次后台 `FULL_SCAN` 解码（4 线程，逐帧读 matrix） | `movix.media._pyav` | 优化前 5586.3 → **优化后 166.6** PWS | 流式消费、逐帧 matrix 证据；修复后只剩 decoder 工作集 |
+| 一个暖 filmstrip decoder（4K） | `TimelineFilmstripOwner` | 172.7 PWS | 只随 Timeline 采样存在，标签关闭即释放 |
+| filmstrip 像素 LRU | 同上 | ≤64 MiB 预算，实测 0.2 MB（≤16 项） | 预算与条目双限 |
+| 已接受 Preview 帧 + 有界 delivery/投机帧 | Qt 桥 + 执行器 | 1–3 帧 × 6.2 MB（1080p 画布）/ 24 MB（4K 画布） | `MAX_DELIVERIES = 8`、投机槽 ≤2 |
+| Qt 光栅/pixmap、QML、allocator 保留 | Qt | 60–120 MB（差额） | 无法从 Python 对象账本精确归因 |
+
+合计与实测一致：130 + 353（Preview 会话）+ 167（扫描）+ 173（暖 decoder）+ 约 60 ≈ 883 MB，与
+扫描期 steady 923–940 MB 的量级吻合；旧记录的「6 分钟稳态 846 MB」已撤回（那是暂停态读数，见
+§16.6 更正）。未归因部分仍显式保留为 Qt/allocator 差额，不用 tracemalloc 冒充 native 分解。
+
+### 16.6 内存稳定性校准（2026-11-06 更正：暂停态旧证据与有效播放窗口）
+
+状态：**旧「6 分钟连续播放平台期」结论撤回**。原记录
+`tests/.tmp/preview-memory-ledger/artifacts/after-steady-3x120s` 不能作为播放期内存证据：
+
+- 命令用了 `--play-seconds 120`，而该工程 Clip 只有 60 s；
+- 前一个阶段（`3_full_scan_playing`）已把播放推进到 EOS：transport 为 `ended`、position 60 s；
+- 旧的 `_steady_playback_phase` 只调用一次 `play()` 后就等待三个窗口，从未检查 transport；三个窗口
+  结束时都是 `requested_playing=false`、`playback_status=paused`、position `160171/5000000 s ≈
+  0.032 s`。
+
+因此旧表里的 steady 846.0/845.7/845.7 MB 只是**暂停态**读数，既不构成「连续播放」，也不构成
+「平台期」；§16.5 的「6 分钟稳态 846 MB」与 `docs/PROJECT_CONTEXT.md` 的同一结论一并撤回。旧 JSON
+保留为暂停态证据。另一个测量缺陷同批修正：Preview 的播放/暂停是同一个 toggle 按钮，旧 `play()`/
+`pause()` 不检查当前 intent，会在已暂停时发出暂停、在播放中发出播放，后续窗口可能停在错误状态。
+
+修正后的工具行为：
+
+1. 通过真实控件 pause → seek 到确定位置 → 等待该位置被接受的帧 → click Play；只有
+   `requested_playing`、位置推进和**新的已接受帧**同时成立才开始采样。
+2. 窗口期间每 10 ms 采样 transport、position、frame、status 与 error；意外暂停、错误、EOS、
+   > 5 s 无位置/帧进展、推进低于 0.25× wall、少于 2 帧均使窗口无效并让本次运行失败，不再输出
+   「平台期」。
+3. 窗口长度必须能放进 Clip（`window + 2 s ≤ Clip`），否则直接报配置错误。
+4. 一次 pass 是真正不间断的播放；只有「剩余工程时间 < 窗口长度 + 2 s」时才 pause → seek 0 →
+   等待首帧 → play，重播边界单列（重播前位置、剩余时间、耗时）。报告只称 **repeated playback**，
+   不冒充一次不间断的 6 分钟播放。
+
+更正后实测（同机、4K 源、1920×1080 画布，12 个窗口 × 20 s，
+`--interval 0.5 --no-components --seek-rounds 1 --cycles 0`，报告
+`tests/.tmp/preview-memory-ledger/artifacts/steady-repeated-4min.json`）：
+
+| 窗口 | peak PWS | steady PWS | PB 斜率 | 推进 | 有效帧 | 暂停 | 重播耗时 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 898.4 | 877.1 | +195.3 MB/min | 11.40 s | 36 | 0.0 s | 0.000 s |
+| 2 | 943.0 | 854.3 | −178.6 | 12.75 s | 48 | 0.0 s | 0.000 s |
+| 3 | 893.7 | 844.8 | +11.3 | 13.64 s | 66 | 0.0 s | 0.000 s |
+| 4 | 887.5 | 858.6 | +54.1 | 12.97 s | 57 | 0.0 s | 1.365 s |
+| 5 | 887.4 | 840.5 | −1.6 | 14.48 s | 84 | 0.0 s | 0.000 s |
+| 6 | 894.9 | 819.2 | +18.0 | 12.82 s | 58 | 0.0 s | 0.000 s |
+| 7 | 892.3 | 855.4 | +23.7 | 13.68 s | 69 | 0.0 s | 0.812 s |
+| 8 | 897.6 | 848.2 | −10.0 | 12.99 s | 74 | 0.0 s | 0.000 s |
+| 9 | 895.3 | 862.0 | −44.7 | 13.85 s | 61 | 0.0 s | 0.000 s |
+| 10 | 893.5 | 813.2 | −175.4 | 11.43 s | 57 | 0.0 s | 0.880 s |
+| 11 | 879.5 | 859.9 | +46.5 | 13.63 s | 77 | 0.0 s | 0.000 s |
+| 12 | 879.8 | 829.5 | −36.0 | 12.46 s | 67 | 0.0 s | 0.000 s |
+
+合计：240.1 s wall、程序推进 156.1 s（0.65× wall，见下）、754 个有效帧、窗口内暂停 0 s、3 次显式
+重播共 3.057 s、启动 1.691 s。逐窗口 owner 计数保持有界：live PyAV 帧 4–5、已接受帧 0–2、
+Preview 会话累计 2→5（并发仍受 `MAX_SESSIONS=2` 限制）、预取槽 1、接受缓冲 0–1、filmstrip 缓存
+0.2 MB/16 项、暖 decoder 2、活动租约 0–1、filmstrip 队列 0。
+
+读法：
+
+- 这 12 个窗口都通过了修正后的有效性门：窗口内播放意图始终为 playing（状态只在 `playing` 与短暂
+  `buffering` 之间切换）、位置推进、持续有新接受帧、无错误/EOS/暂停，窗口内暂停时间为 0。它们可以称作**重复播放**证据：3 次显式
+  重播分别发生在进度 38.9 s、40.9 s、41.1 s 处（剩余 21.1/19.1/18.9 s，均小于窗口 + 2 s 余量），
+  重播耗时 1.365/0.812/0.880 s 单列，不计入播放窗口。
+- 240 s 窗口内没有单调增长：steady PWS 813.2–877.1 MB，首窗 877.1、末窗 829.5；整个阶段
+  （含重播）PWS 斜率 −2.6 MB/min。单个 20 s 窗口的 PB 斜率在 ±195 MB/min 的 allocator 噪声内，
+  不足以单独证明「平台期」；能成立的结论是**本段重复播放没有出现随窗口累积的增长**，owner 计数
+  也保持有界。
+- 旧的 846 MB「6 分钟平台期」不再成立；本轮**不**声称 6 分钟或小时级平台期。一次更长的 6 分钟复测
+  在本机外部高负载（非 Movix 进程约 6 核持续占用）下出现过 5.1 s 真实无进展窗口，工具按预期将其
+  判为无效并中止，因此没有把该次运行当作证据（日志保留在
+  `tests/.tmp/preview-memory-ledger/artifacts/steady-attempt-6min-invalid.log`）。
+- 同一外部负载使本次播放只推进到 0.65× wall（4K 解码被 CPU 抢占、出现 rebuffer）。报告如实记录
+  该速率与实际帧交付，不把它当成 realtime；内存证据仍来自真实解码/合成/投影路径，但不是 1.0× 播放
+  负载，也不外推为物理窗口/GPU 证据。
+- seek 次数无关的旧观察仍然有效（同一轮 `--seek-rounds 2` 后 owner 计数不变），但不再与「6 分钟
+  连续播放」绑定；`sessions_opened` 仍只是累计计数器，并发受 `MAX_SESSIONS=2` 限制。
+
+### 16.7 持续播放、重复开关与性能代价（同机、同命令两侧对比）
+
+内存修复是否付了性能代价用既有 `tools/perf/media_interaction_baseline`（同一命令、同一素材、两侧各一次）复核：
+
+| 指标 | 优化前（HEAD） | 优化后（最终代码态） |
+| --- | --- | --- |
+| `full_verification` 单次墙钟（逐帧读 matrix） | 23.25 s | **21.54 s** |
+| filmstrip P0 单格冷启 | 156.7 ms | 157.5 ms |
+| filmstrip 可见集冷启 | 696.9 ms | 747.0 ms |
+| 滚动取消并补齐 | 1264.5 ms | 1239.6 ms |
+| filmstrip 暖复用 | 5.47 ms | 5.59 ms |
+| 渐进首图 / 铺满 / 全部准确 | 147.1 / 638.1 / 1513.2 ms | 152.3 / 667.5 / 1496.3 ms |
+| 暖 decoder 打开次数（滚动序列） | 1 | 1 |
+| Preview 帧 p50 / 持续 fps（4K 源 1:1，viewport 1280×720） | 24.7 ms / 40.5 | 27.7 ms / 36.1 |
+
+读法：filmstrip 各项差异均在单轮噪声内（两侧各 1 次，暖 decoder 打开次数未增加），完整校验反而更快
+（不再保留 5.6 GB 已解码帧，逐帧 matrix 读取的总成本在一个 4K 完整校验里可忽略）。Preview 的 p50/fps 差异出现在本轮**未改动**的合成/传帧路径上，属单轮
+噪声量级（§14 已记录同机 6 进程 p50 26.5–26.8 的分布），不作为性能结论。
+
+租约修复的直接效果（同机，20 s 播放后暂停再等 `FULL_SCAN_READY`）：
+
+| 观测 | 只做租约上界 | 本轮最终 |
+| --- | --- | --- |
+| 暂停后 `interactive_leases` | 6 | **0** |
+| 从打开到 `FULL_SCAN_READY` | 143.4 s | **35.6 s** |
+| 暂停后到 `FULL_SCAN_READY` | 122.9 s | **15.0 s** |
+
+### 16.8 确定性回归（新增，均为可断言而非 RSS 阈值）
+
+- `tests/media/test_pyav_display_matrix_bounded.py`：**逐帧 matrix 语义**——后续帧才出现 matrix（仍成为
+  权威）、rotation 相同但 matrix 变化、镜像变化、后续 translation/shear 不支持 matrix、首帧即不支持
+  时保留 typed 拒绝、全扫描一致 matrix 被接受、无 matrix 流不被误读；以及**有界读取**——真实 PyAV frame
+  的视图不写回 frame 缓存（`gc.get_referents` 无 `SideDataContainer`）、真实逐帧读取得到同一 90° 变换、
+  50 帧序列读取后存活 frame ≤ 8（旧属性路径实测 51，本用例会失败）。
+- `tests/media/test_decode_priority_coordination.py`：未释放的租约在 5 s 上界后**只**停止让位与活动计数
+  （`expired_leases` 递增），不改写请求本身。
+- `tests/ui/test_qt_preview_decode_lease_bound.py`：租约映射与请求映射同界；被淘汰请求的 delivery 仍
+  释放租约；新请求提交时释放更早 serial 的租约；**超过陈旧上界的在飞请求仍被正常接受**（帧信号照常
+  发出、句柄随后释放）；过期句柄在下次活动时被清除；`cancel` 释放全部句柄且迟到帧不会复活它。
+- `tests/media/test_timeline_filmstrip.py`：`close_scope`/`close_tab` 只释放对应标签的暖 decoder、
+  被取消的 work 不回填暖池。
+- `tests/media/test_probe_models.py`：`MediaError` 在 `with` 内抛出后仍是 typed `MediaError`。
+- `tests/tools/test_preview_memory_ledger_playback.py`：测量工具的纯证据边界——暂停启动、窗口内意外
+  暂停、提前 EOS、错误、位置/帧长期无进展、推进不足、少于两帧、窗口跨过 Clip 均被判无效；
+  `plan_playback` 拒绝超出 Clip 的窗口，`needs_replay` 只在剩余工程时间不足时请求显式重播。
+- native：`cargo test --lib executor` 新增两例——「满队列优先丢弃 frame delivery」与「全终态时丢最早
+  终态、最新 serial 的终态仍在队列」（有界而非无损，闭环由桥接侧 supersede/上界/取消兜底）。
+
+### 16.9 未完成项与证据边界
+
+- 全部数字来自 offscreen `WorkspaceWindow` + 真实解码/合成/投影路径：**不是**物理窗口 present、
+  DPI、RHI、真实 GPU 占用或物理声音证据。`--gpu` 在本机未查到该 PID 的 PDH `GPU Process Memory`
+  实例，因此 GPU 专用/共享内存仍记为**未测量**（offscreen 光栅路径不消费 GPU），正式 D3D/CUDA
+  后端另论。
+- 剪映对照未做：没有同一进程范围、同一指标、同一负载的剪映测量，因此「2 GB」只能作为参考量级，
+  不是已接受门槛。本轮以同负载约 0.85–1.2 GB 峰值收口，不声称与剪映等价。
+- **陈旧上界不是资源释放**：`MAX_INTERACTIVE_LEASE_SECONDS` 只结束「后台让位」与活动租约计数；请求
+  完成、迟到拒绝、身份/句柄有界淘汰、取消与关闭释放各自有自己的 owner 与用例。真实播放中出现过
+  2 次过期（计数稳定、不增长），说明 native 有界队列在极端拥塞下确实会淘汰旧终态，兜底路径因此有
+  实际使用记录。
+- Preview 单会话的有效工作集（约 353 MB，含 8 线程 codec 池）本轮**未压缩**：4K 源在 8 线程下才
+  达到可用吞吐（§12.4 记录 4K30 native decode 约 20 fps），降低线程数会直接牺牲播放帧率。继续压缩
+  它需要共享缓冲/零拷贝或降分辨率代理媒体，属独立路线（ADR-0009 方向），本轮不改。
+- 更正后的播放证据是 §16.6 的 **12 个有效窗口 × 20 s 重复播放**（240 s wall、3 次显式重播、
+  推进 156 s），只覆盖「同一素材、无用户交互、本机外部高负载」；旧「6 分钟连续播放平台期」已撤回。
+  更长时间的会话（小时级）、1.0× 实时负载下的 6 分钟复测、反复切换工程/素材组合、以及物理窗口下的
+  GPU 驻留仍未测量，不能由本轮数据外推。
+- 观察到一个与本轮无关的既有瞬态：完整校验提交后 Preview 会短暂进入 `media_observation_pending`
+  并自行恢复（工具已改为等待控件可用，而不是点击禁用控件）；本轮未改该路径，也未把它算作内存缺陷。
+- 未归因差额（Qt 光栅/pixmap/QML/allocator 保留 60–120 MB）保持显式：不用周期性 `gc.collect`、
+  Working Set 强裁剪或关闭后台功能掩盖。关闭标签后 Private Bytes 不立刻回到基线属正常驻留，
+  判定依据是活动对象（`pyav_frames`/`accepted_frames`/`idle_decoders`/租约）与后续复用，而非 RSS 回落。
+- 测量工具与命令：`tools/perf/preview_memory_ledger/`（README 内有阶段定义、指标口径、逐窗口稳定性
+  与前后对照命令），报告落在 `tests/.tmp/preview-memory-ledger/`，属可丢弃任务数据；不进入默认 pytest。

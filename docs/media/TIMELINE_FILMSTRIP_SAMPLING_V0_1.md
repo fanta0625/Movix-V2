@@ -158,6 +158,7 @@ display_width_pixels, display_height_pixels, implementation_revision
 - `subscribe_batch(requests, continuation)` 把同一 stream/offset/transform 组的 miss 合并为**一个 work**，
   一个 decoder 顺序解码；cache 命中立即以 `READY` 交付（fire-and-forget，不阻塞订阅方）。一个 work 内的 identity 按 `source_presentation_time` 升序解码，使前向解码游程可以继续；交付仍逐 subscription 绑定各自 identity 与接受权，与订阅顺序无关。
 - 暖 decoder 复用：owner 保留最多 `max_idle_decoders`（默认 2，可配置为 0 关闭）个已完成 work 的已打开 decoder，按 `VideoSampleSource`（target/binding/revision signature/offset/display transform）索引。下一次同源 work 取用前在该 worker 线程重新验证当前文件 revision 并重绑当前 work 的 cancel port；验证失败或取消中的项直接关闭并新建 decoder，不使 work 失败、不继承上一 work 的取消。owner `close` 关闭全部保留的 decoder。复用不改变样本身份、缓存键或接受权，只减少容器打开与流事实校验次数。
+- 暖 decoder 的生命周期属于**造成它的观察范围**（2026-11-06 起）：owner 记录每个保留 decoder 最近一次 work 的 `MediaObservationScope` 集合，`close_scope(scope)` 只为该 scope 释放，`close_tab(tab_id)` 释放该标签记录的全部保留 decoder（tab 身份永不复用，因此不会误关其他标签仍在用的 decoder）。被取消/失效的 work（`cancel_event` 已置）**不回填**暖池：否则在标签关闭后到达的收尾 work 会把 decoder 重新放回一个已无消费者的池里。理由与实测：一个 4K 暖 decoder 约占用 170 MiB（codec 线程帧池 + pending/previous 帧），只按数量设上限会让它超出造成它的标签的生命周期；证据见[优化计划 §16](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#16-4k-播放内存调查与修复2026-11-06-交付)。
 - work 按 identity 去重：同一 identity 已在飞行且尚未解码时，新订阅者附着在同一 work 上；已解码则命中 cache。
   附着同时**提升该 work 的秩**：新订阅者要求更高优先级或渐进阶段时，work 改用自己的新 `(phase, priority)`
   重新入队、开启未完成的临时图阶段，并（不再是最低优先级时）退出预取语义（不再申请后台回合）。
@@ -191,7 +192,15 @@ display_width_pixels, display_height_pixels, implementation_revision
   交互租约；预取（P2）work 与代表缩略图在解码前先申请后台回合，有交互租约时最多等待
   `DEFAULT_BACKGROUND_TURN_WAIT_SECONDS`（0.25 s）再继续，因此长时间播放只降低后台速率而不会让完整校验
   永久停滞。物理 `FULL_SCAN` 同样每 15 帧申请一次后台回合。租约是运行期状态，不进入 Project、history、
-  dirty、revision、observation 或任何 leaf 状态。同机 120 s 可见窗口 10 个 cell 的复测：空闲首图
+  dirty、revision、observation 或任何 leaf 状态。租约本身也**有界**（2026-11-06 起）：每个租约带取得时间，
+  超过 `MAX_INTERACTIVE_LEASE_SECONDS`（5 s）仍未释放即视为过期，`wait_for_background_decode_turn` 不再
+  为它让位且 `decode_priority_snapshot()` 不再把它算作活动租约（另计 `expired_leases`）。生产帧需求的
+  刷新间隔是数十毫秒，因此真实交互不受影响；这条上界只保证**任何**丢失的释放路径都不能让完整校验
+  永久减速。Preview 的 Qt 桥同时只保留最新一次 authoritative 请求的租约（更早的 serial 在提交时即释放），
+  因为执行器是 latest-wins、旧 serial 永远不会成为显示帧。**陈旧上界只结束后台让位与活动计数**，不取消
+  也不释放请求或解码器：请求完成、迟到拒绝、身份/句柄有界淘汰与取消/关闭释放各有独立 owner；native 有界
+  delivery 队列满时优先丢 frame delivery，全为终态时丢最早终态（最新 serial 的终态仍留在队列），因此这里
+  是「有界 + 有上界兜底」而不是「无损保证」。同机 120 s 可见窗口 10 个 cell 的复测：空闲首图
   153.6–159.4 ms / 铺满 642.8–671.7 ms，并发真实 `FULL_SCAN` 时首图 177.6–206.1 ms / 铺满
   786.4–902.8 ms，均满足 ≤300 ms 与 ≤1 s（见优化计划 §13.2/§13.3）。
 - 优先级与阶段排序（2026-11-05 修订）：`TimelineFilmstripSampleRequest.priority` 取闭合

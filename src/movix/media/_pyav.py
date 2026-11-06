@@ -372,13 +372,17 @@ def _probe_video(
                         "matrix": getattr(frame, "colorspace", None),
                         "range": getattr(frame, "color_range", None),
                     }
-                frame_matrix = _frame_display_matrix(frame, header.container_stream_index)
+                frame_matrix = _frame_display_matrix(
+                    frame, header.container_stream_index
+                )
                 if frame_matrix is not None:
                     if matrix is not None and matrix != frame_matrix:
                         raise _media_error(
                             "unsupported_display_transform",
                             "Video stream exposes conflicting display matrices",
-                            container_stream_index=header.container_stream_index,
+                            container_stream_index=(
+                                header.container_stream_index
+                            ),
                         )
                     matrix = frame_matrix
 
@@ -656,8 +660,25 @@ def _classify_cadence(
 
 
 def _frame_display_matrix(frame: Any, stream_index: int) -> bytes | None:
+    """Read one decoded frame's display matrix with bounded memory.
+
+    ``Frame.side_data`` caches a ``SideDataContainer`` on the frame, and that
+    container holds the frame again, so every frame read through the property
+    becomes part of a reference cycle only the cyclic garbage collector can
+    free.  For 4K material one such frame is about 12 MiB, so reading side data
+    on a whole verification scan (this module's ``FULL_SCAN``) retained several
+    gigabytes of decoded frames until a generation-2 collection happened to run.
+
+    The same view is therefore constructed directly, once per frame, and dropped
+    with the loop iteration: ``_fresh_side_data_view`` returns a view PyAV never
+    stores on the frame, so the frame and its buffers are released by reference
+    counting as soon as the scan moves on.  The evidence read here is still the
+    raw per-frame FFmpeg side data, so per-frame matrix conflicts and
+    unsupported transforms are detected exactly as before.
+    """
+
     matrices: list[bytes] = []
-    for side_data in getattr(frame, "side_data", ()):
+    for side_data in _frame_side_data(frame):
         side_type = getattr(side_data, "type", None)
         if getattr(side_type, "name", None) != "DISPLAYMATRIX":
             continue
@@ -678,6 +699,49 @@ def _frame_display_matrix(frame: Any, stream_index: int) -> bytes | None:
             container_stream_index=stream_index,
         )
     return matrices[0]
+
+
+_SIDE_DATA_CONTAINER: Any = None
+_SIDE_DATA_CONTAINER_RESOLVED = False
+
+
+def _fresh_side_data_view(frame: Any) -> Any:
+    """Return PyAV's side-data view for ``frame`` without caching it there.
+
+    PyAV exposes the view class publicly (``av.sidedata.sidedata.
+    SideDataContainer``) and its constructor takes the owning frame, which is
+    exactly what the caching property builds internally.  Constructing it here
+    keeps the view out of the frame's own attribute cache, so no reference cycle
+    is created and consumed frames die by reference counting.
+
+    A frame that is not a PyAV frame (a duck-typed test double) is reported as
+    ``None``; the caller then reads the plain ``side_data`` attribute.
+    """
+
+    global _SIDE_DATA_CONTAINER, _SIDE_DATA_CONTAINER_RESOLVED
+    if not _SIDE_DATA_CONTAINER_RESOLVED:
+        _SIDE_DATA_CONTAINER_RESOLVED = True
+        try:
+            module = import_module("av.sidedata.sidedata")
+        except ModuleNotFoundError:
+            module = None
+        if module is not None:
+            _SIDE_DATA_CONTAINER = getattr(module, "SideDataContainer", None)
+    if _SIDE_DATA_CONTAINER is None:
+        return None
+    try:
+        return _SIDE_DATA_CONTAINER(frame)
+    except TypeError:
+        return None
+
+
+def _frame_side_data(frame: Any) -> Any:
+    """Iterate one frame's side data with bounded memory (see above)."""
+
+    view = _fresh_side_data_view(frame)
+    if view is not None:
+        return view
+    return getattr(frame, "side_data", ())
 
 
 def _display_transform(

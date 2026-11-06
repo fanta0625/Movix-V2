@@ -350,3 +350,27 @@ def test_probe_rejects_offset_not_normalized_to_earliest_stream_start() -> None:
         )
 
     assert raised.value.code == "media_probe_failed"
+
+
+def test_media_error_stays_typed_when_raised_inside_a_context_manager() -> None:
+    """The exception protocol must not replace the typed media failure.
+
+    ``contextlib`` re-raises a value leaving a ``with`` block and assigns
+    ``__traceback__``; a frozen dataclass exception that refuses that field
+    turns every media failure raised inside a context manager into a
+    ``FrozenInstanceError``.
+    """
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def guard():
+        yield
+
+    with pytest.raises(MediaError) as raised:
+        with guard():
+            raise MediaError(code="media_decode_failed", message="decode broke")
+
+    assert raised.value.code == "media_decode_failed"
+    assert raised.value.message == "decode broke"
+    assert raised.value.__traceback__ is not None
