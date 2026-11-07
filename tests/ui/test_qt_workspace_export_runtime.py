@@ -4,6 +4,7 @@ import ast
 import time
 import threading
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,26 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 import movix.media.observation_owner as observation_owner
 from movix.app import ExportStartCommandPayload
+from movix.core import (
+    ContainerStreamBinding,
+    ExpectedMediaBaseline,
+    FrameRate,
+    MediaValidationFailure,
+    MediaValidationRecord,
+    MediaValidationState,
+    PhysicalStreamSignature,
+    ProgramCanvas,
+    ProgramSettings,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
+    VideoStream,
+)
+from movix.core._clip import Clip, ClipCompositing, VideoElement
 from movix.export import (
     ExportArtifact,
     ExportArtifactKind,
@@ -25,9 +46,11 @@ from movix.export import (
 )
 from movix.media import (
     AssetUnavailableMedia,
+    CadenceProbeMode,
     MediaObservationOwner,
     MediaObservationOutcome,
     MediaObservationReason,
+    local_media_target,
 )
 from movix.ui.qt import ExportPanel
 from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
@@ -1764,5 +1787,286 @@ def test_runtime_retry_with_unobservable_payload_is_structured_and_clean(
     finally:
         if not runtime.is_closed:
             runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def _quick_baseline() -> ExpectedMediaBaseline:
+    """The persisted quick facts of a provisional Asset (no proven cadence)."""
+
+    return ExpectedMediaBaseline(
+        "lightweight_file_stream.v0.1",
+        "inode:1",
+        10,
+        20,
+        (
+            PhysicalStreamSignature(
+                0,
+                11,
+                StreamKind.VIDEO,
+                Fraction(1, 90_000),
+                Time.zero(),
+                Time.zero(),
+                Time.seconds(1),
+                VideoFrameRateMode.UNKNOWN,
+                None,
+                VideoDisplayTransform(),
+                1_920,
+                1_080,
+                Fraction(1, 1),
+                None,
+            ),
+        ),
+    )
+
+
+def _provisional_project(
+    *,
+    validation: MediaValidationRecord | None = None,
+) -> Project:
+    project = Project.create(
+        name="Provisional export",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            FrameRate(25, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="export-provisional-project",
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
+    )
+    asset = project.add_asset(
+        asset_id="asset-1",
+        name="Camera",
+        semantic_media_target=local_media_target(
+            str(Path.cwd() / "media" / "provisional.mov")
+        ),
+        expected_media_baseline=_quick_baseline(),
+        streams=(
+            VideoStream(
+                id="video-1",
+                duration=Time.seconds(1),
+                frame_rate=None,
+                frame_rate_mode=VideoFrameRateMode.UNKNOWN,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+            ),
+        ),
+        validation=(
+            MediaValidationRecord.pending(FrameRate(25))
+            if validation is None
+            else validation
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    element = VideoElement(
+        "video-clip-1-element",
+        asset.id,
+        asset.streams[0].id,
+        TimeRange(Time.zero(), Time.seconds(1)),
+        TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    editor.insert_clip(
+        track.id,
+        Clip(
+            "video-clip-1",
+            "video-clip-1",
+            TimeRange(Time.zero(), Time.seconds(1)),
+            (element,),
+            primary_element_id=element.id,
+            compositing=ClipCompositing(),
+        ),
+    )
+    return project
+
+
+def _provisional_runtime(tmp_path, monkeypatch, project=None):
+    """Build the export runtime for a provisional Asset.
+
+    Every observation request is recorded. The quick index is answered from the
+    persisted quick facts; a whole-file ``FULL_SCAN`` request fails the test
+    instead of silently waiting for the background verification.
+    """
+
+    parent = QWidget()
+    project = _provisional_project() if project is None else project
+    _project, session = stage_session(
+        suffix="export-provisional",
+        project=project,
+    )
+    backend = FakeExportBackend(auto_complete=False)
+    owner = MediaObservationOwner()
+    panel = ExportPanel(parent)
+    runtime = _WorkspaceExportRuntime(
+        tab_id="tab-export-provisional",
+        session_id="session-export-provisional",
+        runtime_id="runtime-export-provisional",
+        runtime_generation=0,
+        project=project,
+        project_revision=0,
+        session=session,
+        project_path=(tmp_path / "project.movix").resolve(),
+        panel=panel,
+        parent=parent,
+        command_callback=lambda _command_id: None,
+        observation_callback=lambda *_args: True,
+        observation_owner=owner,
+        diagnostics_observer=None,
+        backend=backend,
+    )
+    modes: list[CadenceProbeMode] = []
+
+    def observe(*_args, cadence_probe_mode=CadenceProbeMode.FULL_SCAN, **_kwargs):
+        modes.append(cadence_probe_mode)
+        assert cadence_probe_mode is not CadenceProbeMode.FULL_SCAN, (
+            "Export must not request a whole-file cadence scan"
+        )
+        asset = project.get_asset("asset-1")
+        return observed(asset, signature=_quick_baseline())
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe)
+    return parent, project, runtime, backend, owner, modes
+
+
+def test_provisional_media_exports_without_requesting_a_full_scan(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, _project, runtime, backend, owner, modes = _provisional_runtime(
+        tmp_path,
+        monkeypatch,
+    )
+    target = (tmp_path / "provisional.mp4").resolve()
+
+    try:
+        _observation, job_id, error = runtime.start_export(_payload(target))
+
+        assert error is None
+        assert job_id is not None
+        assert modes == [CadenceProbeMode.NONE]
+        assert len(backend.requests) == 1
+        backend.complete(job_id)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED
+        )
+        runtime.pump()
+        assert runtime.coordinator.state.status is ExportStatus.COMPLETED
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_retry_of_provisional_media_is_admitted_by_the_quick_index(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, _project, runtime, backend, owner, modes = _provisional_runtime(
+        tmp_path,
+        monkeypatch,
+    )
+    target = (tmp_path / "retry-provisional.mp4").resolve()
+
+    try:
+        _observation, first_job, error = runtime.start_export(_payload(target))
+        assert error is None
+        assert first_job is not None
+        backend.fail(
+            first_job,
+            ExportBackendError(
+                ExportBackendErrorCode.ENCODE_FAILED,
+                "encoder failed",
+                ExportPhase.RENDER,
+            ),
+        )
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.ERROR
+        )
+        runtime.pump()
+
+        _observation, second_job, error = runtime.retry_export(_payload(target))
+
+        assert error is None
+        assert second_job is not None and second_job != first_job
+        assert CadenceProbeMode.FULL_SCAN not in modes
+        assert len(backend.requests) == 2
+        backend.complete(second_job)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED
+        )
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_failed_media_that_only_lacks_cadence_still_exports(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """A durable failure about whole-file cadence is not an Export blocker."""
+
+    _app()
+    project = _provisional_project(
+        validation=MediaValidationRecord.failed(
+            MediaValidationFailure.CADENCE_EVIDENCE_INCOMPLETE
+        )
+    )
+    parent, _project, runtime, backend, owner, modes = _provisional_runtime(
+        tmp_path,
+        monkeypatch,
+        project=project,
+    )
+    target = (tmp_path / "failed-cadence.mp4").resolve()
+
+    try:
+        _observation, job_id, error = runtime.start_export(_payload(target))
+
+        assert error is None
+        assert job_id is not None
+        assert CadenceProbeMode.FULL_SCAN not in modes
+        assert project.get_asset("asset-1").validation.state is (
+            MediaValidationState.FULL_SCAN_FAILED
+        )
+        assert len(backend.requests) == 1
+        backend.complete(job_id)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED
+        )
+    finally:
+        runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_failed_media_that_cannot_be_consumed_still_blocks_export(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    project = _provisional_project(
+        validation=MediaValidationRecord.failed(
+            MediaValidationFailure.BINDING_MISMATCH
+        )
+    )
+    parent, _project, runtime, backend, owner, _modes = _provisional_runtime(
+        tmp_path,
+        monkeypatch,
+        project=project,
+    )
+    target = (tmp_path / "blocked.mp4").resolve()
+
+    try:
+        _observation, job_id, error = runtime.start_export(_payload(target))
+
+        assert job_id is None
+        assert error is not None
+        assert error.code == "media_validation_failed"
+        assert backend.requests == ()
+    finally:
+        runtime.close()
         owner.close()
         parent.deleteLater()

@@ -9,7 +9,7 @@ compares them.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from stat import S_ISREG
@@ -537,7 +537,10 @@ def compare_media_revision_signatures(
         mismatches.append(MediaBaselineMismatchCode.STREAM_SET_CHANGED)
     common_indexes = set(expected_by_index).intersection(observed_by_index)
     if any(
-        expected_by_index[index] != observed_by_index[index]
+        not _physical_stream_signatures_match(
+            expected_by_index[index],
+            observed_by_index[index],
+        )
         for index in common_indexes
     ):
         mismatches.append(MediaBaselineMismatchCode.STREAM_FACT_CHANGED)
@@ -553,6 +556,35 @@ def compare_media_revision_signatures(
         purpose,
         tuple(value for value in _MISMATCH_ORDER if value in mismatches),
     )
+
+
+def _physical_stream_signatures_match(
+    expected: PhysicalStreamSignature,
+    observed: PhysicalStreamSignature,
+) -> bool:
+    """Compare one persisted stream signature with a fresh observation.
+
+    A quick index proves no cadence at all: its video ``frame_rate_mode`` is
+    ``unknown`` and ``frame_rate`` is ``None``. Unproven cadence can never
+    contradict a proven one, so the cadence fields are excluded from that
+    comparison; every other physical fact (identity, timing, display, raster,
+    pixel aspect, sample rate, channel count) must still be identical. A
+    proven cadence on both sides, or on the persisted side only, is always
+    compared exactly.
+    """
+
+    if expected == observed:
+        return True
+    if (
+        observed.frame_rate_mode is VideoFrameRateMode.UNKNOWN
+        and observed.frame_rate is None
+    ):
+        return replace(
+            observed,
+            frame_rate_mode=expected.frame_rate_mode,
+            frame_rate=expected.frame_rate,
+        ) == expected
+    return False
 
 
 def _adapt_stream(stream: object) -> PhysicalStreamSignature:

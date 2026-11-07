@@ -959,11 +959,22 @@ class _VideoSegmentSession:
             self._stream,
             binding,
         )
+        # The declared stream duration is an approved header fact; it bounds
+        # how far the final decoded frame may legitimately stand in for later
+        # program times. It is never used to decide which frame owns a PTS.
+        self._physical_end = (
+            None
+            if source.stream_duration is None
+            else self._physical_first.to_fraction()
+            + source.stream_duration.to_fraction()
+        )
         self._frames: Iterator[Any] | None = None
         self._previous: Any | None = None
         self._previous_time: Fraction | None = None
+        self._previous_duration: Fraction | None = None
         self._next: Any | None = None
         self._next_time: Fraction | None = None
+        self._attributes: tuple[object, ...] | None = None
         self._converter: _Rgb24LayerConverter | None = None
 
     def render(self, sample_time: Time) -> _DecodedLayer:
@@ -986,6 +997,16 @@ class _VideoSegmentSession:
                     diagnostics=(str(error),),
                 ) from error
         selected = self._select_at(physical_target)
+        attributes = _frame_attribute_signature(selected)
+        if self._attributes is None:
+            self._attributes = attributes
+        elif attributes != self._attributes:
+            raise _export_backend_error(
+                ExportBackendErrorCode.SOURCE_ATTRIBUTE_CHANGED,
+                "Consumed source frames change an unsupported stream attribute",
+                ExportPhase.RENDER,
+                path=str(self._path),
+            )
         if self._converter is None:
             observation = _source_color_observation(selected, self._stream)
             confirmed = _confirmed_source_color_fields(
@@ -1010,11 +1031,23 @@ class _VideoSegmentSession:
         )
 
     def _select_at(self, target: Fraction) -> Any:
+        """Return the decoded frame whose presentation time owns ``target``.
+
+        Selection is a pure real-PTS zero-order hold: the latest decoded frame
+        at or before the target owns it, so legal variable frame intervals are
+        never treated as missing frames. Reaching the end of the bound stream is
+        different: if the target is not backed by any decoded frame interval or
+        the approved declared duration, the source cannot supply the consumed
+        range and the job fails typed instead of repeating the final frame
+        indefinitely.
+        """
+
         assert self._frames is not None
         while self._next_time is None or self._next_time <= target:
             if self._next is not None:
                 self._previous = self._next
                 self._previous_time = self._next_time
+                self._previous_duration = _frame_duration(self._next)
             try:
                 candidate = next(self._frames)
             except StopIteration:
@@ -1035,6 +1068,8 @@ class _VideoSegmentSession:
         if self._next_time == target and self._next is not None:
             return self._next
         if self._previous is not None and self._previous_time is not None:
+            if self._next is None:
+                self._require_target_is_backed(target)
             return self._previous
         if self._next is not None and self._next_time == target:
             return self._next
@@ -1044,6 +1079,37 @@ class _VideoSegmentSession:
             ExportPhase.RENDER,
             details={"target": target},
         )
+
+    def _require_target_is_backed(self, target: Fraction) -> None:
+        """Reject a consumed range that the ended source cannot supply."""
+
+        bounds: list[Fraction] = []
+        if (
+            self._previous_time is not None
+            and self._previous_duration is not None
+        ):
+            bounds.append(self._previous_time + self._previous_duration)
+        if self._physical_end is not None:
+            bounds.append(self._physical_end)
+        if bounds:
+            backed_until = min(bounds)
+        elif self._previous_time is not None:
+            # No declared duration and no frame duration: only the frame's own
+            # presentation time is provable, so any hold beyond it is unproven.
+            backed_until = self._previous_time
+        else:
+            return
+        if target > backed_until + self._time_base:
+            raise _export_backend_error(
+                ExportBackendErrorCode.SOURCE_EOF_EARLY,
+                "Bound video source ended before the consumed range",
+                ExportPhase.RENDER,
+                path=str(self._path),
+                details={
+                    "target": str(target),
+                    "backed_until": str(backed_until),
+                },
+            )
 
     def close(self) -> None:
         _close_after_failure(self._container)
@@ -2049,6 +2115,47 @@ def _frame_presentation_time(frame: Any) -> Fraction:
             ExportPhase.RENDER,
         )
     return Fraction(frame.pts) * Fraction(frame.time_base)
+
+
+def _frame_duration(frame: Any) -> Fraction | None:
+    """The frame's own presentation interval, when the stream states one.
+
+    PyAV initializes ``VideoFrame.duration`` to ``0`` when the decoder provides
+    no per-frame duration, so a non-positive value means "unknown", never a
+    zero-length interval: it must not tighten the provable source end.
+    """
+
+    duration = getattr(frame, "duration", None)
+    time_base = getattr(frame, "time_base", None)
+    if duration is None or time_base is None:
+        return None
+    try:
+        value = Fraction(duration)
+    except (TypeError, ValueError):
+        return None
+    if value <= 0:
+        return None
+    return value * Fraction(time_base)
+
+
+def _frame_attribute_signature(frame: Any) -> tuple[object, ...]:
+    """The per-frame facts one output job cannot silently renegotiate.
+
+    Geometry, pixel layout and color signaling describe the decoded source
+    raster the single backend converted on the first consumed frame. A change
+    inside the consumed range is a typed failure instead of a silently mixed
+    output.
+    """
+
+    return (
+        frame.width,
+        frame.height,
+        getattr(frame.format, "name", str(frame.format)),
+        getattr(frame, "color_primaries", None),
+        getattr(frame, "color_trc", None),
+        getattr(frame, "colorspace", None),
+        getattr(frame, "color_range", None),
+    )
 
 
 def _positive_fraction(value: Any, field: str) -> Fraction:

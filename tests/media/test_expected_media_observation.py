@@ -610,6 +610,52 @@ def test_each_physical_stream_fact_change_is_typed(
     )
 
 
+def test_quick_index_cadence_absence_is_not_a_stream_fact_change() -> None:
+    """An index-only observation proves no cadence and contradicts none."""
+
+    persisted = _baseline()
+    video = persisted.physical_streams[0]
+    quick = _baseline(
+        streams=(
+            replace(
+                _video(),
+                frame_rate_mode=VideoFrameRateMode.UNKNOWN,
+                frame_rate=None,
+            ),
+            _audio(),
+        )
+    )
+    result = observation.compare_media_revision_signatures(
+        _expected(persisted),
+        _observed(quick),
+        purpose=observation.MediaComparisonPurpose.CONSUMPTION,
+    )
+    assert isinstance(result, observation.MediaBaselineMatch)
+
+    # Every other physical fact is still compared exactly.
+    changed = _baseline(
+        streams=(
+            replace(
+                _video(),
+                frame_rate_mode=VideoFrameRateMode.UNKNOWN,
+                frame_rate=None,
+                coded_width_pixels=1_280,
+            ),
+            _audio(),
+        )
+    )
+    mismatch = observation.compare_media_revision_signatures(
+        _expected(persisted),
+        _observed(changed),
+        purpose=observation.MediaComparisonPurpose.CONSUMPTION,
+    )
+    assert isinstance(mismatch, observation.MediaBaselineChanged)
+    assert mismatch.mismatches == (
+        observation.MediaBaselineMismatchCode.STREAM_FACT_CHANGED,
+    )
+    assert video.frame_rate_mode is VideoFrameRateMode.CONSTANT
+
+
 @pytest.mark.parametrize("indexes", [(0,), (0, 1, 2)])
 def test_stream_add_remove_is_stream_set_change(indexes: tuple[int, ...]) -> None:
     expected = _baseline()

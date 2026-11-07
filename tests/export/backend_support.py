@@ -57,6 +57,7 @@ def make_backend_project(
     effects: tuple[ClipEffect, ...] = (),
     speed: Fraction = Fraction(1),
     lut: object | None = None,
+    validation: object | None = None,
  ) -> tuple[Project, str]:
     project = Project.create(
         name="Backend",
@@ -108,6 +109,7 @@ def make_backend_project(
             str((MEDIA_ROOT / media_name).resolve())
         ),
         streams=tuple(streams),
+        validation=validation,
     )
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)

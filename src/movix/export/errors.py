@@ -51,6 +51,8 @@ class ExportBackendErrorCode(str, Enum):
     ENCODER_OPEN_FAILED = "export_encoder_open_failed"
     OPTION_REJECTED = "export_option_rejected"
     TIMESTAMP_VIOLATION = "export_timestamp_violation"
+    SOURCE_EOF_EARLY = "export_source_eof_early"
+    SOURCE_ATTRIBUTE_CHANGED = "export_source_attribute_changed"
     FRAME_COUNT_MISMATCH = "export_frame_count_mismatch"
     ENCODE_FAILED = "export_encode_failed"
     MUXER_WRITE_FAILED = "export_muxer_write_failed"

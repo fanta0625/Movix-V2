@@ -374,7 +374,7 @@ Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久
 | Timeline 放置/移动/普通 trim/filmstrip | 可用（不声明 verified） | 可用 | 可用 |
 | Preview（`ON_DEMAND_PTS`，见 §10.3） | 可用：唯一生产解码会话按真实 PTS 播放，并显示 `Verifying media` | 完整路径 | 阻塞 `media_validation_failed` |
 | Preview（`REQUIRE_FULL_SCAN`） | 阻塞 `media_validation_pending` | 完整路径 | 阻塞 `media_validation_failed` |
-| Export / Burn-in / delivery | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
+| Export / Burn-in / delivery（`CONSUMED_RANGE_PTS`，见 §9.7a） | 可用：只做 quick index 预检，导出时按真实 PTS 验证实际消费区间 | 可用（quick index，不再重扫） | 按 `failure` token 分流：见 §9.7a |
 | 转场 handle 精确 admission（`_inspect_transition_media`，含 Paste 转场） | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
 
 输入颜色不是本节的证据等级：颜色 admission 由 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)
@@ -383,10 +383,53 @@ Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久
 不得把其中一个当成另一个的替代。
 
 Preview/Export 门禁由共享 `movix.preflight` 在 Program 消费者 evidence 上执行
-（`ProgramAssetEvidence.validation` 与消费者声明的 `ProvisionalMediaPolicy`）。除正式 Preview 外
-所有消费者使用 `REQUIRE_FULL_SCAN`，因此 Export、Delivery、Burn-in 与精确转场 handle 得到同一
-typed 原因；精确转场 handle 另由 app 的 `_inspect_transition_media` 在请求任何 handle 取帧前以
-同一状态拒绝。Timeline 的 provisional 媒体卡片显示 `unverified`，不把 quick 事实写成 `match`。
+（`ProgramAssetEvidence.validation` 与消费者声明的 `ProvisionalMediaPolicy`）。预览的受限路线用
+`REQUIRE_FULL_SCAN` 表示，Export/Delivery/Burn-in 用 `CONSUMED_RANGE_PTS`（§9.7a），精确转场 handle
+仍用 `REQUIRE_FULL_SCAN`；`ON_DEMAND_PTS` 只允许 `ConsumerKind.PREVIEW` 声明，`CONSUMED_RANGE_PTS`
+只允许 `ConsumerKind.EXPORT` 声明，装配与求值两侧都校验这一配对。精确转场 handle 另由 app 的
+`_inspect_transition_media` 在请求任何 handle 取帧前以同一状态拒绝。Timeline 的 provisional 媒体卡片
+显示 `unverified`，不把 quick 事实写成 `match`。
+
+### 9.7a 导出证据规则（2026-11-07 交付）
+
+导出不为准入扫描整段素材。唯一的导出证据规则是：**准入只证明与本次导出需求相关的当前事实，
+实际消费的区间在渲染时按真实 PTS 证明，完整成功后才原子发布。**它由同一份
+`movix.preflight` 证据与唯一 PyAV backend 执行，不是第二路线或降级兼容路径。
+
+准入（§9.7 的 `CONSUMED_RANGE_PTS`）：
+
+- 每份被引用 Asset 仍需 fresh `MediaObservation`（quick index）：文件可访问、revision、stream table
+  与精确 binding、首 presentation time、声明 duration、coded raster、PAR、display transform、
+  颜色事实、采样率/声道。cadence 不是导出需求：quick index 的 `frame_rate_mode=unknown` /
+  `frame_rate=None` 保持原样，既不伪造 `FULL_SCAN_READY`，也不把 header 声明当作已证明 cadence。
+- `FULL_SCAN_READY` 的 Asset 也用 quick index 复核，不再为准入重扫整段；`compare_media_revision_signatures`
+  只在**观察侧**没有 cadence 证据时跳过 cadence 字段比较，其余物理事实仍逐值比较。
+- `FULL_SCAN_PENDING` 不阻塞导出。
+- `FULL_SCAN_FAILED` 按持久 `failure` token 分流，不一律放行也不一律阻塞：
+
+| 失败 token | 对 `CONSUMED_RANGE_PTS` 的含义 | 导出 |
+| --- | --- | --- |
+| `location_unsupported`、`media_file_missing`、`media_access_denied`、`media_not_file`、`media_open_failed`、`media_probe_failed`、`media_dependency_missing` | 源本身不可读，bounded 消费同样不可能 | 阻塞 `media_validation_failed` |
+| `binding_mismatch` | 保存的 binding 在文件中找不到，导出同样只能按该 binding 取帧 | 阻塞 `media_validation_failed` |
+| `observation_changed` | 完整扫描与文件变化竞争，没有持久的文件结论 | 放行；导出仍要求自己的 fresh observation 与 revision 一致 |
+| `cadence_evidence_incomplete` | 只表示拿不到全片 cadence 证据 | 放行 |
+| `validation_incompatible_with_edits` | 只表示全片 cadence 与既有 Clip 边界无法共存 | 放行；导出按既有 Clip 边界与真实 PTS 取帧 |
+| 无 token（历史/未知） | 无法分类 | 保守阻塞 |
+
+放行不等于“媒体完整有效”：持久 `FULL_SCAN_FAILED` 记录、Media Panel 的失败投影与后台/显式 Retry
+全部保留，导出成功也不改写 Asset、Stream、baseline、Clip、history、dirty 或 revision。
+
+执行期（唯一 backend）：每个输出帧解析到精确 source time（`Clip` conform/`time_map`/`source_range`
+结果）再加该源的首 presentation time，按真实 PTS 选择拥有该时刻的帧（zero-order hold），因此合法
+VFR 间隔不会被误判为缺帧。cadence 未证明的源不做 source frame index 贴合，`source_frame` 保持
+`None`；已证明 cadence 的源保持原有 nearest-frame 贴合。区间内的解码失败、缺失 PTS/time base、
+非单调 PTS、帧几何/像素格式/颜色信号的区间内变化、文件缺失或 revision 变化、以及需求超出可证明
+源结尾，都是 typed 失败且不发布残缺成品；不存在的帧不会被“重复最后一帧”掩盖。可证明结尾与
+“未知帧时长”（缺失、PyAV 默认 0 与其他非正值都不算零长度区间证据）的精确定义见
+[Export Backend §6.1](../export/EXPORT_BACKEND_V0_1.md)。
+
+预览（§10.3 `ON_DEMAND_PTS`）与精确转场 handle admission（`REQUIRE_FULL_SCAN`）的语义不变。
+后台完整校验仍按 §9.3 在导入后自动进行；本规则只取消它对导出准入的前置性质。
 
 ### 9.8 公共 API 增量
 
@@ -472,16 +515,17 @@ Project revision 反复整片解码。重试期间持久状态不伪造成 `PEND
 Preview 等待完整校验，「可播放时间」就是整个编辑体验的主要差距，因此本批按数据放宽 Preview 门禁：
 
 - 共享 preflight 的 `ProgramConsumerPreflightRequest` 增加闭合策略 `ProvisionalMediaPolicy`：
-  `REQUIRE_FULL_SCAN`（默认）与 `ON_DEMAND_PTS`。
-- 只有 `ConsumerKind.PREVIEW` 可以声明 `ON_DEMAND_PTS`（装配期校验，其他 consumer 声明即拒绝）。
-  在该策略下 `FULL_SCAN_PENDING` 不再阻塞 Preview，`FULL_SCAN_FAILED` 仍然阻塞所有消费者。
+  `REQUIRE_FULL_SCAN`（默认）、`ON_DEMAND_PTS` 与后续 §9.7a 交付的 `CONSUMED_RANGE_PTS`。
+- 只有 `ConsumerKind.PREVIEW` 可以声明 `ON_DEMAND_PTS`，只有 `ConsumerKind.EXPORT` 可以声明
+  `CONSUMED_RANGE_PTS`（装配期与求值期校验，其他 consumer 声明即拒绝）。
+  在该策略下 `FULL_SCAN_PENDING` 不再阻塞 Preview，`FULL_SCAN_FAILED` 仍然阻塞 Preview。
 - `ON_DEMAND_PTS` 的含义不是降低事实标准，而是**改用运行时验证**：Preview 只用已确认 binding
   打开唯一生产解码会话，逐帧按真实 presentation time 求值（`movix.media.preview_video` 返回被选帧
   的实际 `presentation_time`），从不把 header 声明当作 cadence；解码失败、binding 不符或文件
   revision 变化都是既有 typed 失败，不会静默播出。
-- Preview 的 observation 批次对 `FULL_SCAN_READY` 素材仍要求 `FULL_SCAN` 证据（与 Export/Program
-  语义同源），只有非 READY 素材使用 quick 证据；装配期同时拒绝「已 READY 却只有 quick 证据」的
-  请求，避免 Preview 与 Export 消费不同事实。
+- Preview 的 observation 批次对 `FULL_SCAN_READY` 素材仍要求 `FULL_SCAN` 证据，只有非 READY 素材
+  使用 quick 证据；装配期同时拒绝「已 READY 却只有 quick 证据」的请求。Export 相反：它一律用
+  quick 证据并在渲染期按真实 PTS 证明消费区间（§9.7a），两者是各自消费者声明，不是同一份证据。
 - 该策略只解除「完整校验」这一档：输入颜色确认、LUT 解析、capability、binding 与时间事实等既有门禁
   仍由各自 owner 独立判定，provisional 素材在这些条件不满足时照旧以它们自己的 typed reason 阻塞
   Preview。真实 Workspace 证据见 §10.6 的 provisional 预览用例（先经正式 Color 控件确认输入颜色，
@@ -490,8 +534,9 @@ Preview 等待完整校验，「可播放时间」就是整个编辑体验的主
   因此在 PENDING 窗口播放的界面必须显式标注：Preview 舞台状态位显示 `Verifying media`，该提示
   来自被接受的 delivery（任一成员非 `FULL_SCAN` 即 provisional），全 READY 后自动清除，只影响显示，
   不写 Project/history/revision。
-- Export、Delivery、Burn-in、Transitions 精确 handle admission 与其余消费者继续使用
-  `REQUIRE_FULL_SCAN`；它们与 Preview 的唯一差别是策略声明，不是两套 preflight 实现。
+- Export、Delivery、Burn-in 声明 `CONSUMED_RANGE_PTS` 并按 §9.7a 只证明实际消费区间；
+  Transitions 精确 handle admission 与其余消费者继续使用 `REQUIRE_FULL_SCAN`。三种策略共用同一份
+  preflight 实现，差别只是消费者声明与其自己的运行时证据。
 
 ### 10.4 同机基线与证据边界
 

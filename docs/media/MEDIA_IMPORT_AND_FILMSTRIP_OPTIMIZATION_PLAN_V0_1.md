@@ -301,6 +301,11 @@ full observation token。`FULL_SCAN_PENDING` 仍允许 Clip 引用 Asset；它�
 默认推荐 Preview 在 provisional 阶段允许基本画面预览，但必须在画面或状态栏标明媒体仍在
 验证；如果 decoder 发现实际事实与 quick facts 冲突，必须切换到 typed failure，不静默继续输出。
 
+**Superseded（2026-11-07）**：本表是 §10 设计批当时的门禁选择，其中 Export/Burn-in/delivery 的
+“PENDING 阻塞、READY 需要重扫”已由 §17 取代：导出只做 quick index 准入，并在渲染期按真实 PTS
+验证实际消费区间；`FULL_SCAN_FAILED` 按 failure token 分流。Preview、转场 handle 与编辑门禁的
+语义不变，详见 [Media Probe / Import §9.7a](MEDIA_PROBE_IMPORT_V0_1.md#97a-导出证据规则2026-11-07-交付)。
+
 ### 10.5 失败、取消、stale 和重试
 
 - Quick Index 失败：不创建 Asset、Clip、history 或 dirty。
@@ -392,7 +397,7 @@ Windows / Python 3.13.14 / PyAV 17.1.0，cold 进程；quick index 取 5 次，�
 | decoder 打开次数（10 可见样本 + 滚动后 4 样本） | 1 |
 
 结论：这些数字只覆盖本表的 6 s 可见窗口，不能推断 120 s 等宽视口的影片带性能。
-Preview 已改为按需 PTS 播放，Export 仍要求完整证据；输入颜色确认等独立门禁仍生效。
+Preview 已改为按需 PTS 播放，Export 改为 quick 准入 + 渲染期消费区间验证（§17）；输入颜色确认等独立门禁仍生效。
 用户宽视口的慢加载复现与渐进首屏方案见 §11.5。
 
 ### 11.3 与 FilmCraft 的比较缺口（未关闭）
@@ -1130,3 +1135,58 @@ Preview 会话累计 2→5（并发仍受 `MAX_SESSIONS=2` 限制）、预取槽
   判定依据是活动对象（`pyav_frames`/`accepted_frames`/`idle_decoders`/租约）与后续复用，而非 RSS 回落。
 - 测量工具与命令：`tools/perf/preview_memory_ledger/`（README 内有阶段定义、指标口径、逐窗口稳定性
   与前后对照命令），报告落在 `tests/.tmp/preview-memory-ledger/`，属可丢弃任务数据；不进入默认 pytest。
+
+## 17. 导出准入不再前置 FULL_SCAN（2026-11-07 交付）
+
+本节记录“导出不为准入把整段源素材完整解码一遍”的选择、实现与证据。语义 owner 是
+[Media Probe / Import §9.7a](MEDIA_PROBE_IMPORT_V0_1.md#97a-导出证据规则2026-11-07-交付)（证据等级与消费者矩阵）、
+[Export Coordination §4.1](../export/EXPORT_COORDINATION_V0_1.md)（准入与冻结）与
+[Export Backend §6.1](../export/EXPORT_BACKEND_V0_1.md)（消费区间验证）。
+
+### 17.1 测量定位的浪费
+
+同机 4K 基线（§10.4/§11.2）显示 `FULL_SCAN` 约 50 s、quick index 约 0.31 s。导出 Check/Start 之前的
+准入批次对非 READY Asset 请求 `CadenceProbeMode.FULL_SCAN`，因此用户每按一次 Check 或 Start，都要先把
+整段素材解码一遍才能获得“准入资格”，而这批 cadence 事实导出根本不用：唯一 backend 一直按“首
+presentation time + 精确 source time”用真实 PTS 取帧，plan 里的 `frame_rate`/`frame_rate_mode` 对
+provisional 源本来就是 `None`/`unknown`。
+
+### 17.2 选择（唯一规则）
+
+- 新增闭合策略 `ProvisionalMediaPolicy.CONSUMED_RANGE_PTS`，只允许 `ConsumerKind.EXPORT` 声明；
+  `ON_DEMAND_PTS` 仍只属于 Preview，精确转场 handle 仍用 `REQUIRE_FULL_SCAN`。
+- 导出观察批次固定 `CadenceProbeMode.NONE`（provisional 与 READY 都是），只取 quick index；READY 的
+  Asset 不再为准入重扫整段。
+- `compare_media_revision_signatures` 只在观察侧没有 cadence 证据时跳过 cadence 字段比较，其余物理
+  事实仍逐值比较；`_validate_source_facts` 对同一情形不再报 `source_declaration_*`。
+- `FULL_SCAN_FAILED` 按持久 token 分流：不可读/不可打开/无依赖/binding 不符与无法分类 → 阻塞；
+  只缺全片 cadence 证据（`observation_changed`、`cadence_evidence_incomplete`、
+  `validation_incompatible_with_edits`）→ 放行，并保留持久失败与 Retry 投影。
+- 未证明 cadence 的源在 plan 保留精确 source time 且 `source_frame=None`；已证明 cadence 的源保持
+  nearest-frame 贴合。两条共用同一 backend 与同一 preflight，没有第二路线、fallback 或兼容字段。
+- 消费区间内生新的 typed 失败：`export_source_eof_early`（需求超出可证明源结尾）与
+  `export_source_attribute_changed`（区间内帧几何/像素格式/颜色信号变化）。可证明结尾只认严格正的
+  帧时长与已批准声明 duration；PyAV 未提供帧时的默认 `duration=0` 与缺失同义，绝不当作零长度区间。
+
+### 17.3 未取消的部分
+
+- 导入后的后台自动完整校验（`movix.app.media_validation` + `FULL_SCAN` work）不变；本批只取消它对
+  Export 准入的前置性质。
+- 转场创建/粘贴的 handle admission 门禁不变；Preview 的 `ON_DEMAND_PTS` 与 `Verifying media` 不变。
+- 音频仍是 bounded window 解码（窗口 ±preroll），未使用区间不会被完整解码；不足量返回既有的
+  `media_resample_output_short`。
+
+### 17.4 证据
+
+`tests/export/test_pending_media_export.py`（真实 PyAV：quick 观察 → 导出准入 → 真实成片像素；
+VFR 合法保持；截断素材的 `export_source_eof_early` + 无目标/无 temp；未使用区间损坏不阻止可消费区间；
+provisional A/V；区间内属性变化；Core 仍拒绝 provisional 变速）、
+`tests/preflight/test_media_validation_gate.py`（策略配对与 failure token 分流矩阵）、
+`tests/media/test_expected_media_observation.py`（quick 观察不构成 cadence 变化）、
+`tests/ui/test_qt_workspace_export_runtime.py`（导出运行时不请求 FULL_SCAN、Retry、FAILED 分流）、
+`tests/ui/test_qt_export_pending_media_semantic.py`（正式 Workspace 面板 Check/Start/完成，后台
+`FULL_SCAN` 被拒绝时导出仍成功）。
+
+未覆盖：本次未测量正式 4K 素材的 Check→Start 实际节省时间（只以 quick 0.31 s vs FULL_SCAN 50 s 的既有
+基线说明量级），物理窗口/DPI/严格性能证据仍 `DEFERRED`；区间内损坏覆盖几何/像素格式/颜色信号与
+解码失败，单帧级像素级损坏的启发式检测不在范围。

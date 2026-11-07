@@ -478,9 +478,21 @@ def _build_media_observation_batch_plan_with_result(
     source_context_id: str,
     source_context_revision: int,
     provisional_cadence_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN,
+    ready_cadence_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN,
 ) -> _MediaObservationBatchPlanningResult:
-    """Build a private consumer result without exposing Program DTOs to Qt."""
+    """Build a private consumer result without exposing Program DTOs to Qt.
 
+    ``provisional_cadence_mode`` chooses the evidence level of an Asset that is
+    not ``FULL_SCAN_READY``; ``ready_cadence_mode`` chooses it for a verified
+    Asset. Consumers that require complete evidence keep ``FULL_SCAN`` for both;
+    the offline Export family declares ``NONE`` for both because it proves only
+    the source intervals it actually consumes at real presentation time.
+    """
+
+    if not isinstance(provisional_cadence_mode, CadenceProbeMode):
+        raise TypeError("provisional_cadence_mode must be a CadenceProbeMode")
+    if not isinstance(ready_cadence_mode, CadenceProbeMode):
+        raise TypeError("ready_cadence_mode must be a CadenceProbeMode")
     correlation = ProgramInputCorrelation(
         session_id,
         project.id,
@@ -537,7 +549,7 @@ def _build_media_observation_batch_plan_with_result(
                 ),
                 scope=scope,
                 cadence_probe_mode=(
-                    CadenceProbeMode.FULL_SCAN
+                    ready_cadence_mode
                     if asset.validation.state
                     is MediaValidationState.FULL_SCAN_READY
                     else provisional_cadence_mode

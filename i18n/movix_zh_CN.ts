@@ -2872,6 +2872,14 @@ Replace this exact file?
         <translation>导出媒体解码失败。</translation>
     </message>
     <message>
+        <source>Export source media ended before the requested range.</source>
+        <translation>导出源媒体在请求区间结束前已到结尾。</translation>
+    </message>
+    <message>
+        <source>Export source media changed an unsupported stream attribute.</source>
+        <translation>导出源媒体更改了不支持的流属性。</translation>
+    </message>
+    <message>
         <source>Export audio processing failed.</source>
         <translation>导出音频处理失败。</translation>
     </message>

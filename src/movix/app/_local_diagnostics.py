@@ -489,6 +489,8 @@ _EXPORT_BACKEND_TYPED_CODES = frozenset(
         "export_encoder_open_failed",
         "export_option_rejected",
         "export_timestamp_violation",
+        "export_source_eof_early",
+        "export_source_attribute_changed",
         "export_frame_count_mismatch",
         "export_encode_failed",
         "export_muxer_write_failed",

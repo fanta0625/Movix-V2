@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from movix.core import MediaValidationState
+from movix.core import MediaValidationFailure, MediaValidationState
 from movix.media import (
     AssetMediaObservation,
     AssetObservedMedia,
@@ -35,17 +35,26 @@ class ProvisionalMediaPolicy(str, Enum):
     """How one consumer treats media whose full verification is pending.
 
     ``REQUIRE_FULL_SCAN`` only admits media whose complete facts are proven;
-    Export, delivery and transition precision keep this policy.
+    transition handle precision keeps this policy.
 
     ``ON_DEMAND_PTS`` is the realtime Preview declaration: the consumer decodes
     the confirmed binding through the single production session and resolves
     every frame from its actual presentation time, so provisional media can be
     shown without ever claiming verified cadence. A decode that contradicts the
     quick facts is reported as a typed decode failure instead of being hidden.
+
+    ``CONSUMED_RANGE_PTS`` is the offline Export/Delivery/Burn-in declaration:
+    the consumer builds its plan from the quick index and the persisted Stream
+    facts, and proves only the source intervals it actually consumes by real
+    presentation time while rendering (Preview uses the same rule per demand
+    window). It never asks for whole-file cadence, never fabricates
+    ``FULL_SCAN_READY``, and a decode that cannot back the requested range is a
+    typed failure that publishes nothing.
     """
 
     REQUIRE_FULL_SCAN = "require_full_scan"
     ON_DEMAND_PTS = "on_demand_pts"
+    CONSUMED_RANGE_PTS = "consumed_range_pts"
 
 
 class CapabilitySupport(str, Enum):
@@ -196,11 +205,26 @@ class ProgramAssetEvidence:
     streams: tuple[ProgramStreamEvidence, ...]
     observation_provenance: ProgramAssetObservationProvenance
     validation: MediaValidationState
+    validation_failure: MediaValidationFailure | None = None
 
     def __post_init__(self) -> None:
         _require_id(self.asset_id, "asset_id")
         if not isinstance(self.validation, MediaValidationState):
             raise TypeError("validation must be a MediaValidationState")
+        if self.validation_failure is not None and not isinstance(
+            self.validation_failure,
+            MediaValidationFailure,
+        ):
+            raise TypeError(
+                "validation_failure must be a MediaValidationFailure or None"
+            )
+        if (
+            self.validation_failure is not None
+            and self.validation is not MediaValidationState.FULL_SCAN_FAILED
+        ):
+            raise ValueError(
+                "only a failed media validation carries a failure token"
+            )
         if not isinstance(
             self.observation,
             (AssetObservedMedia, AssetUnavailableMedia, AssetUnresolvedMedia),

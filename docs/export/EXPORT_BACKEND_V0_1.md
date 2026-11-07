@@ -177,6 +177,33 @@ AAC priming/end padding不由 packet count推断。临时 MP4重新 decode 后�
 - Core Stream ID从不当作container index；复用 `select_bound_pyav_stream()` 严格检查global index、kind与可选format ID；
 - 当前observer不执行视频cadence完整扫描，和`CadenceProbeMode.NONE`策略一致：每条selected video明确记录`VideoFrameRateMode.UNKNOWN`与`frame_rate=None`；两字段进入canonical selected-stream signature，不使用header average/base/guessed rate推断；
 - 每个source在preflight建立baseline，在首次消费、每次reopen和publish前复核；变化返回`media_changed_during_export`。
+- 观察不要求全片 cadence：provisional 源的 plan 只有精确 source time，backend 以“首 presentation
+  time + source time”为目标按真实 PTS 选择拥有该时刻的帧。
+
+### 6.1 消费区间验证（2026-11-07 交付）
+
+导出准入只证明与本次任务相关的当前事实（quick index + 持久 Stream 事实 + capability/颜色/LUT/目标），
+不扫描整段素材。被实际消费的区间由同一 backend 在渲染时证明：
+
+- 帧选择是纯真实 PTS zero-order hold：目标时刻由最后一条 `pts <= target` 的帧承担，合法 VFR 间隔因此
+  不会被判成缺帧；已证明 cadence 的源仍按 nearest-frame 贴合到帧网格，未证明 cadence 的源直接用精确
+  source time，`source_frame` 保持 `None`。
+- 解码器到达 EOF 后，只允许继续复用**可证明**的最后区间：最后帧自身的 presentation interval 与已批准
+  的声明 stream duration 共同给出边界（取更保守者，另加一个 stream time base tick 的量化容差）。需求
+  超出该边界返回 `export_source_eof_early`（`render` phase），不再无限重复最后一帧掩盖提前 EOF。
+- **“未知帧时长”的闭合定义**：只有严格为正的 `frame.duration × frame.time_base` 才构成末帧
+  presentation interval 证据。缺失（`None`）、PyAV 未提供时的默认 `0`、其他非正值或不可解析值一律
+  视为“未提供帧时长”，绝不能当作零长度区间收紧边界（否则合法的尾部采样会被误判为提前 EOF）；
+  此时边界只由已批准的声明 stream duration 给出。两者都无法证明结束时，只承认末帧自身 PTS，
+  超出的保持仍以 `export_source_eof_early` 拒绝。
+- 消费区间内的解码失败、缺失 PTS/time base、非单调 PTS、文件缺失或 revision 变化、非空 binding 不符，
+  以及同一 source 的帧几何/像素格式/颜色信号在区间内发生变化（`export_source_attribute_changed`）
+  都是 typed 失败。
+- 音频侧维持既有 bounded window 语义：每个 block 只 seek 到“窗口起点减 preroll”、“窗口终点加 preroll”，
+  不足量时由共享 native 解码返回 `media_resample_output_short`，不会用静音或重复样本补足；未使用区间
+  因此不会被完整解码。
+- 任一类失败都走既有失败路径：保留 typed error/phase/publication cleanup report，清理 sibling temp，
+  不发布残缺成品；成功路径仍是“写 temp → 完整输出验证 → source revision 复核 → fsync → 原子发布”。
 
 不做完整内容哈希，因此保留同size/mtime/stream signature原地改写可能漏检的v0.11.1风险。
 
@@ -230,7 +257,7 @@ receipt保存完整spec、baseline revisions、validation、输出bytes、wall-c
 
 内部阶段固定为 `RESOLVE/PREFLIGHT/RENDER/FLUSH/VERIFY/PUBLISH`。任一阶段的协作取消均返回公开`ExportBackendErrorCode.CANCELLED`并保留触发检查的真实phase；private取消异常不得越过backend入口。其他`ExportBackendError`同样以稳定code、phase、path/entity/details为上层真相；PyAV/FFmpeg文本只进入diagnostics。
 
-错误覆盖profile/provider/color、binding/offline/revision、encoder/muxer/filter、open/options、timestamp/count、decode/resample/encode/mux、validation、target/disk/permission/target-stale/atomic publish与cancelled。不得解析英文message或用black/silence掩盖bound content失败。
+错误覆盖profile/provider/color、binding/offline/revision、encoder/muxer/filter、open/options、timestamp/count、decode/resample/encode/mux、消费区间 EOF/属性变化、validation、target/disk/permission/target-stale/atomic publish与cancelled。不得解析英文message或用black/silence掩盖bound content失败。
 
 ## 11. Fixture、spike与证据
 

@@ -1,9 +1,12 @@
-"""Capability gate: provisional or failed media cannot enter a consumer.
+"""Media evidence-level gate: which consumer may consume which evidence.
 
-A ``FULL_SCAN_PENDING`` Asset is editable on the Timeline but is not complete
-evidence, and a ``FULL_SCAN_FAILED`` Asset keeps its edits without ever being
-consumed as verified media. Both Preview and Export see the identical typed
-blocked reason.
+``FULL_SCAN_PENDING`` media is editable on the Timeline but has no whole-file
+cadence proof. The realtime Preview and the offline Export family may consume it
+only through the exact declaration they own (``ON_DEMAND_PTS`` and
+``CONSUMED_RANGE_PTS``); every other consumer keeps requiring complete evidence.
+A durable ``FULL_SCAN_FAILED`` record still blocks by default, and only the
+failure tokens that never reported an unreadable or differently bound source
+are admissible to a consumed-range consumer.
 """
 
 from __future__ import annotations
@@ -13,7 +16,12 @@ from dataclasses import replace
 import pytest
 
 import movix.preflight as preflight
-from movix.core import ContainerStreamBinding, MediaValidationState, StreamKind
+from movix.core import (
+    ContainerStreamBinding,
+    MediaValidationFailure,
+    MediaValidationState,
+    StreamKind,
+)
 
 from tests.preflight.test_evidence_matrix import (
     _asset,
@@ -21,6 +29,15 @@ from tests.preflight.test_evidence_matrix import (
     _program,
     _request,
 )
+
+
+def _bounded_export_request(request):
+    return replace(
+        _export_request(request),
+        provisional_media_policy=(
+            preflight.ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -37,7 +54,7 @@ from tests.preflight.test_evidence_matrix import (
     ],
 )
 @pytest.mark.parametrize("consumer", ["preview", "export"])
-def test_incomplete_validation_blocks_every_consumer(
+def test_incomplete_validation_blocks_the_default_policy(
     validation: MediaValidationState,
     expected_code: preflight.ProgramPreflightBlockedCode,
     consumer: str,
@@ -109,19 +126,67 @@ def test_preview_may_admit_pending_media_through_on_demand_pts() -> None:
     assert isinstance(result, preflight.ProgramPreflightReady)
 
 
-def test_export_still_requires_complete_evidence_for_pending_media() -> None:
-    """The same provisional Asset never reaches Export or delivery."""
+def test_export_admits_pending_media_through_consumed_range_pts() -> None:
+    """The offline declaration admits provisional media without a full scan."""
 
     program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
     asset = replace(
         _asset(program), validation=MediaValidationState.FULL_SCAN_PENDING
     )
-    request = replace(
-        _request(program, asset=asset),
-        provisional_media_policy=preflight.ProvisionalMediaPolicy.ON_DEMAND_PTS,
+    result = preflight.evaluate_program_consumer_preflight(
+        _bounded_export_request(_request(program, asset=asset))
     )
-    export = _export_request(request)
-    result = preflight.evaluate_program_consumer_preflight(export)
+    assert isinstance(result, preflight.ProgramPreflightReady)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        MediaValidationFailure.OBSERVATION_CHANGED,
+        MediaValidationFailure.CADENCE_EVIDENCE_INCOMPLETE,
+        MediaValidationFailure.VALIDATION_INCOMPATIBLE_WITH_EDITS,
+    ],
+)
+def test_export_admits_failures_that_only_report_missing_full_scan_evidence(
+    failure: MediaValidationFailure,
+) -> None:
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    asset = replace(
+        _asset(program),
+        validation=MediaValidationState.FULL_SCAN_FAILED,
+        validation_failure=failure,
+    )
+    result = preflight.evaluate_program_consumer_preflight(
+        _bounded_export_request(_request(program, asset=asset))
+    )
+    assert isinstance(result, preflight.ProgramPreflightReady)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        MediaValidationFailure.LOCATION_UNSUPPORTED,
+        MediaValidationFailure.MEDIA_FILE_MISSING,
+        MediaValidationFailure.MEDIA_ACCESS_DENIED,
+        MediaValidationFailure.MEDIA_NOT_FILE,
+        MediaValidationFailure.MEDIA_OPEN_FAILED,
+        MediaValidationFailure.MEDIA_PROBE_FAILED,
+        MediaValidationFailure.MEDIA_DEPENDENCY_MISSING,
+        MediaValidationFailure.BINDING_MISMATCH,
+    ],
+)
+def test_export_still_rejects_unconsumable_failures(
+    failure: MediaValidationFailure,
+) -> None:
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    asset = replace(
+        _asset(program),
+        validation=MediaValidationState.FULL_SCAN_FAILED,
+        validation_failure=failure,
+    )
+    result = preflight.evaluate_program_consumer_preflight(
+        _bounded_export_request(_request(program, asset=asset))
+    )
     assert isinstance(result, preflight.ProgramPreflightBlocked)
     codes = {
         issue.code
@@ -129,9 +194,47 @@ def test_export_still_requires_complete_evidence_for_pending_media() -> None:
         if isinstance(issue, preflight.ProgramPreflightAssetStateIssue)
     }
     assert (
-        preflight.ProgramPreflightBlockedCode.MEDIA_VALIDATION_PENDING
+        preflight.ProgramPreflightBlockedCode.MEDIA_VALIDATION_FAILED
         in codes
     )
+
+
+def test_failed_media_without_a_token_blocks_bounded_export() -> None:
+    """An unclassified durable failure is never admitted by a declaration."""
+
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    asset = replace(
+        _asset(program), validation=MediaValidationState.FULL_SCAN_FAILED
+    )
+    assert asset.validation_failure is None
+    result = preflight.evaluate_program_consumer_preflight(
+        _bounded_export_request(_request(program, asset=asset))
+    )
+    assert isinstance(result, preflight.ProgramPreflightBlocked)
+
+
+def test_consumed_range_policy_is_only_declared_by_export() -> None:
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    request = _request(program, asset=_asset(program))
+    with pytest.raises(ValueError, match="consumed-range"):
+        replace(
+            request,
+            provisional_media_policy=(
+                preflight.ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+            ),
+        )
+
+
+def test_on_demand_pts_policy_is_only_declared_by_preview() -> None:
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    export = _export_request(_request(program, asset=_asset(program)))
+    with pytest.raises(ValueError, match="on-demand"):
+        replace(
+            export,
+            provisional_media_policy=(
+                preflight.ProvisionalMediaPolicy.ON_DEMAND_PTS
+            ),
+        )
 
 
 def test_failed_media_blocks_preview_even_with_on_demand_pts() -> None:

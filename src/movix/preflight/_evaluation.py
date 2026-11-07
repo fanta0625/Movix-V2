@@ -7,9 +7,11 @@ from typing import TypeAlias
 
 from movix.core import (
     ContainerStreamBinding,
+    MediaValidationFailure,
     MediaValidationState,
     PhysicalStreamSignature,
     StreamKind,
+    VideoFrameRateMode,
 )
 from movix.media import (
     AssetObservedMedia,
@@ -86,6 +88,29 @@ from ._issues import (
 )
 
 
+_BOUNDED_MEDIA_UNCONSUMABLE_FAILURES = frozenset(
+    {
+        MediaValidationFailure.LOCATION_UNSUPPORTED,
+        MediaValidationFailure.MEDIA_FILE_MISSING,
+        MediaValidationFailure.MEDIA_ACCESS_DENIED,
+        MediaValidationFailure.MEDIA_NOT_FILE,
+        MediaValidationFailure.MEDIA_OPEN_FAILED,
+        MediaValidationFailure.MEDIA_PROBE_FAILED,
+        MediaValidationFailure.MEDIA_DEPENDENCY_MISSING,
+        MediaValidationFailure.BINDING_MISMATCH,
+    }
+)
+"""Full-verification failures that also make a bounded consumer impossible.
+
+The complement (``OBSERVATION_CHANGED``, ``CADENCE_EVIDENCE_INCOMPLETE`` and
+``VALIDATION_INCOMPATIBLE_WITH_EDITS``) reports the missing whole-file cadence
+proof, a raced scan or a full-scan cadence that cannot coexist with the existing
+Clip bounds. None of them says the frames a bounded consumer actually reads are
+unusable, so ``CONSUMED_RANGE_PTS`` consumers decide from their own fresh
+observation and runtime PTS validation instead.
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class ProgramConsumerPreflightRequest:
     correlation: ConsumerPreflightCorrelation
@@ -122,6 +147,24 @@ class ProgramConsumerPreflightRequest:
         ):
             raise TypeError(
                 "provisional_media_policy must be a ProvisionalMediaPolicy"
+            )
+        consumer_kind = self.correlation.consumer_kind
+        if (
+            self.provisional_media_policy
+            is ProvisionalMediaPolicy.ON_DEMAND_PTS
+            and consumer_kind is not ConsumerKind.PREVIEW
+        ):
+            raise ValueError(
+                "on-demand PTS admission is only defined for Preview consumers"
+            )
+        if (
+            self.provisional_media_policy
+            is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+            and consumer_kind is not ConsumerKind.EXPORT
+        ):
+            raise ValueError(
+                "consumed-range PTS admission is only defined for Export "
+                "consumers"
             )
         if len({value.clip_id for value in evidence}) != len(evidence):
             raise ValueError("lut_evidence must not repeat one Clip identity")
@@ -844,6 +887,11 @@ def _media_issues(
                     for contribution in segment.audio_contributions
                     if contribution.source == dependency.source
                 ),
+                allow_unproven_cadence=(
+                    provisional_media_policy
+                    is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+                    and correlation.consumer_kind is ConsumerKind.EXPORT
+                ),
             )
     return invalid, blocked
 
@@ -904,15 +952,24 @@ def _append_validation_gate(
 ) -> None:
     """Apply the consumer's media evidence-level policy.
 
-    A provisional Asset may only reach a realtime Preview that declares exact
-    on-demand PTS decode; Export, delivery and every other consumer keep
-    requiring complete evidence, and a failed verification blocks everybody.
+    Provisional media reaches a consumer only through the policy it declares:
+    the realtime Preview decodes exact on-demand PTS and the offline Export
+    family proves the consumed source ranges while rendering. Transition handle
+    precision and every other consumer keep requiring complete evidence.
+
+    A failed full verification is not one fact: tokens that report an
+    unreadable, unreachable or differently bound source also invalidate the
+    bounded consumer, while tokens that only report the missing whole-file
+    cadence proof (or a raced/incompatible full-scan result) say nothing about
+    the frames a bounded consumer actually reads. Only the latter are admitted
+    under ``CONSUMED_RANGE_PTS``, and the persisted failure record is never
+    rewritten by this decision.
     """
 
     if asset.validation is MediaValidationState.FULL_SCAN_PENDING:
-        if (
-            provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS
-            and consumer_kind is ConsumerKind.PREVIEW
+        if _provisional_media_is_admissible(
+            consumer_kind=consumer_kind,
+            provisional_media_policy=provisional_media_policy,
         ):
             return
         _append(
@@ -923,6 +980,14 @@ def _append_validation_gate(
             blocked,
         )
     elif asset.validation is MediaValidationState.FULL_SCAN_FAILED:
+        if (
+            provisional_media_policy is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+            and consumer_kind is ConsumerKind.EXPORT
+            and asset.validation_failure is not None
+            and asset.validation_failure
+            not in _BOUNDED_MEDIA_UNCONSUMABLE_FAILURES
+        ):
+            return
         _append(
             ProgramPreflightAssetStateIssue(
                 ProgramPreflightBlockedCode.MEDIA_VALIDATION_FAILED,
@@ -930,6 +995,18 @@ def _append_validation_gate(
             ),
             blocked,
         )
+
+
+def _provisional_media_is_admissible(
+    *,
+    consumer_kind: ConsumerKind,
+    provisional_media_policy: ProvisionalMediaPolicy,
+) -> bool:
+    if provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS:
+        return consumer_kind is ConsumerKind.PREVIEW
+    if provisional_media_policy is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS:
+        return consumer_kind is ConsumerKind.EXPORT
+    return False
 
 
 def _append_asset_state_issue(
@@ -1016,6 +1093,8 @@ def _validate_dependency(
     actual_streams: dict[int, PhysicalStreamSignature],
     blocked: list[ProgramPreflightBlockedIssue],
     channel_selections: tuple[tuple[int, int] | None, ...] = (),
+    *,
+    allow_unproven_cadence: bool = False,
 ) -> None:
     binding = dependency.binding
     if binding is None:
@@ -1063,7 +1142,12 @@ def _validate_dependency(
     if actual.kind is not binding.kind:
         return
     _validate_audio_layout(dependency, actual, blocked, channel_selections)
-    _validate_source_facts(dependency, actual, blocked)
+    _validate_source_facts(
+        dependency,
+        actual,
+        blocked,
+        allow_unproven_cadence=allow_unproven_cadence,
+    )
     if evidence.decode_status is MediaDecodeStatus.FAILED:
         _append(
             ProgramPreflightDecodeIssue(
@@ -1138,6 +1222,8 @@ def _validate_source_facts(
     dependency: ProgramSourceDependency,
     actual: PhysicalStreamSignature,
     blocked: list[ProgramPreflightBlockedIssue],
+    *,
+    allow_unproven_cadence: bool = False,
 ) -> None:
     if actual.first_presentation_time is None:
         _source_issue(
@@ -1178,6 +1264,10 @@ def _validate_source_facts(
                 blocked,
             )
     if dependency.source.kind is StreamKind.VIDEO:
+        unproven_cadence = (
+            actual.frame_rate_mode is VideoFrameRateMode.UNKNOWN
+            or (actual.frame_rate_mode is None and actual.frame_rate is None)
+        )
         if actual.frame_rate_mode is None:
             _source_issue(
                 ProgramPreflightBlockedCode.SOURCE_DECLARATION_FACT_MISSING,
@@ -1186,7 +1276,13 @@ def _validate_source_facts(
                 ProgramSourceFactField.FRAME_RATE_MODE,
                 blocked,
             )
-        elif actual.frame_rate_mode != dependency.frame_rate_mode:
+        elif (
+            actual.frame_rate_mode != dependency.frame_rate_mode
+            and not (
+                allow_unproven_cadence
+                and actual.frame_rate_mode is VideoFrameRateMode.UNKNOWN
+            )
+        ):
             _source_issue(
                 ProgramPreflightBlockedCode.SOURCE_DECLARATION_MISMATCH,
                 dependency,
@@ -1196,13 +1292,17 @@ def _validate_source_facts(
             )
         if dependency.frame_rate is not None:
             if actual.frame_rate is None:
-                _source_issue(
-                    ProgramPreflightBlockedCode.SOURCE_DECLARATION_FACT_MISSING,
-                    dependency,
-                    actual,
-                    ProgramSourceFactField.FRAME_RATE,
-                    blocked,
-                )
+                # An index-only observation proves no cadence at all. A bounded
+                # consumer (Export/Delivery) never uses it, so the absence is
+                # not a contradiction it must refuse.
+                if not (allow_unproven_cadence and unproven_cadence):
+                    _source_issue(
+                        ProgramPreflightBlockedCode.SOURCE_DECLARATION_FACT_MISSING,
+                        dependency,
+                        actual,
+                        ProgramSourceFactField.FRAME_RATE,
+                        blocked,
+                    )
             elif actual.frame_rate != dependency.frame_rate:
                 _source_issue(
                     ProgramPreflightBlockedCode.SOURCE_DECLARATION_MISMATCH,

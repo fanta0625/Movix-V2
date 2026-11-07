@@ -114,6 +114,35 @@ video-only job 的 audio total 为 0。存在 audio stream 时，`rendered_throu
 
 每个job保存start时生成的immutable `ExportPlan`/`ExportBackendRequest`。之后edit/undo/redo、Program Settings Apply、Save/Save As与标签切换不改变active或retry任务的Project语义、Canvas、媒体requirements、source context、target或target observation。Save As只刷新该标签未来Start使用的project directory/source context；retry生成新job identity并复用上一次失败或取消job的同一immutable plan/spec/source context与target path，但目标`LocalFileObservation`必须在retry时按当前目标重新捕获并在产品层重新确认后传入，不复用已stale的旧observation。若用户希望按当前工程新建任务，必须重新Start。plan仍不冻结源媒体字节，backend继续执行source revision observation/revalidation。
 
+## 4.1 导出准入证据与消费区间验证（2026-11-07 交付）
+
+Export 不为准入扫描整段源素材。`evaluate_export_program_preflight` 以 `ConsumerKind.EXPORT` 声明
+`ProvisionalMediaPolicy.CONSUMED_RANGE_PTS`，因此：
+
+- 观察批次（`_build_media_observation_batch_plan_with_result` 的 `provisional_cadence_mode` 与
+  `ready_cadence_mode` 都是 `CadenceProbeMode.NONE`）只取 quick index；`FULL_SCAN_READY` 的 Asset
+  同样不再为准入重扫整段。Quick index 只证明当前需要的证据：文件可访问、revision、stream table 与
+  精确 binding、首 presentation time、声明 duration、coded raster、display transform、PAR、颜色事实、
+  采样率与声道。它不承诺整段源文件无损坏。
+- `FULL_SCAN_PENDING` 不再阻塞 Check/Start/Retry/delivery；`FULL_SCAN_FAILED` 按持久 failure token
+  分流（完整矩阵见 [Media Probe / Import §9.7a](../media/MEDIA_PROBE_IMPORT_V0_1.md#97a-导出证据规则2026-11-07-交付)）：
+  只有“源不可读/不可打开/无依赖/binding 不符”与无法分类的失败阻塞，只表示“缺全片 cadence 证据”
+  或“full-scan cadence 与既有 Clip 不兼容”的失败不再阻断导出。放行不改写 `MediaValidationRecord`，
+  Media Panel 的失败投影与显式 Retry 全部保留。
+- cadence 不是导出需求：`VideoRenderSource.frame_rate` / `frame_rate_mode` 对 provisional 源保持
+  `None` / `unknown`，plan 保留精确 source time 且 `source_frame` 为 `None`；唯一 backend 在渲染期以
+  “首 presentation time + 精确 source time”为物理目标，按真实 PTS 选择拥有该时刻的帧。已证明
+  cadence 的源仍按既有 nearest-frame 规则贴合，两条都是同一 backend 的同一条路径。
+- 冻结与竞争规则不变：Check/Start/Retry 仍以标签当前 Project revision 与 source context 建立 admission
+  并冻结 `Program`/plan；`FULL_SCAN_READY` 的后台提交会产生新 revision，已冻结任务继续使用自己的
+  快照，Start/Retry 的重新验证若得到不同 Program 仍以 `delivery_program_changed` 拒绝并要求重新开始，
+  不静默切换工程。plan 仍不冻结源媒体字节，backend 在消费、重开与 publish 前复核 source revision。
+- 失败语义不变：区间内解码失败、缺失 PTS、非单调 PTS、区间内流属性变化、文件缺失/替换，以及需求
+  超出可证明源结尾（`export_source_eof_early`）都是 typed 失败；sibling temp 被清理，目标不发布，
+  既有目标保护、覆盖确认与发布前复核对齐 [Export Backend](EXPORT_BACKEND_V0_1.md)。
+
+预览（`ON_DEMAND_PTS`）与精确转场 handle admission（`REQUIRE_FULL_SCAN`）的语义不因本规则改变。
+
 ## 5. backend port 与 bounded worker
 
 `ExportBackendPort` 是同步、可协作取消的端口：
@@ -196,6 +225,8 @@ v0.11.2 的 plan/backend code 原样进入 `ExportError`。Qt 至少区分：
 - media changed：停止替换/修改源文件后重试；
 - provider/encoder/muxer/filter：安装受支持显式构建，不 fallback；
 - timestamp/frame-count/output verify：目标未发布，保留诊断；
+- 消费区间无法由源提供（`export_source_eof_early`、`export_source_attribute_changed`）：目标未发布、
+  temp 被清理；修复/重链源媒体或调整范围后重试，不得用重复末帧或静音补足；
 - target/disk/permission/atomic publish：修复路径、空间或覆盖 intent；existing regular file经显式确认与复查可原子替换，权限/文件系统不支持仍typed拒绝；
 - cancelled：可按同一 immutable plan 重试。
 

@@ -19,6 +19,7 @@ from movix.preflight import (
     ProgramCapabilityEvidence,
     ProgramConsumerPreflightResult,
     ProgramPreflightReady,
+    ProvisionalMediaPolicy,
     build_program_consumer_preflight_request,
     build_program_lut_evidence,
     evaluate_program_consumer_preflight,
@@ -85,6 +86,14 @@ def evaluate_export_program_preflight(
     lut_library: object | None = None,
     timeline_range: TimeRange | None = None,
 ) -> ExportProgramPreflightResult:
+    """Freeze Export admission from Program semantics and fresh media evidence.
+
+    Export declares ``CONSUMED_RANGE_PTS``: admission needs the quick index and
+    the persisted Stream facts of every referenced Asset, plus capability, LUT,
+    color and output-target evidence, and never waits for (or triggers) a
+    whole-file ``FULL_SCAN``. The frames that are actually consumed are proven
+    by real presentation time while the single backend renders them.
+    """
     correlation = ProgramInputCorrelation(
         session_id,
         project.id,
@@ -114,6 +123,9 @@ def evaluate_export_program_preflight(
         executor_revision=_EXPORT_EXECUTOR_REVISION,
         capability_evidence=_export_capability_evidence(program),
         lut_evidence=build_program_lut_evidence(program, lut_library),
+        provisional_media_policy=(
+            ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+        ),
     )
     result = evaluate_program_consumer_preflight(request)
     return ExportProgramPreflightResult(

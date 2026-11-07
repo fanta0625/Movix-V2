@@ -83,6 +83,12 @@ def build_program_consumer_preflight_request(
         raise ValueError(
             "on-demand PTS admission is only defined for Preview consumers"
         )
+    if (
+        provisional_media_policy is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+    ) and (consumer_kind is not ConsumerKind.EXPORT):
+        raise ValueError(
+            "consumed-range PTS admission is only defined for Export consumers"
+        )
     if not isinstance(capability_evidence, tuple):
         raise TypeError("capability_evidence must be a tuple")
     if any(
@@ -162,6 +168,7 @@ def build_program_consumer_preflight_request(
             expected_target=asset.semantic_media_target,
             asset_validation=asset.validation.state,
             provisional_media_policy=provisional_media_policy,
+            consumer_kind=consumer_kind,
         )
         if any(
             dependency.semantic_media_target != asset.semantic_media_target
@@ -230,6 +237,7 @@ def build_program_consumer_preflight_request(
                     delivery.revision,
                 ),
                 asset.validation.state,
+                asset.validation.failure,
             )
         )
     media = ProgramMediaEvidenceSet(
@@ -269,6 +277,7 @@ def _validated_observation(
     expected_target: LocalSemanticMediaTarget,
     asset_validation: MediaValidationState,
     provisional_media_policy: ProvisionalMediaPolicy,
+    consumer_kind: ConsumerKind,
 ) -> tuple[AssetMediaObservation, MediaLocationObservation]:
     request = delivery.request
     result = delivery.result
@@ -279,13 +288,18 @@ def _validated_observation(
     if request.scope != expected_scope:
         raise ValueError("delivery scope must match the exact consumer request")
     if request.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN:
-        # Quick-index evidence is admissible only for media that is not yet
-        # fully verified, and only for a consumer that declares exact
-        # on-demand PTS decode. A verified Asset must never be previewed from
-        # weaker evidence than the facts Export consumes.
+        # Quick-index evidence reaches only the consumers that declare it. The
+        # realtime Preview may use it for media that is not fully verified yet
+        # (a verified Asset keeps requiring the facts Preview consumes), and the
+        # offline Export family proves the consumed ranges at real PTS instead
+        # of asking for whole-file cadence evidence.
         if not (
             provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS
+            and consumer_kind is ConsumerKind.PREVIEW
             and asset_validation is not MediaValidationState.FULL_SCAN_READY
+        ) and not (
+            provisional_media_policy is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+            and consumer_kind is ConsumerKind.EXPORT
         ):
             raise ValueError("delivery must contain FULL_SCAN evidence")
     location = request.location

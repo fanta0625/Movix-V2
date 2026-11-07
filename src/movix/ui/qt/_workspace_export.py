@@ -91,6 +91,7 @@ from movix.export import (
 from movix.app import CaptionSidecarCommandPayload
 from movix.export.preflight import _export_result_issue_code
 from movix.media import (
+    CadenceProbeMode,
     MediaObservationBatchDelivery,
     MediaObservationBatchSubscription,
     MediaObservationFailureReason,
@@ -280,6 +281,12 @@ _EXPORT_BACKEND_STABLE_MESSAGES = {
     ExportBackendErrorCode.CAPTION_NO_CUES.value: "Export blocked: the main Caption Track has no cues.",
     ExportBackendErrorCode.CAPTION_SIDECAR_UNREPRESENTABLE.value: "The SRT sidecar could not be written.",
     ExportBackendErrorCode.TIMESTAMP_VIOLATION.value: "Export timing validation failed.",
+    ExportBackendErrorCode.SOURCE_EOF_EARLY.value: (
+        "Export source media ended before the requested range."
+    ),
+    ExportBackendErrorCode.SOURCE_ATTRIBUTE_CHANGED.value: (
+        "Export source media changed an unsupported stream attribute."
+    ),
     ExportBackendErrorCode.FRAME_COUNT_MISMATCH.value: "Export frame validation failed.",
     ExportBackendErrorCode.ENCODE_FAILED.value: "Export encoding failed.",
     ExportBackendErrorCode.MUXER_WRITE_FAILED.value: "Export output writing failed.",
@@ -2260,6 +2267,12 @@ class _WorkspaceExportRuntime(QObject):
                 runtime_generation=self._runtime_generation,
                 source_context_id=context_id,
                 source_context_revision=context_revision,
+                # Export owns no whole-file cadence requirement: a provisional
+                # Asset is admitted from the quick index and proven on the
+                # intervals this job actually consumes. Verified Assets keep
+                # their persisted cadence facts without a second full scan here.
+                provisional_cadence_mode=CadenceProbeMode.NONE,
+                ready_cadence_mode=CadenceProbeMode.NONE,
             )
             plan = planning.plan
         except Exception as error:

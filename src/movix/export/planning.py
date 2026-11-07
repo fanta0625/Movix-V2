@@ -542,6 +542,16 @@ def _layer_frame_target(
     segment: RenderSegment,
     timeline_time: Time,
 ) -> ExportLayerFrameTarget:
+    """Map one output frame onto the exact source time it consumes.
+
+    A source whose cadence is not proven (a provisional Asset) has no source
+    frame grid to conform to. The plan therefore keeps the exact source time and
+    leaves ``source_frame`` unknown; the single backend resolves the frame that
+    owns that presentation time from real PTS. Conforming to a frame index
+    happens only on proven cadence, so the header declaration is never treated
+    as a cadence proof.
+    """
+
     if source.hold:
         source_time = source.source_range.start
     else:
@@ -550,18 +560,15 @@ def _layer_frame_target(
             * source.speed
         )
     mapped = source.hold or source.speed != 1
-    if source.conform is ConformPolicy.NONE and not mapped:
+    if source.frame_rate is None:
+        sample_time = source_time
+        source_frame = None
+    elif source.conform is ConformPolicy.NONE and not mapped:
         sample_time = source_time
         source_frame = _aligned_source_frame(source, source_time)
     elif (
         source.conform is ConformPolicy.NEAREST_FRAME or mapped
-    ) and source.frame_rate is not None:
-        if source.frame_rate is None:
-            raise _export_plan_error(
-                ExportPlanErrorCode.INVALID_PROJECT,
-                "nearest_frame requires a known source frame rate",
-                entity_id=source.clip_id,
-            )
+    ):
         source_frame = _nearest_source_frame(
             source_time,
             source.frame_rate,

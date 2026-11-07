@@ -1499,6 +1499,8 @@ _EXPORT_BACKEND_TYPED_CODES = {
     b"export_encoder_open_failed",
     b"export_option_rejected",
     b"export_timestamp_violation",
+    b"export_source_eof_early",
+    b"export_source_attribute_changed",
     b"export_frame_count_mismatch",
     b"export_encode_failed",
     b"export_muxer_write_failed",
