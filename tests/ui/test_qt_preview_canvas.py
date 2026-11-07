@@ -74,6 +74,7 @@ def test_program_preview_composes_the_persistent_canvas(
     window, driver = _open_preview(qapp, project_file)
     try:
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         # The fixture canvas is 1920x1080; the 160x96 source fits as 1800x1080
         # content with a 60-pixel pillarbox on each side.
         _wait_for_frame_size(preview, (1_920, 1_080), driver)
@@ -94,6 +95,7 @@ def test_program_preview_canvas_edit_recomposes_and_undo_redo(
     window, driver = _open_preview(qapp, project_file)
     try:
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         _wait_for_frame_size(preview, (1_920, 1_080), driver)
 
         runtime = window._current_runtime()
@@ -145,6 +147,7 @@ def test_program_preview_canvas_survives_save_and_reopen(
     window, driver = _open_preview(qapp, project_file)
     try:
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         _wait_for_frame_size(preview, (1_920, 1_080), driver)
         driver.set_program_canvas(width=1_080, height=1_920)
         _wait_for_frame_size(preview, (1_080, 1_920), driver)
@@ -164,6 +167,7 @@ def test_program_preview_canvas_survives_save_and_reopen(
         assert reopened_window.open_project(project_file) is not None
         reopened_driver.process_events()
         reopened_preview = reopened_driver.preview()
+        reopened_preview.use_canonical_preview_raster((1_080, 1_920))
         _wait_for_frame_size(reopened_preview, (1_080, 1_920), reopened_driver)
         runtime = reopened_window._current_runtime()
         assert runtime is not None
@@ -192,6 +196,7 @@ def test_program_preview_consumes_real_anamorphic_source_pixel_aspect(
     window, driver = _open_preview(qapp, project_file)
     try:
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         _wait_for_frame_size(preview, (1_920, 1_080), driver)
         # Identity ClipTransform keeps the 2:1 160x96 source at its 320x96
         # display extent, centered on the 1920x1080 canvas (no auto-fit scaling).

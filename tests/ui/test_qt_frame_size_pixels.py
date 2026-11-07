@@ -207,6 +207,7 @@ def _open(window: WorkspaceWindow, driver: WorkspaceDriver, path: Path):
     window.show()
     driver.process_events()
     preview = driver.preview()
+    preview.use_canonical_preview_raster()
     driver.wait_for(
         lambda: preview.has_preview_image()
         and preview.displayed_frame_size() == _CANVAS,

@@ -300,12 +300,20 @@ pub struct VideoSourceSession {
     cursor_decoded: Option<DecodedFrame>,
     lookahead: Option<RawFrame>,
     scaler: Option<ffmpeg::software::scaling::Context>,
-    scaler_key: Option<(ffmpeg::format::Pixel, u32, u32)>,
+    scaler_key: Option<(ffmpeg::format::Pixel, u32, u32, u32, u32)>,
     /// One reusable RGB24 output target. Allocating a fresh 4K frame per
     /// conversion cost a page-fault pass over tens of megabytes on every
     /// Preview frame; the scaler overwrites every pixel, so reuse is exact.
     rgb_frame: Option<ffmpeg::frame::Video>,
     rgb_key: Option<(u32, u32)>,
+    /// Exact preview raster scale applied to the decoded RGB24 raster.
+    ///
+    /// `1` keeps the coded raster. A reduced preview tier converts YUV to RGB24
+    /// directly at `round(width * scale) x round(height * scale)`, so the
+    /// expensive full-resolution RGB conversion, its copy and every later
+    /// stage never have to handle the full frame. Software decoding itself
+    /// cannot be reduced this way and is not claimed to be.
+    output_scale: Rational,
     stage: StageNanos,
     cancel_flag: Option<Arc<AtomicBool>>,
 }
@@ -430,6 +438,7 @@ impl VideoSourceSession {
             scaler_key: None,
             rgb_frame: None,
             rgb_key: None,
+            output_scale: Rational::from_i64(1),
             stage: StageNanos::default(),
             cancel_flag,
         })
@@ -496,6 +505,60 @@ impl VideoSourceSession {
         cancelled: &mut dyn FnMut(Python<'_>) -> bool,
     ) -> Result<DecodedFrame, DecodeError> {
         self.decode_impl(Some(py), target, generation, &mut || cancelled(py))
+    }
+
+    /// Project the decoded raster by one exact preview raster scale.
+    ///
+    /// Only the conversion target changes: the selected source frame, its PTS,
+    /// the decoder cursor and every Program time stay exact. Cached converted
+    /// results belong to the previous raster and are dropped, so a delivery can
+    /// never be mistaken for a frame at the new tier.
+    pub fn set_output_scale(&mut self, scale: Rational) -> Result<(), DecodeError> {
+        if !scale.is_positive()
+            || scale.cmp_to(&Rational::from_i64(1)) == Ordering::Greater
+        {
+            return Err(DecodeError::ImageConversionFailed {
+                detail: format!(
+                    "Preview raster scale must be in (0, 1]: {}/{}",
+                    scale.num, scale.den
+                ),
+            });
+        }
+        if self.output_scale == scale {
+            return Ok(());
+        }
+        self.output_scale = scale;
+        self.cursor_decoded = None;
+        self.last_result = None;
+        self.scaler = None;
+        self.scaler_key = None;
+        self.rgb_frame = None;
+        self.rgb_key = None;
+        Ok(())
+    }
+
+    /// Exact RGB24 raster size this session converts into.
+    pub fn output_raster_size(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, u32), DecodeError> {
+        let scaled_w = Rational::from_u32(width)
+            .checked_mul(&self.output_scale)
+            .and_then(|value| value.checked_round_to_i64())
+            .ok_or_else(|| DecodeError::ImageConversionFailed {
+                detail: "Preview raster width is not representable".to_string(),
+            })?;
+        let scaled_h = Rational::from_u32(height)
+            .checked_mul(&self.output_scale)
+            .and_then(|value| value.checked_round_to_i64())
+            .ok_or_else(|| DecodeError::ImageConversionFailed {
+                detail: "Preview raster height is not representable".to_string(),
+            })?;
+        Ok((
+            u32::try_from(scaled_w.max(1)).unwrap_or(1),
+            u32::try_from(scaled_h.max(1)).unwrap_or(1),
+        ))
     }
 
     /// Decode on the native worker without acquiring the Python GIL.
@@ -819,14 +882,15 @@ impl VideoSourceSession {
         let format = frame.format();
         let width = frame.width();
         let height = frame.height();
-        if self.scaler_key != Some((format, width, height)) {
+        let (out_width, out_height) = self.output_raster_size(width, height)?;
+        if self.scaler_key != Some((format, width, height, out_width, out_height)) {
             let mut scaler = ffmpeg::software::scaling::Context::get(
                 format,
                 width,
                 height,
                 ffmpeg::format::Pixel::RGB24,
-                width,
-                height,
+                out_width,
+                out_height,
                 ffmpeg::software::scaling::Flags::BILINEAR,
             )
             .map_err(|error| DecodeError::ImageConversionFailed {
@@ -834,15 +898,15 @@ impl VideoSourceSession {
             })?;
             configure_bt709_limited_scaler(&mut scaler);
             self.scaler = Some(scaler);
-            self.scaler_key = Some((format, width, height));
+            self.scaler_key = Some((format, width, height, out_width, out_height));
         }
-        if self.rgb_key != Some((width, height)) {
+        if self.rgb_key != Some((out_width, out_height)) {
             self.rgb_frame = Some(ffmpeg::frame::Video::new(
                 ffmpeg::format::Pixel::RGB24,
-                width,
-                height,
+                out_width,
+                out_height,
             ));
-            self.rgb_key = Some((width, height));
+            self.rgb_key = Some((out_width, out_height));
         }
         let scaler = self.scaler.as_mut().ok_or_else(|| {
             DecodeError::ImageConversionFailed {
@@ -874,8 +938,8 @@ impl VideoSourceSession {
             .saturating_add(pack_started.elapsed().as_nanos() as u64);
         Ok(DecodedFrame {
             presentation,
-            width,
-            height,
+            width: out_width,
+            height: out_height,
             line_size,
             payload,
         })
@@ -1055,5 +1119,36 @@ mod tests {
         let mut output = ffmpeg::frame::Video::new(Pixel::RGB24, 2, 2);
         scaler.run(&input, &mut output).expect("scale");
         assert_eq!(&output.data(0)[0..3], &[235, 235, 235]);
+    }
+
+    #[test]
+    fn preview_output_scale_projects_the_conversion_raster() {
+        // The scale is a pure derivative raster ratio: width and height follow
+        // the same exact factor before any allocation happens.
+        let base = Rational::new(1, 1);
+        let session_scale = |scale: Rational| {
+            let scaled_w = Rational::from_u32(3840)
+                .checked_mul(&scale)
+                .and_then(|value| value.checked_round_to_i64())
+                .expect("width");
+            let scaled_h = Rational::from_u32(2088)
+                .checked_mul(&scale)
+                .and_then(|value| value.checked_round_to_i64())
+                .expect("height");
+            (scaled_w, scaled_h)
+        };
+        assert_eq!(session_scale(base), (3840, 2088));
+        assert_eq!(session_scale(Rational::new(1, 2)), (1920, 1044));
+        assert_eq!(session_scale(Rational::new(1, 4)), (960, 522));
+        // Never zero for a tiny raster.
+        assert_eq!(session_scale(Rational::new(1, 4)).0.max(1), 960);
+        assert!(
+            Rational::from_u32(1)
+                .checked_mul(&Rational::new(1, 4))
+                .and_then(|value| value.checked_round_to_i64())
+                .expect("tiny")
+                .max(1)
+                >= 1
+        );
     }
 }

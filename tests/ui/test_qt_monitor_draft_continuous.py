@@ -84,6 +84,7 @@ def _open_video(
     window.show()
     driver.process_events()
     preview = driver.preview()
+    preview.use_canonical_preview_raster()
     timeline = driver.timeline()
     driver.wait_for(
         lambda: timeline.visible_track_count() >= 1,

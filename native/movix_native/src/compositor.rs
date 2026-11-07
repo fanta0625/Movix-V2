@@ -427,8 +427,17 @@ struct PreparedLayer<'a> {
     display_extent_h: f64,
 }
 
+#[cfg(test)]
 fn prepare_layer<'a>(
     layer: &'a CompositorLayer,
+    cancel: &dyn Fn() -> bool,
+) -> Result<PreparedLayer<'a>, DecodeError> {
+    prepare_layer_scaled(layer, Rational::from_i64(1), cancel)
+}
+
+fn prepare_layer_scaled<'a>(
+    layer: &'a CompositorLayer,
+    preview_scale: Rational,
     cancel: &dyn Fn() -> bool,
 ) -> Result<PreparedLayer<'a>, DecodeError> {
     if layer.width == 0 || layer.height == 0 {
@@ -531,8 +540,19 @@ fn prepare_layer<'a>(
     };
     let source_center_x = display_extent_w / 2.0;
     let source_center_y = display_extent_h / 2.0;
-    let position_x = rational_to_f64(layer.position_x);
-    let position_y = rational_to_f64(layer.position_y);
+    // The preview raster scale shrinks the whole render pipeline uniformly:
+    // the canvas extent, the Clip position on that canvas and the decoded
+    // source raster are all scaled by the same exact factor, so a normalized
+    // geometry position is unchanged. Canvas-pixel Clip position therefore
+    // scales with the canvas, and the Clip scale ratio does not change.
+    let scale_factor = rational_to_f64(preview_scale);
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return Err(compositor_error(
+            "Preview raster scale must be finite and positive",
+        ));
+    }
+    let position_x = rational_to_f64(layer.position_x) * scale_factor;
+    let position_y = rational_to_f64(layer.position_y) * scale_factor;
     let scale = rational_to_f64(layer.scale);
     let rotation = rational_to_f64(layer.rotation_degrees_cw);
     if !scale.is_finite() || scale == 0.0 {
@@ -576,6 +596,7 @@ fn prepare_layer<'a>(
             display_width,
             display_height,
             &layer.effects,
+            scale_factor,
             cancel,
         )?)
     };
@@ -1028,6 +1049,35 @@ pub fn canvas_raster_size(
     canvas_height_pixels: i64,
     canvas_pixel_aspect: Rational,
 ) -> Result<(u32, u32), DecodeError> {
+    canvas_raster_size_scaled(
+        canvas_width_pixels,
+        canvas_height_pixels,
+        canvas_pixel_aspect,
+        Rational::from_i64(1),
+    )
+}
+
+/// Exact display raster of one Program canvas at a preview raster scale.
+///
+/// The scale is a pure derivative execution parameter: the canonical raster is
+/// `round(CW * CP) x CH` and a preview tier renders `round(CW * CP * S) x
+/// round(CH * S)`, i.e. the width and height ratio the user picked.
+pub fn canvas_raster_size_scaled(
+    canvas_width_pixels: i64,
+    canvas_height_pixels: i64,
+    canvas_pixel_aspect: Rational,
+    preview_scale: Rational,
+) -> Result<(u32, u32), DecodeError> {
+    if !preview_scale.is_positive() {
+        return Err(compositor_error(
+            "Preview raster scale must be positive",
+        ));
+    }
+    if preview_scale.cmp_to(&Rational::from_i64(1)) == std::cmp::Ordering::Greater {
+        return Err(compositor_error(
+            "Preview raster scale must not exceed 1",
+        ));
+    }
     if canvas_width_pixels <= 0 || canvas_height_pixels <= 0 {
         return Err(compositor_error("Program canvas dimensions must be positive"));
     }
@@ -1037,10 +1087,20 @@ pub fn canvas_raster_size(
     let canvas_display_w = Rational::from_i64(canvas_width_pixels)
         .checked_mul(&canvas_pixel_aspect)
         .ok_or_else(|| compositor_error("Canvas display extent is not representable"))?;
-    let output_width = canvas_display_w
+    let scaled_w = canvas_display_w
+        .checked_mul(&preview_scale)
+        .ok_or_else(|| compositor_error("Canvas display extent is not representable"))?;
+    let scaled_h = Rational::from_i64(canvas_height_pixels)
+        .checked_mul(&preview_scale)
+        .ok_or_else(|| compositor_error("Canvas display extent is not representable"))?;
+    let output_width = scaled_w
         .checked_round_to_i64()
-        .ok_or_else(|| compositor_error("Canvas width is not representable"))?;
-    let output_height = canvas_height_pixels;
+        .ok_or_else(|| compositor_error("Canvas width is not representable"))?
+        .max(1);
+    let output_height = scaled_h
+        .checked_round_to_i64()
+        .ok_or_else(|| compositor_error("Canvas height is not representable"))?
+        .max(1);
     if output_width <= 0 || output_height <= 0 {
         return Err(compositor_error("Canvas raster must be positive"));
     }
@@ -1086,6 +1146,33 @@ pub(crate) fn compose_canvas_layers_with_scratch(
     cancel: &dyn Fn() -> bool,
     accumulator: &mut Vec<f64>,
 ) -> Result<Vec<u8>, DecodeError> {
+    compose_canvas_layers_scaled_with_scratch(
+        canvas_width_pixels,
+        canvas_height_pixels,
+        canvas_pixel_aspect,
+        Rational::from_i64(1),
+        layers,
+        cancel,
+        accumulator,
+    )
+}
+
+/// Compose at one exact preview raster scale.
+///
+/// `preview_scale` is a derived execution parameter, never Program state:
+/// every canvas-pixel quantity (output raster, canvas centre, Clip position)
+/// and every source-raster quantity (decoded raster, blur radius) is projected
+/// by the same exact factor, so normalized geometry and effect strength are
+/// preserved while the render costs a fraction of the pixels.
+pub(crate) fn compose_canvas_layers_scaled_with_scratch(
+    canvas_width_pixels: i64,
+    canvas_height_pixels: i64,
+    canvas_pixel_aspect: Rational,
+    preview_scale: Rational,
+    layers: &[CompositorLayer],
+    cancel: &dyn Fn() -> bool,
+    accumulator: &mut Vec<f64>,
+) -> Result<Vec<u8>, DecodeError> {
     if canvas_width_pixels <= 0 || canvas_height_pixels <= 0 {
         return Err(compositor_error(
             "Program canvas dimensions must be positive",
@@ -1096,35 +1183,43 @@ pub(crate) fn compose_canvas_layers_with_scratch(
             "Canvas pixel aspect ratio must be positive",
         ));
     }
-    let canvas_display_w = Rational::from_i64(canvas_width_pixels)
-        .checked_mul(&canvas_pixel_aspect)
-        .ok_or_else(|| compositor_error("Canvas display extent is not representable"))?;
-    let canvas_display_h = Rational::from_i64(canvas_height_pixels);
-    let output_width = canvas_display_w
-        .checked_round_to_i64()
-        .ok_or_else(|| compositor_error("Canvas width is not representable"))?;
-    let output_height = canvas_display_h
-        .checked_round_to_i64()
-        .ok_or_else(|| compositor_error("Canvas height is not representable"))?;
-    if output_width <= 0 || output_height <= 0 {
-        return Err(compositor_error("Canvas raster must be positive"));
+    if !preview_scale.is_positive()
+        || preview_scale.cmp_to(&Rational::from_i64(1)) == std::cmp::Ordering::Greater
+    {
+        return Err(compositor_error(
+            "Preview raster scale must be in (0, 1]",
+        ));
     }
-    if output_width > MAX_CANVAS_DIMENSION as i64 || output_height > MAX_CANVAS_DIMENSION as i64 {
-        return Err(compositor_error(format!(
-            "Canvas raster {output_width}x{output_height} exceeds the maximum supported dimension {MAX_CANVAS_DIMENSION}"
-        )));
-    }
+    let (output_width, output_height) = canvas_raster_size_scaled(
+        canvas_width_pixels,
+        canvas_height_pixels,
+        canvas_pixel_aspect,
+        preview_scale,
+    )?;
+    let output_width = output_width as i64;
+    let output_height = output_height as i64;
     let output_bytes = raster_bytes(output_width as u32, output_height as u32)?;
-    if output_bytes > MAX_CANVAS_FRAME_BYTES {
-        return Err(compositor_error(format!(
-            "Program canvas frame requires {output_bytes} bytes, above the preview frame budget {MAX_CANVAS_FRAME_BYTES}"
-        )));
-    }
     if cancel() {
         return Err(DecodeError::Cancelled);
     }
-    let canvas_center_x = rational_to_f64(canvas_display_w) / 2.0;
-    let canvas_center_y = rational_to_f64(canvas_display_h) / 2.0;
+    // Canvas geometry in the projected raster: the centre is half of the
+    // scaled display extent, exactly as the full-raster path uses half of the
+    // canonical display extent.
+    let canvas_center_x = rational_to_f64(
+        canvas_pixel_aspect
+            .checked_mul(&preview_scale)
+            .and_then(|value| value.checked_mul(&Rational::from_i64(canvas_width_pixels)))
+            .ok_or_else(|| {
+                compositor_error("Canvas display extent is not representable")
+            })?,
+    ) / 2.0;
+    let canvas_center_y = rational_to_f64(
+        preview_scale
+            .checked_mul(&Rational::from_i64(canvas_height_pixels))
+            .ok_or_else(|| {
+                compositor_error("Canvas display extent is not representable")
+            })?,
+    ) / 2.0;
     let par = rational_to_f64(canvas_pixel_aspect);
     if !par.is_finite() || par <= 0.0 {
         return Err(compositor_error(
@@ -1141,7 +1236,7 @@ pub(crate) fn compose_canvas_layers_with_scratch(
         && layers[0].fade_color.is_none()
         && layers[0].mix_weight == Rational::from_i64(1)
     {
-        let prepared = prepare_layer(&layers[0], cancel)?;
+        let prepared = prepare_layer_scaled(&layers[0], preview_scale, cancel)?;
         return compose_single_layer(
             &prepared,
             output_width as usize,
@@ -1196,6 +1291,7 @@ pub(crate) fn compose_canvas_layers_with_scratch(
         if single_plain {
             compose_layer(
                 &members[0],
+                preview_scale,
                 output_width,
                 output_height,
                 canvas_center_x,
@@ -1206,7 +1302,7 @@ pub(crate) fn compose_canvas_layers_with_scratch(
         } else {
             let prepared: Vec<PreparedLayer<'_>> = members
                 .iter()
-                .map(|layer| prepare_layer(layer, cancel))
+                .map(|layer| prepare_layer_scaled(layer, preview_scale, cancel))
                 .collect::<Result<_, _>>()?;
             compose_group(
                 members,
@@ -1263,6 +1359,7 @@ fn apply_effects(
     width: usize,
     height: usize,
     effects: &[EffectSpec],
+    preview_scale: f64,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, DecodeError> {
     let pixels = width
@@ -1289,7 +1386,14 @@ fn apply_effects(
     for effect in effects {
         if effect.mask.is_some() {
             let before = rgba.clone();
-            apply_one_effect(&mut rgba, width, height, effect, cancel)?;
+            apply_one_effect(
+                &mut rgba,
+                width,
+                height,
+                effect,
+                preview_scale,
+                cancel,
+            )?;
             blend_masked(
                 &mut rgba,
                 &before,
@@ -1299,7 +1403,7 @@ fn apply_effects(
                 cancel,
             )?;
         } else {
-            apply_one_effect(&mut rgba, width, height, effect, cancel)?;
+            apply_one_effect(&mut rgba, width, height, effect, preview_scale, cancel)?;
         }
     }
     Ok(rgba)
@@ -1310,6 +1414,7 @@ fn apply_one_effect(
     width: usize,
     height: usize,
     effect: &EffectSpec,
+    preview_scale: f64,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), DecodeError> {
     match effect.kind {
@@ -1333,7 +1438,13 @@ fn apply_one_effect(
             Ok(())
         }
         EFFECT_BLUR => {
-            let radius = rational_to_f64(effect.blur_radius);
+            // Contract §6.4 defines the blur radius in source display pixels.
+            // A reduced preview raster has the same number of display pixels
+            // divided by the preview scale, so the radius is projected by the
+            // same factor and the blur radius on screen never changes with the
+            // preview tier. Crop, mask, key and grade parameters are already
+            // normalized to the source display rectangle and stay exact.
+            let radius = rational_to_f64(effect.blur_radius) * preview_scale;
             if !radius.is_finite() || radius <= 0.0 {
                 return Ok(());
             }
@@ -2108,6 +2219,7 @@ fn sample_rgba_interior(
 
 fn compose_layer(
     layer: &CompositorLayer,
+    preview_scale: Rational,
     output_width: i64,
     output_height: i64,
     canvas_center_x: f64,
@@ -2115,7 +2227,7 @@ fn compose_layer(
     accumulator: &mut [f64],
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), DecodeError> {
-    let prepared = prepare_layer(layer, cancel)?;
+    let prepared = prepare_layer_scaled(layer, preview_scale, cancel)?;
     if prepared.opacity == 0.0 {
         return Ok(());
     }
@@ -3399,6 +3511,331 @@ mod tests {
         shifted.position_x = Rational::new(10, 1);
         let output = compose_canvas_layers(2, 2, one(), &[shifted], &never_cancel())
             .expect("off canvas compose");
+        assert!(output.iter().all(|value| *value == 0));
+    }
+
+    // ---- Preview raster scale (derived preview execution parameter) ----
+
+    /// A source raster whose left half is red and right half is blue.
+    fn half_red_half_blue(width: u32, height: u32) -> Vec<u8> {
+        let mut payload = Vec::with_capacity((width * height * 3) as usize);
+        for _row in 0..height {
+            for column in 0..width {
+                if column < width / 2 {
+                    payload.extend_from_slice(&[255, 0, 0]);
+                } else {
+                    payload.extend_from_slice(&[0, 0, 255]);
+                }
+            }
+        }
+        payload
+    }
+
+    fn first_row_column(
+        output: &[u8],
+        width: u32,
+        height: u32,
+        predicate: impl Fn(u8, u8) -> bool,
+    ) -> Option<u32> {
+        let row = height / 2;
+        for column in 0..width {
+            let index = ((row * width + column) * 3) as usize;
+            if predicate(output[index], output[index + 2]) {
+                return Some(column);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn canvas_raster_size_scales_width_and_height_by_the_preview_ratio() {
+        assert_eq!(
+            canvas_raster_size_scaled(3840, 2160, one(), Rational::new(1, 2))
+                .expect("half raster"),
+            (1920, 1080)
+        );
+        assert_eq!(
+            canvas_raster_size_scaled(3840, 2160, one(), Rational::new(1, 4))
+                .expect("quarter raster"),
+            (960, 540)
+        );
+        assert_eq!(
+            canvas_raster_size_scaled(3840, 2160, one(), one()).expect("full raster"),
+            (3840, 2160)
+        );
+        // A non-unit canvas pixel aspect applies before the scale, so the
+        // canonical raster is always scaled by the same exact factor.
+        assert_eq!(
+            canvas_raster_size_scaled(720, 576, Rational::new(4, 3), Rational::new(1, 2))
+                .expect("anamorphic half raster"),
+            (480, 288)
+        );
+        assert!(
+            canvas_raster_size_scaled(3840, 2160, one(), Rational::new(3, 2)).is_err()
+        );
+        assert!(
+            canvas_raster_size_scaled(3840, 2160, one(), Rational::new(0, 1)).is_err()
+        );
+    }
+
+    #[test]
+    fn preview_scale_keeps_normalized_geometry() {
+        // The full tier renders an 8x8 source into an 8x8 canvas; the 1/2 tier
+        // decodes the same content as a 4x4 raster into a 4x4 canvas. Every
+        // normalized boundary must agree.
+        let full = compose_canvas_layers(
+            8,
+            8,
+            one(),
+            &[identity_layer(half_red_half_blue(8, 8), 8, 8)],
+            &never_cancel(),
+        )
+        .expect("full raster compose");
+        let half = compose_canvas_layers_scaled_with_scratch(
+            8,
+            8,
+            one(),
+            Rational::new(1, 2),
+            &[identity_layer(half_red_half_blue(4, 4), 4, 4)],
+            &never_cancel(),
+            &mut Vec::new(),
+        )
+        .expect("half raster compose");
+        assert_eq!(full.len(), 8 * 8 * 3);
+        assert_eq!(half.len(), 4 * 4 * 3);
+        let full_boundary =
+            first_row_column(&full, 8, 8, |red, blue| red < 128 && blue > 128)
+                .expect("blue region");
+        let half_boundary =
+            first_row_column(&half, 4, 4, |red, blue| red < 128 && blue > 128)
+                .expect("blue region");
+        assert_eq!(full_boundary, 4);
+        assert_eq!(half_boundary, 2);
+
+        // Clip position is a canvas-pixel quantity, so it projects by the same
+        // factor: 1 px on a 1/2 raster is the same normalized offset as 2 px on
+        // the full raster, and the red/blue boundary lands on the same
+        // normalized x on both tiers.
+        let mut full_shifted = identity_layer(half_red_half_blue(8, 8), 8, 8);
+        full_shifted.position_x = Rational::new(2, 1);
+        let mut half_shifted = identity_layer(half_red_half_blue(4, 4), 4, 4);
+        half_shifted.position_x = Rational::new(1, 1);
+        let full_out =
+            compose_canvas_layers(8, 8, one(), &[full_shifted], &never_cancel())
+                .expect("full shifted compose");
+        let half_out = compose_canvas_layers_scaled_with_scratch(
+            8,
+            8,
+            one(),
+            Rational::new(1, 2),
+            &[half_shifted],
+            &never_cancel(),
+            &mut Vec::new(),
+        )
+        .expect("half shifted compose");
+        let full_blue = first_row_column(&full_out, 8, 8, |red, blue| {
+            red < 128 && blue > 128
+        })
+        .expect("shifted blue region");
+        let half_blue = first_row_column(&half_out, 4, 4, |red, blue| {
+            red < 128 && blue > 128
+        })
+        .expect("shifted blue region");
+        assert_eq!(full_blue, 6);
+        assert_eq!(half_blue, 3);
+    }
+
+    fn blurred_edge_layer(width: u32, height: u32, radius: Rational) -> CompositorLayer {
+        let mut layer = identity_layer(half_red_half_blue(width, height), width, height);
+        layer.effects = vec![EffectSpec {
+            kind: EFFECT_BLUR,
+            crop_left: zero(),
+            crop_top: zero(),
+            crop_right: zero(),
+            crop_bottom: zero(),
+            blur_radius: radius,
+            sharpen_amount: zero(),
+            key_red: zero(),
+            key_green: zero(),
+            key_blue: zero(),
+            key_similarity: zero(),
+            key_feather: zero(),
+            mask: None,
+        }];
+        layer
+    }
+
+    /// Count the columns whose middle-row colour is a blend of red and blue.
+    fn blurred_transition_width(output: &[u8], width: u32, height: u32) -> usize {
+        let row = height / 2;
+        let mut count = 0;
+        for column in 0..width {
+            let index = ((row * width + column) * 3) as usize;
+            let red = output[index];
+            let blue = output[index + 2];
+            if red > 0 && red < 255 && blue > 0 && blue < 255 {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn preview_scale_projects_the_blur_radius_in_source_display_pixels() {
+        // Contract §6.4 defines blur radius in source display pixels. A 1/2
+        // preview raster halves the display pixel count, so radius 8 must blur
+        // like radius 16 on the full raster: the visible blur is unchanged.
+        let full = compose_canvas_layers(
+            64,
+            16,
+            one(),
+            &[blurred_edge_layer(64, 16, Rational::new(4, 1))],
+            &never_cancel(),
+        )
+        .expect("full blur compose");
+        let half = compose_canvas_layers_scaled_with_scratch(
+            64,
+            16,
+            one(),
+            Rational::new(1, 2),
+            // The same Core effect value: radius 4 in source display pixels.
+            &[blurred_edge_layer(32, 8, Rational::new(4, 1))],
+            &never_cancel(),
+            &mut Vec::new(),
+        )
+        .expect("half blur compose");
+        let full_width = blurred_transition_width(&full, 64, 16);
+        let half_width = blurred_transition_width(&half, 32, 8);
+        assert!(full_width > 0);
+        // The visible blur is unchanged, so the reduced transition spans half
+        // the columns within the integer box-filter radius rounding.
+        let expected = full_width as f64 / 2.0;
+        assert!(
+            (half_width as f64 - expected).abs() <= 1.0,
+            "full {full_width} / half {half_width}"
+        );
+    }
+
+    #[test]
+    fn full_tier_is_byte_identical_to_the_unscaled_composition() {
+        let layer = blurred_edge_layer(6, 4, Rational::new(2, 1));
+        let canonical =
+            compose_canvas_layers(6, 4, one(), &[layer.clone()], &never_cancel())
+                .expect("canonical compose");
+        let explicit = compose_canvas_layers_scaled_with_scratch(
+            6,
+            4,
+            one(),
+            one(),
+            &[layer],
+            &never_cancel(),
+            &mut Vec::new(),
+        )
+        .expect("explicit full-tier compose");
+        assert_eq!(canonical, explicit);
+    }
+
+    /// Bounding box (in normalized coordinates) of the red pixels.
+    fn red_bounds(
+        output: &[u8],
+        width: u32,
+        height: u32,
+    ) -> (f64, f64, f64, f64) {
+        let mut min_x = f64::MAX;
+        let mut min_y = f64::MAX;
+        let mut max_x = -1.0f64;
+        let mut max_y = -1.0f64;
+        for row in 0..height {
+            for column in 0..width {
+                let index = ((row * width + column) * 3) as usize;
+                if output[index] > 128 && output[index + 2] < 128 {
+                    let x = column as f64 / width as f64;
+                    let y = row as f64 / height as f64;
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        (min_x, min_y, max_x, max_y)
+    }
+
+    #[test]
+    fn preview_scale_keeps_rotated_and_masked_geometry() {
+        // A 90-degree source display transform plus a static ellipse mask must
+        // occupy the same normalized region on both tiers.
+        let mut full_layer = identity_layer(half_red_half_blue(8, 4), 8, 4);
+        full_layer.display_rotation_degrees_cw = 90;
+        full_layer.effects = vec![EffectSpec {
+            kind: EFFECT_BLUR,
+            crop_left: zero(),
+            crop_top: zero(),
+            crop_right: zero(),
+            crop_bottom: zero(),
+            blur_radius: zero(),
+            sharpen_amount: zero(),
+            key_red: zero(),
+            key_green: zero(),
+            key_blue: zero(),
+            key_similarity: zero(),
+            key_feather: zero(),
+            mask: Some(MaskSpec {
+                shape: MASK_ELLIPSE,
+                center_x: Rational::new(1, 2),
+                center_y: Rational::new(1, 2),
+                width: Rational::new(1, 2),
+                height: Rational::new(1, 2),
+                feather: Rational::new(1, 10),
+                invert: false,
+            }),
+        }];
+        let mut half_layer = identity_layer(half_red_half_blue(4, 2), 4, 2);
+        half_layer.display_rotation_degrees_cw = 90;
+        half_layer.effects = full_layer.effects.clone();
+
+        let full = compose_canvas_layers(8, 8, one(), &[full_layer], &never_cancel())
+            .expect("full rotated compose");
+        let half = compose_canvas_layers_scaled_with_scratch(
+            8,
+            8,
+            one(),
+            Rational::new(1, 2),
+            &[half_layer],
+            &never_cancel(),
+            &mut Vec::new(),
+        )
+        .expect("half rotated compose");
+        let (fx0, fy0, fx1, fy1) = red_bounds(&full, 8, 8);
+        let (hx0, hy0, hx1, hy1) = red_bounds(&half, 4, 4);
+        // One reduced pixel is two full-tier pixels, so the normalized bounds
+        // may differ by at most that sampling step.
+        for (full_value, half_value) in [
+            (fx0, hx0),
+            (fy0, hy0),
+            (fx1, hx1),
+            (fy1, hy1),
+        ] {
+            assert!(
+                (full_value - half_value).abs() <= 0.25 + 1e-9,
+                "full {full_value} vs half {half_value}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_canvas_keeps_the_scaled_raster_size() {
+        let output = compose_canvas_layers_scaled_with_scratch(
+            3840,
+            2160,
+            one(),
+            Rational::new(1, 4),
+            &[],
+            &never_cancel(),
+            &mut Vec::new(),
+        )
+        .expect("scaled empty canvas");
+        assert_eq!(output.len(), 960 * 540 * 3);
         assert!(output.iter().all(|value| *value == 0));
     }
 }

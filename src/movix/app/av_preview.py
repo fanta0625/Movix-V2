@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from collections import deque
 from dataclasses import replace
 from enum import Enum
 from fractions import Fraction
@@ -51,6 +52,14 @@ from .preview_audio import (
     ResolvedPreviewAudioMix,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
+)
+from .preview_quality import (
+    AutoPreviewQualityController,
+    AutoPreviewQualityTuning,
+    PreviewQualityChoice,
+    auto_base_raster_scale,
+    canvas_display_raster_size,
+    resolve_preview_raster_scale,
 )
 
 
@@ -138,6 +147,9 @@ class AVPreviewCoordinator:
     _MAX_BUFFERED_VIDEO_FRAMES = 8
     """Explicit frame bound for the accepted-frame buffer, never unbounded."""
 
+    _MAX_TRACKED_REQUESTS = 8
+    """Explicit bound for issued-demand timestamps used by the auto policy."""
+
     def __init__(
         self,
         *,
@@ -152,6 +164,7 @@ class AVPreviewCoordinator:
         source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
         | None = None,
         lut_library: object | None = None,
+        quality_tuning: AutoPreviewQualityTuning = AutoPreviewQualityTuning(),
     ) -> None:
         if not isinstance(clock.now, Time):
             raise TypeError("clock.now must be a Time")
@@ -203,6 +216,26 @@ class AVPreviewCoordinator:
         self._video_cut_prewarm_request = None
         self._playback_failure_observer = None
         self._pending_playback_failure = None
+        # Session-only preview raster quality.  The user choice, the
+        # monitor-derived ceiling, the adaptive evidence and the resolved tier
+        # are runtime values: they never enter the Project, history, dirty
+        # state, recovery or Export.
+        if not isinstance(quality_tuning, AutoPreviewQualityTuning):
+            raise TypeError("quality_tuning must be an AutoPreviewQualityTuning")
+        self._quality_choice = PreviewQualityChoice.AUTO
+        self._monitor_display_pixels: tuple[int, int] | None = None
+        self._auto_quality = AutoPreviewQualityController(
+            budget=self._edit_rate.frame_duration,
+            tuning=quality_tuning,
+        )
+        self._preview_raster_scale = self._auto_quality.scale
+        self._issued_requests: deque[tuple[Time, Fraction, Time]] = deque(
+            maxlen=self._MAX_TRACKED_REQUESTS
+        )
+        # The last user intent on this session's exact clock. ``None`` means no
+        # interaction has happened yet, so a freshly opened paused Preview does
+        # not start an interaction window it never had.
+        self._last_interaction_at: Time | None = None
         self._monotonic_anchor = clock.now
         self._monotonic_position_anchor = Time.zero()
         self._visual_lag_anchor: Time | None = None
@@ -216,6 +249,214 @@ class AVPreviewCoordinator:
             requested_playing=False,
             reset_device=False,
         )
+
+    # ---- Session-only preview raster quality ------------------------------
+
+    @property
+    def preview_quality(self) -> PreviewQualityChoice:
+        """Return the per-session preview quality choice (never Project data)."""
+
+        return self._quality_choice
+
+    @property
+    def preview_raster_scale(self) -> Fraction:
+        """Return the exact raster scale the current choice resolves to."""
+
+        return self._preview_raster_scale
+
+    @property
+    def quality_tuning(self) -> AutoPreviewQualityTuning:
+        """Return the session-only automatic policy thresholds."""
+
+        return self._auto_quality.tuning
+
+    @property
+    def quality_settle_pending(self) -> bool:
+        """True while an idle automatic Preview still has to restore clarity.
+
+        The scheduler keeps pumping while this is set, so the settle window is
+        measured on this owner's own clock instead of a Qt timer.
+        """
+
+        if self._quality_choice is not PreviewQualityChoice.AUTO:
+            return False
+        if self._closing or self._closed:
+            return False
+        return self._preview_raster_scale != self._auto_quality.base_scale
+
+    @property
+    def quality_pump_pending(self) -> bool:
+        """True while the automatic policy still needs a scheduler wakeup.
+
+        Two states need one: an idle Preview whose picture is still below the
+        monitor ceiling (the settle), and a paused interaction window. Paused
+        seeking is an interaction like playback: without a wakeup the policy can
+        neither observe sustained over-budget requests nor finish its own settle
+        window, because a tier that starts at the ceiling has nothing pending.
+        The window is bounded by the documented settle threshold, so this never
+        keeps a timer alive on an idle monitor. A manual tier never asks for a
+        wakeup at all.
+        """
+
+        if self._quality_choice is not PreviewQualityChoice.AUTO:
+            return False
+        if self._closing or self._closed:
+            return False
+        if self.quality_settle_pending:
+            return True
+        if self._state.requested_playing:
+            return False
+        last = self._last_interaction_at
+        return last is not None and (
+            self._clock.now - last < self._auto_quality.tuning.settle
+        )
+
+    def set_preview_quality(self, choice: PreviewQualityChoice) -> AVPreviewState:
+        """Select the preview raster quality of this Preview session.
+
+        The choice is per-tab session state: it is not persisted, never enters
+        the Project, history, dirty state or Export, and it never changes the
+        Project canvas or the delivered output size of an Export. A manual
+        choice is stable: the automatic policy is not consulted at all while a
+        manual tier is selected.
+        """
+
+        self._ensure_open()
+        if not isinstance(choice, PreviewQualityChoice):
+            raise TypeError("choice must be a PreviewQualityChoice")
+        self._last_interaction_at = self._clock.now
+        if choice is not self._quality_choice:
+            self._quality_choice = choice
+            if choice is PreviewQualityChoice.AUTO:
+                # Re-entry into automatic mode starts from the monitor-derived
+                # ceiling and fresh evidence, so stale observations of a manual
+                # tier can never steer it.
+                self._auto_quality.set_base_scale(
+                    self._auto_base_scale(),
+                    self._clock.now,
+                )
+                self._settle_quality_if_idle()
+        return self._apply_preview_raster_scale()
+
+    def set_monitor_display_pixels(self, width: int, height: int) -> AVPreviewState:
+        """Report the physical pixels the monitor actually draws.
+
+        The Program Monitor reports its canvas rectangle multiplied by the
+        device pixel ratio. Nothing is persisted: the value only derives the
+        automatic ceiling, i.e. the smallest tier that still covers the display.
+        """
+
+        self._ensure_open()
+        for value in (width, height):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    "monitor display pixels must be non-negative integers"
+                )
+        pixels = None if width <= 0 or height <= 0 else (width, height)
+        if pixels == self._monitor_display_pixels:
+            return self._state
+        self._monitor_display_pixels = pixels
+        self._auto_quality.set_base_scale(
+            self._auto_base_scale(),
+            self._clock.now,
+        )
+        self._settle_quality_if_idle()
+        return self._apply_preview_raster_scale()
+
+    def _settle_quality_if_idle(self) -> None:
+        """Restore the idle automatic tier without waiting for another wakeup.
+
+        A ceiling change (a resize, a new monitor) or re-entering automatic mode
+        is not an interaction: an idle monitor publishes the clear picture of its
+        new ceiling immediately instead of showing the old tier until the settle
+        window elapses.  A playing Preview keeps the adaptive path.
+        """
+
+        if self._quality_choice is not PreviewQualityChoice.AUTO:
+            return
+        if self._state.requested_playing:
+            return
+        self._auto_quality.tick(
+            self._clock.now,
+            interactive=False,
+            backlog_frames=0,
+        )
+
+    def _auto_base_scale(self) -> Fraction:
+        self._ensure_window()
+        projection = self._program_projection
+        canvas = projection.window.canvas_intent.canvas
+        return auto_base_raster_scale(
+            canvas_display_raster_size(canvas),
+            self._monitor_display_pixels,
+        )
+
+    def _apply_preview_raster_scale(self) -> AVPreviewState:
+        """Resolve the current tier and re-issue the demand when it changed."""
+
+        scale = resolve_preview_raster_scale(
+            self._quality_choice,
+            controller=self._auto_quality,
+        )
+        changed = scale != self._preview_raster_scale
+        self._preview_raster_scale = scale
+        if not changed:
+            self._publish_preview_quality()
+            return self._state
+        self._publish_preview_quality()
+        if self._state.playback_status in (
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return self._state
+        # The tier is part of the demand identity, so the old in-flight demand
+        # can no longer satisfy this Preview. Reissuing keeps the accepted
+        # picture on screen: no frame is cleared and no stale time is promoted.
+        self._sync_visual()
+        return self._state
+
+    def _publish_preview_quality(self) -> None:
+        if (
+            self._state.preview_quality is self._quality_choice
+            and self._state.preview_raster_scale == self._preview_raster_scale
+        ):
+            return
+        self._state = replace(
+            self._state,
+            preview_quality=self._quality_choice,
+            preview_raster_scale=self._preview_raster_scale,
+        )
+
+    def _tick_preview_quality(self) -> None:
+        """One automatic-policy wakeup on this owner's exact clock."""
+
+        if self._quality_choice is not PreviewQualityChoice.AUTO:
+            return
+        if self._state.playback_status in (
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return
+        now = self._clock.now
+        last = self._last_interaction_at
+        interactive = self._state.requested_playing or (
+            last is not None
+            and now - last < self._auto_quality.tuning.settle
+        )
+        backlog = 0
+        frame = self._state.frame
+        if frame is not None:
+            frames = (
+                self._state.position - frame.presentation_time
+            ).to_fraction() / self._edit_rate.frame_duration.to_fraction()
+            if frames > 0:
+                backlog = int(frames)
+        self._auto_quality.tick(
+            now,
+            interactive=interactive,
+            backlog_frames=backlog,
+        )
+        self._apply_preview_raster_scale()
 
     @property
     def project_id(self) -> EntityId:
@@ -411,6 +652,7 @@ class AVPreviewCoordinator:
         ) and self._state.requested_playing:
             return self._state
 
+        self._last_interaction_at = self._clock.now
         self._state = replace(self._state, requested_playing=True)
         self._sync_video_lookahead()
         self._sync_video_cut_prewarm()
@@ -420,6 +662,9 @@ class AVPreviewCoordinator:
 
     def pause(self) -> AVPreviewState:
         self._ensure_open()
+        # Pause is an interaction: the idle settle window that restores the
+        # clear automatic picture starts here, not at the beginning of the run.
+        self._last_interaction_at = self._clock.now
         self._retry_pending = False
         status = self._state.playback_status
         if status in (
@@ -493,6 +738,7 @@ class AVPreviewCoordinator:
         if at < Time.zero():
             return self._invalid_seek(at)
         self._capture_current_position()
+        self._last_interaction_at = self._clock.now
         requested = self._state.requested_playing
         aligned = _align_to_edit_rate(at, self.edit_rate)
         if aligned >= self.duration:
@@ -658,6 +904,8 @@ class AVPreviewCoordinator:
                 device_state=AudioDeviceRunState.STOPPED,
                 pending_audio_work=False,
                 all_output_submitted=False,
+                preview_quality=self._quality_choice,
+                preview_raster_scale=self._preview_raster_scale,
             )
         else:
             self._state = replace(
@@ -678,6 +926,8 @@ class AVPreviewCoordinator:
                 device_state=AudioDeviceRunState.STOPPED,
                 pending_audio_work=False,
                 all_output_submitted=False,
+                preview_quality=self._quality_choice,
+                preview_raster_scale=self._preview_raster_scale,
             )
 
         if port_exception is not None:
@@ -763,6 +1013,18 @@ class AVPreviewCoordinator:
         self._ensure_open()
         if getattr(self, "_refresh_pending", False):
             return self._state
+        self._pump_transport()
+        # The automatic raster policy runs on this owner's own clock after the
+        # transport step, so a paused monitor can settle back to clarity without
+        # a second timer and a tier change never issues a demand the same
+        # wakeup is about to supersede with the advanced position.
+        self._tick_preview_quality()
+        return self._state
+
+    def _pump_transport(self) -> AVPreviewState:
+        """Advance the transport by exactly one scheduler wakeup."""
+        if self._state.playback_status is PlaybackStatus.ERROR:
+            return self._state
         if self._state.playback_status is PlaybackStatus.PLAYING:
             if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 if self._audio_device is None:
@@ -811,8 +1073,14 @@ class AVPreviewCoordinator:
             pending is not None
             and frame.clip_id == pending.clip_id
             and frame.presentation_time == pending.timeline_time
+            and frame.raster_scale == pending.raster_scale
         ):
             self._video_request_pending = None
+        issued_at = self._issued_at_for(frame)
+        if issued_at is not None:
+            latency = self._clock.now - issued_at
+            if latency >= Time.zero():
+                self._auto_quality.observe_delivery(latency)
         self._select_video_frame()
         self._video_request_merged = False
         if self._state.playback_status is PlaybackStatus.BUFFERING:
@@ -1260,6 +1528,7 @@ class AVPreviewCoordinator:
         self._video_request_merged = False
         self._video_lookahead_request = None
         self._video_cut_prewarm_request = None
+        self._issued_requests.clear()
         self._visual_lag_anchor = None
         self._hard_exceeded_since = None
         self._buffer_cursor = position
@@ -1302,6 +1571,8 @@ class AVPreviewCoordinator:
                 device_state=AudioDeviceRunState.STOPPED,
                 pending_audio_work=False,
                 all_output_submitted=False,
+                preview_quality=self._quality_choice,
+                preview_raster_scale=self._preview_raster_scale,
             )
             return self._state
 
@@ -1325,6 +1596,8 @@ class AVPreviewCoordinator:
                 device_state=AudioDeviceRunState.STOPPED,
                 pending_audio_work=False,
                 all_output_submitted=True,
+                preview_quality=self._quality_choice,
+                preview_raster_scale=self._preview_raster_scale,
             )
             return self._state
 
@@ -1372,6 +1645,8 @@ class AVPreviewCoordinator:
             device_state=AudioDeviceRunState.STOPPED,
             pending_audio_work=False,
             all_output_submitted=False,
+            preview_quality=self._quality_choice,
+            preview_raster_scale=self._preview_raster_scale,
         )
         if reset_exception is not None:
             return self._set_caught_error(reset_exception, "port")
@@ -1923,6 +2198,7 @@ class AVPreviewCoordinator:
         request = self._program_projection.resolve_video_request(
             video_time,
             generation=self._generation,
+            raster_scale=self._preview_raster_scale,
         )
         return (
             video_time,
@@ -1964,6 +2240,7 @@ class AVPreviewCoordinator:
         if (
             previous_request is None
             or previous_request.timeline_time != request.timeline_time
+            or previous_request.raster_scale != request.raster_scale
             or not _same_layer_stack(previous_request, request)
         ):
             self._issue_video_request(request)
@@ -1999,6 +2276,7 @@ class AVPreviewCoordinator:
         # without an outer assignment restoring a phantom in-flight task.
         self._video_request_pending = request
         self._video_request_merged = False
+        self._record_issued_request(request)
         try:
             if prepare and hasattr(self._video_decoder, "request_prepared"):
                 self._video_decoder.request_prepared(request)
@@ -2011,6 +2289,29 @@ class AVPreviewCoordinator:
             self._set_caught_error(error, "port")
             return
 
+    def _record_issued_request(self, request) -> None:
+        """Remember when one formal demand was issued (bounded, session-only).
+
+        The timestamp is the evidence the automatic quality policy measures:
+        the exact clock time between issuing a Program Preview demand and
+        accepting a frame of that same demand.
+        """
+
+        self._issued_requests.append(
+            (request.timeline_time, request.raster_scale, self._clock.now)
+        )
+
+    def _issued_at_for(self, frame: AVPreviewFrame) -> Time | None:
+        """Return the issue time of the demand this frame answers, if tracked."""
+
+        for timeline_time, scale, issued_at in reversed(self._issued_requests):
+            if (
+                timeline_time == frame.presentation_time
+                and scale == frame.raster_scale
+            ):
+                return issued_at
+        return None
+
     def _can_reuse_inflight_video_request(self, pending, request) -> bool:
         """Return whether continuous playback may merge the next video tick."""
 
@@ -2020,6 +2321,7 @@ class AVPreviewCoordinator:
             or pending.generation != request.generation
             or pending.timeline_id != request.timeline_id
             or pending.canvas != request.canvas
+            or pending.raster_scale != request.raster_scale
             or not _same_layer_stack(pending, request)
             or pending.top_layer.source_frame is None
             or request.top_layer.source_frame is None
@@ -2136,7 +2438,18 @@ class AVPreviewCoordinator:
             if self._visual_lag_anchor is None:
                 self._visual_lag_anchor = request.timeline_time
             return
-        frame = max(eligible, key=lambda value: value.presentation_time.to_fraction())
+        # At one Program time the frame of the current raster tier wins: an old
+        # tier's late delivery may still be the picture that keeps the monitor
+        # from flashing black, but it can never replace the accepted clear frame
+        # of the same time. The tier never changes which Program time is shown.
+        current_scale = request.raster_scale
+        frame = max(
+            eligible,
+            key=lambda value: (
+                value.presentation_time.to_fraction(),
+                value.raster_scale == current_scale,
+            ),
+        )
         # Frames strictly older than the selected one can never be selected
         # again, so only the current frame and its bounded lookahead remain.
         frame_time = frame.presentation_time.to_fraction()
@@ -2514,6 +2827,8 @@ class AVPreviewCoordinator:
             device_state=AudioDeviceRunState.STOPPED,
             pending_audio_work=False,
             all_output_submitted=False,
+            preview_quality=self._quality_choice,
+            preview_raster_scale=self._preview_raster_scale,
         )
         self._notify_playback_failure(
             phase=_phase,
@@ -2629,6 +2944,8 @@ class AVPreviewCoordinator:
             device_state=AudioDeviceRunState.STOPPED,
             pending_audio_work=False,
             all_output_submitted=False,
+            preview_quality=self._quality_choice,
+            preview_raster_scale=self._preview_raster_scale,
         )
 
     def _cancel_workers(self, generation: int) -> None:

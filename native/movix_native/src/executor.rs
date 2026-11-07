@@ -38,8 +38,8 @@ use pyo3::prelude::*;
 use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
 use crate::compositor::{
-    canvas_raster_size, compose_canvas_layers_with_scratch, ColorGradeSpec,
-    CompositorLayer, EffectSpec, LutSpec, NO_GROUP,
+    canvas_raster_size_scaled, compose_canvas_layers_scaled_with_scratch,
+    ColorGradeSpec, CompositorLayer, EffectSpec, LutSpec, NO_GROUP,
 };
 
 /// Base LRU session budget, extended only for the protected active work set.
@@ -206,6 +206,12 @@ pub struct VideoDemand {
     pub generation: i64,
     pub timeline_id: String,
     pub program_time: Rational,
+    /// Exact preview raster scale of this demand (`1` = canonical raster).
+    ///
+    /// This is a derived execution parameter, never Program state: it belongs
+    /// to the demand identity so a completed frame composed at another tier
+    /// can never be promoted into this demand.
+    pub preview_scale: Rational,
 }
 
 impl VideoDemand {
@@ -1996,6 +2002,7 @@ fn decode_task(
         // Reset the previous interrupt before a new decode: only a cancel that
         // arrives after this point may abort it.
         let session = sessions.get_mut(&identity).expect("session inserted above");
+        session.set_output_scale(task.demand.preview_scale)?;
         let stage_before = session.stage_nanos();
         let decode_result = session.decode_native(
             layer.sample_time,
@@ -2052,10 +2059,11 @@ fn decode_task(
     }
     let canvas = task.demand.top_contribution();
     let compose_started = Instant::now();
-    let payload = compose_canvas_layers_with_scratch(
+    let payload = compose_canvas_layers_scaled_with_scratch(
         canvas.canvas_width_pixels,
         canvas.canvas_height_pixels,
         canvas.canvas_pixel_aspect,
+        task.demand.preview_scale,
         &compositor_layers,
         &composition_cancel,
         accumulator,
@@ -2065,10 +2073,11 @@ fn decode_task(
         Ordering::SeqCst,
     );
     shared.frames_composed.fetch_add(1, Ordering::SeqCst);
-    let (output_width, output_height) = canvas_raster_size(
+    let (output_width, output_height) = canvas_raster_size_scaled(
         canvas.canvas_width_pixels,
         canvas.canvas_height_pixels,
         canvas.canvas_pixel_aspect,
+        task.demand.preview_scale,
     )?;
     let line_size = output_width as usize * 3;
     Ok(FrameData {
@@ -2131,6 +2140,7 @@ mod tests {
             generation,
             timeline_id: "timeline".to_string(),
             program_time: Rational::new(timeline_num, 25),
+            preview_scale: Rational::new(1, 1),
         }
     }
 
@@ -3480,5 +3490,24 @@ mod tests {
             compose_canvas_frame(rgb_frame(4, 2, 0), 0, one(), 8, 8, one(), &cancel),
             Err(DecodeError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn preview_scale_is_part_of_the_demand_identity() {
+        // A frame completed at the full tier must never be promoted into a
+        // reduced-tier demand: the whole demand value, including the preview
+        // raster scale, is the promotion identity.
+        let mut state = State::new();
+        let full = demand(1, "a", 0);
+        state.submit(full.clone(), 1);
+        state.store_speculative(full.clone(), frame(1));
+        assert!(state.take_promotable(&full).is_some());
+
+        state.store_speculative(full.clone(), frame(2));
+        let mut reduced = full.clone();
+        reduced.preview_scale = Rational::new(1, 2);
+        assert!(state.take_promotable(&reduced).is_none());
+        // The full-tier slot is still exactly promotable by its own demand.
+        assert!(state.take_promotable(&full).is_some());
     }
 }

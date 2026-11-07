@@ -563,11 +563,32 @@ def resolve_graphics_fonts_for_preview(
     )
 
 
+def _graphics_raster_size(
+    canvas: ProgramCanvas,
+    raster_size: tuple[int, int] | None,
+) -> tuple[int, int]:
+    if raster_size is None:
+        return graphics_display_raster_size(canvas)
+    if (
+        not isinstance(raster_size, tuple)
+        or len(raster_size) != 2
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value <= 0
+            for value in raster_size
+        )
+    ):
+        raise TypeError("raster_size must be a pair of positive integers")
+    return raster_size
+
+
 def _paint(
     canvas_rgb24: object,
     canvas: object,
     paint: GraphicsPaint,
     fonts: Sequence[GraphicsFont | None] | None,
+    raster_size: tuple[int, int] | None = None,
 ) -> tuple[bytes, GraphicsPaintReport]:
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
@@ -575,7 +596,7 @@ def _paint(
         raise TypeError("paint must be a GraphicsPaint")
     if not isinstance(canvas_rgb24, bytes):
         raise TypeError("canvas_rgb24 must be bytes")
-    width, height = graphics_display_raster_size(canvas)
+    width, height = _graphics_raster_size(canvas, raster_size)
     expected = width * height * 3
     if len(canvas_rgb24) != expected:
         raise _media_error(
@@ -609,20 +630,29 @@ def paint_graphics_on_canvas(
     canvas_rgb24: bytes,
     canvas: ProgramCanvas,
     paint: GraphicsPaint,
+    *,
+    raster_size: tuple[int, int] | None = None,
 ) -> tuple[bytes, GraphicsPaintReport]:
     """Paint every graphics object over a tightly packed Program Canvas RGB24.
 
     `canvas_rgb24` must already be the display-raster RGB24 bytes, exactly the
     representation returned by `compose_program_canvas_layers`.
+
+    ``raster_size`` overrides the canonical display raster size for one derived
+    preview raster tier, so one Title/Graphic is laid out exactly once at the
+    resolution it is displayed at. Object rectangles, font sizes and Fade stay
+    the same normalized values, so the composition never changes with the tier.
     """
 
-    return _paint(canvas_rgb24, canvas, paint, None)
+    return _paint(canvas_rgb24, canvas, paint, None, raster_size)
 
 
 def paint_graphics_preview_on_canvas(
     canvas_rgb24: bytes,
     canvas: ProgramCanvas,
     preview: GraphicsPreviewPaint,
+    *,
+    raster_size: tuple[int, int] | None = None,
 ) -> tuple[bytes, GraphicsPaintReport]:
     """Paint one restricted preview frame with its resolved fonts."""
 
@@ -633,7 +663,7 @@ def paint_graphics_preview_on_canvas(
         if len(preview.fonts) == len(preview.paint.objects)
         else None
     )
-    return _paint(canvas_rgb24, canvas, preview.paint, fonts)
+    return _paint(canvas_rgb24, canvas, preview.paint, fonts, raster_size)
 
 
 __all__ = [

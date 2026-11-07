@@ -22,6 +22,7 @@ from movix.program import ProgramExecutionWindowVideoSample
 from movix.ui import PreviewRequest
 
 from .preview_audio import PreviewAudioResolution
+from .preview_quality import PreviewQualityChoice
 
 
 class PlaybackStatus(str, Enum):
@@ -309,6 +310,10 @@ class AVPreviewFrame:
     clip_id: EntityId
     presentation_time: Time
     label: str
+    # The preview raster tier this picture was composed at. It is part of the
+    # delivery identity so a frame of another tier can never be accepted as the
+    # answer to the current demand; it never changes the picture's Program time.
+    raster_scale: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")
@@ -316,6 +321,12 @@ class AVPreviewFrame:
             raise TypeError("presentation_time must be a Time")
         if not isinstance(self.label, str):
             raise TypeError("label must be a string")
+        if not isinstance(self.raster_scale, Fraction) or isinstance(
+            self.raster_scale, bool
+        ):
+            raise TypeError("raster_scale must be an exact Fraction")
+        if not Fraction(0) < self.raster_scale <= Fraction(1):
+            raise ValueError("raster_scale must stay inside (0, 1]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,6 +365,10 @@ class AVPreviewState:
     dropped_video_frames: int = 0
     diagnostics: tuple[str, ...] = ()
     audio_meter_peaks: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    # The session-only preview raster quality of this Preview: the user's
+    # choice and the tier it currently resolves to. It is never Project data.
+    preview_quality: PreviewQualityChoice = PreviewQualityChoice.AUTO
+    preview_raster_scale: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")
@@ -379,6 +394,14 @@ class AVPreviewState:
         if any(not isinstance(value, str) for value in diagnostics):
             raise TypeError("diagnostics must contain strings")
         object.__setattr__(self, "diagnostics", diagnostics)
+        if not isinstance(self.preview_quality, PreviewQualityChoice):
+            raise TypeError("preview_quality must be a PreviewQualityChoice")
+        if not isinstance(self.preview_raster_scale, Fraction) or isinstance(
+            self.preview_raster_scale, bool
+        ):
+            raise TypeError("preview_raster_scale must be an exact Fraction")
+        if not Fraction(0) < self.preview_raster_scale <= Fraction(1):
+            raise ValueError("preview_raster_scale must stay inside (0, 1]")
 
     @property
     def is_playing(self) -> bool:

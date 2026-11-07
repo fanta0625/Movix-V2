@@ -187,6 +187,17 @@ from .preview_preflight import (
     PreviewProgramPreflightResult,
     evaluate_preview_program_preflight,
 )
+from .preview_quality import (
+    AutoPreviewQualityController,
+    AutoPreviewQualityTuning,
+    PREVIEW_RASTER_SCALES,
+    PREVIEW_RASTER_TIERS,
+    PreviewQualityChoice,
+    auto_base_raster_scale,
+    canvas_display_raster_size,
+    preview_display_raster_size,
+    resolve_preview_raster_scale,
+)
 from .preview_audio import (
     PreviewAudioResolution,
     PreviewAudioSilenceReason,
@@ -563,6 +574,15 @@ __all__ = [
     "plan_magnetic_insert",
     "AVPlaybackTuning",
     "AVPreviewCoordinator",
+    "AutoPreviewQualityController",
+    "AutoPreviewQualityTuning",
+    "PREVIEW_RASTER_SCALES",
+    "PREVIEW_RASTER_TIERS",
+    "PreviewQualityChoice",
+    "auto_base_raster_scale",
+    "canvas_display_raster_size",
+    "preview_display_raster_size",
+    "resolve_preview_raster_scale",
     "BatchRotateGesture",
     "BatchScaleGesture",
     "BatchTransformGesture",

@@ -6627,5 +6627,45 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Verifying media</source>
         <translation>正在完整校验素材</translation>
     </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Preview quality</source>
+        <translation>预览质量</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Preview render resolution. Ratios are width and height ratios; the Project canvas and Export are never changed.</source>
+        <translation>预览渲染分辨率。比例指画面宽度与高度的比例；工程画布与导出不受影响。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Current preview resolution</source>
+        <translation>当前预览分辨率</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Full</source>
+        <translation>完整</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>1/2</source>
+        <translation>1/2</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>1/4</source>
+        <translation>1/4</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Auto · %1</source>
+        <translation>自动 · %1</translation>
+    </message>
 </context>
 </TS>

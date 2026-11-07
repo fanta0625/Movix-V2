@@ -225,6 +225,7 @@ def test_unavailable_font_family_surfaces_a_warning_without_touching_the_project
         driver.process_events()
 
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         driver.wait_for(
             lambda: preview.has_preview_image()
             and preview.displayed_frame_size() == (1_920, 1_080),
@@ -334,6 +335,7 @@ def test_reliable_font_family_surfaces_no_warning(
         assert window.open_project(caption_project) is not None
         driver.process_events()
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         driver.wait_for(
             lambda: preview.has_preview_image()
             and preview.displayed_frame_size() == (1_920, 1_080),
@@ -380,6 +382,7 @@ def test_missing_glyph_cue_surfaces_a_warning_naming_the_code_points(
         assert window.open_project(caption_project) is not None
         driver.process_events()
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         driver.wait_for(
             lambda: preview.has_preview_image()
             and preview.displayed_frame_size() == (1_920, 1_080),

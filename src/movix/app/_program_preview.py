@@ -163,6 +163,7 @@ class _ProgramPreviewProjection:
         at: Time,
         *,
         generation: int,
+        raster_scale: Fraction = Fraction(1),
     ) -> PreviewRequest | None:
         if not isinstance(at, Time) or at < Time.zero():
             raise CoreError(
@@ -171,6 +172,10 @@ class _ProgramPreviewProjection:
                 path="at",
                 details={"at": repr(at)},
             )
+        if not isinstance(raster_scale, Fraction) or isinstance(raster_scale, bool):
+            raise TypeError("raster_scale must be an exact Fraction")
+        if not Fraction(0) < raster_scale <= Fraction(1):
+            raise ValueError("raster_scale must stay inside (0, 1]")
         samples = self._window.video_samples_at(at)
         canvas = self._window.canvas_intent.canvas
         if not samples:
@@ -192,6 +197,7 @@ class _ProgramPreviewProjection:
                 layers=(),
                 caption=caption,
                 graphics=graphics,
+                raster_scale=raster_scale,
             )
         frame_time = samples[0].program_time
         return PreviewRequest(
@@ -202,6 +208,7 @@ class _ProgramPreviewProjection:
             layers=tuple(self._layer_request(sample) for sample in samples),
             caption=self._caption_request(frame_time),
             graphics=self._graphics_request(frame_time),
+            raster_scale=raster_scale,
         )
 
     def _frame_time(self, at: Time) -> Time:
@@ -519,6 +526,7 @@ class _ProgramPreviewProjection:
             candidate = self.resolve_video_request(
                 next_time,
                 generation=generation,
+                raster_scale=current.raster_scale,
             )
         except CoreError:
             return None
@@ -570,7 +578,11 @@ class _ProgramPreviewProjection:
         )
         cut = next_video.timeline_range.start
         try:
-            candidate = self.resolve_video_request(cut, generation=generation)
+            candidate = self.resolve_video_request(
+                cut,
+                generation=generation,
+                raster_scale=current.raster_scale,
+            )
         except CoreError:
             return None
         if candidate is None or candidate == current:

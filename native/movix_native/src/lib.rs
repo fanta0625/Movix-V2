@@ -37,8 +37,7 @@ use caption::{
     CaptionRenderRequest, CaptionShadowSpec, CaptionStyleSpec,
 };
 use compositor::{
-    compose_canvas_layers as compose_layers_impl, ColorGradeSpec,
-    CompositorLayer, EffectSpec, LutSpec, MaskSpec, EFFECT_BLUR,
+    ColorGradeSpec, CompositorLayer, EffectSpec, LutSpec, MaskSpec, EFFECT_BLUR,
     EFFECT_CHROMA_KEY, EFFECT_CROP, EFFECT_SHARPEN, MASK_ELLIPSE,
     MASK_RECTANGLE, NO_GROUP,
 };
@@ -721,7 +720,15 @@ struct NativeVideoDemand {
 #[pymethods]
 impl NativeVideoDemand {
     #[new]
-    #[pyo3(signature = (layers, generation, timeline_id, program_num, program_den))]
+    #[pyo3(signature = (
+        layers,
+        generation,
+        timeline_id,
+        program_num,
+        program_den,
+        preview_scale_num=1,
+        preview_scale_den=1,
+    ))]
     fn new(
         py: Python<'_>,
         layers: Vec<Py<NativeVideoLayerDemand>>,
@@ -729,10 +736,24 @@ impl NativeVideoDemand {
         timeline_id: String,
         program_num: i64,
         program_den: i64,
+        preview_scale_num: i64,
+        preview_scale_den: i64,
     ) -> PyResult<Self> {
         if program_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rational denominator must be non-zero",
+            ));
+        }
+        if preview_scale_den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "preview raster scale denominator must be non-zero",
+            ));
+        }
+        if preview_scale_num <= 0
+            || preview_scale_num > preview_scale_den
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "preview raster scale must be in (0, 1]",
             ));
         }
         if layers.is_empty() {
@@ -750,6 +771,10 @@ impl NativeVideoDemand {
                 generation,
                 timeline_id,
                 program_time: Rational::new(program_num, program_den),
+                preview_scale: Rational::new(
+                    preview_scale_num,
+                    preview_scale_den,
+                ),
             },
         })
     }
@@ -774,6 +799,16 @@ impl NativeVideoDemand {
     #[getter]
     fn layer_count(&self) -> usize {
         self.inner.layers.len()
+    }
+
+    #[getter]
+    fn preview_scale_num(&self) -> i64 {
+        self.inner.preview_scale.num
+    }
+
+    #[getter]
+    fn preview_scale_den(&self) -> i64 {
+        self.inner.preview_scale.den
     }
 
     #[getter]
@@ -3133,7 +3168,10 @@ fn exact_rational(num: i64, den: i64, field: &str) -> PyResult<Rational> {
     cancelled=None,
     caption=None,
     graphics=None,
+    preview_scale_num=1,
+    preview_scale_den=1,
 ))]
+#[allow(clippy::too_many_arguments)]
 fn compose_canvas_layers(
     py: Python<'_>,
     canvas_width_pixels: i64,
@@ -3144,12 +3182,26 @@ fn compose_canvas_layers(
     cancelled: Option<Py<PyAny>>,
     caption: Option<&Bound<'_, NativeCaptionLayer>>,
     graphics: Option<&Bound<'_, NativeGraphicsLayer>>,
+    preview_scale_num: i64,
+    preview_scale_den: i64,
 ) -> PyResult<Py<PyBytes>> {
     let canvas_pixel_aspect = exact_rational(
         canvas_pixel_aspect_num,
         canvas_pixel_aspect_den,
         "canvas_pixel_aspect",
     )?;
+    let preview_scale = exact_rational(
+        preview_scale_num,
+        preview_scale_den,
+        "preview_scale",
+    )?;
+    if !preview_scale.is_positive()
+        || preview_scale.cmp_to(&Rational::from_i64(1)) == std::cmp::Ordering::Greater
+    {
+        return Err(PyValueError::new_err(
+            "preview_scale must be in (0, 1]",
+        ));
+    }
     let mut parsed: Vec<CompositorLayer> = Vec::with_capacity(layers.len());
     for item in layers.iter() {
         let layer: PyRef<'_, NativeCompositorLayer> = item.extract()?;
@@ -3217,10 +3269,11 @@ fn compose_canvas_layers(
     };
     let graphics_extent = if graphics_paint.is_some() || caption_paint.is_some() {
         Some(
-            compositor::canvas_raster_size(
+            compositor::canvas_raster_size_scaled(
                 canvas_width_pixels,
                 canvas_height_pixels,
                 canvas_pixel_aspect,
+                preview_scale,
             )
             .map_err(to_pyerr)?,
         )
@@ -3229,10 +3282,11 @@ fn compose_canvas_layers(
     };
     let caption_size = if caption_paint.is_some() {
         Some(
-            compositor::canvas_raster_size(
+            compositor::canvas_raster_size_scaled(
                 canvas_width_pixels,
                 canvas_height_pixels,
                 canvas_pixel_aspect,
+                preview_scale,
             )
             .map_err(to_pyerr)?,
         )
@@ -3240,12 +3294,14 @@ fn compose_canvas_layers(
         None
     };
     let cancel = cancel_predicate(py, &cancelled);
-    let mut output = compose_layers_impl(
+    let mut output = compositor::compose_canvas_layers_scaled_with_scratch(
         canvas_width_pixels,
         canvas_height_pixels,
         canvas_pixel_aspect,
+        preview_scale,
         &parsed,
         &cancel,
+        &mut Vec::new(),
     )
     .map_err(to_pyerr)?;
     if let (Some((request, allow_fallback)), Some((graphics_width, graphics_height))) =

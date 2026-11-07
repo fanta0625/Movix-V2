@@ -486,6 +486,7 @@ ProgramVideoLayer {
 - **参考取样坐标（规范化 oracle）**：画布显示坐标原点在画布显示矩形左上角。前向映射为 `p = canvas_center + position + R(θ) · (scale · M · (s - source_center))`，其中 `s` 是源显示坐标、`θ` 是 `ClipTransform.rotation_degrees_cw`、`R(θ)` 由 `sin θ`/`cos θ` 给出，`M(x, y) = (-x, y)` 当 `mirror_horizontal` 开启时否则为恒等（镜像关于源显示矩形中心，是其自身的逆）。逆映射为 `s = source_center + M · (1/scale) · R(-θ) · (p - canvas_center - position)`，再按上表除以一次 `P` 得到源栅格坐标 `r`。`sin`/`cos` 是任意有理数角的确定性浮点近似，**不是**精确有理数；`θ ∈ {0, 90, 180, 270}` 时几何才精确有理。持久参数精确、物理取样与覆盖分类由共享 compositor 的确定性数值实现承担，二者是两层，不得混称，也不得一边禁止浮点中间值一边使用任意角仿射。
 - **执行范围与依赖**：取样（bilinear）、覆盖 alpha、四种 blend 合成与单次舍入由 `movix.media` 本地边界的**唯一共享 compositor** 实现；Preview 与 Export 物理路径调用同一编译实现（§6.6/§8），不保留第二 compositor。该 compositor 复用 native 现有 RGB24 缓冲/预算/取消框架，并可用 FFmpeg swscale 完成解码格式到归一化 RGB24 的颜色转换；不引入第三方图形库、不实现每像素任意精度有理数、不实现解析多边形面积算法。任意角旋转在物理取样时用确定性 IEEE-754 double 权重完成；不把它描述为“精确像素”，也不得在文档同时保留精确有理数与浮点两套合成 oracle。已评估 libavfilter `rotate`/`scale`/`overlay`：它可独立实现单端构图，但无法在两端提供同一编译的覆盖/单次舍入语义，且会重新引入被删除的 Export filtergraph compositor，故不作为共享 compositor 的物理实现。
 - 非方形 Canvas PAR：Preview 支持任何正 `CP`，compositor 输出画布显示光栅 `round(CW · CP) × CH`；Export 现有 profile 在 plan 层以 `export_preset_unsupported` 拒绝 `CP != 1`，本契约不放宽该拒绝。
+- **预览栅格分档只是派生执行参数（§7.5）**：Preview 可以一个精确比例 `S ∈ (0,1]` 渲染同一阶段顺序。`S` 同时作用于画布显示光栅、画布显示中心与画布像素单位的一切量、源解码栅格，以及“以源显示像素定义”的效果参数；`scale`、`rotation`、crop/mask/chroma-key 的归一化参数、opacity、blend、转场权重与层序不变，因此归一化构图与效果强度不随档位改变。`S = 1` 是 Export 与既有行为使用的规范栅格。
 
 ### 6.5 覆盖与合成（规范化定义）
 
@@ -653,7 +654,7 @@ PreviewLayerRequest {
 }
 ```
 
-- **帧身份（完整合成帧身份）** = `(generation, timeline_id, at, canvas（含 ProgramCanvas 光栅与 PAR）, 有序层序列)`。每层身份由三部分组成，逐值完整：
+- **帧身份（完整合成帧身份）** = `(generation, timeline_id, at, canvas（含 ProgramCanvas 光栅与 PAR）, 预览栅格比例 `raster_scale`（§7.5）, 有序层序列)`。`raster_scale` 是派生执行参数而非 Program 值：它参与身份，使另一档位合成的帧不能被当作当前档位的答案。每层身份由三部分组成，逐值完整：
   - **Program 贡献身份**（该层在节目中的独立贡献，不得与物理 source 身份混用）：`(track_id, clip_id, element_id, asset_id)`；
   - **完整物理 source 身份**（与 native `SourceIdentity` 逐字段一致，仅这五项）：`(media_path, container_stream_index, format_stream_id, binding_kind, source_revision)`；
   - **精确取样与参数**：精确 sample 身份 `(source_time, sample_time, source_frame)`、`source_range`、`conform`、`display_transform`、`source_pixel_aspect_ratio`、`transform`、`opacity`、`blend_mode`。
@@ -685,6 +686,35 @@ PreviewLayerRequest {
 - 任一层 decode / display transform / Clip Transform / canvas 取样 / 合成失败 → **整个帧失败**，错误携带失败层 identity 与稳定 code；不得只显示下层、显示旧帧或报告“无效果成功”（`FXK-REQ-131`）。
 - **不改变音频选择或时钟**：视频层的失败/取消/默认变化不得修改 audio contribution 选择、mute/solo、program mix 或 audio clock；视频 hard cut 不重启独立音频 clock（`FXK-REQ-061`、`FXK-REQ-138`）。
 - Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing；帧最终画布尺寸由执行器拥有。
+
+### 7.5 预览栅格分档与自动质量策略（2026-11-06 交付）
+
+Program Canvas、Clip 几何与时间始终是工程真相；预览档位只改变**派生的执行栅格**。
+
+- **closed 用户选择**：`自动 / 完整 / 1/2 / 1/4`（`PreviewQualityChoice`，owner `movix.app.preview_quality`）。比例指**宽高比例**：`1/2` 渲染 `round(CW·CP·1/2) × round(CH·1/2)`，即四分之一像素数；不是“宽度四分之一”。默认 `自动`。选择是每标签 session-only，不写 Project/history/dirty/revision/recovery，不改变工程画布与 Export 输出。
+- **唯一投影规则**（同时由 native compositor、native 解码转换与共享 overlay 阶段执行；`S = 1` 时逐字节等同既有行为）：
+  | 量 | 单位 | 投影 |
+  | --- | --- | --- |
+  | 画布显示光栅与中心 | 画布显示像素 | `× S`（单次 half-up 舍入） |
+  | `ClipTransform.position` | 画布像素 | `× S` |
+  | `ClipTransform.scale`、`rotation_degrees_cw`、`mirror_horizontal` | 比值/角度/开关 | 不变（比值本身已无量纲） |
+  | 源解码光栅（`swscale` 输出） | 源栅格像素 | `× S`（YUV→RGB 与缩放一次完成，不先生成整幅全分辨率 RGB24） |
+  | `BlurEffectParams.radius` | **源显示像素** | `× S`，保持屏幕上的模糊半径不变 |
+  | `SharpenEffectParams.amount` | 无量纲（固定 3×3 核） | 不变；核的像素足迹随栅格缩小，属允许的采样差异 |
+  | crop inset / mask center·size·feather / chroma key 参数 / opacity / blend / 转场权重 | 归一化/无量纲 | 不变 |
+  | Title/Graphics/Caption 光栅化 | 归一化布局 + 画布显示光栅 | 在**实际交付栅格**上绘制一次（不追加第二次布局） |
+  | PAR | 比值 | 不变（`S` 同时作用于其两侧，故比例保持） |
+- **不变量**：任一档位都不得改变阶段顺序、层序、混合模式、效果顺序、精确 source sample/PTS、工程时间或 A/V 同步；低档位的差异只能是重采样差异。不得用“全分辨率转换 + 合成后末端缩小”冒充数据量下降，也不得把显示降采样描述为“降低了解码分辨率”；软件解码本身的每帧成本不因档位下降（明确保留）。
+- **来源与身份**：`raster_scale` 进入 Preview demand/executor demand/合成帧身份（§7.1、§7.2），因此另一档位已完成或在途的结果既不能 promotion，也不能清除当前档位的在途需求；旧档位迟到帧仍可能作为**同一精确 Program 时刻**的画面保留显示（避免黑屏闪烁），但不得覆盖同一时刻已接受的新档位清晰帧，也不得冒充其他时刻的内容。
+- **无视频层画布帧**：字幕/图文 gap 的 demand 由共享 compositor + 共享 caption/graphics stage 同步产出，因此它没有解码交付可等待。派生画布帧必须按当前 demand 与已接受帧的完整身份（含 `raster_scale`）重新合成：档位变化保留旧像素继续显示，同时为新档位补交一帧；迟到低档画布帧同样不得覆盖已接受的清晰帧。
+- **自动策略**（owner `movix.app.preview_quality.AutoPreviewQualityController`，由 `AVPreviewCoordinator` 驱动，纯策略无 Qt）：
+  - **上限（ceiling）** = 覆盖监视器物理像素（canvas rect × DPR）的最小档位；无监视器尺寸时取规范栅格 `S = 1`。上限不含任何机器相关假设。
+  - **交互期证据**：①正式请求处理耗时 = 从发出 demand 到接受该 demand 帧的精确时钟差；②积压 = 显示画面落后 transport 的编辑帧数。两者任一持续成立才降一档。
+  - **默认阈值与理由**：`sample_window = 12` 个请求、其中 `≥ 9` 个超预算才降档（单帧抖动不改变画质）；积压 `≥ 2` 帧且持续 `150 ms`（30 fps 下约 4.5 帧）算持续积压；任何切换后 `250 ms` 冷却、降档后额外 `750 ms` 才允许回升（防止在阈值附近反复切换）；暂停/结束交互 `250 ms` 后回到上限（“补交清晰画面”）。所有时间都来自既有 `PlaybackClockPort`，不含 wall clock。
+  - **手动档位稳定**：手动档位完全绕过策略，监视器尺寸变化与耗时证据都不能覆盖它。
+- **有界性**：在飞请求、已接受帧缓冲、请求时间戳队列、lease、speculative 槽位与 warp 会话均沿用既有显式上限；档位切换只清理自己档位的缓存身份，暂停/切标签/关闭/错误路径按既有 `cancel`/`close` 释放，不新增无界队列或第二调度器。
+- **暂停交互与监视器几何**：暂停连续 seek/拖动是交互，自动策略必须在既有 pump 上继续评估并在交互结束后回到上限；监视器尺寸、DPR 与 monitor zoom 变化都重新上报物理像素（同值去重），因此上限跟随真实显示几何而不是只在窗口 resize 时更新。
+- **测试入口**：`tests/app/test_preview_quality.py`（纯策略与阈值）、`tests/app/test_av_preview_quality.py`（身份、迟到拒绝、暂停补交、暂停交互窗口的唤醒语义）、`tests/media/test_program_canvas_preview_scale.py` 与 native `compositor`/`executor`/`session` 单测（逐项投影）、`tests/ui/test_qt_preview_quality_semantic.py`（真实 Workspace、zh_CN、暂停连续 seek 的自动降档与稳定回清晰、真实 monitor zoom 反馈与返回 Fit、零 Project 副作用）、`tests/ui/test_qt_preview_caption_black_gap.py`（无视频层画布帧的切档与自动回升、迟到低档拒绝）。
 
 ### 7.4 会话级 monitor parameter draft（2026-10-28 交付）
 

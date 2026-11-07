@@ -1961,9 +1961,23 @@ QLabel#movix-preview-diagnostics {
 QWidget#movix-preview-transport,
 QWidget#movix-preview-record-controls,
 QWidget#movix-preview-record-bar-row,
-QWidget#movix-preview-retry-slot {
+QWidget#movix-preview-retry-slot,
+QWidget#movix-preview-monitor-tools {
     background: transparent;
     border: none;
+}
+
+/* The quality chooser shares the monitor tools strip height so the strip
+   never grows the panel at the minimum supported window size. */
+QComboBox#movix-preview-quality {
+    min-height: 18px;
+    max-height: 18px;
+    padding: 0 4px;
+}
+
+QLabel#movix-preview-quality-status {
+    color: {{text_secondary}};
+    font-size: 11px;
 }
 
 QPushButton#movix-preview-prev-frame,

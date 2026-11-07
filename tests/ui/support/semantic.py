@@ -6776,6 +6776,107 @@ class PreviewDriver(QtSemanticDriver):
     def has_preview_image(self) -> bool:
         return self.root.has_preview_image
 
+    def use_canonical_preview_raster(
+        self,
+        size: tuple[int, int] = (1_920, 1_080),
+    ) -> None:
+        """Pin the full preview raster for canonical Program pixel assertions.
+
+        This is test *setup* of one monitor preference for tests that assert the
+        exact Program raster (the same pixels Export consumes): the automatic
+        default follows the physical pixels of whatever monitor the suite runs
+        on.  The selector's own user path (combo keyboard interaction) is
+        covered by ``tests/ui/test_qt_preview_quality_semantic.py``; here the
+        documented ``QComboBox`` selection API is used so this unrelated setup
+        never moves keyboard focus away from the widget under test.
+        """
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.find_child(QComboBox, "movix-preview-quality")
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if str(combo.itemData(position)) == "full"
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError("preview quality combo has no full tier")
+        if combo.currentIndex() != index:
+            combo.setCurrentIndex(index)
+        self.process_events()
+        if self.preview_quality() != "full":
+            raise AssertionError("the full preview quality was not applied")
+        if not self.has_preview_image():
+            # A gap/loading demand has no picture to upgrade; the test's own
+            # acceptance wait asserts the canonical raster once it exists.
+            return
+        self.wait_for(
+            lambda: self.displayed_frame_size() == size,
+            description=f"canonical {size[0]}x{size[1]} preview raster",
+            observe=self.displayed_frame_size,
+            timeout_ms=20_000,
+        )
+
+    def preview_quality(self) -> str:
+        """Return the preview quality choice the monitor combo shows."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.find_child(QComboBox, "movix-preview-quality")
+        return str(combo.currentData())
+
+    def preview_quality_status_text(self) -> str:
+        """Return the current-resolution feedback next to the quality combo."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-quality-status")
+        return label.text()
+
+    def preview_quality_choices(self) -> tuple[str, ...]:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.find_child(QComboBox, "movix-preview-quality")
+        return tuple(str(combo.itemData(index)) for index in range(combo.count()))
+
+    def select_preview_quality(self, value: str) -> None:
+        """Select one preview quality through the real combo box."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.find_child(QComboBox, "movix-preview-quality")
+        self._reveal_monitor()
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if str(combo.itemData(position)) == value
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError(f"preview quality {value!r} is not listed")
+        self._scroll_to_widget(combo, description="preview quality combo")
+        if not combo.isVisible() or not combo.isEnabled():
+            raise AssertionError("preview quality combo is not interactive")
+        # The closed, non-editable combo is driven by keyboard focus only: this
+        # is the real user path and it never leaves a popup grab behind.
+        combo.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.process_events()
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        self.process_events()
+        if combo.currentIndex() != index:
+            raise AssertionError(
+                f"preview quality {value!r} was not applied by the combo"
+            )
+
     def displayed_frame_size(self) -> tuple[int, int] | None:
         """Return the accepted Program frame size shown by the panel, if any."""
 
@@ -8027,6 +8128,8 @@ class PreviewDriver(QtSemanticDriver):
         self.process_events()
 
     def set_monitor_zoom(self, value: float) -> None:
+        """Type one monitor zoom into the real Program Monitor control."""
+
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QDoubleSpinBox
@@ -8034,11 +8137,21 @@ class PreviewDriver(QtSemanticDriver):
         spin = self._inspector_child(QDoubleSpinBox, "movix-preview-monitor-zoom")
         if spin is None:
             raise AssertionError("composition editor has no monitor zoom control")
+        # The zoom control belongs to the Clip compositing editor, so it only
+        # becomes interactive once the Program Monitor publishes a video Clip.
+        self.wait_for(
+            lambda: spin.isVisible() and spin.isEnabled(),
+            description="monitor zoom control to be interactive",
+        )
         spin.setFocus()
         QTest.keyClick(spin, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
         QTest.keyClicks(spin, f"{value}")
         QTest.keyClick(spin, Qt.Key.Key_Return)
         self.process_events()
+        if abs(spin.value() - float(value)) > 1e-9:
+            raise AssertionError(
+                f"monitor zoom did not apply {value!r}: {spin.value()!r}"
+            )
 
     # ---- keyframe Inspector ------------------------------------------------
 

@@ -11,6 +11,7 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AVPreviewCoordinator,
+    AVPreviewFrame,
     AVPreviewState,
     PCMBuffered,
     PlaybackError,
@@ -21,6 +22,7 @@ from movix.app import (
 )
 from movix.core import Time
 from movix.media import MediaError
+from movix.ui.preview import PreviewRequest
 
 from .audio_playback import PyAVAudioDecoderAdapter, QtAudioDeviceAdapter
 from .preview_panel import ReferencePreviewPanel
@@ -29,6 +31,25 @@ from .real_media import (
     QtAVPreviewFrame,
     build_program_canvas_frame,
 )
+
+
+def _canvas_frame_identity_matches(
+    frame: AVPreviewFrame,
+    request: PreviewRequest,
+) -> bool:
+    """Compare a composed Program frame identity with one demand.
+
+    ``raster_scale`` is part of the composed frame identity, so another tier of
+    the same Program time is a different derived picture: it may keep the
+    monitor from flashing, but it never answers the current demand.
+    """
+
+    return (
+        frame.generation == request.generation
+        and frame.clip_id == request.presentation_id
+        and frame.presentation_time == request.timeline_time
+        and frame.raster_scale == request.raster_scale
+    )
 
 
 class QtAVPreviewController(QObject):
@@ -192,11 +213,15 @@ class QtAVPreviewController(QObject):
             raise TypeError("state must be an AVPreviewState")
         self._panel.set_av_preview_state(state)
         self._deliver_program_canvas_frame(state)
-        should_pump = state.requested_playing and state.playback_status in (
-            PlaybackStatus.SEEKING,
-            PlaybackStatus.BUFFERING,
-            PlaybackStatus.PLAYING,
-        )
+        should_pump = (
+            state.requested_playing
+            and state.playback_status
+            in (
+                PlaybackStatus.SEEKING,
+                PlaybackStatus.BUFFERING,
+                PlaybackStatus.PLAYING,
+            )
+        ) or self._coordinator.quality_pump_pending
         if should_pump:
             if not self._timer.isActive():
                 self._timer.start()
@@ -206,13 +231,22 @@ class QtAVPreviewController(QObject):
         self.state_observed.emit(state)
 
     def _deliver_program_canvas_frame(self, state: AVPreviewState) -> None:
-        """Compose the canonical black Program frame for a caption-only demand.
+        """Compose the canonical black Program frame of a layer-less demand.
 
         A demand without video layers decodes nothing, so the frame is produced
-        synchronously from the shared compositor plus the shared caption stage
-        and then enters the ordinary acceptance path: the coordinator matches
-        its generation and presentation identity, rejects it when it is stale,
-        and the panel/scopes see exactly the pixels the shared stages produced.
+        synchronously from the shared compositor plus the shared caption and
+        graphics stages and then enters the ordinary acceptance path: the
+        coordinator matches its generation and presentation identity, rejects it
+        when it is stale, and the panel/scopes see exactly the pixels the shared
+        stages produced.
+
+        The accepted frame answers the current demand only when its complete
+        identity matches and those pixels are the ones the panel shows. A tier
+        change keeps the old picture on screen (no black flash) while the
+        request already carries the new derived raster, so the frame must be
+        composed again for that request instead of waiting for a decode that
+        will never happen; the same holds when an older tier's canvas frame is
+        still the accepted one in the bounded buffer.
         """
 
         if self._closed or self._delivering_canvas_frame:
@@ -220,7 +254,11 @@ class QtAVPreviewController(QObject):
         request = state.video_request
         if request is None or request.has_video_layers:
             return
-        if state.visual_status is not VisualStatus.LOADING:
+        if (
+            state.visual_status is not VisualStatus.LOADING
+            and self._program_canvas_frame_is_current(state, request)
+            and self._panel_shows_canvas_frame(state)
+        ):
             return
         self._delivering_canvas_frame = True
         try:
@@ -237,6 +275,29 @@ class QtAVPreviewController(QObject):
             self.accept_qt_video_frame(result)
         finally:
             self._delivering_canvas_frame = False
+
+    @staticmethod
+    def _program_canvas_frame_is_current(
+        state: AVPreviewState,
+        request: PreviewRequest,
+    ) -> bool:
+        """True when the accepted frame is the answer to this exact demand."""
+
+        frame = state.frame
+        return frame is not None and _canvas_frame_identity_matches(
+            frame,
+            request,
+        )
+
+    def _panel_shows_canvas_frame(self, state: AVPreviewState) -> bool:
+        """True when the monitor already displays the accepted canvas frame."""
+
+        displayed = self._panel.qt_av_frame
+        return (
+            displayed is not None
+            and state.frame is not None
+            and displayed.frame == state.frame
+        )
 
     def _observe_canvas_frame_failure(
         self,

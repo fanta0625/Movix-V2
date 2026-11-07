@@ -174,11 +174,20 @@ def compose_program_canvas_layers(
     *,
     caption: CaptionPaint | None = None,
     graphics: GraphicsPaint | None = None,
+    raster_scale: Fraction = Fraction(1),
 ) -> bytes:
     """Compose ordered layers (bottom-to-top) into the final Canvas RGB24.
 
-    The returned bytes are tightly packed ``round(CW * CP) x CH`` RGB24.  Every
-    layer must already be normalized RGB24; this function does not decode,
+    The returned bytes are tightly packed ``round(CW * CP * S) x round(CH * S)``
+    RGB24 where ``S`` is ``raster_scale``.  ``S = 1`` is the canonical Program
+    canvas raster that Export always uses.  A preview tier passes its exact
+    derived scale, so the whole composition (and the shared overlay stages) run
+    at the raster that is actually displayed: the canvas extent, the Clip
+    positions in canvas pixels and the effects that are defined per source
+    display pixel follow the same exact factor, so the composition, the effect
+    order and the effect strength never depend on the tier.
+
+    Every layer must already be normalized RGB24; this function does not decode,
     interpret color, re-select layers or re-order them.  An optional caption is
     painted by the same native caption stage used by
     ``paint_caption_on_canvas``, and optional Title/Graphics objects by the same
@@ -189,6 +198,10 @@ def compose_program_canvas_layers(
 
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
+    if not isinstance(raster_scale, Fraction) or isinstance(raster_scale, bool):
+        raise TypeError("raster_scale must be an exact Fraction")
+    if not Fraction(0) < raster_scale <= Fraction(1):
+        raise ValueError("raster_scale must stay inside (0, 1]")
     if isinstance(layers, (str, bytes)) or not isinstance(layers, Sequence):
         raise TypeError("layers must be a sequence of CanvasCompositorLayer")
     materialized = tuple(layers)
@@ -227,6 +240,8 @@ def compose_program_canvas_layers(
             native_layers,
             caption=native_caption,
             graphics=native_graphics,
+            preview_scale_num=raster_scale.numerator,
+            preview_scale_den=raster_scale.denominator,
         )
     except module.NativeMediaError as error:
         code, message, index = _native_error_parts(error)

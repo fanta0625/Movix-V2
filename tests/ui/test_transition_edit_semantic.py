@@ -192,6 +192,7 @@ def test_token_init_failure_has_no_history_dirty_and_retries(
 
 def _preview_is_white(driver: WorkspaceDriver) -> bool:
     preview = driver.preview()
+    preview.use_canonical_preview_raster()
     size = preview.displayed_frame_size()
     if size is None:
         return False

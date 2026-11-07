@@ -98,6 +98,7 @@ from movix.app import (
     MonitorVideoParameterDraft,
     MonitorVideoTransformSetDraft,
     PlaybackStatus,
+    PreviewQualityChoice,
     VisualStatus,
     plan_batch_transform,
 )
@@ -5336,6 +5337,12 @@ class ReferencePreviewPanel(QWidget):
     # parameter draft; ``None`` reclaims it.
     parameter_draft_previewed = Signal(object)
     monitor_zoom_changed = Signal(float)
+    # One explicit Preview raster quality choice (``PreviewQualityChoice``).
+    # Session-only monitor preference: it never enters Project/history/dirty.
+    preview_quality_changed = Signal(object)
+    # The physical pixels the Program canvas actually draws
+    # (canvas rect x device pixel ratio). Session-only runtime feedback.
+    monitor_display_pixels_changed = Signal(int, int)
     # True while a monitor parameter gesture (composition drag or an Inspector
     # slider operation of this monitor) owns Escape, so the window-level Escape
     # shortcut yields to it.
@@ -5397,6 +5404,12 @@ class ReferencePreviewPanel(QWidget):
         self._keyframe_edit_rate: FrameRate | None = None
         self._seek_drag_active = False
         self._diagnostics_text_value = ""
+        # Mirrors the session-only preview quality published by the coordinator
+        # so a programmatic sync never re-emits a user intent.
+        self._preview_quality_sync = False
+        self._monitor_display_pixels: tuple[int, int] | None = None
+        self._publishing_monitor_display_pixels = False
+        self._monitor_display_republish = False
 
         self._preview_stage = QFrame(self)
         self._preview_stage.setObjectName("movix-preview-stage")
@@ -5480,6 +5493,41 @@ class ReferencePreviewPanel(QWidget):
             QSizePolicy.Policy.Fixed,
         )
         self._caption_warning_label.setVisible(False)
+
+        # One monitor tools strip: the diagnostics text keeps the available
+        # width and the session-only preview quality sits at its right end. It
+        # adds no extra panel row, so the minimum supported window keeps the
+        # same vertical budget as before.
+        self._monitor_tools = QWidget(self)
+        self._monitor_tools.setObjectName("movix-preview-monitor-tools")
+        self._quality_combo = QComboBox(self._monitor_tools)
+        self._quality_combo.setObjectName("movix-preview-quality")
+        self._quality_combo.setAccessibleName(self.tr("Preview quality"))
+        self._quality_combo.setMinimumContentsLength(3)
+        self._quality_combo.setToolTip(
+            self.tr(
+                "Preview render resolution. Ratios are width and height ratios; "
+                "the Project canvas and Export are never changed."
+            )
+        )
+        for choice in PreviewQualityChoice:
+            self._quality_combo.addItem(
+                self._preview_quality_choice_label(choice),
+                choice.value,
+            )
+        self._quality_status_label = QLabel("", self._monitor_tools)
+        self._quality_status_label.setObjectName("movix-preview-quality-status")
+        self._quality_status_label.setAccessibleName(
+            self.tr("Current preview resolution")
+        )
+        self._quality_status_label.setSizePolicy(
+            QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Preferred,
+        )
+        self._quality_combo.currentIndexChanged.connect(
+            self._on_quality_combo_changed
+        )
+        self.set_preview_quality_state(PreviewQualityChoice.AUTO, Fraction(1))
 
         self._prev_frame_button = QPushButton(self)
         self._prev_frame_button.setObjectName("movix-preview-prev-frame")
@@ -5638,11 +5686,21 @@ class ReferencePreviewPanel(QWidget):
         record_layout.addWidget(self._clear_record_button)
         record_layout.addWidget(self._record_range_label, 1)
 
+        tools_layout = QHBoxLayout(self._monitor_tools)
+        tools_layout.setContentsMargins(0, 0, 0, 0)
+        tools_layout.setSpacing(_PREVIEW_TRANSPORT_GAP)
+        tools_layout.addWidget(self._diagnostics_label, 1)
+        tools_layout.addWidget(self._quality_combo, 0)
+        tools_layout.addWidget(self._quality_status_label, 0)
+        self._monitor_tools.setFixedHeight(
+            _PREVIEW_TRANSPORT_BUTTON_SIZE
+        )
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(6)
         layout.addWidget(self._preview_stage, 1)
-        layout.addWidget(self._diagnostics_label, 0)
+        layout.addWidget(self._monitor_tools, 0)
         layout.addWidget(self._caption_warning_label, 0)
         layout.addWidget(self._transport, 0)
         layout.addWidget(self._record_bar_row, 0)
@@ -6331,6 +6389,112 @@ class ReferencePreviewPanel(QWidget):
     def mask_overlay_points(self) -> tuple[tuple[float, float], ...]:
         return self._preview_label.mask_overlay_points()
 
+    # ---- Session-only preview raster quality controls --------------------
+
+    def _preview_quality_choice_label(
+        self,
+        choice: "PreviewQualityChoice",
+    ) -> str:
+        if choice is PreviewQualityChoice.AUTO:
+            return self.tr("Auto")
+        if choice is PreviewQualityChoice.FULL:
+            return self.tr("Full")
+        if choice is PreviewQualityChoice.HALF:
+            return self.tr("1/2")
+        return self.tr("1/4")
+
+    def _preview_raster_ratio_label(self, raster_scale: Fraction) -> str:
+        if raster_scale == Fraction(1):
+            return self.tr("Full")
+        if raster_scale == Fraction(1, 2):
+            return self.tr("1/2")
+        return self.tr("1/4")
+
+    def preview_quality(self) -> "PreviewQualityChoice":
+        """Return the choice the monitor currently shows."""
+
+        value = self._quality_combo.currentData()
+        return PreviewQualityChoice(str(value))
+
+    def set_preview_quality_state(
+        self,
+        choice: "PreviewQualityChoice",
+        raster_scale: Fraction,
+    ) -> None:
+        """Mirror the session owner's preview quality without emitting intent."""
+
+        if not isinstance(choice, PreviewQualityChoice):
+            raise TypeError("choice must be a PreviewQualityChoice")
+        if not isinstance(raster_scale, Fraction):
+            raise TypeError("raster_scale must be an exact Fraction")
+        self._preview_quality_sync = True
+        try:
+            index = self._quality_combo.findData(choice.value)
+            if index >= 0 and index != self._quality_combo.currentIndex():
+                self._quality_combo.setCurrentIndex(index)
+        finally:
+            self._preview_quality_sync = False
+        ratio = self._preview_raster_ratio_label(raster_scale)
+        if choice is PreviewQualityChoice.AUTO:
+            text = self.tr("Auto · %1").replace("%1", ratio)
+        else:
+            text = ratio
+        if self._quality_status_label.text() != text:
+            self._quality_status_label.setText(text)
+
+    def _on_quality_combo_changed(self, _index: int) -> None:
+        if self._preview_quality_sync:
+            return
+        self.preview_quality_changed.emit(self.preview_quality())
+
+    def _publish_monitor_display_pixels(self) -> None:
+        """Report the physical pixels this monitor draws for the auto tier.
+
+        A hidden monitor keeps the last reported size: switching Source/Program
+        visibility must not change the automatic ceiling and therefore must not
+        issue a demand the user never asked for. An unchanged geometry is
+        deduplicated, and one publication may itself relayout the monitor strip,
+        so a nested report is deferred to at most one follow-up measurement
+        instead of re-entering the owner chain.
+        """
+
+        if self._publishing_monitor_display_pixels:
+            self._monitor_display_republish = True
+            return
+        self._publishing_monitor_display_pixels = True
+        try:
+            self._report_monitor_display_pixels()
+            if self._monitor_display_republish:
+                self._monitor_display_republish = False
+                self._report_monitor_display_pixels()
+        finally:
+            self._monitor_display_republish = False
+            self._publishing_monitor_display_pixels = False
+
+    def _report_monitor_display_pixels(self) -> None:
+        if not self._preview_label.isVisible():
+            return
+        rect = self._preview_label.canvas_rect()
+        size = (
+            self._preview_label.contentsRect().size()
+            if rect.isEmpty()
+            else rect.size()
+        )
+        ratio = self._preview_label.devicePixelRatioF()
+        pixels = (
+            max(0, int(round(size.width() * ratio))),
+            max(0, int(round(size.height() * ratio))),
+        )
+        if pixels == self._monitor_display_pixels:
+            return
+        self._monitor_display_pixels = pixels
+        self.monitor_display_pixels_changed.emit(pixels[0], pixels[1])
+
+    def monitor_display_pixels(self) -> tuple[int, int] | None:
+        """Return the last reported physical monitor pixel size."""
+
+        return self._monitor_display_pixels
+
     def set_monitor_zoom(self, zoom: float) -> None:
         self._compositing_panel._zoom_spin.setValue(float(zoom))
 
@@ -6339,6 +6503,9 @@ class ReferencePreviewPanel(QWidget):
 
     def _on_monitor_zoom_changed(self, zoom: float) -> None:
         self._preview_label.set_monitor_zoom(zoom)
+        # The zoom changes the rectangle the canvas is drawn in, so the physical
+        # pixels the automatic ceiling must cover change with it.
+        self._publish_monitor_display_pixels()
         self.monitor_zoom_changed.emit(zoom)
 
     @property
@@ -6564,6 +6731,10 @@ class ReferencePreviewPanel(QWidget):
         self._next_frame_button.setEnabled(not is_closed)
         self._set_retry_visible(_is_retryable_av_state(state))
         self._playhead_slider.setEnabled(not is_closed)
+        self.set_preview_quality_state(
+            state.preview_quality,
+            state.preview_raster_scale,
+        )
 
     def set_scrub_active(self, active: bool) -> None:
         """Retain the last accepted pixels while a Program scrub seeks."""
@@ -6597,13 +6768,13 @@ class ReferencePreviewPanel(QWidget):
         return True
 
     def set_av_preview_frame(self, frame: QtAVPreviewFrame) -> bool:
-        """Display an image only for the exact current app video request."""
+        """Display an image only for the frame the coordinator just accepted."""
         if not isinstance(frame, QtAVPreviewFrame):
             raise TypeError("frame must be a QtAVPreviewFrame")
         state = self._av_state
         if state is None or state.visual_status is not VisualStatus.FRAME:
             return False
-        if not _qt_av_frame_matches_state(frame, state):
+        if not _qt_av_frame_is_accepted(frame, state):
             return False
         self._qt_av_frame = frame
         self._reset_preview_pixmap_cache()
@@ -6795,6 +6966,7 @@ class ReferencePreviewPanel(QWidget):
             QEvent.Type.DevicePixelRatioChange,
         ):
             self._render_current_preview_image()
+            self._publish_monitor_display_pixels()
         return super().eventFilter(watched, event)
 
     def _layout_transport(self) -> None:
@@ -6827,6 +6999,7 @@ class ReferencePreviewPanel(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._render_current_preview_image()
+        self._publish_monitor_display_pixels()
 
     def _render_current_preview_image(self) -> None:
         if self._qt_frame is not None or self._qt_av_frame is not None:
@@ -7373,19 +7546,27 @@ def _same_video_source(left: PreviewRequest, right: PreviewRequest) -> bool:
     )
 
 
-def _qt_av_frame_matches_state(
+def _qt_av_frame_is_accepted(
     frame: QtAVPreviewFrame,
     state: AVPreviewState,
 ) -> bool:
+    """True only for the frame the coordinator accepted for this demand.
+
+    ``raster_scale`` is part of the composed frame identity, so a frame of
+    another tier is *not* an answer even at the very same Program time and
+    contribution: a late low-tier delivery may keep an already displayed
+    picture alive but must never replace the accepted clear frame.
+    """
+
     if (
         state.visual_status is not VisualStatus.FRAME
         or state.video_request is None
         or state.frame is None
     ):
         return False
-    if frame.frame != state.frame:
-        return False
     if frame.frame.generation != state.generation:
+        return False
+    if frame.frame != state.frame:
         return False
     if frame.request == state.video_request:
         return True
@@ -7394,6 +7575,36 @@ def _qt_av_frame_matches_state(
     # authoritative frame replaces them, but never across a different or
     # invalidated contribution.
     return _same_video_contribution(frame.request, state.video_request)
+
+
+def _qt_av_frame_matches_state(
+    frame: QtAVPreviewFrame,
+    state: AVPreviewState,
+) -> bool:
+    """True while the displayed pixels still depict the accepted picture.
+
+    Besides an exact acceptance this allows the one retention case a derived
+    raster creates: the same Program time and contribution rendered at another
+    tier is the same picture, so the pixels already on screen stay until the
+    current tier is delivered. No other time, generation or contribution may
+    reuse them.
+    """
+
+    if _qt_av_frame_is_accepted(frame, state):
+        return True
+    if (
+        state.visual_status is not VisualStatus.FRAME
+        or state.video_request is None
+        or state.frame is None
+    ):
+        return False
+    if frame.frame.generation != state.generation:
+        return False
+    return (
+        frame.frame.presentation_time == state.frame.presentation_time
+        and frame.frame.clip_id == state.frame.clip_id
+        and _same_video_contribution(frame.request, state.video_request)
+    )
 
 
 def _av_preview_text(state: AVPreviewState) -> str:

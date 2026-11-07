@@ -521,8 +521,11 @@ Preview 播放路径**。正式 Workspace Preview 由 Rust `NativeVideoExecutor`
 - **硬件解码**：本机 PyAV `d3d11va` 对同一 4K 素材为 **41.3 ms/帧**，而同一 FFmpeg 软件解码为
   **24.1 ms/帧**（NV12 回读 + 转换开销大于解码收益）。因此本轮不引入第二个 backend、不增加硬件能力选择
   shadow owner；仅当目标素材是软件解码难以实时的 codec（如 10-bit HEVC/AV1）时才值得重开。
-- **降低 Preview 分辨率**：全局在解码后降采样会改变 zoom/crop 后的可见细节，属于产品画质决策；
-  本轮不采用，先记录阈值条件（见 §13.4）。
+- **降低 Preview 分辨率**：本轮不采用【当时判断】。该产品画质决策随后由用户明确授权并交付，见
+  [响应性计划 §预览分辨率分档与自动质量](../app/PREVIEW_RESPONSIVENESS_PLAN.md)：不是“解码后全局降采样”，
+  而是**派生执行栅格**——`swscale` 直接输出该比例（YUV→RGB 与缩放一次完成）、画布显示光栅/中心与
+  Clip `position`（画布像素）同比例投影、`blur radius`（源显示像素）同比例投影，因此 zoom/crop 后的
+  归一化细节与效果强度不变；档位与自动策略见 [Effects Contract §7.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
 
 ### 12.5 未达标与下一步条件（2026-11-06 更新）
 
@@ -633,6 +636,9 @@ Python 可变性因此不构成产品语义。接受权仍由 generation/serial/
 - 代理媒体与硬件解码维持 §12.4 的否决结论：本素材软件解码可实时，不引入第二产品路径。
 - 依旧未覆盖：物理窗口/DPI/RHI/严格 present、物理声音、FilmCraft 同机对照、磁盘级缩略图缓存
   （按用户判断后置，不解决首屏铺满与播放吞吐）。
+- 预览栅格分档（`完整 / 1/2 / 1/4 / 自动`）交付后的档位对照测量由
+  `tools/perf/preview_quality_baseline/main.py` 产出，证据与结论记录在
+  [响应性计划](../app/PREVIEW_RESPONSIVENESS_PLAN.md)，不在本节重复维护数字。
 
 ## 14. 1080p 工程播放收口：轴对齐缩放与精确对半内核（2026-11-06 交付）
 

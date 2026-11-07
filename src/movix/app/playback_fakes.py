@@ -483,6 +483,7 @@ class FakeVideoDecoder:
             clip_id=request.clip_id,
             presentation_time=request.timeline_time,
             label=label,
+            raster_scale=request.raster_scale,
         )
 
     def frame_for(
@@ -497,6 +498,7 @@ class FakeVideoDecoder:
             clip_id=request.clip_id,
             presentation_time=presentation_time,
             label=label,
+            raster_scale=request.raster_scale,
         )
 
     def cancel(self, *, generation: int) -> None:

@@ -104,6 +104,135 @@
 - 仍不宣称：物理 present/DPI/RHI、物理声音与 FilmCraft 等效；尾部对机器状态敏感（后台构建时同构建
   曾测得 p95 32–34 ms），"零合成"探针的 p95 26.7 ms 说明剩余尾部来自解码管线与系统调度。
 
+## 预览分辨率分档与自动质量（2026-11-06 交付）
+
+- 归因（§1920×1080 工程播放收口的后续）：4K 素材进入 4K 或 1080p 工程时，每帧仍要
+  付出全分辨率 YUV→RGB 转换、24 MB RGB24 复制与跨语言交接，再在画布上重采样；
+  这些字节量与显示尺寸无关。监视器实际只画 canvas rect × DPR 的像素，比它更高的
+  渲染栅格对用户不可见，却全程付费。
+- 实现（单一投影，owner 见 [Effects §7.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、
+  [A/V Preview §4.4](AV_PREVIEW_COORDINATION_V0_1.md)）：一个精确 `raster_scale ∈ (0,1]`
+  同时作用于 ①`swscale` 的 RGB24 输出栅格（YUV→RGB 与缩放一次完成，绝不先生成整幅
+  4K RGB24）②compositor 的画布显示光栅与中心 ③Clip `position`（画布像素）
+  ④`blur radius`（源显示像素）；`scale`/旋转/镜像/归一化 crop·mask·key/opacity/blend/
+  转场权重与精确 sample/PTS 不变。`S = 1` 与既有行为逐字节相同（Export 永远 `S = 1`）。
+- 数据实际在哪些阶段减少：源解码后的 RGB24 字节（4K → 1/2 = 6 MB/帧，1/4 = 1.5 MB/帧）、
+  色彩转换输出像素、同尺寸复制、compositor 输出像素与写入量、跨语言交付字节、
+  `QImage`/pixmap 与监视器缩放源尺寸。**软件解码本身不减少**（H.264 必须解出整帧），
+  本条不把显示降采样描述为“降低解码分辨率”。
+- 自动策略（阈值与理由见 Effects §7.5）：上限 = 覆盖监视器物理像素的最小档位
+  （无监视器尺寸时取规范栅格，保持既有行为）；交互期按正式请求耗时（发出 demand →
+  接受该 demand 帧）与积压（显示画面落后 transport 的编辑帧数）降档；12 个样本中
+  ≥ 9 个超预算才降一档，积压 ≥ 2 帧持续 150 ms 也算持续超支，250 ms 冷却、
+  降档后 750 ms 才允许回升，暂停/交互稳定 250 ms 后回到上限。全部时间来自既有
+  `PlaybackClockPort`；Qt 只投影选择器与当前档位反馈，不新增定时器或第二调度器。
+- 测量工具：`tools/perf/preview_quality_baseline/main.py`（不进默认 pytest）走生产
+  `NativeVideoExecutor` + 真实 Qt 桥接 + 真实监视器缩放绘制，输出 JSON 与分项阶段耗时；
+  同机同素材对比 `完整 / 1/2 / 1/4`、`1920×1080` 与 `3840×2088` 工程、连续播放与
+  generation 递增的 seek 突发。`自动` 的档位决策本身由确定性 Clock/port 单测覆盖
+  （`tests/app/test_preview_quality.py`、`tests/app/test_av_preview_quality.py`），真实
+  监视器上限与档位切换由真实 Workspace 语义 Driver 覆盖
+  （`tests/ui/test_qt_preview_quality_semantic.py`）。
+
+- 测量结果（同机、同一真实素材 `C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`
+  3840×2088 / 30 fps / 1.02 GB / H.264，监视器绘制栅格 1280×720，每档 90 帧 paced 30 fps，
+  两次独立运行；数值为两次中的第一次，第二次见重复性）：
+  | 工程画布 | 档位 | 交付栅格 | 交付字节/帧 | p50 | p95 | p99 | 持续吞吐 | 超预算 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 1920×1080 | 完整 | 1920×1080 | 6.22 MB | 23.75 ms | 25.49 ms | 27.15 ms | 42 fps | 1/90（冷首帧） |
+  | 1920×1080 | 1/2 | 960×540 | 1.56 MB | 13.53 ms | 14.98 ms | 17.22 ms | 74 fps | 1/90 |
+  | 1920×1080 | 1/4 | 480×270 | 0.39 MB | 7.24 ms | 8.44 ms | 9.14 ms | 138 fps | 1/90 |
+  | 3840×2088 | 完整 | 3840×2088 | 24.05 MB | 26.54 ms | 28.53 ms | 30.53 ms | 38 fps | 1/90 |
+  | 3840×2088 | 1/2 | 1920×1044 | 6.01 MB | 14.25 ms | 16.34 ms | 18.92 ms | 70 fps | 1/90 |
+  | 3840×2088 | 1/4 | 960×522 | 1.50 MB | 8.08 ms | 9.03 ms | 10.17 ms | 124 fps | 1/90 |
+  唯一超预算帧在每个档位都是同一张冷首帧（200–224 ms），其余帧全部在 33.3 ms 预算内。
+- 分项（executor 自有计数器，每帧均值，1920×1080 画布）：`io` 0.14–0.17 ms；
+  `color_conversion` 完整 3.02 ms → 1/2 8.92 ms（`swscale` 现在**同时**做 YUV→RGB 与缩放，
+  输出像素更少但每个输出像素多一次重采样）→ 1/4 4.64 ms；`rgb24_copy` 3.53 → 0.37 → 0.11 ms；
+  `compositor` 5.41 → 1.99 → 1.02 ms（4K 画布：2.45 → 1.63 → 1.41 ms）。因此**早期减量**发生在
+  “解码后 RGB24 栅格”这一层：24 MB/帧 的全分辨率转换与复制从未发生，而不是先做完整 4K 转换再末端缩小。
+  计数器不细分 `avcodec_send_packet`/队列等待（`decode` 近 0 属既有计数缺口），所以每帧总成本
+  以 wall p50/p95 为准，不用分项之和冒充。软件 H.264 解码本身每帧成本不随档位下降（如实保留）。
+- 连续 seek（30 次 generation 递增、非单调目标）：p50 149.3 / 141.1 / 135.1 ms（1080p 画布
+  完整 / 1/2 / 1/4），4K 画布 150.9 / 140.6 / 135.9 ms；这一项由 decoder seek + 4K 解码主导，
+  档位只带来约 9% 改善，**不**宣称 seek 延迟按比例下降。
+- 暂停补交清晰画面：在同一 Program 时刻发出清晰档 demand 的成本，1/4 档 6.5 ms、1/2 档 17.1 ms、
+  完整档 343.7 ms（1080p 画布；4K 画布 6.5 / 18.7 / 336.6 ms）。完整档的数值含一次冷 seek+全分辨率
+  解码，是“补交清晰画面”的真实上限，不是稳态播放成本。
+- 并发既有后台校验（同一 1.02 GB 素材在后台跑 `FULL_SCAN`，1920×1080 画布 90 帧）：
+  | 档位 | p50 | p95 | 超预算比例 | 持续吞吐 |
+  | --- | --- | --- | --- | --- |
+  | 完整 | 38.19 ms | 44.51 ms | 83/90（92.2%） | 26 fps |
+  | 1/2 | 18.72 ms | 22.68 ms | 1/90 | 53 fps |
+  | 1/4 | 9.50 ms | 12.95 ms | 1/90 | 105 fps |
+  这正是自动策略的目标场景：完整档在真实后台校验并发下**无法**维持 30 fps，1/2 与 1/4 仍有大量余量，
+  因此“按实测耗时/积压降档”有可复现依据（策略本身的判定由确定性单测锁住）。
+- 重复性：两次独立运行的 p50 差异 ≤ 0.5 ms、p95 差异 ≤ 0.4 ms（每个画布/档位组合），
+  档位间差异（≥ 6 ms、≥ 2.6 倍吞吐）远大于运行噪声；测量期间无其他构建/扫描负载（除显式
+  并发校验那一组）。进程 RSS：裸工具进程 57.5 MB → 峰值 149.7 MB（单会话 90 帧，不含完整
+  Workspace）；每帧交付字节从 24.05 MB 降到 1.50 MB 是资源量下降的直接量。
+- 复现命令：
+  ```powershell
+  python tools/perf/preview_quality_baseline/main.py --frames 90 --seek-frames 30
+  python tools/perf/preview_quality_baseline/main.py --frames 90 --canvases 1920x1080 --concurrent-full-scan
+  ```
+- 证据边界：offscreen 真实 Workspace 监视器绘制栅格，不是物理 present/swap interval、DPI、RHI/GPU
+  或物理声音；单层单源、软件解码、无 proxy/SIMD/第二 backend；4K 工程的“自动”档位在真实
+  Workspace 上由 `tests/ui/test_qt_preview_quality_semantic.py` 的监视器像素用例覆盖，本轮未对
+  1 GB 4K 素材再跑一遍完整 Workspace 自动策略长录制。
+
+### 复审回流：三处已确认阻塞（2026-11-06 修复）
+
+- **暂停 seek/scrub 的自动策略未被调度**：根因是 Qt 控制器只在“播放/缓冲中”或
+  `quality_settle_pending` 时启动同一个 pump；自动档位初始就等于上限时没有待补交画面，
+  因此暂停连续 seek 即使累计足够超预算证据也不会 tick。修复是在既有调度 owner 内新增
+  `AVPreviewCoordinator.quality_pump_pending`（上限待补交 **或** 最近一次交互仍在 `settle`
+  窗口内），控制器改用它决定同一个 QTimer 的启停；策略评估、降档与结束后的 settle 都仍在
+  `pump()` 的同一条精确时钟上，交互窗口到期即停表，未新增第二调度器。会话初始的“无交互”
+  显式表示为 `_last_interaction_at = None`，因此打开工程不会凭空产生唤醒窗口。
+- **monitor zoom 未更新自动上限**：根因是 `_on_monitor_zoom_changed` 只改 canvas rect，
+  没有重新发布 `monitor_display_pixels`。修复让 zoom 与既有 resize/DPR 一样走同一条
+  `canvas rect × DPR` 上报，并保持同值去重；一次上报若因反馈文字重排触发嵌套测量，只
+  补测一次而不是重入或无限重发。手动档位仍完全绕过上限。
+- **无视频层画面切档后不重新生成**：根因是 `QtAVPreviewController._deliver_program_canvas_frame`
+  只在 `LOADING` 时合成，而切档保留旧帧后协调器状态为 `FRAME`。修复按“当前 demand 与已接受帧
+  的完整身份（含 `raster_scale`）+ 面板是否已在显示该帧”判定补交：同步重新合成一次、
+  沿用既有 generation/stale 接受权，旧像素在新帧到达前保持显示（不闪黑），合成期间的重入
+  由既有守卫抑制。面板一侧同时收紧接受规则：交付必须是协调器已接受的那一帧完整身份，
+  同刻同贡献的旧档位像素只用于继续显示，因此迟到的低档画布帧不再覆盖已接受的清晰帧。
+- **回归（先证明修复前失败）**：`tests/ui/test_qt_preview_quality_semantic.py` 新增暂停连续
+  seek 用例（真实 playhead 拖动 + 冻结既有时钟 port + 既有 video-decoder port 的有界延后，
+  断言同一 pump 在交互期启动、累计超预算后降档、释放后回到上限并停表；不手动调用 pump）
+  与真实 Inspector 缩放控件用例（0.5×/2×/返回 Fit 的自动档位、实际交付尺寸、去重与手动档位
+  稳定）；`tests/ui/test_qt_preview_caption_black_gap.py` 新增字幕 gap 画布帧的 1/4→完整
+  切档（尺寸、身份、不闪黑、迟到低档拒绝）与自动上限回升起落；`tests/app/test_av_preview_quality.py`
+  锁定 `quality_pump_pending` 的暂停窗口/手动档位语义。修复前三者分别以“timer 未启动 →
+  从未降档”“上报仍为旧值”“接受帧仍为 480×270”失败。
+- **顺带修正的测试竞态**：`tests/ui/test_qt_preview_bounded_lookahead.py` 原断言在播放启动后
+  读取两个独立样本；当首个解码超过约 3 个编辑帧时当前 demand 落在 overlay 起点前一帧，
+  按设计没有同层栈 lookahead。改为一次观察快照并等待可用 lookahead，语义不变。
+- **字幕 gap 播放证据是墙钟竞态（复审第 4 项，2026-11-06 修复，无生产代码改动）**：
+  `test_playback_through_the_gap_paints_the_cue` 原先从 `16/25 s` 起播放并用墙钟 pump
+  观察 `qt_av_frame`。该 cue 只覆盖 `[17/25, 23/25)`（25 fps 下 240 ms），而每次 pump 的
+  真实成本包含一次全档位画布合成与面板绘制；机器负载升高时相邻两次 pump 的 Program 位置
+  可以相距 0.4 s 以上，于是 `17/25..23/25` 的 demand 从未被解析、派生画布帧从未生成
+  （播放本就按 late-drop 跳过跟不上节拍的帧，绝不把旧帧冒充成新时刻）。证据：pump 追踪显示
+  6 秒内仅 14 次 pump、落在 cue 内的请求 **0** 次；10 个满载进程下旧断言 3/3 失败，
+  失败信息与复审一致（`Timed out waiting for a caption-only Program frame during playback`，
+  最后一次观察 `None`）。把该用例改为确定性验证：仍由真实 Play 按钮发起、真实控制器 pump
+  推进、真实共享画布/字幕 stage 合成与面板显示，只把会话时钟换成既有 `PlaybackClockPort`
+  的实现并逐步推进（每步等真实 pump 消费），断言 cue 的**每一个**编辑帧都作为当前 demand
+  的已接受画布帧被显示、像素带内 >500 而带外为 0、离开 cue 后回到无 cue 的 gap 且不留残帧，
+  并断言同一 Program 时刻的暂停 demand 产出**逐字节相同**的像素。同一负载条件下新用例
+  3/3 通过；负向对照（临时停用派生画布帧交付）时 0 帧出现，证明断言确实依赖生产路径。
+  边界：该证据是真实 Workspace + 精确时钟的分帧证据，不宣称物理实时节拍。
+- **迟到低档画布帧的证据边界（复审第 5 项）**：该断言不再经由解码器私有对象发送
+  `qt_frame_ready`，也不再用固定 `sleep` 等待。迟到帧通过既有公开 Preview 交付入口
+  （`QtAVPreviewController.accept_qt_video_frame`，真实 decoder adapter 信号所连接的同一
+  slot）注入，协调器与面板仍各自执行自己的 generation/档位接受规则；交付是同步的，因此
+  断言使用有界条件等待加一次事件循环排空，而不是定时器。负向对照（临时恢复返修前的宽松
+  面板接受规则）下同一注入会把画面换成 1/4 档 `480×270`，证明该断言仍承重。
+
 ## 本轮测量与判断
 
 1. 固定可重现、合法且不含本机私有数据的工程/媒体，以及正式 `movix` 的同一设备、窗口大小、DPI、显示刷新率、素材 codec/分辨率/帧率、原媒体路径、冷/热状态和后台竞争条件。优先用已有 `tests/fixtures/media/preview_project.movix.json` 与可用媒体；用户的 `test/测试用/test02.movix` 和 `movix-debug.log` 只读且不得转为 fixture。不可重现用户负载时如实报告代表性差异。

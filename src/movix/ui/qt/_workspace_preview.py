@@ -30,6 +30,7 @@ from movix.app import (
     PlaybackStatus,
     PreviewCommandObservation,
     PreviewProgramPreflightResult,
+    PreviewQualityChoice,
     ProjectSession,
     RecordRange,
     RecordRangeSession,
@@ -395,6 +396,12 @@ class _WorkspacePreviewRuntime(QObject):
         self._last_transport_position: Time | None = None
         self._edit_rate: FrameRate | None = None
         self._duration: Time = Time.zero()
+        # Session-only preview raster quality of this tab.  It is remembered
+        # across Preview stack refreshes (an edit recompiles the coordinator) and
+        # is never persisted, never Project data and never Export state.
+        self._preview_quality_choice = PreviewQualityChoice.AUTO
+        self._preview_raster_scale = Fraction(1)
+        self._monitor_display_pixels: tuple[int, int] | None = None
         self._record_range_session = RecordRangeSession()
         self._panel.step_next_requested.connect(self.step_next)
         self._panel.step_prev_requested.connect(self.step_previous)
@@ -421,6 +428,10 @@ class _WorkspacePreviewRuntime(QObject):
         panel.record_in_requested.connect(self.mark_record_in)
         panel.record_out_requested.connect(self.mark_record_out)
         panel.clear_record_range_requested.connect(self.clear_record_range)
+        panel.preview_quality_changed.connect(self._preview_quality_requested)
+        panel.monitor_display_pixels_changed.connect(
+            self._monitor_display_pixels_changed
+        )
         self._subscribe_batch(project, project_revision)
 
     @property
@@ -772,7 +783,9 @@ class _WorkspacePreviewRuntime(QObject):
                 position=aligned,
                 video_time=aligned,
             )
-            self._panel.set_av_preview_state(self._blocked_state)
+            self._panel.set_av_preview_state(
+                self._with_session_preview_quality(self._blocked_state)
+            )
             observation = self.observe_preview()
             self._forward_observation()
             self._deliver_transport_position()
@@ -1138,7 +1151,9 @@ class _WorkspacePreviewRuntime(QObject):
                 self._panel.set_av_preview_state(self._coordinator.close())
             elif self._blocked_state is not None:
                 self._blocked_state = _closed_preview_state(self._blocked_state)
-                self._panel.set_av_preview_state(self._blocked_state)
+                self._panel.set_av_preview_state(
+                    self._with_session_preview_quality(self._blocked_state)
+                )
         except BaseException as error:
             self._teardown_error = error
         else:
@@ -1255,7 +1270,9 @@ class _WorkspacePreviewRuntime(QObject):
             (_PREVIEW_PENDING_CODE, "Waiting for media observation"),
             position=self._current_position(),
         )
-        self._panel.set_av_preview_state(self._blocked_state)
+        self._panel.set_av_preview_state(
+            self._with_session_preview_quality(self._blocked_state)
+        )
         if not self._is_current_admission(admission):
             return
         try:
@@ -1614,7 +1631,9 @@ class _WorkspacePreviewRuntime(QObject):
             (code, message),
             position=current_pos,
         )
-        self._panel.set_av_preview_state(self._blocked_state)
+        self._panel.set_av_preview_state(
+            self._with_session_preview_quality(self._blocked_state)
+        )
         self._forward_observation()
 
     def _invalidate_batch(self, *, stale: bool) -> None:
@@ -1911,6 +1930,14 @@ class _WorkspacePreviewRuntime(QObject):
         self._video_decoder = video_decoder
         self._audio_decoder = audio_decoder
         self._configure_program(program)
+        # The monitor-derived automatic ceiling needs the pixels the real widget
+        # draws, and an explicit tier must survive this refresh. Both are
+        # session-only tab state, never Project data.
+        pixels = self._panel.monitor_display_pixels()
+        if pixels is not None:
+            self._monitor_display_pixels = pixels
+        self._apply_session_preview_quality(coordinator)
+        controller.display_state(coordinator.state)
         if startup_audio_error is not None:
             reported = self._report_startup_audio_error(startup_audio_error)
             if reported is not None:
@@ -2001,6 +2028,65 @@ class _WorkspacePreviewRuntime(QObject):
             "exception": exception,
         }
         observe(**fields)
+
+    def _preview_quality_requested(self, choice: object) -> None:
+        """Apply one monitor raster-quality choice on this tab session."""
+
+        if self._closed or not isinstance(choice, PreviewQualityChoice):
+            return
+        self._preview_quality_choice = choice
+        coordinator = self._coordinator
+        if coordinator is None or self._coordinator_is_closed(coordinator):
+            return
+        self._publish_state(coordinator.set_preview_quality(choice))
+
+    def _monitor_display_pixels_changed(self, width: int, height: int) -> None:
+        """Report the monitor's physical pixels to the automatic ceiling."""
+
+        self._monitor_display_pixels = (int(width), int(height))
+        coordinator = self._coordinator
+        if self._closed or coordinator is None:
+            return
+        if self._coordinator_is_closed(coordinator):
+            return
+        self._publish_state(
+            coordinator.set_monitor_display_pixels(int(width), int(height))
+        )
+
+    @staticmethod
+    def _coordinator_is_closed(coordinator: AVPreviewCoordinator) -> bool:
+        return bool(getattr(coordinator, "_closing", False)) or bool(
+            getattr(coordinator, "_closed", False)
+        )
+
+    def _apply_session_preview_quality(self, coordinator: AVPreviewCoordinator) -> None:
+        """Apply this tab's remembered quality to a freshly built coordinator."""
+
+        if self._monitor_display_pixels is not None:
+            coordinator.set_monitor_display_pixels(*self._monitor_display_pixels)
+        if self._preview_quality_choice is not PreviewQualityChoice.AUTO:
+            coordinator.set_preview_quality(self._preview_quality_choice)
+
+    def _with_session_preview_quality(self, state: AVPreviewState) -> AVPreviewState:
+        """Project this tab's remembered quality onto a coordinator-less state."""
+
+        if self._coordinator is not None:
+            return state
+        return replace(
+            state,
+            preview_quality=self._preview_quality_choice,
+            preview_raster_scale=self._preview_raster_scale,
+        )
+
+    def _publish_state(self, state: AVPreviewState) -> None:
+        """Show one owner state that a session-only quality change produced."""
+
+        self._preview_raster_scale = state.preview_raster_scale
+        controller = self._controller
+        if controller is None:
+            self._panel.set_av_preview_state(state)
+            return
+        controller.display_state(state)
 
     def _toggle_requested(self) -> None:
         if not self._closed:

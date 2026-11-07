@@ -39,12 +39,12 @@ from movix.app import (
     PlaybackErrorKind,
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
+    preview_display_raster_size,
 )
 from movix.media import (
     CaptionPaint,
     DecodedVideoFrame,
     MediaError,
-    caption_display_raster_size,
     compose_program_canvas_layers,
     encode_native_color_grade,
     local_media_path,
@@ -1179,12 +1179,15 @@ def encode_native_video_demand(
             )
         )
     program = request.timeline_time.to_fraction()
+    scale = request.raster_scale
     return module.NativeVideoDemand(
         native_layers,
         generation=request.generation,
         timeline_id=request.timeline_id,
         program_num=program.numerator,
         program_den=program.denominator,
+        preview_scale_num=scale.numerator,
+        preview_scale_den=scale.denominator,
     )
 
 
@@ -1203,7 +1206,8 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
     graphics_payload: bytes | None = None
     if graphics_paint is not None:
         canvas = request.canvas
-        width, height = caption_display_raster_size(canvas)
+        # Overlays are painted exactly once, at the raster this tier delivers.
+        width, height = delivery.width, delivery.height
         try:
             base = _tight_rgb24(
                 delivery.payload,
@@ -1215,6 +1219,7 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
                 base,
                 canvas,
                 graphics_paint,
+                (width, height),
             )
         except Exception:
             graphics_record = QtPreviewGraphicsPaint(
@@ -1281,6 +1286,7 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
                 top.source_frame,
                 presentation,
             ),
+            raster_scale=request.raster_scale,
         ),
         image=image,
         source_presentation_time=presentation,
@@ -1414,6 +1420,7 @@ def _paint_graphics_on_raster(
     canvas_rgb24: bytes,
     canvas: ProgramCanvas,
     preview: object,
+    raster_size: tuple[int, int] | None = None,
 ) -> bytes:
     """Paint one restricted graphics frame through the shared stage."""
 
@@ -1425,6 +1432,7 @@ def _paint_graphics_on_raster(
         canvas_rgb24,
         canvas,
         preview,  # type: ignore[arg-type]
+        raster_size=raster_size,
     )
     return painted
 
@@ -1451,11 +1459,13 @@ def _paint_request_caption(
     if caption is None:
         return None
     canvas = request.canvas
-    width, height = caption_display_raster_size(canvas)
+    # The cue is composited on the exact raster this tier delivers, so the
+    # preview raster tier never needs a second caption layout pass.
+    width, height = delivery.width, delivery.height
     canvas_rgb24: bytes | None = None
     if payload is not None:
         canvas_rgb24 = payload
-    elif (delivery.width, delivery.height) == (width, height):
+    else:
         try:
             canvas_rgb24 = _tight_rgb24(
                 delivery.payload,
@@ -1470,7 +1480,12 @@ def _paint_request_caption(
             None,
             _restricted_caption(caption, CAPTION_REASON_CANVAS_MISMATCH),
         )
-    return _compose_caption(canvas_rgb24, canvas, caption)
+    return _compose_caption(
+        canvas_rgb24,
+        canvas,
+        caption,
+        (width, height),
+    )
 
 
 def _prepare_caption_paint(
@@ -1526,6 +1541,7 @@ def _compose_caption(
     canvas_rgb24: bytes,
     canvas: ProgramCanvas,
     caption: PreviewCaptionRequest,
+    raster_size: tuple[int, int] | None = None,
 ) -> tuple[bytes | None, QtPreviewCaptionPaint]:
     """Paint one cue through the shared stage and report its reliability.
 
@@ -1538,7 +1554,12 @@ def _compose_caption(
     if paint is None:
         return None, predicted
     try:
-        painted, report = paint_caption_on_canvas(canvas_rgb24, canvas, paint)
+        painted, report = paint_caption_on_canvas(
+            canvas_rgb24,
+            canvas,
+            paint,
+            raster_size=raster_size,
+        )
     except MediaError:
         return (
             None,
@@ -1680,7 +1701,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
     if request.has_video_layers:
         raise ValueError("a Program canvas frame requires a layer-less demand")
     canvas = request.canvas
-    width, height = caption_display_raster_size(canvas)
+    width, height = preview_display_raster_size(canvas, request.raster_scale)
     caption = request.caption
     caption_record: QtPreviewCaptionPaint | None = None
     paint: CaptionPaint | None = None
@@ -1692,11 +1713,16 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
     graphics_paint = None if graphics_layer is None else graphics_layer[0]
     if graphics_paint is not None:
         try:
-            payload = compose_program_canvas_layers(canvas, ())
+            payload = compose_program_canvas_layers(
+                canvas,
+                (),
+                raster_scale=request.raster_scale,
+            )
             payload = _paint_graphics_on_raster(
                 payload,
                 canvas,
                 graphics_paint,
+                (width, height),
             )
         except MediaError:
             graphics_record = QtPreviewGraphicsPaint(
@@ -1708,9 +1734,17 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
                 painted=False,
                 reason=GRAPHICS_REASON_PAINT_FAILED,
             )
-            payload = compose_program_canvas_layers(canvas, ())
+            payload = compose_program_canvas_layers(
+                canvas,
+                (),
+                raster_scale=request.raster_scale,
+            )
     else:
-        payload = compose_program_canvas_layers(canvas, ())
+        payload = compose_program_canvas_layers(
+            canvas,
+            (),
+            raster_scale=request.raster_scale,
+        )
     if caption is not None:
         paint, caption_record = _prepare_caption_paint(caption)
         if paint is not None:
@@ -1722,6 +1756,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
                 payload,
                 canvas,
                 paint,
+                raster_size=(width, height),
             )
     image = QImage(
         payload,
@@ -1742,6 +1777,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
             clip_id=request.presentation_id,
             presentation_time=request.timeline_time,
             label=_program_canvas_frame_label(request.timeline_time),
+            raster_scale=request.raster_scale,
         ),
         image=image,
         source_presentation_time=request.timeline_time,

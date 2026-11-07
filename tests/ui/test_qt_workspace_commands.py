@@ -1957,7 +1957,23 @@ def test_product_preview_slider_seek_uses_latest_release_and_exact_current_tab(
     b_slider.setValue(25)
     b_slider.sliderMoved.emit(25)
     b_slider.sliderReleased.emit()
-    assert preview_b.coordinator.state is b_state
+    # The untouched tab keeps its transport identity. The automatic preview
+    # raster tier may legitimately resolve when the monitor reports its physical
+    # pixels, so identity is asserted on the transport facts, not the DTO object.
+    b_after = preview_b.coordinator.state
+    assert b_after.generation == b_state.generation
+    assert b_after.position == b_state.position
+    assert b_after.playback_status is b_state.playback_status
+    assert b_after.preview_quality is b_state.preview_quality
+    if b_state.video_request is None:
+        assert b_after.video_request is None
+    else:
+        # Same current demand; only the derived preview raster may differ.
+        assert b_after.video_request is not None
+        b_request = b_after.video_request
+        assert b_request.timeline_time == b_state.video_request.timeline_time
+        assert b_request.canvas == b_state.video_request.canvas
+        assert b_request.layers == b_state.video_request.layers
 
     fresh_error = PlaybackError(
         generation=playing_sought.generation,
@@ -2080,7 +2096,23 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
     assert trimmed.frame is None
     assert _history_cursor(window, runtime_a) == 1
     assert _history_cursor(window, runtime_b) == 0
-    assert preview_b.coordinator.state is b_state
+    # The untouched tab keeps its transport identity. The automatic preview
+    # raster tier may legitimately resolve when the monitor reports its physical
+    # pixels, so identity is asserted on the transport facts, not the DTO object.
+    b_after = preview_b.coordinator.state
+    assert b_after.generation == b_state.generation
+    assert b_after.position == b_state.position
+    assert b_after.playback_status is b_state.playback_status
+    assert b_after.preview_quality is b_state.preview_quality
+    if b_state.video_request is None:
+        assert b_after.video_request is None
+    else:
+        # Same current demand; only the derived preview raster may differ.
+        assert b_after.video_request is not None
+        b_request = b_after.video_request
+        assert b_request.timeline_time == b_state.video_request.timeline_time
+        assert b_request.canvas == b_state.video_request.canvas
+        assert b_request.layers == b_state.video_request.layers
     session = window.workspace.get_project_session(
         tab_id=tab_a.tab_id,
         session_id=tab_a.session_id,
@@ -2105,7 +2137,23 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
     )
     assert preview_a.coordinator is coordinator_before_undo
     assert preview_a.coordinator.state.generation > trimmed.generation
-    assert preview_b.coordinator.state is b_state
+    # The untouched tab keeps its transport identity. The automatic preview
+    # raster tier may legitimately resolve when the monitor reports its physical
+    # pixels, so identity is asserted on the transport facts, not the DTO object.
+    b_after = preview_b.coordinator.state
+    assert b_after.generation == b_state.generation
+    assert b_after.position == b_state.position
+    assert b_after.playback_status is b_state.playback_status
+    assert b_after.preview_quality is b_state.preview_quality
+    if b_state.video_request is None:
+        assert b_after.video_request is None
+    else:
+        # Same current demand; only the derived preview raster may differ.
+        assert b_after.video_request is not None
+        b_request = b_after.video_request
+        assert b_request.timeline_time == b_state.video_request.timeline_time
+        assert b_request.canvas == b_state.video_request.canvas
+        assert b_request.layers == b_state.video_request.layers
     _dispose(window)
 
 
@@ -2159,7 +2207,23 @@ def test_move_commit_refreshes_playing_preview_without_cross_tab_change(
     assert refreshed.frame is None
     assert _history_cursor(window, runtime_a) == 1
     assert _history_cursor(window, runtime_b) == 0
-    assert preview_b.coordinator.state is b_state
+    # The untouched tab keeps its transport identity. The automatic preview
+    # raster tier may legitimately resolve when the monitor reports its physical
+    # pixels, so identity is asserted on the transport facts, not the DTO object.
+    b_after = preview_b.coordinator.state
+    assert b_after.generation == b_state.generation
+    assert b_after.position == b_state.position
+    assert b_after.playback_status is b_state.playback_status
+    assert b_after.preview_quality is b_state.preview_quality
+    if b_state.video_request is None:
+        assert b_after.video_request is None
+    else:
+        # Same current demand; only the derived preview raster may differ.
+        assert b_after.video_request is not None
+        b_request = b_after.video_request
+        assert b_request.timeline_time == b_state.video_request.timeline_time
+        assert b_request.canvas == b_state.video_request.canvas
+        assert b_request.layers == b_state.video_request.layers
     _dispose(window)
 
 

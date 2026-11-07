@@ -80,10 +80,29 @@ def test_workspace_bounded_lookahead_is_project_read_only(
 
     coordinator = window._current_runtime().preview_runtime.coordinator
     assert coordinator.state.requested_playing is True
-    current_request = coordinator.state.video_request
-    assert current_request is not None
-    lookahead = coordinator._video_lookahead_request
-    assert lookahead is not None
+    # The lookahead exists only when the next edit frame keeps the very same
+    # layer stack, so this fixture has none for the frame right before its
+    # overlay Clip starts. Playback may already be anywhere in the first clip by
+    # the time this wait runs, so the pair is captured in one observation
+    # instead of comparing two later samples.
+    observed: dict[str, object] = {}
+
+    def _lookahead_ready() -> bool:
+        current = coordinator.state.video_request
+        lookahead = coordinator._video_lookahead_request
+        if current is None or lookahead is None:
+            return False
+        observed["current"] = current
+        observed["lookahead"] = lookahead
+        return True
+
+    driver.wait_for(
+        _lookahead_ready,
+        description="bounded same-source lookahead demand",
+        timeout_ms=10_000,
+    )
+    current_request = observed["current"]
+    lookahead = observed["lookahead"]
     assert lookahead.clip_id == current_request.clip_id
     assert lookahead.timeline_time > current_request.timeline_time
     assert (

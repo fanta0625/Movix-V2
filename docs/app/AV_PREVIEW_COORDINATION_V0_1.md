@@ -98,6 +98,7 @@ buffered_until / submitted_until
 纯 audio device state
 pending_audio_work / all_output_submitted
 dropped_video_frames / diagnostics
+session-only preview_quality 与解析后的 preview_raster_scale
 ```
 
 - `position` 可以不对齐 edit rate；它来自精确 seek 结果、monotonic delta 或 device duration observation。
@@ -110,8 +111,19 @@ dropped_video_frames / diagnostics
 - `AudioDecodeRequest` 携带 generation、device epoch、单调 `request_id`、精确 Timeline range、`AudioOutputSpec` 与1..N项有序 `AudioDecodeContribution`（每项含clip/asset/stream/media target、exact AUDIO binding、source range、物理首PTS与sample rate）。
 - `PCMBlock` 携带 generation、epoch、绝对 output index 半开区间和 bytes；index 用于 ownership、连续性和 payload 校验，不表示已播放 frame count。
 - `PCMBuffered` 携带同一 request ID；一个结果完整覆盖该 bounded request 的精确 Timeline/output 区间。取消后晚到的同 generation/epoch result 也会被过滤。
-- `AVPreviewFrame` 携带 generation、Clip ID、精确 Timeline presentation time 和纯 label。
+- `AVPreviewFrame` 携带 generation、Clip ID、精确 Timeline presentation time、纯 label 和该帧合成时的 `raster_scale`。`raster_scale` 只让“另一档位的结果”不被当作当前档位的答案：它不改变帧的 Program 时刻，也不进入 Project。
 - `AudioDeviceObservation` 只携带 `device_epoch`、`processed_duration: Time`、`AudioDeviceRunState` 和显式 discontinuity 标记。
+
+### 4.4 会话级预览质量（2026-11-06 交付）
+
+- **owner 与作用域**：每标签 `AVPreviewCoordinator` 拥有本次会话的 `PreviewQualityChoice`（`自动 / 完整 / 1/2 / 1/4`，默认 `自动`）、监视器物理像素、自动策略实例与解析后的精确 `raster_scale: Fraction`。这是每标签 session-only 状态：不持久化、不进入 Project/history/dirty/revision/recovery、不改变工程画布或 Export；标签刷新重建 coordinator 时由 `_WorkspacePreviewRuntime`（同一 session owner 链）把记住的选择与监视器尺寸重新应用。
+- **唯一入口**：`set_preview_quality(choice)` 与 `set_monitor_display_pixels(width, height)`。两者都只在解析出的档位真正变化时重新发出 demand，因此重复调用不会产生额外解码。
+- **监视器几何反馈**：Program Monitor 在窗口尺寸、DPR 与 monitor zoom 变化时按 `canvas rect × DPR` 重新上报物理像素（同值去重；重入被推迟为至多一次补测），因此缩放/放大监视器会改变自动上限，而不会无限重发。
+- **既有调度 owner 与暂停交互**：`quality_settle_pending` 表示“暂停且尚未回到上限”，`quality_pump_pending` 表示“自动策略还需要一次唤醒”——后者同时覆盖暂停交互窗口（最近一次 seek/play/pause 之后 `settle` 之内）。初始档位等于上限时没有待补交画面，暂停连续 seek/拖动仍必须经同一个 pump 定时器评估；交互结束后窗口到期即回上限并停表，手动档位从不要求唤醒。两者都不新增第二个调度器。
+- **策略在既有调度 owner**：自动策略（`movix.app.preview_quality.AutoPreviewQualityController`）由 `pump()` 在同一条精确时钟上驱动：交互期按正式请求处理耗时与积压证据降档，暂停/交互稳定后恢复到监视器上限；阈值、冷却与稳定窗口见 [Effects Contract §7.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。纯策略与 Qt 控件分离，Qt 只投影选择器与当前档位反馈。
+- **身份与接受**：`raster_scale` 属于 demand 身份（[Effects §7.1](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)），`AVPreviewFrame.raster_scale` 参与 pending 需求匹配与同刻画面优先级：另一档位的帧不清除在途需求、不覆盖同刻已接受的清晰帧；它仍可作为同刻画面保留显示以避免黑屏。面板只接受与协调器已接受帧**完整身份**一致的交付；同刻同贡献的旧档位像素只用于继续显示，不再作为新交付接管画面。
+- **无视频层画布帧**：字幕/图文 gap 的 demand 没有视频层，也就没有解码交付。派生画布帧按当前 demand 与已接受帧的完整身份补交：档位变化后必须为新档位重新合成，而不是等待一次不会发生的解码；合成保持同步、沿用既有 generation/stale 接受权与保留显示，不闪黑、不递归、不重复绘制，迟到低档画布帧同样不得覆盖已接受的清晰画面。
+- **不改变 A/V 语义**：档位既不改变精确选帧/PTS/Program 时间，也不改变音频请求、master clock、buffer/同步阈值或错误路径；`close`/切标签按既有路径释放 session、lease、帧缓冲与线程。
 
 ## 5. 端口与 fake
 

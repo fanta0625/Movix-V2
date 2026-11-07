@@ -210,11 +210,18 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
     assert panel._preview_label.minimumHeight() == 0
     assert panel._playhead_label.minimumHeight() == 28
     assert panel._playhead_label.maximumHeight() == 28
+    # The diagnostics text lives in the one monitor tools strip below the stage,
+    # next to the session-only preview quality controls.
+    assert panel._monitor_tools.objectName() == "movix-preview-monitor-tools"
+    assert panel._monitor_tools.parentWidget() is panel
+    assert panel._diagnostics_label.parentWidget() is panel._monitor_tools
+    assert panel._quality_combo.objectName() == "movix-preview-quality"
+    assert panel._quality_combo.parentWidget() is panel._monitor_tools
     assert not panel._preview_label.geometry().intersects(
-        panel._diagnostics_label.geometry()
+        panel._monitor_tools.geometry()
     )
-    assert not panel._diagnostics_label.geometry().intersects(
-        panel._playhead_label.geometry()
+    assert not panel._monitor_tools.geometry().intersects(
+        panel._playhead_label.parentWidget().geometry()
     )
     assert panel._diagnostics_label.objectName() == "movix-preview-diagnostics"
     assert panel._play_pause_button.objectName() == "movix-preview-play-pause"
@@ -1455,10 +1462,10 @@ def test_reference_panel_keeps_desktop_geometry_inside_each_region(
     application.processEvents()
 
     stage = panel._preview_stage.geometry()
-    diagnostics = panel._diagnostics_label.geometry()
+    tools = panel._monitor_tools.geometry()
     transport = panel._transport.geometry()
-    assert stage.bottom() < diagnostics.top()
-    assert diagnostics.bottom() < transport.top()
+    assert stage.bottom() < tools.top()
+    assert tools.bottom() < transport.top()
     assert panel._playhead_slider.width() > 0
     assert panel._playhead_label.geometry().right() <= transport.width()
     assert panel._preview_status_label.width() <= stage.width()

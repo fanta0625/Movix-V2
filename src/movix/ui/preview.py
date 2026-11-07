@@ -373,6 +373,13 @@ class PreviewRequest:
     caption stage paints the cue on top, with no video source, no media
     admission and no decoder involved.  A demand without any of the three is not
     a frame and stays rejected.
+
+    ``raster_scale`` is the derived preview raster tier of this demand: ``1``
+    is the canonical Program canvas raster, ``1/2`` renders ``width/2 x
+    height/2``.  It is an execution parameter only; ``canvas``, every layer
+    value and every time stay the exact Program truth, and the scale is part of
+    the demand identity so a frame composed at another tier can never satisfy
+    it.
     """
 
     generation: int
@@ -382,6 +389,7 @@ class PreviewRequest:
     layers: tuple[PreviewLayerRequest, ...]
     caption: PreviewCaptionRequest | None = None
     graphics: tuple[PreviewGraphicsObject, ...] = ()
+    raster_scale: Fraction = Fraction(1)
 
     def __post_init__(self) -> None:
         if (
@@ -413,6 +421,12 @@ class PreviewRequest:
             raise TypeError(
                 "graphics must contain PreviewGraphicsObject values"
             )
+        if not isinstance(self.raster_scale, Fraction) or isinstance(
+            self.raster_scale, bool
+        ):
+            raise TypeError("raster_scale must be an exact Fraction")
+        if not Fraction(0) < self.raster_scale <= Fraction(1):
+            raise ValueError("raster_scale must stay inside (0, 1]")
         if not self.layers and self.caption is None and not self.graphics:
             raise ValueError(
                 "a frame request must carry at least one layer, a caption or "

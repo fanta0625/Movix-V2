@@ -316,16 +316,43 @@ def resolve_caption_font_for_preview(
     )
 
 
+def _caption_raster_size(
+    canvas: ProgramCanvas,
+    raster_size: tuple[int, int] | None,
+) -> tuple[int, int]:
+    if raster_size is None:
+        return caption_display_raster_size(canvas)
+    if (
+        not isinstance(raster_size, tuple)
+        or len(raster_size) != 2
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value <= 0
+            for value in raster_size
+        )
+    ):
+        raise TypeError("raster_size must be a pair of positive integers")
+    return raster_size
+
+
 def paint_caption_on_canvas(
     canvas_rgb24: bytes,
     canvas: ProgramCanvas,
     paint: CaptionPaint,
+    *,
+    raster_size: tuple[int, int] | None = None,
 ) -> tuple[bytes, CaptionPaintReport]:
     """Paint one caption over a tightly packed Program Canvas RGB24 raster.
 
     canvas_rgb24 must already be the display-raster RGB24 bytes, exactly the
     representation returned by compose_program_canvas_layers.  The returned
     bytes are the same raster with the caption composited on top.
+
+    ``raster_size`` overrides the canonical display raster size for one derived
+    preview raster tier.  It must be the exact raster the caller hands in (the
+    delivered preview frame), so the layout is painted once at the resolution
+    it is displayed at and the cue cannot drift from the video it overlays.
     """
 
     if not isinstance(canvas, ProgramCanvas):
@@ -334,7 +361,7 @@ def paint_caption_on_canvas(
         raise TypeError("paint must be a CaptionPaint")
     if not isinstance(canvas_rgb24, bytes):
         raise TypeError("canvas_rgb24 must be bytes")
-    width, height = caption_display_raster_size(canvas)
+    width, height = _caption_raster_size(canvas, raster_size)
     expected = width * height * 3
     if len(canvas_rgb24) != expected:
         raise _media_error(

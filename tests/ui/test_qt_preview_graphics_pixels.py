@@ -149,6 +149,7 @@ def _capture_frames(
     try:
         _open(window, driver, project)
         preview = driver.preview()
+        preview.use_canonical_preview_raster()
         driver.wait_for(
             lambda: preview.has_preview_image()
             and preview.displayed_frame_size() == (1_920, 1_080),

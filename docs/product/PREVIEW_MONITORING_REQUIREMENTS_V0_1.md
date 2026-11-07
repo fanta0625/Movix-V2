@@ -437,6 +437,15 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 
 本节为用户明确纳入的后续产品目标，尚非实现或 Architecture/Contract 接受声明。既有阶段范围保持；实施顺序不等于 P0/P1/P2 重新分级。编号用于本领域需求追踪，既有需求的细化在条目中显式引用。实现前须解决具体 owner/持久化/共享消费边界，不能以此绕过当前有效契约，也不能因需要设计就把需求记为完成。
 
+### PM-UC-003 预览分辨率分档与自动质量
+
+用户可见结果：Program Monitor 提供 `自动 / 完整 / 1/2 / 1/4` 四项预览质量，默认 `自动`；比例是**画面宽高比例**，不是像素数比例。`自动` 结合监视器实际显示像素与 DPR 选择初始档位，在播放与连续 seek/拖动中依据真实的请求耗时与积压降档，暂停且交互稳定后自动补交清晰画面；手动档位稳定生效，不被自动策略暗中覆盖。监视器工具区显示当前档位反馈。
+- 预览质量只改变监视与交互成本：不改 Project、history、dirty、revision、Recovery、Export 输出，也不降低工程画布或导出尺寸。
+- 构图与效果强度不随档位改变：归一化几何、crop/mask/key/opacity/blend/转场与按源显示像素定义的模糊半径保持同一视觉语义；低档位允许重采样差异，不得错位、拉伸或改变阶段/效果顺序。
+- 准确选帧、PTS、工程时间与音视频同步不因档位改变；旧档位迟到结果不得冒充当前档位或暂停后的清晰帧。
+- 档位、耗时证据与临时缓冲是有界的运行期资源，暂停、切标签与关闭即释放；不得出现黑屏闪烁。
+- 验收：真实 Workspace 的默认自动与手动档位选择、自动降档/回升/防抖、连续 seek 的迟到拒绝、暂停补交、切标签与重复开关无资源积累、零工程副作用，以及 Export 不受档位影响。PTS/时间与效果语义由 [Effects Contract §7.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 与 [A/V Preview §4.4](../app/AV_PREVIEW_COORDINATION_V0_1.md) 拥有，本条目只声明用户结果。
+
 ### PM-UC-001 参数实时预演与音量预听
 
 产品方向为 session-only monitor parameter draft。草稿的唯一 owner、允许参数集、身份绑定与生命周期由 Effects/Audio/Preview 契约拥有（当前规范见 [Effects Contract §7.4](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 与 [A/V Preview §27.6](../app/AV_PREVIEW_COORDINATION_V0_1.md)）；实现状态由 [PROJECT_CONTEXT](../PROJECT_CONTEXT.md) 拥有。

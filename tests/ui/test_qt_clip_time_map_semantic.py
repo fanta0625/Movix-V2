@@ -92,6 +92,7 @@ def _select_base(driver: WorkspaceDriver, application: object) -> None:
     """Select the long base Clip so the time section targets it."""
 
     preview = driver.preview()
+    preview.use_canonical_preview_raster()
     driver.timeline().select_clip(_BASE_CLIP)
     driver.wait_for(
         lambda: preview.composition_projection() is not None
@@ -548,6 +549,7 @@ def _open_base(
     window.show()
     driver.process_events()
     preview = driver.preview()
+    preview.use_canonical_preview_raster()
     timeline = driver.timeline()
     driver.wait_for(
         lambda: timeline.visible_track_count() >= 1,

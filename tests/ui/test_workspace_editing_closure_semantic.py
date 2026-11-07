@@ -725,6 +725,7 @@ def test_export_writes_a_verified_short_program(
             description="canvas to be applied",
         )
         sample_time = Time.frames(5, _EDIT_RATE)
+        preview.use_canonical_preview_raster((640, 360))
         preview.seek_to_time(sample_time)
         driver.wait_for(
             lambda: preview.displayed_frame_size() == (640, 360),
