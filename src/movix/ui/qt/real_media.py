@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from importlib.util import find_spec
@@ -36,11 +36,13 @@ from movix.program import (
 )
 from movix.app import (
     AVPreviewFrame,
+    DecodeSourceKind,
     DecodeStreamFacts,
     PlaybackError,
     PlaybackErrorKind,
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
+    PreviewDecodeSource,
     RuntimeDecodeBinding,
     RuntimeDecodeSourceResolver,
     preview_display_raster_size,
@@ -302,6 +304,12 @@ class _PreviewVideoDecodeThread(QThread):
         self._executor_error: Exception | None = None
         self._requests: dict[int, PreviewRequest] = {}
         self._request_epochs: dict[int, int] = {}
+        # Physical decode provenance of one in-flight demand, bounded exactly
+        # like the request identities it belongs to. It never enters the
+        # Project; the proxy policy uses it to attribute measured deliveries.
+        self._request_decode_sources: dict[
+            int, tuple[PreviewDecodeSource, ...]
+        ] = {}
         self._decode_source_resolver = decode_source_resolver
         self._decode_source_facts: dict[
             tuple[str, int], DecodeStreamFacts
@@ -327,7 +335,12 @@ class _PreviewVideoDecodeThread(QThread):
             self._defer_failure(request, serial, failure)
             return
         try:
-            demand = self._demand(request)
+            demand = self._demand(
+                request,
+                on_decode_sources=lambda sources: (
+                    self._retain_decode_sources(serial, sources)
+                ),
+            )
             executor = self._ensure_executor()
         except MediaError as error:
             self._defer_failure(
@@ -371,7 +384,12 @@ class _PreviewVideoDecodeThread(QThread):
         if not self._retain_request(serial, request):
             return
         try:
-            demand = self._demand(request)
+            demand = self._demand(
+                request,
+                on_decode_sources=lambda sources: (
+                    self._retain_decode_sources(serial, sources)
+                ),
+            )
             executor = self._ensure_executor()
         except Exception as error:
             self._defer_failure(request, serial, _decode_error(error))
@@ -526,6 +544,10 @@ class _PreviewVideoDecodeThread(QThread):
     def _demand(
         self,
         request: PreviewRequest,
+        *,
+        on_decode_sources: (
+            Callable[[tuple[PreviewDecodeSource, ...]], None] | None
+        ) = None,
     ):
         module = self._module
         if module is None:
@@ -538,6 +560,7 @@ class _PreviewVideoDecodeThread(QThread):
             request,
             decode_source_resolver=self._decode_source_resolver,
             decode_source_facts=facts,
+            on_decode_sources=on_decode_sources,
         )
 
     @property
@@ -629,7 +652,11 @@ class _PreviewVideoDecodeThread(QThread):
                 return
             if bool(getattr(delivery, "promoted", False)):
                 self._promotions += 1
-            frame = _build_qt_frame(request, delivery)
+            frame = _build_qt_frame(
+                request,
+                delivery,
+                decode_sources=self._decode_sources_for(delivery.serial),
+            )
             self._signals.frame_ready.emit(
                 _VideoFrameDelivery(frame=frame, serial=delivery.serial)
             )
@@ -712,6 +739,7 @@ class _PreviewVideoDecodeThread(QThread):
                     break
                 del self._requests[oldest]
                 self._request_epochs.pop(oldest, None)
+                self._request_decode_sources.pop(oldest, None)
                 evicted.append(oldest)
         for stale in evicted:
             self._drop_lease(stale)
@@ -752,7 +780,24 @@ class _PreviewVideoDecodeThread(QThread):
 
     def _take_request(self, serial: int) -> PreviewRequest | None:
         with self._condition:
+            self._request_decode_sources.pop(serial, None)
             return self._requests.pop(serial, None)
+
+    def _retain_decode_sources(
+        self,
+        serial: int,
+        sources: tuple[PreviewDecodeSource, ...],
+    ) -> None:
+        """Bind one demand's resolved decode sources to its serial (bounded)."""
+
+        with self._condition:
+            if serial not in self._requests:
+                return
+            self._request_decode_sources[serial] = tuple(sources)
+
+    def _decode_sources_for(self, serial: int) -> tuple[PreviewDecodeSource, ...]:
+        with self._condition:
+            return self._request_decode_sources.get(serial, ())
 
     def _defer_failure(
         self,
@@ -1300,6 +1345,9 @@ def encode_native_video_demand(
     decode_source_facts: Mapping[
         tuple[str, int], DecodeStreamFacts
     ] | None = None,
+    on_decode_sources: (
+        Callable[[tuple[PreviewDecodeSource, ...]], None] | None
+    ) = None,
 ) -> object:
     """Encode one authoritative multi-layer frame demand as a native value.
 
@@ -1313,21 +1361,34 @@ def encode_native_video_demand(
     if not isinstance(request, PreviewRequest):
         raise TypeError("request must be a PreviewRequest")
     native_layers = []
+    decode_sources: list[PreviewDecodeSource] = []
     for layer in request.layers:
         if layer.source_pixel_aspect_ratio is None:
             raise _MediaDecodeError(
                 "video_pixel_aspect_ratio_missing",
                 "Video decode demand requires an admitted source pixel aspect ratio",
             )
+        resolved = _resolve_decode_source(
+            layer,
+            resolver=decode_source_resolver,
+            facts=decode_source_facts,
+        )
+        decode_sources.append(
+            PreviewDecodeSource(
+                asset_id=layer.asset_id,
+                kind=(
+                    DecodeSourceKind.ORIGINAL
+                    if resolved is None
+                    else resolved.source_kind
+                ),
+                media_revision=_layer_media_revision(layer, decode_source_facts),
+            )
+        )
         native_video = encode_native_video_layer(
             module,
             layer,
             canvas=request.canvas,
-            decode_source=_resolve_decode_source(
-                layer,
-                resolver=decode_source_resolver,
-                facts=decode_source_facts,
-            ),
+            decode_source=resolved,
         )
         aspect = layer.source_pixel_aspect_ratio
         source = layer.source_time.to_fraction()
@@ -1344,6 +1405,8 @@ def encode_native_video_demand(
                 source_frame=layer.source_frame,
             )
         )
+    if on_decode_sources is not None:
+        on_decode_sources(tuple(decode_sources))
     program = request.timeline_time.to_fraction()
     scale = request.raster_scale
     return module.NativeVideoDemand(
@@ -1355,6 +1418,22 @@ def encode_native_video_demand(
         preview_scale_num=scale.numerator,
         preview_scale_den=scale.denominator,
     )
+
+
+def _layer_media_revision(
+    layer: PreviewLayerRequest,
+    facts: Mapping[tuple[str, int], DecodeStreamFacts] | None,
+) -> str:
+    """The observed media revision identity of one layer, or its revision."""
+
+    binding = layer.binding
+    if facts is not None and binding is not None:
+        stream_facts = facts.get(
+            (layer.asset_id, binding.container_stream_index)
+        )
+        if stream_facts is not None:
+            return stream_facts.media_revision
+    return str(layer.source_revision)
 
 
 def _resolve_decode_source(
@@ -1393,7 +1472,12 @@ def _resolve_decode_source(
         return None
 
 
-def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFrame:
+def _build_qt_frame(
+    request: PreviewRequest,
+    delivery: object,
+    *,
+    decode_sources: tuple[PreviewDecodeSource, ...] = (),
+) -> QtAVPreviewFrame:
     # The Rust executor already applied the Core video display transform and
     # owns the final composite Program frame; this bridge only performs the Qt
     # image format conversion and pairing it with the accepted frame identity.
@@ -1489,6 +1573,7 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
                 presentation,
             ),
             raster_scale=request.raster_scale,
+            decode_sources=tuple(decode_sources),
         ),
         image=image,
         source_presentation_time=presentation,
@@ -1980,6 +2065,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
             presentation_time=request.timeline_time,
             label=_program_canvas_frame_label(request.timeline_time),
             raster_scale=request.raster_scale,
+            decode_sources=tuple(decode_sources),
         ),
         image=image,
         source_presentation_time=request.timeline_time,

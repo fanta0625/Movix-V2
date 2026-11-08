@@ -9,7 +9,10 @@ elsewhere:
   ``movix.media.BackgroundDecodePause`` gate;
 * ``preview_available`` records that Preview can present this Asset from real
   on-demand frames without waiting for the full scan;
-* ``proxy_state`` is the ``movix.app.ProxyGenerationScheduler`` status.
+* ``proxy_state`` is the ``movix.app.ProxyGenerationScheduler`` status;
+* ``proxy_mode`` is the session-only ``auto``/``force``/``off`` policy of the
+  current label for that Asset, and ``proxy_trigger`` is the policy reason that
+  asked for the proxy (a diagnostic, never a claim that Preview uses one).
 
 This module only combines those facts into one immutable value. It stores
 nothing, owns no signal and never writes Project, history, dirty, revision,
@@ -22,6 +25,7 @@ from dataclasses import dataclass
 
 from movix.app.proxy_generation import ProxyWorkState
 from movix.core import MediaValidationRecord, MediaValidationState
+from movix.media import ProxyMode
 from movix.media import background_decode_is_paused
 
 
@@ -33,6 +37,8 @@ class MediaValidationStatus:
     background_decode_paused: bool
     preview_available: bool
     proxy_state: ProxyWorkState | None = None
+    proxy_mode: ProxyMode = ProxyMode.AUTO
+    proxy_trigger: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.validation_state, MediaValidationState):
@@ -45,6 +51,12 @@ class MediaValidationStatus:
             self.proxy_state, ProxyWorkState
         ):
             raise TypeError("proxy_state must be a ProxyWorkState or None")
+        if not isinstance(self.proxy_mode, ProxyMode):
+            raise TypeError("proxy_mode must be a ProxyMode")
+        if self.proxy_trigger is not None and (
+            not isinstance(self.proxy_trigger, str) or not self.proxy_trigger
+        ):
+            raise ValueError("proxy_trigger must be a non-empty string or None")
 
     @property
     def is_pending(self) -> bool:
@@ -89,6 +101,8 @@ def media_validation_status(
     preview_available: bool,
     proxy_state: ProxyWorkState | None = None,
     background_decode_paused: bool | None = None,
+    proxy_mode: ProxyMode = ProxyMode.AUTO,
+    proxy_trigger: str | None = None,
 ) -> MediaValidationStatus:
     """Combine one persistent record with the live runtime observations.
 
@@ -116,6 +130,8 @@ def media_validation_status(
         paused,
         preview_available,
         proxy_state,
+        proxy_mode,
+        proxy_trigger,
     )
 
 

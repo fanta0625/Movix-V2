@@ -1,27 +1,38 @@
-"""Background proxy generation for heavy sources.
+"""Background proxy generation for heavy or hard-to-decode sources.
 
-Owner: ``movix.app``. This scheduler decides *when* a 4K-and-above source gets a
-runtime proxy, runs the encoding off the UI thread, and projects one typed
-status per Asset. It is deliberately thin:
+Owner: ``movix.app``. This scheduler owns *when* a source gets a runtime proxy,
+runs the encoding off the UI thread, and projects one typed status per Asset. It
+is deliberately thin:
 
 * the proxy artefact, its metadata, its verified facts and its quota belong to
   :class:`~movix.media.proxy.ProxyMediaOwner`;
+* the *decision* to ask for a proxy belongs to
+  :class:`~movix.app.proxy_policy.ProxyPolicyOwner` (import prediction, real
+  playback feedback and the session ``auto``/``force``/``off`` choice);
+* the encode raster and the trigger thresholds belong to ``movix.media``
+  (:func:`movix.media.proxy.plan_proxy_spec`,
+  :func:`movix.media.proxy_policy.evaluate_proxy_trigger`);
 * original/proxy decode decisions belong to
   :class:`~movix.app.runtime_decode_source.RuntimeDecodeSourceResolver`;
-* this module only owns the work queue, cancellation and the typed per-Asset
-  status a Media Panel row displays.
+* this module only owns the work queue, its interests, cancellation and the
+  typed per-Asset status a Media Panel row displays.
 
 Nothing here enters the Project, history, dirty, revision, recovery or Export:
 a proxy is deletable derived media and a failure simply leaves the original in
-use. Generation is single-flight per binding and bounded by an explicit active
-limit, so importing several 4K clips cannot start several encoders at once.
+use.
+
+Generation is single-flight **per binding** (one original revision + one encode
+spec), not per consumer: several tabs asking for the same source share one
+encode, and a consumer that turns its policy off withdraws only its own
+interest. Only when no interest remains is the job cancelled, so one tab can
+never cancel another tab's shared work.
 """
 
 from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from threading import Event, RLock, Thread
@@ -36,7 +47,6 @@ from movix.media.proxy import (
     ProxySpec,
     ProxyState,
     generate_proxy_media,
-    proxy_spec_for,
 )
 
 DEFAULT_MAX_ACTIVE_PROXY_GENERATIONS = 1
@@ -69,6 +79,12 @@ class ProxyWorkStatus:
     failure: str | None = None
     byte_size: int = 0
     proxy_revision: str | None = None
+    trigger: str | None = None
+    """Stable token of the policy reason that asked for the proxy.
+
+    It is a diagnostic, never a claim about decoding: a ``ready`` proxy with a
+    trigger does not mean Preview is currently decoding it.
+    """
 
     def __post_init__(self) -> None:
         if not isinstance(self.asset_id, str) or not self.asset_id:
@@ -77,6 +93,10 @@ class ProxyWorkStatus:
             raise TypeError("state must be a ProxyWorkState")
         if self.state is ProxyWorkState.FAILED and not self.failure:
             raise ValueError("a failed proxy status carries a failure code")
+        if self.trigger is not None and (
+            not isinstance(self.trigger, str) or not self.trigger
+        ):
+            raise ValueError("trigger must be a non-empty string or None")
 
     @property
     def is_terminal(self) -> bool:
@@ -96,8 +116,8 @@ class ProxyGenerationRequest:
     asset_id: str
     original_path: Path
     media_revision: str
-    coded_width: int
-    coded_height: int
+    spec: ProxySpec
+    trigger: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("scope", "asset_id", "media_revision"):
@@ -105,23 +125,36 @@ class ProxyGenerationRequest:
             if not isinstance(value, str) or not value:
                 raise ValueError(f"{name} must be a non-empty string")
         object.__setattr__(self, "original_path", Path(self.original_path))
-        for name in ("coded_width", "coded_height"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise TypeError(f"{name} must be an integer")
-            if value < 1:
-                raise ValueError(f"{name} must be positive")
+        if not isinstance(self.spec, ProxySpec):
+            raise TypeError("spec must be a ProxySpec")
+        if self.trigger is not None and (
+            not isinstance(self.trigger, str) or not self.trigger
+        ):
+            raise ValueError("trigger must be a non-empty string or None")
 
     @property
-    def spec(self) -> ProxySpec | None:
-        return proxy_spec_for(self.coded_width, self.coded_height)
+    def binding(self) -> ProxyBinding:
+        return ProxyBinding(self.original_path, self.media_revision, self.spec)
 
 
 @dataclass(frozen=True, slots=True)
+class _Interest:
+    """One consumer (tab scope + Asset) that currently wants this job."""
+
+    scope: str
+    asset_id: str
+    trigger: str | None = None
+
+
+@dataclass(slots=True)
 class _Job:
-    request: ProxyGenerationRequest
     binding: ProxyBinding
     cancel: Event
+    interests: dict[tuple[str, str], _Interest] = field(default_factory=dict)
+
+    @property
+    def key(self) -> str:
+        return self.binding.key
 
 
 class ProxyGenerationScheduler:
@@ -150,13 +183,15 @@ class ProxyGenerationScheduler:
         self._spawn = spawn or _spawn_thread
         self._queue: deque[_Job] = deque()
         self._active: dict[str, _Job] = {}
+        self._by_binding: dict[str, _Job] = {}
         self._status: dict[str, ProxyWorkStatus] = {}
-        self._cancelled_scopes: set[str] = set()
         self._listeners: list[ProxyStatusListener] = []
         self._closed = False
         self._completed = 0
         self._failed = 0
         self._started = 0
+        self._shared_requests = 0
+        self._released = 0
 
     @property
     def proxy_owner(self) -> ProxyMediaOwner:
@@ -192,86 +227,147 @@ class ProxyGenerationScheduler:
 
         if not isinstance(request, ProxyGenerationRequest):
             raise TypeError("request must be a ProxyGenerationRequest")
-        spec = request.spec
-        if spec is None:
-            return self._set_status(
-                ProxyWorkStatus(request.asset_id, ProxyWorkState.NOT_PROXIED)
-            )
-        binding = ProxyBinding(
-            request.original_path,
-            request.media_revision,
-            spec,
-        )
+        binding = request.binding
+        interest = _Interest(request.scope, request.asset_id, request.trigger)
         with self._lock:
             if self._closed:
                 return self.status(request.asset_id)
-            existing = self._status.get(request.asset_id)
-            if existing is not None and existing.state in (
-                ProxyWorkState.QUEUED,
-                ProxyWorkState.GENERATING,
-                ProxyWorkState.READY,
-            ):
-                # A ready proxy or an in-flight job for the same revision is
-                # already the answer; a different revision is a new binding and
-                # therefore a new job.
-                if self._status_is_current(request, binding):
-                    return existing
-            self._cancelled_scopes.discard(request.scope)
-            job = _Job(request, binding, Event())
+            existing = self._by_binding.get(binding.key)
+            if existing is not None:
+                # A shared job: this consumer joins instead of starting a second
+                # encode for the same original revision and spec.
+                self._shared_requests += 1
+                existing.interests[(interest.scope, interest.asset_id)] = interest
+                state = (
+                    ProxyWorkState.GENERATING
+                    if self._active.get(binding.key) is existing
+                    else ProxyWorkState.QUEUED
+                )
+                return self._set_status(
+                    ProxyWorkStatus(
+                        request.asset_id,
+                        state,
+                        trigger=request.trigger,
+                    )
+                )
+            record = self._proxy_owner.record(binding)
+            if record.state is ProxyState.READY:
+                return self._set_status(self._ready_status(request, record))
+            job = _Job(binding, Event(), {(interest.scope, interest.asset_id): interest})
             self._queue.append(job)
+            self._by_binding[binding.key] = job
             self._proxy_owner.mark_generating(binding)
             status = ProxyWorkStatus(
                 request.asset_id,
                 ProxyWorkState.QUEUED,
+                trigger=request.trigger,
             )
         self._set_status(status)
         self._pump()
         return status
 
-    def _status_is_current(
-        self,
-        request: ProxyGenerationRequest,
-        binding: ProxyBinding,
-    ) -> bool:
-        record = self._proxy_owner.record(binding)
-        if record.state is ProxyState.READY:
-            return True
-        return any(
-            job.binding.key == binding.key
-            for job in list(self._queue) + list(self._active.values())
-        )
+    def release(self, scope: str, asset_id: str) -> None:
+        """Withdraw one consumer's interest in one Asset's proxy.
+
+        This is the ``off`` policy action: the artefact is never deleted, other
+        consumers of the same binding keep their job, and only a job nobody
+        wants any more is cancelled.
+        """
+
+        if not isinstance(scope, str) or not scope:
+            raise ValueError("scope must be a non-empty string")
+        if not isinstance(asset_id, str) or not asset_id:
+            raise ValueError("asset_id must be a non-empty string")
+        cancelled_here = False
+        with self._lock:
+            for job in tuple(self._by_binding.values()):
+                interest = job.interests.pop((scope, asset_id), None)
+                if interest is None:
+                    continue
+                self._released += 1
+                if job.interests:
+                    # Another consumer still wants this exact encode: the job's
+                    # status is the truth for the binding, so it is left alone
+                    # (and never reported as cancelled by this label).
+                    continue
+                cancelled_here = True
+                self._detach_locked(job)
+                if self._active.pop(job.key, None) is not None:
+                    job.cancel.set()
+            status = self._status.get(asset_id)
+            if status is not None and cancelled_here and status.state in (
+                ProxyWorkState.QUEUED,
+                ProxyWorkState.GENERATING,
+            ):
+                self._set_status(
+                    ProxyWorkStatus(asset_id, ProxyWorkState.CANCELLED)
+                )
+            elif (
+                status is not None
+                and status.state is ProxyWorkState.READY
+                and self._binding_for_asset_locked(asset_id) is None
+            ):
+                # The verified artefact stays usable by any other consumer;
+                # this consumer simply stopped asking for it.
+                self._set_status(
+                    ProxyWorkStatus(asset_id, ProxyWorkState.NOT_PROXIED)
+                )
+        self._pump()
+
+    def _binding_for_asset_locked(self, asset_id: str) -> _Job | None:
+        for job in self._by_binding.values():
+            if any(key[1] == asset_id for key in job.interests):
+                return job
+        return None
 
     def cancel_scope(self, scope: str) -> None:
-        """Cancel every queued/in-flight proxy of one tab scope."""
+        """Drop one tab's proxy interests (its label is closing).
+
+        Jobs still wanted by another tab keep running: closing a label never
+        cancels shared work it no longer owns alone.
+        """
 
         if not isinstance(scope, str) or not scope:
             raise ValueError("scope must be a non-empty string")
         cancelled: list[_Job] = []
+        released_assets: list[str] = []
         with self._lock:
-            self._cancelled_scopes.add(scope)
-            remaining: deque[_Job] = deque()
-            for job in self._queue:
-                if job.request.scope == scope:
-                    job.cancel.set()
-                    cancelled.append(job)
-                else:
-                    remaining.append(job)
-            self._queue = remaining
-            for job in self._active.values():
-                if job.request.scope == scope:
-                    job.cancel.set()
-                    cancelled.append(job)
+            for job in tuple(self._by_binding.values()):
+                dropped = [
+                    key for key in job.interests if key[0] == scope
+                ]
+                for key in dropped:
+                    interest = job.interests.pop(key)
+                    released_assets.append(interest.asset_id)
+                if not dropped or job.interests:
+                    continue
+                self._detach_locked(job)
+                job.cancel.set()
+                cancelled.append(job)
+            for asset_id in released_assets:
+                current = self._status.get(asset_id)
+                if current is None:
+                    continue
+                self._set_status(
+                    ProxyWorkStatus(
+                        asset_id,
+                        (
+                            ProxyWorkState.CANCELLED
+                            if current.state
+                            in (
+                                ProxyWorkState.QUEUED,
+                                ProxyWorkState.GENERATING,
+                            )
+                            else ProxyWorkState.NOT_PROXIED
+                        ),
+                    )
+                )
         for job in cancelled:
             self._proxy_owner.mark_failed(
                 job.binding,
                 PROXY_GENERATION_CANCELLED,
             )
-            self._set_status(
-                ProxyWorkStatus(
-                    job.request.asset_id,
-                    ProxyWorkState.CANCELLED,
-                )
-            )
+        self._pump()
 
     def invalidate_original(self, original_path: Path) -> None:
         """Drop every proxy of one original (its revision changed)."""
@@ -279,6 +375,7 @@ class ProxyGenerationScheduler:
         dropped = self._proxy_owner.invalidate(original_path)
         normalized = _normalized(original_path)
         stale: list[ProxyWorkStatus] = []
+        cancelled: list[_Job] = []
         with self._lock:
             for asset_id, status in tuple(self._status.items()):
                 if status.state is ProxyWorkState.READY:
@@ -289,28 +386,28 @@ class ProxyGenerationScheduler:
                             proxy_revision=None,
                         )
                     )
-            remaining: deque[_Job] = deque()
-            for job in self._queue:
-                if _normalized(job.request.original_path) == normalized:
-                    job.cancel.set()
-                else:
-                    remaining.append(job)
-            self._queue = remaining
-            for job in self._active.values():
-                if _normalized(job.request.original_path) == normalized:
-                    job.cancel.set()
+            for job in tuple(self._by_binding.values()):
+                if _normalized(job.binding.original_path) != normalized:
+                    continue
+                self._detach_locked(job)
+                job.cancel.set()
+                cancelled.append(job)
         for status in stale:
             self._set_status(status)
-        del dropped
+        del dropped, cancelled
+        self._pump()
 
     def diagnostics(self) -> dict[str, int]:
         with self._lock:
             return {
                 "queued": len(self._queue),
                 "active": len(self._active),
+                "bindings": len(self._by_binding),
                 "started": self._started,
                 "completed": self._completed,
                 "failed": self._failed,
+                "shared_requests": self._shared_requests,
+                "released": self._released,
             }
 
     def close(self) -> None:
@@ -318,10 +415,20 @@ class ProxyGenerationScheduler:
             if self._closed:
                 return
             self._closed = True
-            jobs = list(self._queue) + list(self._active.values())
+            jobs = list(self._by_binding.values())
             self._queue.clear()
+            self._by_binding.clear()
+            self._active.clear()
         for job in jobs:
             job.cancel.set()
+
+    def _detach_locked(self, job: _Job) -> None:
+        try:
+            self._queue.remove(job)
+        except ValueError:
+            pass
+        if self._by_binding.get(job.key) is job:
+            del self._by_binding[job.key]
 
     def _pump(self) -> None:
         started: list[_Job] = []
@@ -331,13 +438,15 @@ class ProxyGenerationScheduler:
                 job = self._queue.popleft()
                 if job.cancel.is_set():
                     continue
-                self._active[job.request.asset_id] = job
-                generating.append(
-                    ProxyWorkStatus(
-                        job.request.asset_id,
-                        ProxyWorkState.GENERATING,
+                self._active[job.key] = job
+                for interest in job.interests.values():
+                    generating.append(
+                        ProxyWorkStatus(
+                            interest.asset_id,
+                            ProxyWorkState.GENERATING,
+                            trigger=interest.trigger,
+                        )
                     )
-                )
                 self._started += 1
                 started.append(job)
         for status in generating:
@@ -360,45 +469,73 @@ class ProxyGenerationScheduler:
         except ProxyGenerationError as error:
             self._finish_failed(job, error.code)
             return
-        except BaseException as error:  # pragma: no cover - defensive
+        except BaseException:
             self._finish_failed(job, "proxy_generation_encode_failed")
-            del error
             return
         with self._lock:
-            self._active.pop(job.request.asset_id, None)
-            if job.cancel.is_set():
-                status = ProxyWorkStatus(
-                    job.request.asset_id,
-                    ProxyWorkState.CANCELLED,
-                )
-            else:
+            self._active.pop(job.key, None)
+            if self._by_binding.get(job.key) is job:
+                del self._by_binding[job.key]
+            cancelled = job.cancel.is_set()
+            if not cancelled:
                 self._completed += 1
-                status = ProxyWorkStatus(
-                    job.request.asset_id,
-                    ProxyWorkState.READY,
-                    byte_size=record.byte_size,
-                    proxy_revision=record.proxy_revision,
+            statuses = [
+                (
+                    ProxyWorkStatus(
+                        interest.asset_id,
+                        (
+                            ProxyWorkState.CANCELLED
+                            if cancelled
+                            else ProxyWorkState.READY
+                        ),
+                        byte_size=record.byte_size,
+                        proxy_revision=record.proxy_revision,
+                        trigger=interest.trigger,
+                    )
                 )
-        self._set_status(status)
+                for interest in job.interests.values()
+            ]
+        for status in statuses:
+            self._set_status(status)
         self._pump()
 
     def _finish_failed(self, job: _Job, code: str) -> None:
         self._proxy_owner.mark_failed(job.binding, code)
         with self._lock:
-            self._active.pop(job.request.asset_id, None)
+            self._active.pop(job.key, None)
+            if self._by_binding.get(job.key) is job:
+                del self._by_binding[job.key]
             self._failed += 1
             cancelled = job.cancel.is_set() or code == PROXY_GENERATION_CANCELLED
-            status = ProxyWorkStatus(
-                job.request.asset_id,
-                (
-                    ProxyWorkState.CANCELLED
-                    if cancelled
-                    else ProxyWorkState.FAILED
-                ),
-                failure=None if cancelled else code,
-            )
-        self._set_status(status)
+            statuses = [
+                ProxyWorkStatus(
+                    interest.asset_id,
+                    (
+                        ProxyWorkState.CANCELLED
+                        if cancelled
+                        else ProxyWorkState.FAILED
+                    ),
+                    failure=None if cancelled else code,
+                    trigger=interest.trigger,
+                )
+                for interest in job.interests.values()
+            ]
+        for status in statuses:
+            self._set_status(status)
         self._pump()
+
+    def _ready_status(
+        self,
+        request: ProxyGenerationRequest,
+        record: ProxyRecord,
+    ) -> ProxyWorkStatus:
+        return ProxyWorkStatus(
+            request.asset_id,
+            ProxyWorkState.READY,
+            byte_size=record.byte_size,
+            proxy_revision=record.proxy_revision,
+            trigger=request.trigger,
+        )
 
     def _set_status(self, status: ProxyWorkStatus) -> ProxyWorkStatus:
         with self._lock:

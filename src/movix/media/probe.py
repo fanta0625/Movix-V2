@@ -103,6 +103,17 @@ class ProbedVideoStream:
     coded_width_pixels: int | None = None
     coded_height_pixels: int | None = None
     pixel_aspect_ratio: Fraction | None = None
+    # Header-only decode complexity facts. They are runtime observation values
+    # (never persisted Project evidence) and are optional because a container
+    # may describe a codec or pixel format the backend cannot name. A missing
+    # value stays missing; it is never replaced by "lightweight".
+    codec: str | None = None
+    bit_depth: int | None = None
+    chroma_subsampling: str | None = None
+    # Container-declared frame rate. It is a *hint* for risk prediction only: a
+    # quick observation never proves cadence, so this never becomes
+    # ``frame_rate`` and never claims a constant cadence.
+    declared_frame_rate: Fraction | None = None
 
     def __post_init__(self) -> None:
         _validate_common_stream(
@@ -161,6 +172,32 @@ class ProbedVideoStream:
         _validate_optional_positive_fraction(
             self.pixel_aspect_ratio,
             "pixel_aspect_ratio",
+            self.container_stream_index,
+        )
+        if self.codec is not None and (
+            not isinstance(self.codec, str) or not self.codec.strip()
+        ):
+            raise _stream_model_error(
+                self.container_stream_index,
+                "Video codec must be a non-empty string or None",
+            )
+        if self.bit_depth is not None:
+            _validate_optional_positive_dimensions(
+                self.bit_depth,
+                "bit_depth",
+                self.container_stream_index,
+            )
+        if self.chroma_subsampling is not None and (
+            not isinstance(self.chroma_subsampling, str)
+            or not self.chroma_subsampling.strip()
+        ):
+            raise _stream_model_error(
+                self.container_stream_index,
+                "Video chroma subsampling must be a non-empty string or None",
+            )
+        _validate_optional_positive_fraction(
+            self.declared_frame_rate,
+            "declared_frame_rate",
             self.container_stream_index,
         )
 

@@ -20,7 +20,9 @@ from movix.app.media_observation_planning import (
     _build_timeline_media_observation_plan,
     _classify_timeline_media_against_asset,
 )
+from movix.app.proxy_policy import ProxyPolicyOwner
 from movix.app.runtime_decode_source import decode_stream_facts
+from movix.media.proxy_policy import ProxyMode
 from movix.core import (
     AudioStream,
     CoreError,
@@ -147,6 +149,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         observation_owner: MediaObservationOwner,
         filmstrip_owner: TimelineFilmstripOwner,
         waveform_owner: TimelineWaveformOwner | None = None,
+        proxy_policy: ProxyPolicyOwner | None = None,
         parent: object,
     ) -> None:
         super().__init__(parent)
@@ -160,6 +163,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             waveform_owner, TimelineWaveformOwner
         ):
             raise TypeError("waveform_owner must be a TimelineWaveformOwner")
+        if proxy_policy is not None and not isinstance(
+            proxy_policy, ProxyPolicyOwner
+        ):
+            raise TypeError("proxy_policy must be a ProxyPolicyOwner")
         self._owned_waveform_owner = (
             None if waveform_owner is not None else TimelineWaveformOwner()
         )
@@ -178,6 +185,11 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._render_view = render_view
         self._observation_owner = observation_owner
         self._filmstrip_owner = filmstrip_owner
+        self._proxy_policy = proxy_policy
+        self._proxy_policy_listener = None
+        if proxy_policy is not None:
+            self._proxy_policy_listener = self._proxy_policy_changed
+            proxy_policy.add_listener(self._proxy_policy_listener)
         self._waveform_owner = waveform_owner
         self._signals = _TimelineResourceSignals(self)
         self._signals.delivery.connect(
@@ -392,6 +404,61 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return
         self._viewport_plan_pending = False
         self._run_viewport_plan()
+
+    def _proxy_mode_for(self, asset_id: str) -> ProxyMode:
+        """Session proxy mode this label selected for one Asset."""
+
+        policy = self._proxy_policy
+        if policy is None:
+            return ProxyMode.AUTO
+        return policy.mode_for(self._tab_id, asset_id)
+
+    def _proxy_modes_for_plan(self) -> dict[str, ProxyMode]:
+        """Session proxy modes of the Assets one plan may reference.
+
+        A plan asks per cell/prefetch entry; resolving the small map once keeps
+        the planning step as cheap as it was before the policy existed.
+        """
+
+        policy = self._proxy_policy
+        if policy is None:
+            return {}
+        return {
+            asset.id: policy.mode_for(self._tab_id, asset.id)
+            for asset in self._project.assets
+        }
+
+    def _plan_proxy_mode(
+        self,
+        modes: dict[str, ProxyMode],
+        asset_id: str,
+    ) -> ProxyMode:
+        return modes.get(asset_id, ProxyMode.AUTO)
+
+    def _proxy_policy_changed(self, change: object) -> None:
+        """Drop cached filmstrip requests of an Asset whose mode changed.
+
+        The proxy mode is part of the physical decode-source decision, so a
+        cached request object of the previous mode must never be re-subscribed.
+        Accepted pixels stay on screen; the next plan resolves the new mode.
+        """
+
+        scope = getattr(change, "scope", None)
+        asset_id = getattr(change, "asset_id", None)
+        if self._closed or scope != self._tab_id or not asset_id:
+            return
+        self._forget_filmstrip_requests(asset_id)
+        if self._active:
+            self.on_viewport_changed_coalesced()
+
+    def _forget_filmstrip_requests(self, asset_id: str) -> None:
+        for store in (
+            self._filmstrip_requests,
+            self._filmstrip_prefetch_requests,
+        ):
+            for token, request in tuple(store.items()):
+                if request.identity.asset_id == asset_id:
+                    store.pop(token, None)
 
     def on_viewport_changed_coalesced(self) -> None:
         """Throttle the visible-sample re-plan to a settled viewport.
@@ -1121,6 +1188,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return {}, (), {}
         plans: dict[str, _TimelineFilmstripPlan] = projection._filmstrip_plans
         scope = None if self._plan is None else self._plan.scope
+        proxy_modes = self._proxy_modes_for_plan()
         playhead = getattr(projection, "_playhead", None)
         lead_budget, trail_budget = self._filmstrip_prefetch_budget()
         plan_meta: dict[
@@ -1162,6 +1230,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                         # planned cell of the exact same source group, so one
                         # picture is never stretched over distant cells.
                         nearby_source_tolerance=tolerance,
+                        proxy_mode=self._plan_proxy_mode(
+                            proxy_modes, identity.asset_id
+                        ),
                     )
                 desired[token] = existing
                 plan_meta[cell.sample_key] = (identity, tolerance)
@@ -1201,6 +1272,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                             generation=self._filmstrip_generation,
                             identity=identity,
                             priority=TimelineFilmstripSamplePriority.PREFETCH,
+                            proxy_mode=self._plan_proxy_mode(
+                                proxy_modes, identity.asset_id
+                            ),
                         )
                     prefetch[token] = existing
         # Fill still-empty visible cells synchronously *before* the leaf visuals

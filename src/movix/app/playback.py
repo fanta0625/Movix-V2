@@ -23,6 +23,7 @@ from movix.ui import PreviewRequest
 
 from .preview_audio import PreviewAudioResolution
 from .preview_quality import PreviewQualityChoice
+from .runtime_decode_source import DecodeSourceKind
 
 
 class PlaybackStatus(str, Enum):
@@ -305,6 +306,29 @@ class AudioDeviceObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class PreviewDecodeSource:
+    """Which physical file one resolved layer of an accepted demand decoded.
+
+    Runtime diagnostic provenance only: it never enters the Project and never
+    changes pixels. The proxy policy uses it to attribute a measured delivery to
+    the original media instead of guessing, and to refuse to treat a proxy
+    delivery as evidence for creating another proxy.
+    """
+
+    asset_id: str
+    kind: DecodeSourceKind
+    media_revision: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.asset_id, str) or not self.asset_id:
+            raise ValueError("asset_id must be a non-empty string")
+        if not isinstance(self.kind, DecodeSourceKind):
+            raise TypeError("kind must be a DecodeSourceKind")
+        if not isinstance(self.media_revision, str) or not self.media_revision:
+            raise ValueError("media_revision must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
 class AVPreviewFrame:
     generation: int
     clip_id: EntityId
@@ -314,6 +338,10 @@ class AVPreviewFrame:
     # delivery identity so a frame of another tier can never be accepted as the
     # answer to the current demand; it never changes the picture's Program time.
     raster_scale: Fraction = Fraction(1)
+    # Physical decode provenance of the demand this frame answers (empty for a
+    # composited canvas frame without a media layer). It is a runtime fact of the
+    # delivery, never Project data.
+    decode_sources: tuple[PreviewDecodeSource, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")
@@ -321,6 +349,13 @@ class AVPreviewFrame:
             raise TypeError("presentation_time must be a Time")
         if not isinstance(self.label, str):
             raise TypeError("label must be a string")
+        if any(
+            not isinstance(item, PreviewDecodeSource)
+            for item in self.decode_sources
+        ):
+            raise TypeError(
+                "decode_sources must be PreviewDecodeSource values"
+            )
         if not isinstance(self.raster_scale, Fraction) or isinstance(
             self.raster_scale, bool
         ):
@@ -484,6 +519,7 @@ __all__ = [
     "AudioDeviceRunState",
     "PCMBlock",
     "PCMBuffered",
+    "PreviewDecodeSource",
     "MonotonicPlaybackClock",
     "PlaybackClockKind",
     "PlaybackClockPort",

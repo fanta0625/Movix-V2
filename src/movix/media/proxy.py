@@ -47,21 +47,18 @@ from .probe import (
     probe_local_media,
 )
 
-PROXY_GENERATOR_VERSION = 1
+PROXY_GENERATOR_VERSION = 2
 """Implementation version of the proxy generator and its parameters.
 
 Any change to the encode ladder, container, decoder or filter graph must bump
 this, which invalidates every proxy produced by the older implementation.
+Version 2 replaced the fixed ``720p`` target height with the bounded output
+raster rule (:func:`plan_proxy_spec`), so version 1 proxies are not reusable.
 """
-
-PROXY_TRIGGER_MIN_PIXELS = 3840 * 2160
-"""Smallest source raster (in pixels) that asks for a proxy (4K and above)."""
 
 PROXY_MAX_GOP_FRAMES = 15
 """Longest GOP a proxy may contain: seeking must stay editing-friendly."""
 
-PROXY_PRIMARY_HEIGHT = 720
-PROXY_FALLBACK_HEIGHT = 540
 PROXY_CODEC = "h264"
 DEFAULT_PROXY_QUOTA_BYTES = 8 * 1024 * 1024 * 1024
 PROXY_FRAME_COUNT_TOLERANCE = 1
@@ -70,7 +67,25 @@ PROXY_FRAME_COUNT_TOLERANCE = 1
 _PROXY_SUFFIX = ".proxy.mp4"
 _METADATA_SUFFIX = ".proxy.json"
 _TEMPORARY_SUFFIX = ".tmp"
-PROXY_METADATA_VERSION = 2
+PROXY_METADATA_VERSION = 3
+
+PROXY_RASTER_ALIGNMENT = 2
+"""Encoded proxy dimensions must be a multiple of this (4:2:0 alignment)."""
+
+_ORIGINAL_COLOR_CODEC_VALUES = {
+    # The colour vocabulary this codebase's PyAV boundary actually recognizes
+    # (``movix.media._pyav`` classifies only these tokens; anything else stays
+    # an opaque ``code_<n>`` token). A proxy must carry the original's
+    # interpretation, so the same tokens are written onto the encoded stream
+    # instead of leaving the proxy untagged.
+    "primaries": {"bt709": 1},
+    "transfer": {"bt709": 1},
+    "matrix": {"bt709": 1},
+    "range": {"limited": 1, "full": 2},
+}
+
+PROXY_SOURCE_RASTER_INVALID = "proxy_source_raster_invalid"
+PROXY_OUTPUT_RASTER_TOO_SMALL = "proxy_output_raster_too_small"
 
 
 class ProxyState(str, Enum):
@@ -104,17 +119,59 @@ PROXY_GENERATION_NOT_EQUIVALENT = "proxy_generation_not_equivalent"
 
 
 @dataclass(frozen=True, slots=True)
-class ProxySpec:
-    """Exact encode specification of one proxy."""
+class ProxyOutputBounds:
+    """Largest display raster a proxy may occupy (never exceeded).
 
-    target_height: int
+    The bound is a box, not a fixed raster: a landscape, portrait or ultra-wide
+    source is scaled down by its own display aspect ratio, so no source is ever
+    stretched to a single shape and no small source is ever upscaled.
+    """
+
+    max_width: int
+    max_height: int
+
+    def __post_init__(self) -> None:
+        for name in ("max_width", "max_height"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer")
+            if value < PROXY_RASTER_ALIGNMENT:
+                raise ValueError(f"{name} must be at least the encoder alignment")
+            if value % PROXY_RASTER_ALIGNMENT != 0:
+                raise ValueError(f"{name} must be encoder aligned")
+
+    @property
+    def identity(self) -> str:
+        return f"{self.max_width}x{self.max_height}"
+
+
+DEFAULT_PROXY_OUTPUT_BOUNDS = ProxyOutputBounds(1280, 720)
+"""First-version proxy output box: 720p-class pixels at the source aspect.
+
+1280x720 is the smallest box that keeps a full-HD-sized project preview
+representative at every aspect ratio while staying cheap to decode. It is an
+editing aid, never an Export target: Export always reads the original media.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class ProxySpec:
+    """Exact encode specification of one proxy.
+
+    ``output_bounds`` is the only raster rule; the concrete encode raster is
+derived per source by :func:`plan_proxy_spec`, because a single fixed raster
+would stretch portrait and ultra-wide sources and would upscale small ones.
+    """
+
+    output_bounds: ProxyOutputBounds = DEFAULT_PROXY_OUTPUT_BOUNDS
     codec: str = PROXY_CODEC
     gop_frames: int = PROXY_MAX_GOP_FRAMES
     generator_version: int = PROXY_GENERATOR_VERSION
 
     def __post_init__(self) -> None:
+        if not isinstance(self.output_bounds, ProxyOutputBounds):
+            raise TypeError("output_bounds must be a ProxyOutputBounds")
         for name, value in (
-            ("target_height", self.target_height),
             ("gop_frames", self.gop_frames),
             ("generator_version", self.generator_version),
         ):
@@ -126,21 +183,62 @@ class ProxySpec:
             raise ValueError("codec must be a non-empty string")
         if self.gop_frames > PROXY_MAX_GOP_FRAMES:
             raise ValueError("proxy GOP must stay editing-friendly (<= 15)")
-        if self.target_height not in (
-            PROXY_PRIMARY_HEIGHT,
-            PROXY_FALLBACK_HEIGHT,
-        ):
-            raise ValueError("proxy target height must be 720 or 540")
 
     @property
     def identity(self) -> str:
         """Stable digest of every encode parameter."""
 
         payload = (
-            f"{self.codec}|{self.target_height}|{self.gop_frames}|"
+            f"{self.codec}|{self.output_bounds.identity}|{self.gop_frames}|"
             f"{self.generator_version}"
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ProxyOutputRaster:
+    """The exact encoded raster one source's proxy is written at."""
+
+    width: int
+    height: int
+
+    def __post_init__(self) -> None:
+        for name in ("width", "height"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer")
+            if value < PROXY_RASTER_ALIGNMENT:
+                raise ValueError(f"{name} must be at least the encoder alignment")
+            if value % PROXY_RASTER_ALIGNMENT != 0:
+                raise ValueError(f"{name} must be encoder aligned")
+
+
+@dataclass(frozen=True, slots=True)
+class ProxySpecPlan:
+    """Whether one source can be proxied, and at which exact raster.
+
+    ``spec`` and ``output_raster`` are both set when the source is encodable;
+    otherwise ``rejection`` carries the typed token that explains why not (for
+    example a one-pixel-wide source that cannot satisfy 4:2:0 alignment). This
+    is a raster/encoder question only: whether a proxy is *wanted* is decided
+    by the trigger policy in :mod:`movix.media.proxy_policy`.
+    """
+
+    spec: ProxySpec | None
+    output_raster: ProxyOutputRaster | None
+    rejection: str | None
+
+    def __post_init__(self) -> None:
+        if (self.spec is None) != (self.output_raster is None):
+            raise ValueError("a proxy plan has both a spec and a raster or neither")
+        if self.spec is not None and self.rejection is not None:
+            raise ValueError("an encodable proxy plan has no rejection")
+        if self.spec is None and not self.rejection:
+            raise ValueError("an unusable proxy plan carries a typed rejection")
+
+    @property
+    def encodable(self) -> bool:
+        return self.spec is not None and self.output_raster is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +377,18 @@ class ProxyMediaFacts:
             raise ValueError("proxy facts payload is incomplete") from error
 
 
+PROXY_IMPLIED_COLOR_RANGE = "limited"
+"""The colour range an untagged proxy is decoded as.
+
+Every proxy this module writes is 8-bit 4:2:0 H.264; such a stream can only
+signal a *full*-range interpretation by declaring it, so a proxy without a
+range tag is decoded as limited (MPEG) by the same shared decoder path the
+original takes. That is why an explicitly limited original and an untagged
+proxy are the same interpretation, while primaries/transfer/matrix still have
+to match exactly: they cannot be inferred.
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class ProxyEquivalence:
     """Result of comparing original and proxy facts."""
@@ -287,12 +397,16 @@ class ProxyEquivalence:
     mismatches: tuple[str, ...]
     presentation_start_shift: Fraction
     duration_delta: Fraction
+    normalized: tuple[str, ...] = ()
+    """Fields whose value is implied by the proxy format, not copied verbatim."""
 
     def __post_init__(self) -> None:
         if not isinstance(self.compatible, bool):
             raise TypeError("compatible must be a boolean")
         if self.compatible and self.mismatches:
             raise ValueError("a compatible proxy has no mismatches")
+        if any(not isinstance(item, str) or not item for item in self.normalized):
+            raise TypeError("normalized must be non-empty field tokens")
 
 
 def proxy_facts_from_probe(
@@ -393,10 +507,21 @@ def compare_proxy_facts(
         mismatches.append("display_transform")
     if original.pixel_aspect_ratio != proxy.pixel_aspect_ratio:
         mismatches.append("pixel_aspect_ratio")
-    for name in ("color_primaries", "color_transfer", "color_matrix",
-                 "color_range"):
+    normalized: list[str] = []
+    for name in ("color_primaries", "color_transfer", "color_matrix"):
         if getattr(original, name) != getattr(proxy, name):
             mismatches.append(name)
+    if original.color_range != proxy.color_range:
+        if (
+            proxy.color_range is None
+            and original.color_range == PROXY_IMPLIED_COLOR_RANGE
+        ):
+            # Narrow, format-implied normalization: an untagged 8-bit 4:2:0
+            # H.264 proxy is decoded as limited exactly like the tagged
+            # original. No other colour field is inferred.
+            normalized.append("color_range")
+        else:
+            mismatches.append("color_range")
     frame_duration = proxy.frame_duration
     duration_delta = Fraction(0)
     if original.duration is not None and proxy.duration is not None:
@@ -423,6 +548,7 @@ def compare_proxy_facts(
         mismatches=tuple(mismatches),
         presentation_start_shift=shift,
         duration_delta=duration_delta,
+        normalized=tuple(normalized),
     )
 
 
@@ -503,7 +629,10 @@ class ProxyMetadata:
             if not isinstance(raw_spec, dict):
                 raise ValueError("proxy spec must be an object")
             spec = ProxySpec(
-                target_height=int(raw_spec["target_height"]),
+                output_bounds=ProxyOutputBounds(
+                    max_width=int(raw_spec["output_max_width"]),
+                    max_height=int(raw_spec["output_max_height"]),
+                ),
                 codec=str(raw_spec["codec"]),
                 gop_frames=int(raw_spec["gop_frames"]),
                 generator_version=int(raw_spec["generator_version"]),
@@ -633,24 +762,105 @@ def default_proxy_cache_root() -> Path | None:
     return home / ".local" / "share" / "movix" / "proxies"
 
 
-def proxy_spec_for(width: int, height: int) -> ProxySpec | None:
-    """The proxy specification for one source raster, or ``None``.
+def plan_proxy_spec(
+    coded_width: int,
+    coded_height: int,
+    *,
+    rotation_degrees_cw: int = 0,
+    pixel_aspect_ratio: Fraction = Fraction(1),
+    bounds: ProxyOutputBounds = DEFAULT_PROXY_OUTPUT_BOUNDS,
+) -> ProxySpecPlan:
+    """Derive the exact proxy raster of one source, or the typed reason not to.
 
-    Only 4K-and-above sources are proxied; everything smaller is decoded
-    directly. The trigger is the source raster, never the canvas: a 4K source in
-    a 1080p project still pays for a 4K long-GOP seek.
+    The rule is one rule for every source, not a list of known resolutions:
+
+    * the *displayed* size (coded raster with the Core display rotation applied)
+      is fitted inside ``bounds`` by one uniform scale, so landscape, portrait
+      and ultra-wide sources all keep their own aspect ratio;
+    * a source that already fits the box is encoded at its own raster (never
+      upscaled), because a short-GOP proxy is still easier to seek;
+    * the result is floored to the encoder alignment (4:2:0 needs even
+      dimensions), which is the only shape change allowed here;
+    * a source that cannot produce an aligned raster is a typed rejection
+      instead of a silently stretched or odd-sized proxy.
+
+    The pixel aspect ratio is preserved by the caller (and verified by
+    :func:`compare_proxy_facts`), so a uniform coded scale keeps the displayed
+    geometry of the original exactly proportional.
     """
 
-    for name, value in (("width", width), ("height", height)):
+    for name, value in (("coded_width", coded_width), ("coded_height", coded_height)):
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError(f"{name} must be an integer")
         if value <= 0:
             raise ValueError(f"{name} must be positive")
-    if width * height < PROXY_TRIGGER_MIN_PIXELS:
-        return None
-    # 720p is the first choice; a caller may explicitly ask for the 540p
-    # fallback when a 720p encode is rejected, but it never silently downgrades.
-    return ProxySpec(PROXY_PRIMARY_HEIGHT)
+    if rotation_degrees_cw not in (0, 90, 180, 270):
+        raise ValueError("display rotation must be 0, 90, 180 or 270")
+    if not isinstance(pixel_aspect_ratio, Fraction) or isinstance(
+        pixel_aspect_ratio, bool
+    ):
+        raise TypeError("pixel_aspect_ratio must be an exact Fraction")
+    if pixel_aspect_ratio <= 0:
+        raise ValueError("pixel_aspect_ratio must be positive")
+    if not isinstance(bounds, ProxyOutputBounds):
+        raise TypeError("bounds must be a ProxyOutputBounds")
+    if coded_width < PROXY_RASTER_ALIGNMENT or (
+        coded_height < PROXY_RASTER_ALIGNMENT
+    ):
+        return ProxySpecPlan(None, None, PROXY_SOURCE_RASTER_INVALID)
+    if rotation_degrees_cw in (90, 270):
+        display_width, display_height = coded_height, coded_width
+    else:
+        display_width, display_height = coded_width, coded_height
+    scale = min(
+        Fraction(bounds.max_width, display_width),
+        Fraction(bounds.max_height, display_height),
+        Fraction(1),
+    )
+    width = _align_down(coded_width * scale)
+    height = _align_down(coded_height * scale)
+    if width < PROXY_RASTER_ALIGNMENT or height < PROXY_RASTER_ALIGNMENT:
+        return ProxySpecPlan(None, None, PROXY_OUTPUT_RASTER_TOO_SMALL)
+    return ProxySpecPlan(
+        spec=ProxySpec(output_bounds=bounds),
+        output_raster=ProxyOutputRaster(width, height),
+        rejection=None,
+    )
+
+
+def _align_down(value: Fraction) -> int:
+    """Largest encoder-aligned integer not above ``value``."""
+
+    whole = value.numerator // value.denominator
+    return whole - (whole % PROXY_RASTER_ALIGNMENT)
+
+
+def proxy_spec_plan_for_facts(
+    facts: ProxyMediaFacts,
+    *,
+    bounds: ProxyOutputBounds = DEFAULT_PROXY_OUTPUT_BOUNDS,
+) -> ProxySpecPlan:
+    """The proxy plan of one already-probed set of original media facts."""
+
+    if not isinstance(facts, ProxyMediaFacts):
+        raise TypeError("facts must be ProxyMediaFacts")
+    if facts.coded_width < 1 or facts.coded_height < 1:
+        return ProxySpecPlan(None, None, PROXY_SOURCE_RASTER_INVALID)
+    rotation = _rotation_from_display_transform(facts.display_transform)
+    return plan_proxy_spec(
+        facts.coded_width,
+        facts.coded_height,
+        rotation_degrees_cw=rotation,
+        pixel_aspect_ratio=facts.pixel_aspect_ratio,
+        bounds=bounds,
+    )
+
+
+def _rotation_from_display_transform(token: str) -> int:
+    for rotation in (0, 90, 180, 270):
+        if token.startswith(f"rotate-{rotation}"):
+            return rotation
+    return 0
 
 
 class ProxyMediaOwner:
@@ -683,21 +893,6 @@ class ProxyMediaOwner:
     @property
     def byte_quota(self) -> int:
         return self._byte_quota
-
-    def binding_for(
-        self,
-        original_path: Path,
-        media_revision: str,
-        *,
-        width: int,
-        height: int,
-    ) -> ProxyBinding | None:
-        """The binding for one source raster, or ``None`` when not proxied."""
-
-        spec = proxy_spec_for(width, height)
-        if spec is None:
-            return None
-        return ProxyBinding(Path(original_path), media_revision, spec)
 
     def plan(self, binding: ProxyBinding) -> ProxyGenerationPlan | None:
         """The exact paths one generator run must write; ``None`` without a dir."""
@@ -1139,7 +1334,10 @@ def generate_proxy_media(
     output = None
     written = 0
     published = False
+    original_probe = None
     try:
+        if cancelled():
+            raise ProxyGenerationError(PROXY_GENERATION_CANCELLED)
         video = next(
             (stream for stream in source.streams if stream.type == "video"),
             None,
@@ -1151,16 +1349,28 @@ def generate_proxy_media(
             )
         source_width = int(video.codec_context.width)
         source_height = int(video.codec_context.height)
-        if source_height <= plan.spec.target_height:
-            target_height = source_height
-            target_width = source_width
-        else:
-            target_height = plan.spec.target_height
-            target_width = max(
-                2,
-                round(source_width * target_height / source_height),
+        # The encode raster is derived from the original's own display size, so
+        # portrait and ultra-wide sources keep their aspect and a source that
+        # already fits the box is never upscaled. A source that cannot produce
+        # an encoder-aligned proxy is a typed failure, not a stretched file.
+        if original_facts is None:
+            original_probe = probe_local_media(
+                plan.source_path,
+                cadence_probe_mode=CadenceProbeMode.NONE,
+                cancel_event=cancel_event,
             )
-            target_width -= target_width % 2
+            original_facts = proxy_facts_from_probe(original_probe)
+        raster_plan = proxy_spec_plan_for_facts(
+            original_facts,
+            bounds=plan.spec.output_bounds,
+        )
+        if raster_plan.spec is None or raster_plan.output_raster is None:
+            raise ProxyGenerationError(
+                raster_plan.rejection or PROXY_OUTPUT_RASTER_TOO_SMALL,
+                "the source raster cannot be encoded as a proxy",
+            )
+        target_width = raster_plan.output_raster.width
+        target_height = raster_plan.output_raster.height
         rate = video.average_rate or video.guessed_rate
         frame_rate = int(rate) if rate else 25
 
@@ -1181,6 +1391,10 @@ def generate_proxy_media(
             "preset": "veryfast",
             "crf": "23",
         }
+        # The proxy must present the same colour interpretation as the original.
+        # Unrecognized tokens stay unwritten and are then rejected by the
+        # equivalence proof instead of being silently dropped.
+        _apply_original_color(out_stream, original_facts)
         for frame in source.decode(video):
             if cancelled():
                 raise ProxyGenerationError(PROXY_GENERATION_CANCELLED)
@@ -1210,7 +1424,11 @@ def generate_proxy_media(
         _close_output(output)
         _discard_path(temporary)
         raise ProxyGenerationError(
-            PROXY_GENERATION_ENCODE_FAILED,
+            (
+                PROXY_GENERATION_CANCELLED
+                if cancelled()
+                else PROXY_GENERATION_ENCODE_FAILED
+            ),
             str(error),
         ) from error
     finally:
@@ -1229,13 +1447,6 @@ def generate_proxy_media(
             proxy_probe,
             frame_count=written,
         )
-        if original_facts is None:
-            original_probe = probe_local_media(
-                plan.source_path,
-                cadence_probe_mode=CadenceProbeMode.NONE,
-                cancel_event=cancel_event,
-            )
-            original_facts = proxy_facts_from_probe(original_probe)
         equivalence = compare_proxy_facts(original_facts, proxy_facts)
         if not equivalence.compatible:
             raise ProxyGenerationError(
@@ -1283,6 +1494,33 @@ def generate_proxy_media(
     return plan.target_path
 
 
+def _apply_original_color(out_stream: object, facts: ProxyMediaFacts) -> None:
+    """Write the original colour interpretation onto the encoded stream."""
+
+    context = getattr(out_stream, "codec_context", None)
+    if context is None:  # pragma: no cover - defensive
+        return
+    for token, attributes in (
+        (facts.color_primaries, (("color_primaries", "primaries"),)),
+        (facts.color_transfer, (("color_trc", "transfer"),)),
+        (facts.color_matrix, (("colorspace", "matrix"),)),
+        (
+            facts.color_range,
+            (("color_range", "range"),),
+        ),
+    ):
+        if token is None:
+            continue
+        for attribute, table in attributes:
+            value = _ORIGINAL_COLOR_CODEC_VALUES[table].get(token)
+            if value is None:
+                continue
+            try:
+                setattr(context, attribute, value)
+            except (AttributeError, ValueError):  # pragma: no cover - defensive
+                continue
+
+
 def _close_output(output: object) -> None:
     if output is None:
         return
@@ -1302,7 +1540,8 @@ def _discard_path(path: Path) -> None:
 def _spec_payload(spec: ProxySpec) -> dict[str, object]:
     return {
         "codec": spec.codec,
-        "target_height": spec.target_height,
+        "output_max_width": spec.output_bounds.max_width,
+        "output_max_height": spec.output_bounds.max_height,
         "gop_frames": spec.gop_frames,
         "generator_version": spec.generator_version,
     }
@@ -1364,6 +1603,7 @@ def _normalized_path(path: Path) -> str:
 
 
 __all__ = [
+    "DEFAULT_PROXY_OUTPUT_BOUNDS",
     "DEFAULT_PROXY_QUOTA_BYTES",
     "PROXY_FRAME_COUNT_TOLERANCE",
     "PROXY_GENERATOR_VERSION",
@@ -1371,9 +1611,12 @@ __all__ = [
     "PROXY_GENERATION_ENCODE_FAILED",
     "PROXY_GENERATION_NOT_EQUIVALENT",
     "PROXY_GENERATION_PROBE_FAILED",
+    "PROXY_IMPLIED_COLOR_RANGE",
     "PROXY_MAX_GOP_FRAMES",
     "PROXY_METADATA_VERSION",
-    "PROXY_TRIGGER_MIN_PIXELS",
+    "PROXY_OUTPUT_RASTER_TOO_SMALL",
+    "PROXY_RASTER_ALIGNMENT",
+    "PROXY_SOURCE_RASTER_INVALID",
     "ProxyBinding",
     "ProxyEquivalence",
     "ProxyGenerationError",
@@ -1381,16 +1624,20 @@ __all__ = [
     "ProxyMediaFacts",
     "ProxyMediaOwner",
     "ProxyMetadata",
+    "ProxyOutputBounds",
+    "ProxyOutputRaster",
     "ProxyQuotaSnapshot",
     "ProxyRecord",
     "ProxySpec",
+    "ProxySpecPlan",
     "ProxyState",
     "build_proxy_metadata",
     "compare_proxy_facts",
     "default_proxy_cache_root",
     "generate_proxy_media",
+    "plan_proxy_spec",
     "proxy_facts_from_probe",
-    "proxy_spec_for",
+    "proxy_spec_plan_for_facts",
     "publish_proxy_metadata",
     "read_proxy_metadata",
     "sha256_file",

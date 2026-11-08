@@ -31,6 +31,7 @@ from movix.media import (
     ProxySpec,
     publish_proxy_metadata,
 )
+from movix.media.proxy_policy import ProxyMode
 
 FOUR_K = (3840, 2160)
 HD = (1920, 1080)
@@ -102,7 +103,7 @@ def _publish(
     original_facts: ProxyMediaFacts | None = None,
     payload: bytes = b"proxy-bytes",
 ) -> ProxyBinding:
-    binding = ProxyBinding(original, revision, ProxySpec(720))
+    binding = ProxyBinding(original, revision, ProxySpec())
     plan = owner.plan(binding)
     assert plan is not None
     plan.target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,12 +122,19 @@ def _original(tmp_path: Path, name: str = "original_4k.mp4") -> Path:
     return path
 
 
-def test_no_proxy_is_needed_for_small_sources(tmp_path: Path) -> None:
+def test_no_proxy_artefact_means_the_original_is_used(tmp_path: Path) -> None:
+    """The resolver never gates by raster; it reports the typed proxy state.
+
+    Whether a source is *worth* a proxy is the session policy's decision. The
+    resolver only answers "which file", and a small source without an artefact
+    simply stays on its original media with the exact reason.
+    """
+
     resolver = RuntimeDecodeSourceResolver(ProxyMediaOwner(tmp_path / "p"))
     binding = resolver.bind(_request(_original(tmp_path), raster=HD))
     assert binding.source_kind is DecodeSourceKind.ORIGINAL
-    assert binding.decision is DecodeSourceDecision.ORIGINAL
-    assert binding.fallback_reason is None
+    assert binding.decision is DecodeSourceDecision.ORIGINAL_FALLBACK
+    assert binding.fallback_reason is DecodeFallbackReason.PROXY_UNAVAILABLE
     assert binding.path.name == "original_4k.mp4"
 
 
@@ -177,7 +185,7 @@ def test_proxy_identity_differs_from_the_original_identity(tmp_path: Path) -> No
 def test_failed_generation_is_a_typed_fallback(tmp_path: Path) -> None:
     owner = ProxyMediaOwner(tmp_path / "proxies")
     original = _original(tmp_path)
-    binding = ProxyBinding(original, "rev-a", ProxySpec(720))
+    binding = ProxyBinding(original, "rev-a", ProxySpec())
     owner.mark_failed(binding, "proxy_generation_encode_failed")
     resolver = RuntimeDecodeSourceResolver(owner)
     result = resolver.bind(_request(original))
@@ -189,7 +197,7 @@ def test_failed_generation_is_a_typed_fallback(tmp_path: Path) -> None:
 def test_generating_proxy_is_a_typed_fallback(tmp_path: Path) -> None:
     owner = ProxyMediaOwner(tmp_path / "proxies")
     original = _original(tmp_path)
-    owner.mark_generating(ProxyBinding(original, "rev-a", ProxySpec(720)))
+    owner.mark_generating(ProxyBinding(original, "rev-a", ProxySpec()))
     resolver = RuntimeDecodeSourceResolver(owner)
     result = resolver.bind(_request(original))
     assert result.fallback_reason is DecodeFallbackReason.PROXY_GENERATING
@@ -296,7 +304,7 @@ def test_revision_change_invalidates_the_proxy_immediately(tmp_path: Path) -> No
     assert resolver.epoch > epoch
     assert resolver.diagnostics()["revision_invalidations"] == 1
     # The old proxy of the previous revision was dropped with it.
-    assert owner.record(ProxyBinding(original, "rev-a", ProxySpec(720))).path is None
+    assert owner.record(ProxyBinding(original, "rev-a", ProxySpec())).path is None
 
 
 def test_epoch_changes_only_when_the_decision_changes(tmp_path: Path) -> None:
@@ -341,10 +349,10 @@ def test_every_fallback_keeps_the_original_path(
     resolver = RuntimeDecodeSourceResolver(owner)
     request = _request(original)
     if reason is DecodeFallbackReason.PROXY_GENERATING:
-        owner.mark_generating(ProxyBinding(original, "rev-a", ProxySpec(720)))
+        owner.mark_generating(ProxyBinding(original, "rev-a", ProxySpec()))
     elif reason is DecodeFallbackReason.PROXY_FAILED:
         owner.mark_failed(
-            ProxyBinding(original, "rev-a", ProxySpec(720)),
+            ProxyBinding(original, "rev-a", ProxySpec()),
             "proxy_generation_encode_failed",
         )
     result = resolver.bind(request)
@@ -469,7 +477,7 @@ def test_filmstrip_adapter_reports_a_typed_original_fallback(
         ProxyBinding(
             original,
             media_revision_identity(identity.revision_signature),
-            ProxySpec(720),
+            ProxySpec(),
         )
     )
     adapter = TimelineFilmstripDecodeSourceAdapter(

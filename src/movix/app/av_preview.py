@@ -53,6 +53,8 @@ from .preview_audio import (
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
 )
+from .proxy_feedback import ProxyPlaybackSample
+from .runtime_decode_source import DecodeSourceKind
 from .preview_quality import (
     AutoPreviewQualityController,
     AutoPreviewQualityTuning,
@@ -216,6 +218,10 @@ class AVPreviewCoordinator:
         self._video_cut_prewarm_request = None
         self._playback_failure_observer = None
         self._pending_playback_failure = None
+        # Runtime feedback of the one proxy policy: this owner only reports what
+        # it already measures (issue -> accepted demand), so no second timer,
+        # decoding benchmark or attribution model is created here.
+        self._preview_decode_observer = None
         # Session-only preview raster quality.  The user choice, the
         # monitor-derived ceiling, the adaptive evidence and the resolved tier
         # are runtime values: they never enter the Project, history, dirty
@@ -495,6 +501,38 @@ class AVPreviewCoordinator:
             pending = self._pending_playback_failure
             self._pending_playback_failure = None
             self._deliver_playback_failure(*pending)
+
+    def _set_preview_decode_observer(self, observer: object | None) -> None:
+        """Bind the runtime proxy-feedback sink of measured Preview deliveries.
+
+        The callback receives one :class:`ProxyPlaybackSample` per accepted
+        authoritative demand whose layers all decoded from their original media.
+        A demand that used a verified proxy is reported publicly by the resolver
+        but never re-fed as evidence for another proxy.
+        """
+
+        if observer is not None and not callable(observer):
+            raise TypeError("preview decode observer must be callable or None")
+        self._preview_decode_observer = observer
+
+    def refresh_decode_source(self) -> AVPreviewState:
+        """Re-issue the current demand under the current decode-source policy.
+
+        A proxy becoming ready or a consumer switching its proxy policy changes
+        the physical decode source of a value-identical demand. Re-resolving the
+        same Program position keeps the accepted picture on screen (the adapter
+        submits the same demand under a new serial and drops a superseded
+        source's frame), so no black flash and no Project change is involved.
+        """
+
+        self._ensure_open()
+        if self._state.playback_status in (
+            PlaybackStatus.ERROR,
+            PlaybackStatus.CLOSED,
+        ):
+            return self._state
+        self._sync_visual()
+        return self._state
 
     def _attach_audio_ports(
         self,
@@ -1081,6 +1119,7 @@ class AVPreviewCoordinator:
             latency = self._clock.now - issued_at
             if latency >= Time.zero():
                 self._auto_quality.observe_delivery(latency)
+                self._observe_preview_decode(frame, latency)
         self._select_video_frame()
         self._video_request_merged = False
         if self._state.playback_status is PlaybackStatus.BUFFERING:
@@ -1089,6 +1128,49 @@ class AVPreviewCoordinator:
             else:
                 self._maybe_start_monotonic()
         return self._state
+
+    def _observe_preview_decode(
+        self,
+        frame: AVPreviewFrame,
+        latency: Time,
+    ) -> None:
+        """Report one measured delivery that is attributable to source decode.
+
+        Only a single-layer demand whose layer decoded from its *original* media
+        is reported: a multi-layer composite, an effect chain or a proxy delivery
+        would mix costs this owner cannot separate, and inventing a decoder time
+        for them would be dishonest. The measured value stays "issue to accepted
+        frame", which includes the shared compositor, and the proxy policy treats
+        it as a lower bound of decode pressure.
+        """
+
+        observer = self._preview_decode_observer
+        if observer is None:
+            return
+        if len(frame.decode_sources) != 1:
+            return
+        source = frame.decode_sources[0]
+        if source.kind is not DecodeSourceKind.ORIGINAL:
+            return
+        request = self._state.video_request
+        if request is None or len(request.layers) != 1:
+            return
+        try:
+            observer(
+                ProxyPlaybackSample(
+                    asset_id=source.asset_id,
+                    media_revision=source.media_revision,
+                    observed_at=self._clock.now,
+                    demand_time=frame.presentation_time,
+                    latency=latency,
+                    budget=self._edit_rate.frame_duration,
+                    playing=(
+                        self._state.playback_status is PlaybackStatus.PLAYING
+                    ),
+                )
+            )
+        except Exception:  # pragma: no cover - defensive boundary
+            return
 
     def accept_pcm_buffered(self, result: PCMBuffered) -> AVPreviewState:
         if not isinstance(result, PCMBuffered):

@@ -51,6 +51,9 @@ class _StreamHeader:
     language: str | None = None
     channel_count: int | None = None
     channel_layout: str | None = None
+    codec: str | None = None
+    bit_depth: int | None = None
+    chroma_subsampling: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +167,10 @@ def probe_with_pyav(
                     coded_width_pixels=raw.header.coded_width_pixels,
                     coded_height_pixels=raw.header.coded_height_pixels,
                     pixel_aspect_ratio=raw.header.pixel_aspect_ratio,
+                    codec=raw.header.codec,
+                    bit_depth=raw.header.bit_depth,
+                    chroma_subsampling=raw.header.chroma_subsampling,
+                    declared_frame_rate=raw.header.average_rate,
                 )
             )
         else:
@@ -291,6 +298,9 @@ def _stream_header(stream: Any) -> _StreamHeader:
         ),
         None,
     )
+    codec, bit_depth, chroma_subsampling = (
+        _video_decode_format_facts(codec_context, stream_type)
+    )
     return _StreamHeader(
         container_stream_index=index,
         stream_type=stream_type,
@@ -314,7 +324,60 @@ def _stream_header(stream: Any) -> _StreamHeader:
         ),
         metadata=metadata,
         attached_picture=_is_attached_picture(stream),
+        codec=codec,
+        bit_depth=bit_depth,
+        chroma_subsampling=chroma_subsampling,
     )
+
+
+def _video_decode_format_facts(
+    codec_context: Any,
+    stream_type: str,
+) -> tuple[str | None, int | None, str | None]:
+    """Header-only codec/bit-depth/chroma facts of one video stream.
+
+    These come straight from the container's codec parameters, so they are
+    available from the quick import observation without decoding any frame and
+    without a full-file scan. Anything the backend cannot name stays unknown.
+    """
+
+    if stream_type != "video":
+        return None, None, None
+    name = getattr(codec_context, "name", None)
+    codec = name.strip().lower() if isinstance(name, str) and name.strip() else None
+    pixel_format = getattr(codec_context, "format", None)
+    format_name = getattr(pixel_format, "name", None)
+    if not isinstance(format_name, str) or not format_name.strip():
+        return codec, None, None
+    depth, chroma = _pixel_format_facts(format_name.strip().lower())
+    return codec, depth, chroma
+
+
+def _pixel_format_facts(format_name: str) -> tuple[int | None, str | None]:
+    """Map a pixel-format name to (bit depth, chroma subsampling)."""
+
+    import re
+
+    depth: int | None = 8
+    match = re.search(r"p(9|10|12|14|16)(le|be)?$", format_name)
+    if match is not None:
+        depth = int(match.group(1))
+    elif format_name.startswith(("gray", "monow", "monob")) and "p" not in format_name:
+        depth = 8
+    if format_name.startswith(("nv12", "nv21")):
+        return depth, "4:2:0"
+    if format_name.startswith(("nv16", "nv20le", "yuv422")):
+        return depth, "4:2:2"
+    if format_name.startswith(("yuv444", "yuvj444")):
+        return depth, "4:4:4"
+    if format_name.startswith(("yuv420", "yuvj420", "yuv419")):
+        return depth, "4:2:0"
+    if format_name.startswith(("gray", "monow", "monob")):
+        return depth, "4:0:0"
+    if format_name.startswith(("rgb", "bgr", "gbr", "argb", "rgba", "0rgb",
+                               "0bgr", "ya8")):
+        return depth, "4:4:4"
+    return None, None
 
 
 _BACKGROUND_GATE_FRAME_INTERVAL = 15

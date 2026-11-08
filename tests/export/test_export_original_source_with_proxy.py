@@ -77,7 +77,7 @@ def test_export_plan_keeps_original_targets_with_a_ready_proxy(
     # original target: it never consults this decision.
     revision = "rev-export"
     owner = ProxyMediaOwner(tmp_path / "proxies")
-    binding = ProxyBinding(FIXTURE, revision, ProxySpec(720))
+    binding = ProxyBinding(FIXTURE, revision, ProxySpec())
     generation = owner.plan(binding)
     assert generation is not None
     generation.target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,7 @@ def test_proxy_state_never_changes_the_planned_original(
     project = scenario.project
     timeline_id = project.timeline.id
     owner = ProxyMediaOwner(tmp_path / "proxies")
-    binding = ProxyBinding(FIXTURE, "rev-export", ProxySpec(720))
+    binding = ProxyBinding(FIXTURE, "rev-export", ProxySpec())
     if state == "stale":
         generation = owner.plan(binding)
         assert generation is not None

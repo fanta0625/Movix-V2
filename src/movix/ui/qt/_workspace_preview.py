@@ -43,7 +43,14 @@ from movix.app.playback_exclusion import (
     PlaybackExclusionArbiter,
     PlaybackTargetKind,
 )
+from movix.app.proxy_feedback import ProxyPlaybackSample
+from movix.app.proxy_policy import (
+    ProxyPolicyOwner,
+    ProxySourceContext,
+    proxy_context_from_stream_facts,
+)
 from movix.app.runtime_decode_source import decode_stream_facts
+from movix.media.proxy_policy import ProxyMode
 from movix.app.media_observation_planning import (
     _build_media_observation_batch_plan_with_result,
 )
@@ -365,6 +372,7 @@ class _WorkspacePreviewRuntime(QObject):
         diagnostics_observer: object | None = None,
         playback_arbiter: PlaybackExclusionArbiter | None = None,
         decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
+        proxy_policy: ProxyPolicyOwner | None = None,
     ) -> None:
         super().__init__(parent)
         self._tab_id = tab_id
@@ -375,6 +383,11 @@ class _WorkspacePreviewRuntime(QObject):
         self._owner = parent
         self._observation_owner = observation_owner
         self._decode_source_resolver = decode_source_resolver
+        self._proxy_policy = proxy_policy
+        self._proxy_policy_listener = None
+        if proxy_policy is not None:
+            self._proxy_policy_listener = self._proxy_policy_changed
+            proxy_policy.add_listener(self._proxy_policy_listener)
         self._decode_source_facts: dict[
             tuple[str, int], DecodeStreamFacts
         ] = {}
@@ -1314,6 +1327,7 @@ class _WorkspacePreviewRuntime(QObject):
         else:
             self._closed = True
             self._retired_admission = None
+            self._detach_proxy_policy_listener()
         finally:
             if (
                 restored_controller_seek
@@ -1324,6 +1338,16 @@ class _WorkspacePreviewRuntime(QObject):
                     self._panel.seek_requested.disconnect(self._controller.seek)
                 except (RuntimeError, TypeError):
                     pass
+
+    def _detach_proxy_policy_listener(self) -> None:
+        policy = self._proxy_policy
+        listener = self._proxy_policy_listener
+        self._proxy_policy_listener = None
+        if policy is not None and listener is not None:
+            try:
+                policy.remove_listener(listener)
+            except (RuntimeError, TypeError):
+                return
 
     def _subscribe_batch(self, project: Project, project_revision: int) -> None:
         self._project_id = project.id
@@ -1736,7 +1760,10 @@ class _WorkspacePreviewRuntime(QObject):
         source_pixel_aspect_ratios = _source_pixel_aspect_ratios(
             delivery_members
         )
-        self._decode_source_facts = _decode_stream_facts_for(delivery_members)
+        self._decode_source_facts = _decode_stream_facts_for(
+            delivery_members,
+            proxy_modes=self._proxy_modes(),
+        )
         if self._video_decoder is not None:
             self._video_decoder.set_decode_source_facts(
                 self._decode_source_facts
@@ -1754,6 +1781,96 @@ class _WorkspacePreviewRuntime(QObject):
                 source_pixel_aspect_ratios,
             )
         self._finish_admission(admission)
+
+    def _proxy_modes(self) -> dict[str, object]:
+        """Session proxy mode of every Asset this tab currently observes."""
+
+        policy = self._proxy_policy
+        if policy is None:
+            return {}
+        modes: dict[str, object] = {}
+        for asset_id in {
+            asset.id for asset in self._project.assets
+        }:
+            modes[asset_id] = policy.mode_for(self._tab_id, asset_id)
+        return modes
+
+    def _proxy_policy_changed(self, change: object) -> None:
+        """Re-issue this tab's demand after its own proxy policy changed.
+
+        A mode switch changes the *physical decode source* of a value-identical
+        demand (for example ``off`` must stop decoding a cached proxy), so the
+        tab re-reads its facts and asks the coordinator to re-resolve. The
+        notification is a one-shot queued callback, never a polling timer.
+        """
+
+        scope = getattr(change, "scope", None)
+        if self._closed or scope != self._tab_id:
+            return
+        QTimer.singleShot(0, self._apply_proxy_policy_change)
+
+    def _apply_proxy_policy_change(self) -> None:
+        if self._closed:
+            return
+        modes = self._proxy_modes()
+        self._decode_source_facts = {
+            key: (
+                replace(stream, proxy_mode=modes[stream.asset_id])
+                if isinstance(modes.get(stream.asset_id), ProxyMode)
+                else stream
+            )
+            for key, stream in self._decode_source_facts.items()
+        }
+        if self._video_decoder is not None:
+            self._video_decoder.set_decode_source_facts(
+                self._decode_source_facts
+            )
+        coordinator = self._coordinator
+        if coordinator is None:
+            return
+        controller = self._controller
+        state = coordinator.refresh_decode_source()
+        if controller is not None:
+            controller.display_state(state)
+
+    def _observe_proxy_delivery(self, sample: object) -> None:
+        """Feed one measured original-path delivery to the session policy."""
+
+        policy = self._proxy_policy
+        if policy is None or not isinstance(sample, ProxyPlaybackSample):
+            return
+        context = self._proxy_context_for(sample.asset_id)
+        if context is None:
+            return
+        policy.note_playback_sample(sample, context)
+
+    def _proxy_context_for(self, asset_id: str) -> ProxySourceContext | None:
+        """The proxy policy context of one observed Asset, if it is ready."""
+
+        policy = self._proxy_policy
+        if policy is None:
+            return None
+        asset = next(
+            (item for item in self._project.assets if item.id == asset_id),
+            None,
+        )
+        if asset is None:
+            return None
+        facts = next(
+            (
+                stream
+                for (member_id, _index), stream in self._decode_source_facts.items()
+                if member_id == asset_id
+            ),
+            None,
+        )
+        if facts is None:
+            return None
+        return proxy_context_from_stream_facts(
+            scope=self._tab_id,
+            target=asset.semantic_media_target.normalized_absolute_path,
+            stream=facts,
+        )
 
     def _is_current_admission(self, admission: _PreviewAdmission) -> bool:
         return not self._closed and self._active_admission is admission
@@ -2086,6 +2203,7 @@ class _WorkspacePreviewRuntime(QObject):
         coordinator._set_playback_failure_observer(
             self._observe_preview_playback_failure
         )
+        coordinator._set_preview_decode_observer(self._observe_proxy_delivery)
         controller = QtAVPreviewController(
             coordinator=coordinator,
             panel=self._panel,
@@ -2373,13 +2491,17 @@ def _failure_reason_code(failure: object) -> str | None:
 
 def _decode_stream_facts_for(
     delivery_members: object,
+    *,
+    proxy_modes: Mapping[str, object] | None = None,
 ) -> dict[tuple[str, int], DecodeStreamFacts]:
     """Collect the fresh video facts proxies are verified against.
 
     This is a pure runtime projection of the same observation delivery that
     supplies the source revisions and pixel aspect ratios; nothing here enters
     the Project, history or Export.  A member without an observed media value
-    contributes nothing, so the resolver keeps its original decode source.
+    contributes nothing, so the resolver keeps its original decode source. The
+    session-only proxy mode of this tab travels with the facts, because the
+    application-global resolver must know whether this consumer allows a proxy.
     """
 
     facts: dict[tuple[str, int], DecodeStreamFacts] = {}
@@ -2392,6 +2514,11 @@ def _decode_stream_facts_for(
         except (TypeError, ValueError):
             continue
         for stream in streams:
+            mode = None if proxy_modes is None else proxy_modes.get(
+                stream.asset_id
+            )
+            if isinstance(mode, ProxyMode):
+                stream = replace(stream, proxy_mode=mode)
             facts[(stream.asset_id, stream.container_stream_index)] = stream
     return facts
 

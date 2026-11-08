@@ -607,6 +607,19 @@ Preview，但证据等级、观察 owner 与事务边界完全不变。
 - Media Panel 显式 `Recheck` 仍是 `FULL_SCAN_FAILED` 的唯一重验入口；暂停不改变它的语义。
 - `FULL_SCAN` 仍保留给声明完整证据的消费者（精确转场等），普通 Preview 不再等待它。
 
+### 11.2.1 代理预判用的 header-only 事实（2026-11-08 交付）
+
+快速观察（`CadenceProbeMode.NONE`）现在同时记录每个视频流的 header-only 解码复杂度事实，仍不要求全片
+扫描、不打开 decoder 循环、不进入 Core baseline 或 Project JSON：
+
+- `ProbedVideoStream.codec` / `bit_depth` / `chroma_subsampling`：来自容器 codec parameters
+  （例如 `h264` / 8 / `4:2:0`）；backend 无法命名时保持 `None`。
+- `ProbedVideoStream.declared_frame_rate`：容器声明的帧率，**只是 hint**：快速观察不证明 cadence，
+  因此它不写进 `frame_rate`、不声称 constant cadence；`frame_rate_proven` 仍为 false。
+- `ObservedVideoStreamDecodeFacts` 把这些值随 observation 一起交给运行时消费者（代理预判与既有解码能力
+  判断），因此 Media Panel/Preview 可以解释“为什么这个素材建议代理”，而无需第二次探测。
+- 未知值保持未知：预判把它记为 unknown 风险，绝不当作“必然轻量”。
+
 ### 11.3 代理事实、`verification_paused` 与消费者规则（2026-11-08 交付）
 
 代理是 `movix.media.ProxyMediaOwner` 拥有的运行时派生媒体，不是工程事实：路径、状态、spec 与

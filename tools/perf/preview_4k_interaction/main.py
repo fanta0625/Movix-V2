@@ -536,7 +536,7 @@ def _filmstrip_decode_sources(
     from movix.media import (
         ProxyBinding,
         ProxyMediaOwner,
-        proxy_spec_for,
+        plan_proxy_spec,
     )
 
     from movix.app.runtime_decode_source import media_revision_identity
@@ -545,7 +545,7 @@ def _filmstrip_decode_sources(
     proxy_owner = ProxyMediaOwner(proxy_directory)
     resolver = RuntimeDecodeSourceResolver(proxy_owner)
     adapter = TimelineFilmstripDecodeSourceAdapter(resolver)
-    spec = proxy_spec_for(3840, 2160)
+    spec = plan_proxy_spec(3840, 2160).spec
     assert spec is not None
     # The resolver keys a proxy by the observed media revision identity, so the
     # published binding must use exactly the same one.
@@ -674,10 +674,12 @@ def _proxy(path: Path, revision: str, work_dir: Path) -> dict[str, object]:
 
 
 def proxy_spec_for_ok(path: Path) -> ProxySpec:
-    from movix.media import proxy_spec_for
+    """The proxy spec of the measured 3840x2160 fixture (bounded output box)."""
 
-    spec = proxy_spec_for(3840, 2160)
-    assert spec is not None, "the 4K trigger must produce a proxy spec"
+    from movix.media import plan_proxy_spec
+
+    spec = plan_proxy_spec(3840, 2160).spec
+    assert spec is not None, "the 4K fixture must produce a proxy spec"
     return spec
 
 

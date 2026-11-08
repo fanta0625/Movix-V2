@@ -480,6 +480,13 @@ Timeline filmstrip 现在与 Preview 共用唯一 `movix.app.RuntimeDecodeSource
   `proxy_revision`、`cache_key`，并保留 `identity`（请求样本）、`origin_identity`（仅邻近临时图）与
   `source_presentation_time`（真实 source PTS）。准确性代理图与准确性原始图互不覆盖：QT 侧只在
   「当前 token + 当前 identity + 当前 revision」全部匹配时原位替换。
+- **标签代理策略（2026-11-08）**：每个 `TimelineFilmstripSampleRequest` 携带该标签、该 Asset 的
+  session-only 代理模式（`movix.media.proxy_policy.ProxyMode`），它进入 work 的分组键与 in-flight 查找，
+  因此 `off` 消费者的 work 永不与解码代理的 work 合并、`force`/`auto` 也不会认领原始 work；同一 identity
+  在不同模式下产生不同 decode provenance 与不同缓存条目。模式切换由 `ProxyPolicyOwner` 的 listener 丢弃
+  该 Asset 已缓存请求并重新规划可见窗口，已接受像素保留在屏。策略与阈值见
+  [优化计划 §19](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#19-通用代理触发策略2026-11-08-交付)。
+
 - **缓存身份分离**：内存与磁盘的派生像素键是 `TimelineFilmstripCacheKey(identity, decode_source)`，
   因而包含 source kind、原始 media revision、proxy revision、proxy spec、generator version、stream
   binding、source presentation time、`raster_scale`、派生尺寸、实现版本与派生文件 stat 身份。原始与代理

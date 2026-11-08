@@ -30,6 +30,7 @@ from movix.media import (
 
 from ._transition_admission import TransitionHandleOwner
 from .proxy_generation import ProxyGenerationScheduler
+from .proxy_policy import ProxyPolicyOwner
 from .runtime_decode_source import (
     RuntimeDecodeSourceResolver,
     TimelineFilmstripDecodeSourceAdapter,
@@ -1452,6 +1453,14 @@ class Workspace:
             if _proxy_generation_scheduler is not None
             else ProxyGenerationScheduler(self._proxy_media_owner)
         )
+        # Session-only per-label proxy policy: the ``auto``/``force``/``off``
+        # choice, the import-time prediction and the real playback feedback all
+        # compose here, above the one scheduler. It owns no separate queue and
+        # never writes the Project.
+        self._proxy_policy = ProxyPolicyOwner(
+            self._proxy_media_owner,
+            lambda: self._proxy_generation_scheduler,
+        )
         # The derived filmstrip cache is deletable and rebuildable: it never
         # enters Project, history, dirty or revision state, and an unavailable
         # location only costs a re-decode. The product entry injects the
@@ -1518,6 +1527,11 @@ class Workspace:
     def proxy_generation_scheduler(self) -> ProxyGenerationScheduler:
         """Return the Workspace's bounded proxy generation scheduler."""
         return self._proxy_generation_scheduler
+
+    @property
+    def proxy_policy(self) -> ProxyPolicyOwner:
+        """Return the one session proxy policy of this application session."""
+        return self._proxy_policy
 
     @property
     def media_thumbnail_owner(self) -> RepresentativeThumbnailOwner:

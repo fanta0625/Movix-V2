@@ -33,6 +33,7 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "MediaProbe",
         "MixedAudioChunk",
         "ObservedVideoStreamColor",
+        "ObservedVideoStreamDecodeFacts",
         "ProbedAudioStream",
         "ProbedStream",
         "ProbedVideoStream",
@@ -219,7 +220,17 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "PREVIEW_DECODER_IMPLEMENTATION_VERSION",
         "PROXY_GENERATOR_VERSION",
         "PROXY_MAX_GOP_FRAMES",
-        "PROXY_TRIGGER_MIN_PIXELS",
+        "PROXY_RASTER_ALIGNMENT",
+        "DEFAULT_PROXY_OUTPUT_BOUNDS",
+        "ProxyOutputBounds",
+        "ProxyOutputRaster",
+        "ProxySpecPlan",
+        "ProxyMode",
+        "ProxySourceFacts",
+        "ProxyTriggerDecision",
+        "ProxyTriggerPolicy",
+        "ProxyTriggerReason",
+        "PROXY_TRIGGER_POLICY_VERSION",
         "PreviewDecodeBackend",
         "PreviewDecodeCapability",
         "PreviewDecodeMeasurement",
@@ -243,7 +254,10 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "generate_proxy_media",
         "preview_decode_diagnostics",
         "probe_preview_decode_capability",
-        "proxy_spec_for",
+        "plan_proxy_spec",
+        "proxy_spec_plan_for_facts",
+        "evaluate_proxy_trigger",
+        "DEFAULT_PROXY_TRIGGER_POLICY",
         "publish_proxy_metadata",
         "select_preview_decode_backend",
     }
@@ -283,8 +297,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "TimelineFilmstripStreamFacts",
     }
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 253
-    assert len(set(media.__all__)) == 253
+    assert len(media.__all__) == 267
+    assert len(set(media.__all__)) == 267
     for name in expected:
         assert getattr(media, name) is not None
 

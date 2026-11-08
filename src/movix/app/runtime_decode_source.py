@@ -51,9 +51,11 @@ from movix.media.proxy import (
     ProxySpec,
     ProxyState,
     compare_proxy_facts,
-    proxy_spec_for,
+    plan_proxy_spec,
+    proxy_spec_plan_for_facts,
     sha256_file,
 )
+from movix.media.proxy_policy import ProxyMode
 
 PROXY_DECODE_SOURCE_KIND = "proxy"
 ORIGINAL_DECODE_SOURCE_KIND = "original"
@@ -92,6 +94,7 @@ class DecodeFallbackReason(str, Enum):
     PROXY_RANGE_INSUFFICIENT = "proxy_range_insufficient"
     PROXY_NO_DIRECTORY = "proxy_no_directory"
     PROXY_DECODE_FAILED = "proxy_decode_failed"
+    PROXY_DISABLED = "proxy_disabled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +122,7 @@ class DecodeStreamRequest:
     color_range: str | None = None
     required_start: Fraction | None = None
     required_duration: Fraction | None = None
+    proxy_mode: ProxyMode = ProxyMode.AUTO
     original_facts: ProxyMediaFacts | None = None
 
     def __post_init__(self) -> None:
@@ -148,6 +152,20 @@ class DecodeStreamRequest:
                 raise TypeError(f"{name} must be a Fraction or None")
         if self.required_start is not None and self.required_start < 0:
             raise ValueError("required_start must be non-negative")
+        if not isinstance(self.proxy_mode, ProxyMode):
+            raise TypeError("proxy_mode must be a ProxyMode")
+
+    def proxy_spec_plan(self):
+        """The exact proxy raster plan of this stream (raster rule only)."""
+
+        if self.original_facts is not None:
+            return proxy_spec_plan_for_facts(self.original_facts)
+        return plan_proxy_spec(
+            self.coded_width,
+            self.coded_height,
+            rotation_degrees_cw=self.display_rotation_degrees_cw,
+            pixel_aspect_ratio=self.pixel_aspect_ratio,
+        )
 
     @property
     def display_transform(self) -> str:
@@ -199,6 +217,13 @@ class DecodeStreamFacts:
     duration: Fraction | None = None
     frame_rate_mode: str = "unknown"
     declared_frame_rate: Fraction | None = None
+    codec: str | None = None
+    bit_depth: int | None = None
+    chroma_subsampling: str | None = None
+    # Session-only consumer policy carried with the facts: a runtime preference
+    # (``auto``/``force``/``off``) of the tab that owns the facts, never a
+    # Project value.
+    proxy_mode: ProxyMode = ProxyMode.AUTO
 
     def __post_init__(self) -> None:
         if not isinstance(self.asset_id, str) or not self.asset_id:
@@ -220,6 +245,20 @@ class DecodeStreamFacts:
             raise ValueError("display rotation must be 0, 90, 180 or 270")
         if self.frame_rate_mode not in ("constant", "variable", "unknown"):
             raise ValueError("frame_rate_mode must be a cadence token")
+        if not isinstance(self.proxy_mode, ProxyMode):
+            raise TypeError("proxy_mode must be a ProxyMode")
+        for name in ("codec", "chroma_subsampling"):
+            value = getattr(self, name)
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be a non-empty string or None")
+        if self.bit_depth is not None and (
+            isinstance(self.bit_depth, bool)
+            or not isinstance(self.bit_depth, int)
+            or self.bit_depth <= 0
+        ):
+            raise ValueError("bit_depth must be a positive integer or None")
 
     @property
     def display_transform(self) -> str:
@@ -253,6 +292,7 @@ class DecodeStreamFacts:
         original_path: Path,
         required_start: Fraction | None = None,
         required_duration: Fraction | None = None,
+        proxy_mode: ProxyMode | None = None,
     ) -> DecodeStreamRequest:
         return DecodeStreamRequest(
             asset_id=self.asset_id,
@@ -271,6 +311,7 @@ class DecodeStreamFacts:
             color_range=self.color_range,
             required_start=required_start,
             required_duration=required_duration,
+            proxy_mode=self.proxy_mode if proxy_mode is None else proxy_mode,
             original_facts=self.original_facts(),
         )
 
@@ -279,6 +320,7 @@ def decode_stream_facts(
     observed: object,
     *,
     asset_id: str | None = None,
+    proxy_mode: ProxyMode = ProxyMode.AUTO,
 ) -> tuple[DecodeStreamFacts, ...]:
     """Derive the video streams of one real media observation.
 
@@ -297,6 +339,10 @@ def decode_stream_facts(
         getattr(colour, "container_stream_index", -1): colour
         for colour in getattr(observed, "video_color", ())
     }
+    decode_facts = {
+        getattr(item, "container_stream_index", -1): item
+        for item in getattr(observed, "video_decode_facts", ())
+    }
     facts: list[DecodeStreamFacts] = []
     for stream in revision_signature.physical_streams:
         kind = getattr(stream, "kind", None)
@@ -308,6 +354,7 @@ def decode_stream_facts(
             continue
         observed_color = colours.get(stream.container_stream_index)
         color = None if observed_color is None else observed_color.facts
+        observed_decode = decode_facts.get(stream.container_stream_index)
         mode = getattr(stream.frame_rate_mode, "value", None)
         rate = getattr(stream, "frame_rate", None)
         facts.append(
@@ -351,10 +398,23 @@ def decode_stream_facts(
                     mode if mode in ("constant", "variable") else "unknown"
                 ),
                 declared_frame_rate=(
-                    None
-                    if rate is None
-                    else Fraction(int(rate.numerator), int(rate.denominator))
+                    getattr(observed_decode, "declared_frame_rate", None)
+                    if getattr(observed_decode, "declared_frame_rate", None)
+                    is not None
+                    else (
+                        None
+                        if rate is None
+                        else Fraction(
+                            int(rate.numerator), int(rate.denominator)
+                        )
+                    )
                 ),
+                codec=getattr(observed_decode, "codec", None),
+                bit_depth=getattr(observed_decode, "bit_depth", None),
+                chroma_subsampling=getattr(
+                    observed_decode, "chroma_subsampling", None
+                ),
+                proxy_mode=proxy_mode,
             )
         )
     return tuple(facts)
@@ -552,20 +612,31 @@ class RuntimeDecodeSourceResolver:
         if not isinstance(request, DecodeStreamRequest):
             raise TypeError("request must be a DecodeStreamRequest")
         self.note_original_revision(request.original_path, request.media_revision)
-        spec = proxy_spec_for(request.coded_width, request.coded_height)
-        if spec is None:
+        plan = request.proxy_spec_plan()
+        if plan.spec is None:
             return self._original(
                 request,
-                DecodeSourceDecision.ORIGINAL,
-                DecodeFallbackReason.NOT_PROXIED,
+                DecodeSourceDecision.ORIGINAL_FALLBACK,
+                DecodeFallbackReason.PROXY_SPEC_UNSUPPORTED,
                 record_state=None,
             )
         binding = ProxyBinding(
             request.original_path,
             request.media_revision,
-            spec,
+            plan.spec,
         )
         decision_key = self._decision_key(request, binding)
+        if request.proxy_mode is ProxyMode.OFF:
+            # The consumer switched the proxy policy off: its demands never use
+            # a proxy, whether or not one is already cached. The artefact stays
+            # on disk for other consumers and for a later AUTO/FORCE choice.
+            return self._original(
+                request,
+                DecodeSourceDecision.ORIGINAL_FALLBACK,
+                DecodeFallbackReason.PROXY_DISABLED,
+                record_state=None,
+                decision_key=decision_key,
+            )
         if self._proxy_owner.directory is None:
             return self._original(
                 request,
@@ -636,13 +707,13 @@ class RuntimeDecodeSourceResolver:
     def proxy_record(self, request: DecodeStreamRequest) -> ProxyRecord | None:
         """The proxy record of one stream, for Media Panel status projection."""
 
-        spec = proxy_spec_for(request.coded_width, request.coded_height)
-        if spec is None:
+        plan = request.proxy_spec_plan()
+        if plan.spec is None:
             return None
         binding = ProxyBinding(
             request.original_path,
             request.media_revision,
-            spec,
+            plan.spec,
         )
         return self._proxy_owner.record(binding)
 
@@ -909,6 +980,7 @@ class TimelineFilmstripDecodeSourceAdapter:
         *,
         original_path: Path,
         latest_source_time: Time,
+        proxy_mode: ProxyMode = ProxyMode.AUTO,
     ) -> TimelineFilmstripDecodeBinding | None:
         """Bind one filmstrip work to its physical decode source."""
 
@@ -921,6 +993,7 @@ class TimelineFilmstripDecodeSourceAdapter:
                 stream_facts,
                 original_path=original_path,
                 latest_source_time=latest_source_time,
+                proxy_mode=proxy_mode,
             )
         except (TypeError, ValueError):
             return None
@@ -1016,6 +1089,7 @@ def _filmstrip_decode_request(
     *,
     original_path: Path,
     latest_source_time: Time,
+    proxy_mode: ProxyMode = ProxyMode.AUTO,
 ) -> DecodeStreamRequest:
     """The resolver request of one filmstrip work at its latest sample."""
 
@@ -1043,6 +1117,7 @@ def _filmstrip_decode_request(
         ),
         frame_rate_mode=stream_facts.frame_rate_mode,
         declared_frame_rate=stream_facts.declared_frame_rate,
+        proxy_mode=proxy_mode,
     )
     relative = (
         latest_source_time.to_fraction()

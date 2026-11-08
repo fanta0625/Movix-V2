@@ -9092,6 +9092,52 @@ class MediaPanelDriver(QtSemanticDriver):
 
         return tuple(self._asset_grid().selected_asset_ids)
 
+    def proxy_mode_label(self) -> str:
+        """The proxy policy control's text for the current selection.
+
+        It is deliberately separate from the Program Monitor raster quality
+        choice: proxy mode picks the decoded *file*, quality picks the preview
+        raster size.
+        """
+
+        return str(
+            self._bin_button(
+                "movix-media-panel-proxy-mode",
+                "Media Panel proxy mode entry",
+            ).text()
+        )
+
+    def proxy_mode_enabled(self) -> bool:
+        return bool(
+            self._bin_button(
+                "movix-media-panel-proxy-mode",
+                "Media Panel proxy mode entry",
+            ).isEnabled()
+        )
+
+    def click_proxy_mode(self, mode: str) -> None:
+        """Activate one proxy policy action of the real Media Panel menu.
+
+        The tool button owns the one QMenu; activating its action is exactly
+        what the menu does, so the product path (intent -> session policy) is
+        the one exercised here instead of poking the policy owner.
+        """
+
+        from PySide6.QtGui import QAction
+
+        button = self._bin_button(
+            "movix-media-panel-proxy-mode", "Media Panel proxy mode entry"
+        )
+        if not button.isEnabled():
+            raise AssertionError("Media Panel proxy mode entry is disabled")
+        action = self.root.findChild(
+            QAction, f"movix-media-panel-proxy-mode-{mode}"
+        )
+        if action is None:
+            raise AssertionError(f"proxy mode has no action {mode!r}")
+        action.trigger()
+        self.process_events()
+
     def ctrl_click_asset(self, asset_id: str) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

@@ -186,7 +186,7 @@ def test_an_in_flight_request_longer_than_the_lease_bound_still_completes(
     monkeypatch.setattr(
         real_media,
         "_build_qt_frame",
-        lambda request, delivery: f"frame-{delivery.serial}",
+        lambda request, delivery, **_kwargs: f"frame-{delivery.serial}",
     )
     thread = _thread(qt_application)
     frames: list[object] = []
@@ -266,7 +266,7 @@ def test_cancelling_a_generation_drops_every_handle_and_late_frame(
     monkeypatch.setattr(
         real_media,
         "_build_qt_frame",
-        lambda request, delivery: f"frame-{delivery.serial}",
+        lambda request, delivery, **_kwargs: f"frame-{delivery.serial}",
     )
     thread = _thread(qt_application)
     frames: list[object] = []

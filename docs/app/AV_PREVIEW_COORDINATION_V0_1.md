@@ -1093,6 +1093,14 @@ Preview 在 scrub（含 in-flight seek）与 `requested_playing` 时各持有一
 | `proxy_binding_key` / `proxy_revision` / `proxy_spec` / `generator_version` | 代理 provenance |
 | `decision` / `fallback_reason` | `proxy` / `original` / `original_fallback` 与 typed 原因 |
 
+解码源还受**该标签、该 Asset 的 session-only 代理策略**约束（`movix.app.proxy_policy`）：
+`auto`（默认）由导入预判与真实播放反馈决定是否申请代理，`force` 覆盖预判，`off` 让本标签的
+Preview/Timeline demand 一律使用原始媒体（typed `proxy_disabled`），并撤销本标签的生成兴趣而不取消
+其他标签共享的任务。策略、阈值与真实素材证据见
+[优化计划 §19](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#19-通用代理触发策略2026-11-08-交付)。
+模式切换经 `ProxyPolicyOwner` 的 listener 让本标签重新解析同一 demand（`refresh_decode_source`），
+不新增 timer，也不改变 Program 语义。
+
 代理成为解码源的必要条件（全部满足，缺一即回退原始）：原始 media revision 仍匹配；metadata 完整
 （含 facts、generator、spec）；payload SHA-256 与 metadata 一致；代理自身 probe 成功且事实可证明等价；
 所需 source 时间范围被代理覆盖；generator/spec 仍受支持。任一项失败都返回 ORIGINAL 并带 typed

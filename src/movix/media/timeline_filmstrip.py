@@ -59,6 +59,7 @@ from ._frame_sampling import (
 )
 from .errors import MediaError, _media_error
 from .proxy import ProxySpec
+from .proxy_policy import ProxyMode
 from .observation_owner import MediaObservationScope
 from .sample_state import (
     MediaSampleLifecycle,
@@ -345,6 +346,7 @@ class TimelineFilmstripDecodeSourcePort(Protocol):
         *,
         original_path: Path,
         latest_source_time: Time,
+        proxy_mode: ProxyMode = ProxyMode.AUTO,
     ) -> TimelineFilmstripDecodeBinding | None:
         ...
 
@@ -487,10 +489,16 @@ class TimelineFilmstripSampleRequest:
     )
     progressive: bool = False
     nearby_source_tolerance: Time | None = None
+    # Session-only consumer policy of the tab that asks for this sample. It is
+    # part of the work group so an ``off`` consumer never joins a work that
+    # decodes a proxy, and a ``force`` consumer never claims an original run.
+    proxy_mode: ProxyMode = ProxyMode.AUTO
 
     def __post_init__(self) -> None:
         if not isinstance(self.progressive, bool):
             raise TypeError("progressive must be a bool")
+        if not isinstance(self.proxy_mode, ProxyMode):
+            raise TypeError("proxy_mode must be a ProxyMode")
         if not isinstance(self.scope, MediaObservationScope):
             raise TypeError("scope must be a MediaObservationScope")
         _require_revision(self.generation, "generation")
@@ -742,6 +750,7 @@ class _Work:
     # of retrying a proxy that already failed to produce pixels.
     decode_source: TimelineFilmstripDecodeBinding | None = None
     proxy_disabled: bool = False
+    proxy_mode: ProxyMode = ProxyMode.AUTO
 
     @property
     def order(self) -> tuple[int, int]:
@@ -872,7 +881,9 @@ class TimelineFilmstripOwner:
         self._disk_cache_write_count = 0
         self._disk_cache_failure_count = 0
         self._works: dict[str, _Work] = {}
-        self._inflight: dict[TimelineFilmstripSampleIdentity, _Work] = {}
+        self._inflight: dict[
+            tuple[TimelineFilmstripSampleIdentity, ProxyMode], _Work
+        ] = {}
         self._waiting: dict[
             TimelineFilmstripSamplePriority,
             deque[_Work],
@@ -1096,7 +1107,7 @@ class TimelineFilmstripOwner:
                 identity = request.identity
                 # Cached pixels are never trusted on the caller's thread: a
                 # cache hit becomes a bounded background verify+serve work.
-                work = self._inflight.get(identity)
+                work = self._inflight.get((identity, request.proxy_mode))
                 if work is not None and identity not in work.decoded:
                     # An identity already in flight is served by the same work,
                     # so a cell that was only prefetched and then became
@@ -1123,16 +1134,21 @@ class TimelineFilmstripOwner:
                         subscriber,
                     )
                     continue
-                group_key = pending_group_by_identity.get(identity)
+                mode_key = (identity, request.proxy_mode)
+                group_key = pending_group_by_identity.get(mode_key)
                 if group_key is None:
-                    group_key = (_group_key(identity), request.priority)
+                    group_key = (
+                        _group_key(identity),
+                        request.priority,
+                        request.proxy_mode,
+                    )
                     # A prefetch work must never share a decoder run with the
                     # viewport the user is actually looking at.
                     if request.priority is (
                         TimelineFilmstripSamplePriority.PREFETCH
                     ):
                         group_key = (*group_key, "prefetch")
-                    pending_group_by_identity[identity] = group_key
+                    pending_group_by_identity[mode_key] = group_key
                 pending.setdefault(group_key, []).append(subscription)
             for grouped in pending.values():
                 if len(self._works) >= self._max_pending_works:
@@ -1184,6 +1200,7 @@ class TimelineFilmstripOwner:
                         first.request.priority
                         is TimelineFilmstripSamplePriority.PREFETCH
                     ),
+                    proxy_mode=first.request.proxy_mode,
                 )
                 self._works[work.token] = work
                 for subscription in grouped:
@@ -1197,7 +1214,12 @@ class TimelineFilmstripOwner:
                         work,
                         subscriber,
                     )
-                    self._inflight[subscription.request.identity] = work
+                    self._inflight[
+                        (
+                            subscription.request.identity,
+                            subscription.request.proxy_mode,
+                        )
+                    ] = work
                 self._submit_locked(work)
         for callback, delivery in immediate:
             _invoke_callback(callback, delivery)
@@ -1734,6 +1756,7 @@ class TimelineFilmstripOwner:
                     identity,
                     original_path=_path_from_target(identity.target),
                     latest_source_time=latest,
+                    proxy_mode=work.proxy_mode,
                 )
             except Exception:
                 binding = None
@@ -2324,8 +2347,9 @@ class TimelineFilmstripOwner:
 
         self._works.pop(work.token, None)
         for identity in work.identities:
-            if self._inflight.get(identity) is work:
-                self._inflight.pop(identity, None)
+            key = (identity, work.proxy_mode)
+            if self._inflight.get(key) is work:
+                self._inflight.pop(key, None)
         if work.token in self._running:
             if not finishing:
                 # Already submitted: its executor queue object is only removed

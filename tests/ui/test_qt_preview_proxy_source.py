@@ -83,7 +83,7 @@ def _facts(
 
 
 def _publish_proxy(owner: ProxyMediaOwner, revision: str = "rev-a") -> ProxyBinding:
-    binding = ProxyBinding(FIXTURE, revision, ProxySpec(720))
+    binding = ProxyBinding(FIXTURE, revision, ProxySpec())
     plan = owner.plan(binding)
     assert plan is not None
     plan.target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -447,7 +447,7 @@ def test_adapter_resubmits_the_same_demand_after_the_source_switches(
     shutil.copyfile(FIXTURE, proxy)
     owner = ProxyMediaOwner(tmp_path / "proxies")
     resolver = RuntimeDecodeSourceResolver(owner)
-    binding = ProxyBinding(original, "rev-a", ProxySpec(720))
+    binding = ProxyBinding(original, "rev-a", ProxySpec())
     facts = _probe_facts(original)
     stream_facts = DecodeStreamFacts(
         asset_id="test-asset",
@@ -648,22 +648,16 @@ def _proxy_project(tmp_path: Path) -> Path:
     return path
 
 
-def _lower_proxy_trigger(monkeypatch: pytest.MonkeyPatch) -> None:
-    from movix.media import ProxySpec
+def _force_proxy_mode(window) -> None:
+    """Force the session proxy mode of the fixture Asset through its runtime.
 
-    import movix.app.proxy_generation as generation_module
-    import movix.app.runtime_decode_source as resolver_module
+    The fixture is a small, cheap source, so the import prediction would not ask
+    for a proxy; ``force`` is the product path that overrides the prediction and
+    still exercises the real scheduler, resolver and Preview adapter.
+    """
 
-    monkeypatch.setattr(
-        generation_module,
-        "proxy_spec_for",
-        lambda width, height: ProxySpec(720),
-    )
-    monkeypatch.setattr(
-        resolver_module,
-        "proxy_spec_for",
-        lambda width, height: ProxySpec(720),
-    )
+    runtime = window._current_runtime().media_panel_runtime
+    runtime._proxy_mode_requested(("asset-proxy",), "force")
 
 
 def _open_proxy_workspace(
@@ -671,6 +665,7 @@ def _open_proxy_workspace(
     project_path: Path,
     *,
     encoder=None,
+    force_proxy: bool = True,
 ):
     from movix.app import ProxyGenerationScheduler, Workspace
     from movix.ui.qt import WorkspaceWindow
@@ -690,6 +685,21 @@ def _open_proxy_workspace(
     window.show()
     qt_application.processEvents()
     driver = WorkspaceDriver(window, application=qt_application)
+    if force_proxy:
+        runtime = window._current_runtime().media_panel_runtime
+        driver.wait_for(
+            lambda: runtime._proxy_context_for(
+                next(
+                    asset
+                    for asset in runtime._project.assets
+                    if asset.id == "asset-proxy"
+                )
+            )
+            is not None,
+            description="media observation to reach the Media Panel",
+            timeout_ms=30_000,
+        )
+        _force_proxy_mode(window)
     return window, driver
 
 
@@ -775,9 +785,7 @@ def _failing_encoder():
 def test_media_panel_reports_a_ready_proxy_that_preview_actually_uses(
     qt_application,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _lower_proxy_trigger(monkeypatch)
     media_path = (MEDIA_ROOT / "preview_25fps.mp4").resolve()
     project_path = _proxy_project(tmp_path)
     window = None
@@ -806,7 +814,6 @@ def test_media_panel_reports_a_ready_proxy_that_preview_actually_uses(
 def test_ready_proxy_state_does_not_claim_preview_is_using_it(
     qt_application,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Scheduler READY while the resolver falls back to the original.
 
@@ -821,7 +828,6 @@ def test_ready_proxy_state_does_not_claim_preview_is_using_it(
         _proxy_binding,
     )
 
-    _lower_proxy_trigger(monkeypatch)
     media_path = (MEDIA_ROOT / "preview_25fps.mp4").resolve()
     project_path = _proxy_project(tmp_path)
     window = None
@@ -865,11 +871,9 @@ def test_ready_proxy_state_does_not_claim_preview_is_using_it(
 def test_media_panel_reports_generation_while_preview_decodes_the_original(
     qt_application,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from threading import Event
 
-    _lower_proxy_trigger(monkeypatch)
     media_path = (MEDIA_ROOT / "preview_25fps.mp4").resolve()
     project_path = _proxy_project(tmp_path)
     started = Event()
@@ -904,9 +908,7 @@ def test_media_panel_reports_generation_while_preview_decodes_the_original(
 def test_media_panel_reports_a_failed_proxy_and_keeps_the_original(
     qt_application,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _lower_proxy_trigger(monkeypatch)
     media_path = (MEDIA_ROOT / "preview_25fps.mp4").resolve()
     project_path = _proxy_project(tmp_path)
     window = None

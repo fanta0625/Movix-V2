@@ -29,10 +29,9 @@ from movix.media import (
     ProxyGenerationPlan,
     ProxyMediaFacts,
     ProxyMediaOwner,
+    ProxySpec,
     publish_proxy_metadata,
 )
-
-FOUR_K = (3840, 2160)
 
 
 def _facts(*, width: int, height: int) -> ProxyMediaFacts:
@@ -84,16 +83,16 @@ def _request(
     *,
     asset_id: str = "asset-1",
     revision: str = "rev-a",
-    raster: tuple[int, int] = FOUR_K,
     scope: str = "tab-1",
+    trigger: str | None = "user_force",
 ) -> ProxyGenerationRequest:
     return ProxyGenerationRequest(
         scope=scope,
         asset_id=asset_id,
         original_path=path,
         media_revision=revision,
-        coded_width=raster[0],
-        coded_height=raster[1],
+        spec=ProxySpec(),
+        trigger=trigger,
     )
 
 
@@ -111,13 +110,25 @@ def _scheduler(
     )
 
 
-def test_only_heavy_sources_are_proxied(tmp_path: Path) -> None:
+def test_the_scheduler_encodes_exactly_the_spec_it_is_given(
+    tmp_path: Path,
+) -> None:
+    """Whether a source is worth a proxy is the policy's decision, not a pixel gate.
+
+    The old single threshold lived here (and in ``movix.media``); now the
+    scheduler only executes the exact spec it is asked for, including a small
+    source the session policy explicitly asked for.
+    """
+
     recorder = _Recorder()
     scheduler = _scheduler(tmp_path, recorder)
-    status = scheduler.request(_request(_original(tmp_path), raster=(1920, 1080)))
-    assert status.state is ProxyWorkState.NOT_PROXIED
-    assert recorder.calls == []
-    assert scheduler.status("asset-1").state is ProxyWorkState.NOT_PROXIED
+    status = scheduler.request(
+        _request(_original(tmp_path), trigger="user_force")
+    )
+    assert status.state is ProxyWorkState.QUEUED
+    assert len(recorder.calls) == 1
+    ready = scheduler.status("asset-1")
+    assert ready.trigger == "user_force"
 
 
 def test_ready_proxy_is_published_and_usable(tmp_path: Path) -> None:
@@ -150,6 +161,55 @@ def test_ready_proxy_is_published_and_usable(tmp_path: Path) -> None:
         )
     )
     assert binding.source_kind is DecodeSourceKind.PROXY
+
+
+def test_two_labels_share_one_encode_and_keep_their_own_interest(
+    tmp_path: Path,
+) -> None:
+    """One original + one spec is one job; a label turning off is not a cancel.
+
+    This is the product rule behind "one label setting the proxy policy to off
+    must not cancel work another label still needs".
+    """
+
+    recorder = _Recorder()
+    pending: list = []
+    scheduler = ProxyGenerationScheduler(
+        ProxyMediaOwner(tmp_path / "proxies"),
+        encoder=recorder,
+        # Queue the job without running it so both interests are registered.
+        spawn=lambda target: pending.append(target),
+    )
+    original = _original(tmp_path)
+    scheduler.request(_request(original, asset_id="asset-1", scope="tab-1"))
+    scheduler.request(_request(original, asset_id="asset-9", scope="tab-2"))
+    assert scheduler.diagnostics()["bindings"] == 1
+    assert scheduler.diagnostics()["shared_requests"] == 1
+    assert scheduler.status("asset-9").state is ProxyWorkState.GENERATING
+    scheduler.release("tab-1", "asset-1")
+    # The shared job is still wanted by tab-2 and keeps running, so its status
+    # is never reported as cancelled by the label that stepped away.
+    assert scheduler.status("asset-1").state is ProxyWorkState.GENERATING
+    assert scheduler.status("asset-9").state is ProxyWorkState.GENERATING
+    pending.pop()()
+    assert scheduler.status("asset-9").state is ProxyWorkState.READY
+    assert len(recorder.calls) == 1
+
+
+def test_a_job_nobody_wants_any_more_is_cancelled(tmp_path: Path) -> None:
+    recorder = _Recorder()
+    scheduler = ProxyGenerationScheduler(
+        ProxyMediaOwner(tmp_path / "proxies"),
+        encoder=recorder,
+        spawn=lambda target: None,
+    )
+    original = _original(tmp_path)
+    scheduler.request(_request(original))
+    scheduler.release("tab-1", "asset-1")
+    assert scheduler.status("asset-1").state is ProxyWorkState.CANCELLED
+    assert scheduler.diagnostics()["bindings"] == 0
+    assert recorder.calls == []
+    scheduler.close()
 
 
 def test_a_ready_proxy_is_not_generated_twice(tmp_path: Path) -> None:

@@ -2152,6 +2152,121 @@ Replace this exact file?
 <context>
     <name>_WorkspaceMediaPanel</name>
     <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy: Auto</source>
+        <translation>代理：自动</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy: Generate</source>
+        <translation>代理：生成</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy: Off</source>
+        <translation>代理：关闭</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy: Mixed</source>
+        <translation>代理：混合</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Choose whether Preview and Timeline may decode a proxy for the selected media; Export always reads the original media</source>
+        <translation>选择预览与时间线是否可为所选素材解码代理；导出始终读取原始媒体</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Decide from the imported source facts and real playback performance</source>
+        <translation>根据导入来源事实与真实播放表现自动决定</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Generate proxy</source>
+        <translation>生成代理</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Always generate and prefer a proxy for this media, whatever its size</source>
+        <translation>无论素材尺寸如何都生成并优先使用代理</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Never generate or decode a proxy for this media; existing proxy files are kept for other labels</source>
+        <translation>不为该素材生成或解码代理；已有代理文件仍保留给其他标签</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy off, using original media</source>
+        <translation>代理已关闭，使用原始媒体</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Preview, Timeline and Export decode the original media</source>
+        <translation>预览、时间线与导出均解码原始媒体</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>High spatial load</source>
+        <translation>空间负载高</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>High pixel throughput</source>
+        <translation>像素吞吐高</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Decode format risk</source>
+        <translation>解码格式风险</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Frame rate not verified yet</source>
+        <translation>帧率尚未验证</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Decode complexity not known yet</source>
+        <translation>解码复杂度尚未确定</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Measured hardware decode benefit</source>
+        <translation>实测硬解收益</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy mode set to Generate</source>
+        <translation>代理模式设为生成</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Proxy mode set to Off</source>
+        <translation>代理模式设为关闭</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Original decode is sustained over the frame budget</source>
+        <translation>原始解码持续超出帧预算</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_media_panel.py" />
+        <source>Seeking the original media is sustained slow</source>
+        <translation>原始媒体定位持续偏慢</translation>
+    </message>
+    <message>
         <location filename="../src/movix/ui/qt/_workspace_media_panel.py"/>
         <source>Audition</source>
         <translation>试听</translation>

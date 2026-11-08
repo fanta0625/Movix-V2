@@ -1367,6 +1367,7 @@ class WorkspaceWindow(QMainWindow):
         self._proxy_generation_scheduler = (
             self._workspace.proxy_generation_scheduler
         )
+        self._proxy_policy = self._workspace.proxy_policy
         self._diagnostics_runtime = _diagnostics_runtime
         self._media_favorites = (
             self._create_media_favorites_owner()
@@ -4720,6 +4721,7 @@ class WorkspaceWindow(QMainWindow):
             parent=page,
             proxy_generation_scheduler=self._proxy_generation_scheduler,
             decode_source_resolver=self._decode_source_resolver,
+            proxy_policy=self._proxy_policy,
         )
         source_context = session_owner._observe_source_context()
         media_validation_runtime = _WorkspaceMediaValidationRuntime(
@@ -5340,6 +5342,7 @@ class WorkspaceWindow(QMainWindow):
             diagnostics_observer=self._diagnostics_observer,
             playback_arbiter=playback_arbiter,
             decode_source_resolver=self._decode_source_resolver,
+            proxy_policy=self._proxy_policy,
         )
         runtime.preview_runtime = preview_runtime
         if media_panel_runtime is not None:
@@ -5860,6 +5863,7 @@ class WorkspaceWindow(QMainWindow):
             observation_owner=self._workspace.media_observation_owner,
             filmstrip_owner=self._workspace.timeline_filmstrip_owner,
             waveform_owner=self._workspace.timeline_waveform_owner,
+            proxy_policy=self._proxy_policy,
             parent=page,
         )
         return runtime

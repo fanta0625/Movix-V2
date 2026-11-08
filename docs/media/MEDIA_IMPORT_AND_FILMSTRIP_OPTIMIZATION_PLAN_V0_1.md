@@ -1264,8 +1264,11 @@ provisional A/V；区间内属性变化；Core 仍拒绝 provisional 变速）�
 `ProxyRecord`/`ProxyState`/`ProxyGenerationPlan`/`ProxyMediaFacts`/`ProxyMetadata`/
 `ProxyEquivalence`/`generate_proxy_media`/`publish_proxy_metadata`/`read_proxy_metadata`）：
 
-- 触发条件只按源栅格：`PROXY_TRIGGER_MIN_PIXELS = 3840×2160`；首版 720p（显式 540p 回退可选）、
-  H.264、GOP ≤ 15、`PROXY_GENERATOR_VERSION` 变更即失效。
+- 触发不再是单一像素门槛（原 `PROXY_TRIGGER_MIN_PIXELS = 3840×2160` 已删除；真实的 3840×2088 录屏
+  因此被漏判）：是否生成由 `movix.media.proxy_policy` 的可解释预判与会话策略决定，生成什么规格由
+  `plan_proxy_spec` 的**有界输出框**（默认 1280×720，保持显示比例/PAR/旋转、不放大小素材）决定；
+  首版 H.264、GOP ≤ 15、`PROXY_GENERATOR_VERSION = 2` 变更即失效。当前三态模式、预判、真实播放
+  反馈与关闭语义见 [§19](#19-通用代理触发策略2026-11-08-交付)。
 - 生成顺序固定：临时 payload → close/flush → **重新 probe 代理文件（完整 cadence）** → 临时 metadata →
   校验 metadata 与 probe 结果并与原始事实等价 → `os.replace` payload → `os.replace` metadata →
   调用方才置 READY。任一失败删除临时文件、抛 typed `ProxyGenerationError` 并保留原始媒体路径。
@@ -1441,3 +1444,180 @@ GOP cache 命中逐字节一致、source kind/revision/raster scale 隔离、关
 结论：该失败**不是本轮引入**——HEAD 副本在该测试上本身就不稳定/失败，而当前工作区在单跑、整文件、全量三种
 负载下均通过（除一次未捕获堆栈、不可复现的瞬态）。剩余的两个既有负载敏感项（hang watchdog 子进程计时与
 旋转铺满的 Preview/Export 像素差）与本轮代码无关，本轮未修复，保留为既有缺口。
+
+## 19. 通用代理触发策略（2026-11-08 交付）
+
+目标：把“总像素达到标准 UHD 才生成代理”的单一门槛替换为可解释、按标签闭合的通用策略，并接进真实
+Workspace 产品路径。已实测的真实问题素材是 3840×2088（8 017 920 px）屏幕录制，小于旧的 8 294 400 px
+门槛，因此长期没有代理；标准 3840×2160 合成 fixture 无法覆盖这个缺陷。Product 结果见
+[性能 / 代理 Product `PPC-REQ-080`](../product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)
+（`OPEN-075` 于 2026-11-08 重新锁定为每 Asset 三态自动策略）。
+
+### 19.1 闭合的用户选择（session-only）
+
+| 模式 | 语义 |
+| --- | --- |
+| `auto`（默认） | 导入预判可触发；未被预判触发的素材，真实播放性能反馈仍可触发；同源同 revision 只生成一次；已有有效代理可直接复用。 |
+| `force` | 不受分辨率/风险预判门槛限制：源可读且可编码时排队；已有有效代理直接使用；不承诺任何不可支持媒体都能转码（例如 1×1 无法满足 4:2:0 对齐时给 typed reason）。 |
+| `off` | 该消费者不再申请也不解码代理：后续 Preview/Timeline demand 使用原始媒体，撤销它自己的生成兴趣（不误取消其他标签仍需要的共享任务），不删除缓存文件；在途旧代理结果不得覆盖新的原始来源 demand。 |
+
+选择按“每个标签、每个 Asset”保存为 session-only 状态（`movix.app.proxy_policy.ProxyPolicyOwner`）：
+不写 Project JSON、history、dirty、revision、Recovery，切换标签保留本标签选择，关闭标签释放，重开默认
+`auto`。Entry 有显式上限（256），关闭标签即删除该 scope 的条目。它与既有“完整/1/2/1/4/自动” Preview
+栅格质量是两个不同消费者选择：代理决定**解码哪个文件**，质量档决定预览栅格大小。
+
+### 19.2 导入预判（纯策略，`movix.media.proxy_policy`）
+
+输入来自快速观察与既有能力事实：coded 尺寸/像素数、容器声明帧率（hint，`frame_rate_proven` 明确是否已证明
+cadence）、PAR/旋转、codec、bit depth、色度采样、色彩 transfer，以及可选的能力事实（硬解是否可用、是否有
+**实测**加速比）。输出 `ProxyTriggerDecision`：`generate`、`reasons`（稳定 token）、`unknowns`、
+`policy_version`、`pixels`、`pixels_per_second`、`spatial_load`、`throughput_load`。不做 FULL_SCAN，也不做
+导入同步 benchmark。
+
+三种负载共同决定，分辨率只是其中一个输入：
+
+| 输入 | 参考量 | 首版阈值（集中在 `ProxyTriggerPolicy`） |
+| --- | --- | --- |
+| 空间负载 | 像素数 / `3840×2160` | `9/10` 直接触发（3840×2088 为 0.967，2880×1620 为 0.35 不触发）；`2/5` 为 medium（约 1440p 以上），单独不触发 |
+| 时间负载 | 像素率 / `3840×2160@30` | `3/4`（约 186 Mpx/s）直接触发：1440p60 = 0.89、1080p120 = 1.0、4K30 = 1.0；`1/2`（1080p60）只用于确认 medium 空间负载或未知帧率 |
+| 解码复杂度 | codec / bit depth / 色度 / HDR transfer | 高风险 codec（hevc/av1/vp9/vp8）、>8-bit、非 4:2:0、HDR transfer 直接算风险（小尺寸 10-bit HEVC 也覆盖）；已知但未分类 codec 与未知 codec 在 medium 空间负载以上算风险 |
+| 能力 | 实测硬解加速比 | 只有 `≥ 11/10` 的**实测**收益才移除格式风险（与 `MIN_HARDWARE_SPEEDUP` 一致）；平台“声称支持”只作为未知项，不假定流畅 |
+
+未知 codec/bit depth/色度/帧率/能力都进入 `unknowns`：它们不会被报告成“必然轻量”（低负载但事实未知时
+reason 是 `unknown_decode_facts`/`unknown_frame_rate`）。`force` 返回 `user_force`，`off` 返回 `user_off`。
+这些阈值是本仓首版工程界，不是行业标准；替换条件是真实反馈或实测能力出现系统性误判。
+
+### 19.3 真实播放性能反馈（`movix.app.proxy_feedback`）
+
+只在 `auto` 且实际使用 ORIGINAL 时观察，复用唯一 `AVPreviewCoordinator` 已经测量的“发出 demand → 接受该
+demand 的帧”耗时与唯一时钟：没有第二个轮询 timer，也不在 UI 线程跑 benchmark。样本来自被接受的帧本身
+（`AVPreviewFrame.decode_sources`，由唯一 resolver/executor 决定），代理路径样本永不作为再生成依据，
+STALE/取消/旧 generation 的帧在进入该 owner 前就被拒绝。
+
+| 规则 | 首版值 | 理由 |
+| --- | --- | --- |
+| 连续播放窗口 | 12 个交付，至少 10 个有效，其中至少 8 个超帧预算 | 约 0.4 s @30 fps：单帧抖动不触发，持续吃力在半秒内识别 |
+| seek/scrub 判定 | 6 个样本，至少 5 个有效，其中至少 4 个 ≥ 3× 帧预算 | 帧预算不能判定随机 seek；三帧以上的定位是可见停顿 |
+| 冷启动/分类 | 每个 discontinuity 后的第一个连续交付丢弃；source 的第一个样本丢弃 | 新 decoder run、首个 GOP、cache miss 不代表稳态 |
+| 冷却与锁存 | 同一 owner 时钟 2 s 冷却；触发后锁存到 revision 变化或显式 reset | 防止任务风暴；revision 变化即视为新媒体 |
+| 归因边界 | 只有单视频层、且该层实际解码 ORIGINAL 的 demand 才上报 | 多层合成/效果/GUI 绘制混在一起时保留诊断、不编造 decoder 耗时；测得值是“issue→accepted frame”的下界 |
+| 有界性 | per-session 最多 16 个 source，LRU 淘汰；标签关闭清理 | 长会话不累积状态 |
+
+触发后经同一个 `ProxyGenerationScheduler` 排队、去重、取消与配额控制，请求带 `trigger` token
+（`sustained_over_budget` / `slow_seek`）供 Media Panel 与诊断显示。
+
+### 19.4 输出规格（`movix.media.proxy.plan_proxy_spec`）
+
+- 规格即 `ProxySpec.output_bounds`（默认 1280×720），不是固定 720 高度：按**显示尺寸**（coded 尺寸经 Core
+  display rotation 后）等比缩进框内，横屏 3840×2088→1280×696、竖屏 1080×1920→404×720、旋转 90° 的
+  1920×1080→720×404、超宽 5120×1440→1280×360；
+- 已小于框内的源按原尺寸编码（不放大小素材），只做 4:2:0 对齐取偶（641×481→640×480）；
+- 无法得到对齐栅格（如 1×1）给 typed `proxy_source_raster_invalid` / `proxy_output_raster_too_small`；
+- 保持 PAR、display transform、PTS/时间映射、颜色解释与等价验证不变；生成器把原媒体的颜色解释写到代理
+  码流（bt709/limited 词汇与 `_pyav` 观察到的一致）；8-bit 4:2:0 代理无法在缺少描述时单独声明 limited，
+  因此 `compare_proxy_facts` 只对“原媒体显式 limited + 代理未标注”这一格做**格式蕴含**归一
+  （`normalized=("color_range",)`），primaries/transfer/matrix 仍逐值严格相等。
+
+### 19.5 生命周期、共享与失败恢复
+
+- `ProxyGenerationScheduler` 由“每 Asset”改为“每 binding（原媒体 revision + spec）”单飞：多标签请求同一
+  binding 只产生一次编码（`shared_requests` 诊断），每个标签持有自己的 interest；
+- `release(scope, asset)`（OFF/删除模式）只移除该标签 interest：仍有其他 interest 时任务继续、该 Asset 的
+  共享状态也不会被这个离开的标签报告成 cancelled；最后一个 interest 消失才取消；`cancel_scope`（关标签）
+  同样只撤自己的 interest；
+- 代理 READY 只表示“已验证可用”，不等于“当前正在使用”；实际来源由 resolver 的 typed 决策给出；
+- 失败保留原始媒体路径并给 typed 失败（例如 `proxy_generation_not_equivalent`、`proxy_generation_encode_failed`），
+  不自动无限重试；revision 变化即失效（`invalidate_original`）。
+
+### 19.6 产品入口（真实 Qt）
+
+Media Panel 素材工具栏新增“代理：自动/生成/关闭”按钮（`movix-media-panel-proxy-mode`，三个动作
+`…-auto` / `…-force` / `…-off`），作用于当前选择（多选逐 Asset 记录），并把当前选择投影回菜单与行状态；
+行状态新增 `proxy_off` 与按 reason 的 tooltip（“空间负载高”“像素吞吐高”“解码格式风险”“原始解码持续超
+出帧预算”“原始媒体定位持续偏慢”…），READY 文案仍明确“可用”而非“正在使用”。新增静态文案走既有
+`_WorkspaceMediaPanel` i18n 上下文并重建 `movix_zh_CN.qm`。模式切换通过 `ProxyPolicyOwner` 的 listener
+让本标签 Preview 重新解析同一 demand（不新建 timer），Timeline filmstrip 请求按该标签模式重建 work。
+
+### 19.7 证据
+
+自动/确定性：
+
+- `tests/media/test_proxy_policy.py`：3840×2088、标准 UHD、竖屏、超宽、1440p60/1080p120/1080p60、
+  小尺寸 HEVC/AV1/4:2:2/HDR、轻量源、未知帧率/codec/能力、FORCE/OFF、实测硬解收益；
+- `tests/media/test_proxy_media.py`：有界输出框（横/竖/旋转/超宽/不放大/奇数对齐/typed 拒绝）、spec 身份、
+  metadata 原子发布与等价性、配额与取消、真实编码；
+- `tests/app/test_proxy_feedback.py`：持续超预算触发、单帧抖动不触发、seek 与播放分开、冷启动丢弃、
+  revision/重置/冷却/锁存、有界；
+- `tests/app/test_proxy_policy_owner.py`：默认 auto、每标签每 Asset、预判请求、force 覆盖、off 撤销且不删
+  缓存、跨标签共享不被误取消、反馈补判、revision 变化、typed rejection；
+- `tests/app/test_proxy_generation.py`：显式 spec 执行、共享单飞、release 语义、状态与监听；
+- `tests/app/test_runtime_decode_source.py`：mode-aware 绑定、`proxy_disabled` typed fallback、spec plan；
+- 真实 Workspace 语义：`tests/ui/test_qt_proxy_policy_semantic.py`（默认 auto；真实 QAction 切 force/off；
+  3840×2088 fixture 自动生成并 READY；被接受的 Preview 帧 `decode_sources` 为 PROXY；OFF 回原始且缓存
+  文件保留；关闭标签重置 auto；两标签共享一次编码且一标签 OFF 不取消；Project/history/dirty/revision 不变）、
+  `tests/ui/test_qt_proxy_policy_real_media.py`（真实 3840×2088 用户素材的完整传输闭环，见下表）、
+  `tests/ui/test_qt_preview_proxy_source.py`、`tests/ui/test_qt_timeline_filmstrip_proxy_semantic.py`、
+  `tests/ui/test_qt_media_panel_proxy_status.py`、`tests/export/test_export_original_source_with_proxy.py`
+  （Export 始终原始）。
+
+真实问题素材（`C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`，3840×2088 / 30 fps / H.264 /
+8-bit 4:2:0，1.02 GB，240.9 s，7 228 帧；同机 Windows，`tools/perf/proxy_policy_validation`）：
+
+| 证据 | 结果 |
+| --- | --- |
+| 预判（快速观察） | `auto` → `generate=True`，reason `spatial_load`，policy v1，pixels 8 017 920，spatial_load 0.967，throughput_load 0.967（30 fps hint）；unknowns `frame_rate_cadence`、`decode_capability` |
+| 生成任务 | 确实开始；真实 `ProxyGenerationScheduler` 于 109.2 s 完成，输出 1280×696 / 38.68 MB，`PROXY_GENERATOR_VERSION=2`，metadata checksum 与 payload checksum 通过 |
+| 验证与来源 | `RuntimeDecodeSourceResolver` 对该原媒体/revision 返回 `proxy`（`proxy_raster=(1280,696)`，校验 1 次，fallback 0）；Media Panel 行状态 READY |
+| Program Preview（唯一 Rust `NativeVideoExecutor`，1920×1080 画布） | 原始：首帧 160.43 ms，顺序中位 28.18 ms（p95 30.85），冷 seek 中位 40.54 ms；代理：首帧 19.32 ms，顺序中位 5.72 ms，冷 seek 中位 6.82 ms |
+| Timeline filmstrip（生产 owner，8 格 96×54 progressive） | 原始首图 160.1 ms / 铺满 558.7 ms / 准确精修 1159.8 ms（provenance `original`）；代理 54.0 / 194.3 / 296.7 ms（provenance `proxy`）；`off` 161.5 / 572.3 / 1804.1 ms（provenance `original`，fallback `proxy_disabled`） |
+| 复用与暖缓存 | 再次运行：`generation_started=false`，直接复用 READY 代理；顺序/seek 仍为代理量级 |
+| 峰值工作集 | 未取得（`GetProcessMemoryInfo` 在该环境返回不可用），不填报数字 |
+| 外部负载/冷热 | 本轮为同机单次诊断；代理路径为 warm OS cache 下的第二次读取，原始路径为首次读取；不是物理 present/DPI/RHI，也不是目标设备性能门 |
+
+#### 19.7.1 真实素材的正式 Workspace 传输闭环（2026-11-08 返修复审）
+
+`tests/ui/test_qt_proxy_policy_real_media.py` 打开真实 3840×2088 素材的真实 `WorkspaceWindow`（offscreen），
+复用 `tools/perf/proxy_policy_validation` 已生成并验证的代理（`scheduler.diagnostics()["started"]==0`，
+未重复编码），并通过真实 Media Panel 控件与 Preview transport 断言**被接受帧**的来源：
+
+| 项 | 结果 |
+| --- | --- |
+| AUTO 决策 | `mode=auto`、`generate=True`、reason `spatial_load`、policy v1；`requested_reason=spatial_load` |
+| 连续播放 | 墙钟 2.263 s 内 Program 从 0.100 s 推进到 2.212 s（推进 2.112 s）；**64** 个被接受帧，全部 `proxy`；223 次 state 采样；`buffering_entries=0`、`errors=[]` |
+| 分散 seek（0.8 / 1.5 / 0.4 / 1.8 / 0.3 s） | 每个最终接受帧都落在目标时刻（±1 帧），来源全部 `proxy`；从滑块 intent 到接受帧 81.6–89.9 ms（含语义 Driver 开销，不是纯解码耗时） |
+| OFF | 真实“代理：关闭”动作后，同一 demand 重新解析，接受帧来源 `original` |
+| 切回 AUTO | 新的 demand 再次由已验证代理解码，接受帧来源 `proxy` |
+| 工程不变量 | `Project` 语义快照、history、revision、dirty 全程不变 |
+
+这是 offscreen + 真实 native/backend 的证据：证明来源切换、位置推进、帧持续交付与工程不变量，**不是**物理
+present、DPI、RHI、声音或目标设备性能门。
+
+#### 19.7.2 全量剩余失败归因（2026-11-08 返修复审）
+
+上一轮全量剩余 9 failed / 11 errors 的逐项结论。两类方法：受控负载对照（同机、同 native/DLL、同 env、
+同 nodeid 组合、N 个 CPU burner 与相同重复次数）在**当前工作树**与 `git archive HEAD` 基线副本之间比较；
+同一测试两份代码都失败即记为既有失败机制。
+
+| nodeid | 断言/机制 | 对照结果 | 归因 |
+| --- | --- | --- | --- |
+| `test_qt_preview_caption_black_gap` 3 failed + 5 errors、`test_qt_preview_graphics_pixels` 6 errors | 等待 “accepted Program frame” 20 s 超时 | HEAD 基线（补同 native/DLL）同样 3f/5e 与 1f/6e | 既有环境失败 |
+| `test_qt_monitor_draft_continuous::test_continuous_audio_level_drag_feeds_the_shared_mix` | 墙钟阈值 `gap_at_evidence < 0.096 s` 实测 0.102 s | 负载 6 时基线 1/8 失败、当前 0/8 | 既有负载敏感阈值 |
+| `test_qt_timeline_filmstrip::test_scrollbar_steps_never_blank_ready_samples_mid_operation` | 滚动后立即要求仍有 ready token（`assert ready_now`） | 负载 10 时基线 2/5、当前（微型优化后）1/5 | 既有 plan/预览竞态 |
+| `test_qt_timeline_filmstrip_semantic::test_visible_previews_render_while_exact_decode_is_blocked_then_replace` | `assert entered.is_set()`（预览先于精确解码开始） | 负载 10 时基线 3/10、当前 3/10 | 既有竞态（本轮曾因每 plan 重复查询策略出现边际加剧，已改为每 plan 解析一次+面板投影 no-op，速率与基线一致） |
+| `test_qt_timeline_playhead_transport_semantic::test_program_playback_pans_viewport_when_playhead_crosses_75_percent` | follow 落点应 `< 0.55`，负载下停在 0.7297 | 负载 8 时基线 4/4 失败、当前 0/4 | 既有负载敏感 |
+| `test_qt_timeline_quick_adapter::test_windows_formal_entry_reaches_visible_window_and_closes` | 子进程 15 s 超时 | 12 burner 下 show+close 墙钟：当前 12.8–13.5 s、基线 12.6–13.3 s（无负载时两者 ~5 s） | 既有超时余量不足，非本轮变慢 |
+| `test_project_recovery_owner::test_cleanup_all_only_deletes_owned_recovery_content` | `cleanup_all()` 返回 `deleted_count=0`、`entries=()` | 负载 12 时当前 0/6、基线 0/6 均未复现；该路径为 `RecoveryStore.scan()`/`cleanup_all`，本 diff 无调用边 | **未归因**（保留为未解释的单次失败） |
+
+**未归因**项不写成“已排除本轮回归”：唯一失败出现在 1.5 h 全量运行中，之后 12 次受控负载运行与基线均未复现，
+且失败机制（`_store.scan()` 空结果）与本轮新增的 scheduler interest、listener、反馈 observer、Qt 刷新与
+关闭清理没有代码路径关联。
+
+### 19.8 未完成与证据边界
+
+- 真实素材生成耗时（109 s / 240 s 素材）是当前 1 并行、默认 x264 veryfast 的结果；没有新增多档代理、
+  自适应码率、SIMD 或 GPU 路线；
+- 硬解仍为软件（既有结论）；策略只把“实测收益”当作降低风险的唯一能力事实，平台声称支持不改变判定；
+- 多 Stream 素材的按 Stream 代理粒度、批量/任务中心视图、缓存清理 UI 仍是 Product 的后续要求
+  （`PPC-REQ-071`–`PPC-REQ-079`），本轮只交付每 Asset 的策略、生成、验证、来源切换与共享/关闭语义；
+- 物理窗口/DPI/RHI、严格 present、真实声音与目标设备性能门仍 `DEFERRED`；
+- 代理文件格式未扩展：仍为 H.264 8-bit 4:2:0 MP4、短 GOP。

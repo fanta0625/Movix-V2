@@ -6,12 +6,11 @@ accepted media observation → filmstrip identity with stream facts → the one
 ``RuntimeDecodeSourceResolver`` (through its adapter) → the shared bounded
 sampler → the QML leaf.
 
-Only one production constant is lowered for these tests: the 4K proxy trigger in
-``movix.app.runtime_decode_source.proxy_spec_for``. A 3840x2160 fixture would be
-several megapixels of encode time per test run, so a small real clip stands in
-for 4K material; every other decision (revision binding, checksum, fact
-equivalence, generator, range, fallback) is the production one, and the proxy is
-produced by the production generator.
+No production threshold is patched here: the resolver no longer gates by raster,
+so a published proxy of the small fixture is used whenever the (default ``auto``)
+session policy allows it. The proxy is produced by the production generator and
+every decision (revision binding, checksum, fact equivalence, generator, range,
+fallback) is the production one.
 
 Nothing here writes Project, history, dirty, revision or recovery state: that is
 asserted explicitly after every scenario.
@@ -140,7 +139,7 @@ def _proxy_binding(media_path: Path):
 
     observation = _observe(media_path)
     revision = media_revision_identity(observation.revision_signature)
-    return ProxyBinding(media_path, revision, ProxySpec(720))
+    return ProxyBinding(media_path, revision, ProxySpec())
 
 
 def _publish_proxy(proxy_directory: Path, media_path: Path):
@@ -159,21 +158,14 @@ def _publish_proxy(proxy_directory: Path, media_path: Path):
 
 
 @pytest.fixture()
-def lowered_proxy_trigger(monkeypatch):
-    """Treat every source as proxy-eligible for the resolver only.
+def default_proxy_policy():
+    """The fixture Asset keeps the default ``auto`` session proxy policy.
 
-    The generation scheduler keeps its production trigger, so nothing encodes a
-    proxy behind the test's back: the published proxy is the only one.
+    The resolver no longer gates by raster, so a published proxy of this small
+    fixture is used without patching any threshold: the import prediction decides
+    whether the *product* asks for a proxy, and this fixture publishes the
+    artefact directly.
     """
-
-    import movix.app.runtime_decode_source as resolver_module
-    from movix.media import ProxySpec
-
-    monkeypatch.setattr(
-        resolver_module,
-        "proxy_spec_for",
-        lambda width, height: ProxySpec(720),
-    )
 
 
 def _open_workspace(qt_application, project_path: Path):
@@ -261,7 +253,7 @@ def _close(window, qt_application) -> None:
 
 
 def test_new_timeline_viewport_decodes_the_verified_proxy(
-    qt_application, tmp_path, monkeypatch, lowered_proxy_trigger
+    qt_application, tmp_path, monkeypatch, default_proxy_policy
 ) -> None:
     media_path = (MEDIA_ROOT / _MEDIA_NAME).resolve()
     proxy_directory = tmp_path / "proxies"
@@ -285,7 +277,7 @@ def test_new_timeline_viewport_decodes_the_verified_proxy(
 
 
 def test_timeline_keeps_showing_the_original_while_the_proxy_generates(
-    qt_application, tmp_path, monkeypatch, lowered_proxy_trigger
+    qt_application, tmp_path, monkeypatch, default_proxy_policy
 ) -> None:
     media_path = (MEDIA_ROOT / _MEDIA_NAME).resolve()
     proxy_directory = tmp_path / "proxies"
@@ -313,7 +305,7 @@ def test_timeline_keeps_showing_the_original_while_the_proxy_generates(
 
 
 def test_timeline_falls_back_after_the_proxy_payload_disappears(
-    qt_application, tmp_path, monkeypatch, lowered_proxy_trigger
+    qt_application, tmp_path, monkeypatch, default_proxy_policy
 ) -> None:
     media_path = (MEDIA_ROOT / _MEDIA_NAME).resolve()
     proxy_directory = tmp_path / "proxies"
@@ -338,7 +330,7 @@ def test_timeline_falls_back_after_the_proxy_payload_disappears(
 
 
 def test_proxy_becoming_ready_serves_the_next_viewport(
-    qt_application, tmp_path, monkeypatch, lowered_proxy_trigger
+    qt_application, tmp_path, monkeypatch, default_proxy_policy
 ) -> None:
     media_path = (MEDIA_ROOT / _MEDIA_NAME).resolve()
     proxy_directory = tmp_path / "proxies"
@@ -369,7 +361,7 @@ def test_proxy_becoming_ready_serves_the_next_viewport(
 
 
 def test_closing_the_tab_releases_filmstrip_work_and_warm_decoders(
-    qt_application, tmp_path, monkeypatch, lowered_proxy_trigger
+    qt_application, tmp_path, monkeypatch, default_proxy_policy
 ) -> None:
     media_path = (MEDIA_ROOT / _MEDIA_NAME).resolve()
     proxy_directory = tmp_path / "proxies"

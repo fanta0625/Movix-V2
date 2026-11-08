@@ -16,22 +16,25 @@ from pathlib import Path
 import pytest
 
 from movix.media import (
+    DEFAULT_PROXY_OUTPUT_BOUNDS,
     PROXY_GENERATOR_VERSION,
     PROXY_GENERATION_CANCELLED,
     PROXY_GENERATION_NOT_EQUIVALENT,
     PROXY_MAX_GOP_FRAMES,
-    PROXY_TRIGGER_MIN_PIXELS,
+    PROXY_RASTER_ALIGNMENT,
     ProxyBinding,
     ProxyGenerationError,
     ProxyMediaFacts,
     ProxyMediaOwner,
     ProxyMetadata,
+    ProxyOutputBounds,
+    ProxyOutputRaster,
     ProxyRecord,
     ProxySpec,
     ProxyState,
     compare_proxy_facts,
     generate_proxy_media,
-    proxy_spec_for,
+    plan_proxy_spec,
     publish_proxy_metadata,
     sha256_file,
 )
@@ -85,7 +88,7 @@ def _binding(
     return ProxyBinding(
         original,
         revision,
-        spec or ProxySpec(720),
+        spec or ProxySpec(),
     )
 
 
@@ -108,22 +111,58 @@ def _publish(
     )
 
 
-def test_only_4k_and_above_sources_are_proxied() -> None:
-    assert PROXY_TRIGGER_MIN_PIXELS == 3840 * 2160
-    assert proxy_spec_for(1920, 1080) is None
-    assert proxy_spec_for(3840, 2160) == ProxySpec(720)
-    assert proxy_spec_for(7680, 4320) == ProxySpec(720)
-    spec = proxy_spec_for(3840, 2160)
-    assert spec is not None
-    assert spec.gop_frames <= PROXY_MAX_GOP_FRAMES
-    assert spec.generator_version == PROXY_GENERATOR_VERSION
+def test_proxy_spec_is_a_bounded_box_not_a_fixed_720p_raster() -> None:
+    """Every source keeps its own aspect ratio inside one bounded box.
+
+    A fixed 720p height would stretch portrait and ultra-wide media and would
+    upscale small ones; the box scales by the source's own displayed size.
+    """
+
+    assert DEFAULT_PROXY_OUTPUT_BOUNDS == ProxyOutputBounds(1280, 720)
+    landscape = plan_proxy_spec(3840, 2160)
+    assert landscape.spec is not None
+    assert landscape.output_raster == ProxyOutputRaster(1280, 720)
+    assert landscape.spec.gop_frames <= PROXY_MAX_GOP_FRAMES
+    assert landscape.spec.generator_version == PROXY_GENERATOR_VERSION
+    # The real, non-standard 3840x2088 screen recording: not standard UHD, and
+    # still proxied at its own aspect ratio.
+    assert plan_proxy_spec(3840, 2088).output_raster == ProxyOutputRaster(
+        1280, 696
+    )
+    portrait = plan_proxy_spec(1080, 1920)
+    assert portrait.output_raster == ProxyOutputRaster(404, 720)
+    # A rotated landscape source is fitted by its *displayed* size.
+    rotated = plan_proxy_spec(1920, 1080, rotation_degrees_cw=90)
+    assert rotated.output_raster == ProxyOutputRaster(720, 404)
+    ultra_wide = plan_proxy_spec(5120, 1440)
+    assert ultra_wide.output_raster == ProxyOutputRaster(1280, 360)
+    # A source that already fits is never upscaled.
+    small = plan_proxy_spec(640, 480)
+    assert small.output_raster == ProxyOutputRaster(640, 480)
+    # Odd dimensions are floored to the encoder alignment, never stretched.
+    odd = plan_proxy_spec(641, 481)
+    assert odd.output_raster == ProxyOutputRaster(640, 480)
+    for plan in (landscape, portrait, rotated, ultra_wide, small, odd):
+        raster = plan.output_raster
+        assert raster is not None
+        assert raster.width % PROXY_RASTER_ALIGNMENT == 0
+        assert raster.height % PROXY_RASTER_ALIGNMENT == 0
+
+
+def test_unencodable_source_rasters_carry_a_typed_rejection() -> None:
+    rejected = plan_proxy_spec(1, 1)
+    assert rejected.spec is None
+    assert rejected.output_raster is None
+    assert rejected.rejection == "proxy_source_raster_invalid"
 
 
 def test_binding_identity_is_bound_to_revision_and_spec(tmp_path: Path) -> None:
     first = _binding(tmp_path)
     same = _binding(tmp_path)
     other_revision = _binding(tmp_path, revision="rev-b")
-    other_spec = _binding(tmp_path, spec=ProxySpec(540))
+    other_spec = _binding(
+        tmp_path, spec=ProxySpec(ProxyOutputBounds(960, 540))
+    )
     assert first.key == same.key
     assert first.key != other_revision.key
     assert first.key != other_spec.key
@@ -271,7 +310,7 @@ def test_invalidate_drops_only_that_originals_proxies(tmp_path: Path) -> None:
     first = _binding(tmp_path)
     second_original = tmp_path / "second_4k.mp4"
     second_original.write_bytes(b"second")
-    second = ProxyBinding(second_original, "rev-a", ProxySpec(720))
+    second = ProxyBinding(second_original, "rev-a", ProxySpec())
     paths = {}
     for binding in (first, second):
         _publish(owner, binding, payload=b"payload")
@@ -291,7 +330,7 @@ def test_byte_quota_evicts_least_recently_used_proxies(tmp_path: Path) -> None:
     for index in range(3):
         original = tmp_path / f"clip_{index}.mp4"
         original.write_bytes(b"source")
-        binding = ProxyBinding(original, "rev-a", ProxySpec(720))
+        binding = ProxyBinding(original, "rev-a", ProxySpec())
         _publish(owner, binding, payload=b"p" * 6)
     snapshot = owner.snapshot()
     assert snapshot.entries == 3
@@ -303,10 +342,12 @@ def test_byte_quota_evicts_least_recently_used_proxies(tmp_path: Path) -> None:
 
 def test_record_types_are_typed() -> None:
     with pytest.raises(ValueError):
-        ProxySpec(1080)
+        ProxyOutputBounds(1281, 720)
     with pytest.raises(ValueError):
-        ProxySpec(720, gop_frames=PROXY_MAX_GOP_FRAMES + 1)
-    binding = ProxyBinding(Path("C:/media/clip.mp4"), "rev-a", ProxySpec(720))
+        ProxyOutputBounds(1080, 721)
+    with pytest.raises(ValueError):
+        ProxySpec(gop_frames=PROXY_MAX_GOP_FRAMES + 1)
+    binding = ProxyBinding(Path("C:/media/clip.mp4"), "rev-a", ProxySpec())
     with pytest.raises(ValueError):
         ProxyRecord(binding, ProxyState.READY)
     with pytest.raises(ValueError):
@@ -394,7 +435,7 @@ def test_generate_proxy_media_publishes_a_revision_bound_proxy(
     binding = ProxyBinding(
         source,
         "rev-a",
-        ProxySpec(720, gop_frames=PROXY_MAX_GOP_FRAMES),
+        ProxySpec(gop_frames=PROXY_MAX_GOP_FRAMES),
     )
     owner = ProxyMediaOwner(tmp_path / "proxies")
     plan = owner.plan(binding)
@@ -447,7 +488,7 @@ def test_cancelled_proxy_generation_keeps_the_original_and_state_failed(
     from threading import Event
 
     source = FIXTURES / "preview_25fps.mp4"
-    binding = ProxyBinding(source, "rev-a", ProxySpec(720))
+    binding = ProxyBinding(source, "rev-a", ProxySpec())
     owner = ProxyMediaOwner(tmp_path / "proxies")
     plan = owner.plan(binding)
     assert plan is not None
@@ -469,7 +510,7 @@ def test_cancelled_proxy_generation_keeps_the_original_and_state_failed(
 )
 def test_incompatible_original_facts_publish_nothing(tmp_path: Path) -> None:
     source = FIXTURES / "preview_25fps.mp4"
-    binding = ProxyBinding(source, "rev-a", ProxySpec(720))
+    binding = ProxyBinding(source, "rev-a", ProxySpec())
     owner = ProxyMediaOwner(tmp_path / "proxies")
     plan = owner.plan(binding)
     assert plan is not None

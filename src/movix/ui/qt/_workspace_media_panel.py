@@ -47,16 +47,21 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.app.proxy_generation import (
-    ProxyGenerationRequest,
     ProxyGenerationScheduler,
     ProxyWorkState,
     ProxyWorkStatus,
+)
+from movix.app.proxy_policy import (
+    ProxyPolicyOwner,
+    ProxySourceContext,
+    proxy_context_from_stream_facts,
 )
 from movix.app.runtime_decode_source import (
     DecodeStreamFacts,
     RuntimeDecodeSourceResolver,
     decode_stream_facts,
 )
+from movix.media.proxy_policy import ProxyMode
 from movix.core import (
     Asset,
     AudioElement,
@@ -355,6 +360,10 @@ class _WorkspaceMediaPanel(QWidget):
     assets_move_requested = Signal(object, object)
     locate_import_requested = Signal()
     asset_metadata_requested = Signal(str)
+    # One explicit proxy policy intent for the current selection. The mode is a
+    # session-only per-label, per-Asset preference; nothing here writes Project
+    # state and Export never reads it.
+    proxy_mode_requested = Signal(object, str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -792,7 +801,9 @@ class _WorkspaceMediaPanel(QWidget):
         bar.setObjectName("movix-media-panel-bin-bar")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        # Six compact actions share one narrow row; a tight gap keeps the last
+        # one inside the bar at the minimum supported panel width.
+        layout.setSpacing(2)
         self._bin_tree = QTreeWidget(self)
         self._bin_tree.setObjectName("movix-media-panel-bin-scope")
         self._bin_tree.setAccessibleName(self.tr("Media bin scope"))
@@ -860,12 +871,72 @@ class _WorkspaceMediaPanel(QWidget):
         self._edit_metadata_button.clicked.connect(
             self._emit_asset_metadata
         )
+        # Session-only proxy policy of the selected assets. It is separate from
+        # the Program Monitor raster quality choice: "proxy" decides which file
+        # is decoded, the quality tier decides how large the preview raster is.
+        self._proxy_mode_button = self._bin_tool_button(
+            bar,
+            "movix-media-panel-proxy-mode",
+            self.tr("Proxy: Auto"),
+            self.tr(
+                "Choose whether Preview and Timeline may decode a proxy for "
+                "the selected media; Export always reads the original media"
+            ),
+        )
+        self._proxy_mode_menu = QMenu(self._proxy_mode_button)
+        self._proxy_mode_actions = {}
+        for mode, label, hint in (
+            (
+                "auto",
+                self.tr("Auto"),
+                self.tr(
+                    "Decide from the imported source facts and real playback "
+                    "performance"
+                ),
+            ),
+            (
+                "force",
+                self.tr("Generate proxy"),
+                self.tr(
+                    "Always generate and prefer a proxy for this media, "
+                    "whatever its size"
+                ),
+            ),
+            (
+                "off",
+                self.tr("Off"),
+                self.tr(
+                    "Never generate or decode a proxy for this media; existing "
+                    "proxy files are kept for other labels"
+                ),
+            ),
+        ):
+            action = self._proxy_mode_menu.addAction(label)
+            action.setObjectName(
+                f"movix-media-panel-proxy-mode-{mode}"
+            )
+            action.setCheckable(True)
+            action.setToolTip(hint)
+            action.setStatusTip(hint)
+            action.triggered.connect(
+                lambda _checked=False, value=mode: (
+                    self._emit_proxy_mode(value)
+                )
+            )
+            self._proxy_mode_actions[mode] = action
+        self._proxy_mode_button.setMenu(self._proxy_mode_menu)
+        self._proxy_mode_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self._proxy_mode_button.setEnabled(False)
+        self._proxy_modes: dict[str, str] = {}
         for widget in (
             self._bin_create_button,
             self._bin_rename_button,
             self._bin_delete_button,
             self._move_button,
             self._edit_metadata_button,
+            self._proxy_mode_button,
         ):
             layout.addWidget(widget)
         self._bin_scope_rows: tuple[_MediaPanelBinScope, ...] = ()
@@ -1063,6 +1134,57 @@ class _WorkspaceMediaPanel(QWidget):
         selected = self._asset_view.selected_asset_ids
         self._move_button.setEnabled(bool(selected))
         self._edit_metadata_button.setEnabled(len(selected) == 1)
+        self._proxy_mode_button.setEnabled(bool(selected))
+        self._refresh_proxy_mode_projection()
+
+    def _emit_proxy_mode(self, mode: str) -> None:
+        asset_ids = tuple(self._asset_view.selected_asset_ids)
+        if not asset_ids:
+            return
+        self.proxy_mode_requested.emit(asset_ids, mode)
+
+    def set_proxy_modes(self, modes: object) -> None:
+        """Project the session proxy mode of the current selection.
+
+        ``modes`` maps Asset id to ``auto``/``force``/``off``. A mixed selection
+        shows no checked action and a neutral label, so the menu never implies a
+        single mode the assets do not share. The media panel re-publishes its
+        rows often, so an unchanged projection is a no-op instead of new work on
+        every refresh.
+        """
+
+        if not isinstance(modes, dict):
+            modes = {}
+        resolved = {str(key): str(value) for key, value in modes.items()}
+        if resolved == self._proxy_modes:
+            return
+        self._proxy_modes = resolved
+        self._refresh_proxy_mode_projection()
+
+    def proxy_mode_projection(self) -> tuple[str, str]:
+        """Return (mode token or "", label) the proxy control currently shows."""
+
+        selected = tuple(self._asset_view.selected_asset_ids)
+        values = {
+            self._proxy_modes.get(asset_id) for asset_id in selected
+        }
+        if not selected or len(values) != 1:
+            return "", self.tr("Proxy: Mixed")
+        mode = values.pop()
+        labels = {
+            "auto": self.tr("Proxy: Auto"),
+            "force": self.tr("Proxy: Generate"),
+            "off": self.tr("Proxy: Off"),
+        }
+        return (mode or "", labels.get(mode, self.tr("Proxy: Mixed")))
+
+    def _refresh_proxy_mode_projection(self) -> None:
+        mode, label = self.proxy_mode_projection()
+        self._proxy_mode_button.setText(label)
+        for value, action in self._proxy_mode_actions.items():
+            action.blockSignals(True)
+            action.setChecked(value == mode)
+            action.blockSignals(False)
 
     @property
     def projections(self) -> tuple[_MediaPanelAssetProjection, ...]:
@@ -1421,6 +1543,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         thumbnail_owner: RepresentativeThumbnailOwner | None = None,
         proxy_generation_scheduler: ProxyGenerationScheduler | None = None,
         decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
+        proxy_policy: ProxyPolicyOwner | None = None,
     ) -> None:
         super().__init__(parent)
         if not _is_media_panel_project(project):
@@ -1460,6 +1583,11 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             raise TypeError(
                 "decode_source_resolver must be a RuntimeDecodeSourceResolver"
             )
+        if proxy_policy is not None and not isinstance(
+            proxy_policy, ProxyPolicyOwner
+        ):
+            raise TypeError("proxy_policy must be a ProxyPolicyOwner")
+        self._proxy_policy = proxy_policy
         self._proxy_scheduler = proxy_generation_scheduler
         self._decode_source_resolver = decode_source_resolver
         self._proxy_status: dict[str, ProxyWorkStatus] = {}
@@ -1529,6 +1657,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self.panel.filters_changed.connect(self.set_filters)
         self.panel.favorites_only_changed.connect(self.set_favorites_only)
         self.panel.bin_scope_changed.connect(self.set_bin_scope)
+        self.panel.proxy_mode_requested.connect(self._proxy_mode_requested)
         self.panel.asset_view.selection_set_changed.connect(
             self.set_selected_assets
         )
@@ -1745,6 +1874,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 self._selected_asset_id = values[-1]
         else:
             self._selected_asset_id = None
+        self._publish_proxy_modes()
 
     @Slot(str)
     def set_bin_scope(self, scope: str) -> None:
@@ -1879,7 +2009,10 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             # Proxies are derived runtime media, so closing the tab cancels its
             # queued/in-flight generation. The shared owner keeps anything
             # already published, because other tabs may be decoding it.
-            self._proxy_scheduler.cancel_scope(self._tab_id)
+            if self._proxy_policy is not None:
+                self._proxy_policy.release_scope(self._tab_id)
+            else:
+                self._proxy_scheduler.cancel_scope(self._tab_id)
         if self._owns_thumbnail_owner:
             self._thumbnail_owner.close()
 
@@ -2046,11 +2179,20 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         result = self._observed_results.get(asset.id)
         observation = None if result is None else result.observation
         proxy_status = self._proxy_status_for(asset)
+        policy = self._proxy_policy
         return media_validation_status(
             asset.validation,
             preview_available=isinstance(observation, AssetObservedMedia),
             proxy_state=(
                 None if proxy_status is None else proxy_status.state
+            ),
+            proxy_mode=(
+                ProxyMode.AUTO
+                if policy is None
+                else policy.mode_for(self._tab_id, asset.id)
+            ),
+            proxy_trigger=(
+                None if proxy_status is None else proxy_status.trigger
             ),
         )
 
@@ -2080,6 +2222,18 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._proxy_status[status.asset_id] = status
         self._refresh_rows_for_project(self._project)
 
+    def _publish_proxy_modes(self) -> None:
+        """Project the session proxy mode of the current selection."""
+
+        policy = self._proxy_policy
+        if policy is None:
+            return
+        modes = {
+            asset_id: policy.mode_for(self._tab_id, asset_id).value
+            for asset_id in self._selected_asset_ids
+        }
+        self.panel.set_proxy_modes(modes)
+
     def _proxy_status_for(self, asset: Asset) -> ProxyWorkStatus | None:
         if self._proxy_scheduler is None:
             return None
@@ -2088,41 +2242,85 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         )
 
     def _request_proxy_for_member(self, asset: Asset) -> None:
-        """Start one bounded background proxy for a heavy, observed source.
+        """Predict one observed source and queue a proxy when policy wants one.
 
-        Only a 4K-and-above source with a fresh observation is proxied, and the
-        request is runtime-only: the scheduler owns the queue, the status and
-        the cancellation, and the original media stays the decode source until
-        a verified proxy is published.
+        The prediction is header-level (never a full scan or benchmark), and the
+        request is runtime-only: the session policy owns the mode and the
+        reasons, the scheduler owns the queue/status/cancellation, and the
+        original media stays the decode source until a verified proxy exists.
         """
 
-        scheduler = self._proxy_scheduler
-        if scheduler is None:
+        context = self._proxy_context_for(asset)
+        if context is None or self._proxy_policy is None:
             return
+        self._proxy_policy.note_source(context)
+        status = self._proxy_scheduler_status_for(asset)
+        if status is not None:
+            self._proxy_status[asset.id] = status
+        self._publish_proxy_modes()
+
+    def _proxy_context_for(self, asset: Asset) -> ProxySourceContext | None:
+        """The session proxy context of one observed Asset, when it is ready."""
+
+        policy = self._proxy_policy
+        if policy is None:
+            return None
         result = self._observed_results.get(asset.id)
         observation = None if result is None else result.observation
         if not isinstance(observation, AssetObservedMedia):
-            return
+            return None
         streams = _single_confirmed_video_stream(asset)
         binding = None if streams is None else streams.binding
         if streams is None or binding is None:
-            return
+            return None
         facts = _proxy_stream_facts(asset, observation, binding)
         if facts is None:
-            return
-        status = scheduler.request(
-            ProxyGenerationRequest(
-                scope=self._tab_id,
-                asset_id=asset.id,
-                original_path=Path(
-                    asset.semantic_media_target.normalized_absolute_path
-                ),
-                media_revision=facts.media_revision,
-                coded_width=facts.coded_width,
-                coded_height=facts.coded_height,
-            )
+            return None
+        return proxy_context_from_stream_facts(
+            scope=self._tab_id,
+            target=asset.semantic_media_target.normalized_absolute_path,
+            stream=facts,
         )
-        self._proxy_status[asset.id] = status
+
+    def _proxy_scheduler_status_for(self, asset: Asset) -> ProxyWorkStatus | None:
+        scheduler = self._proxy_scheduler
+        if scheduler is None:
+            return None
+        return scheduler.status(asset.id)
+
+    @Slot(object, str)
+    def _proxy_mode_requested(self, asset_ids: object, mode_token: str) -> None:
+        """Apply one session-only proxy mode to the current selection.
+
+        Nothing here writes the Project, history, dirty, revision, recovery or
+        Export state: the mode is a per-label, per-Asset runtime preference.
+        """
+
+        policy = self._proxy_policy
+        if policy is None or self._closed:
+            return
+        try:
+            mode = ProxyMode(mode_token)
+        except ValueError:
+            return
+        for asset_id in tuple(asset_ids or ()):
+            asset = next(
+                (item for item in self._project.assets if item.id == asset_id),
+                None,
+            )
+            if asset is None:
+                continue
+            policy.set_mode(
+                self._tab_id,
+                asset.id,
+                mode,
+                context=self._proxy_context_for(asset),
+            )
+            status = self._proxy_scheduler_status_for(asset)
+            if status is not None:
+                self._proxy_status[asset.id] = status
+        self._publish_proxy_modes()
+        self._refresh_rows_for_project(self._project)
 
     def _start_thumbnail_for_member(
         self,
@@ -2488,6 +2686,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             scope_label=self._scope_label(),
             scope_asset_count=len(scope_assets),
         )
+        self._publish_proxy_modes()
 
     def _scope_assets(self) -> tuple[Asset, ...]:
         """Assets of the current browse scope, including descendant bins."""
@@ -3007,7 +3206,11 @@ def _status_for_asset(
                     _tr("Verifying media"),
                     _tr("Full media verification is still running"),
                 )
-            proxy_state = _proxy_state_label(validation_status.proxy_state)
+            proxy_state = _proxy_state_label(
+                validation_status.proxy_state,
+                mode=validation_status.proxy_mode,
+                trigger=validation_status.proxy_trigger,
+            )
             if proxy_state is not None:
                 return proxy_state
             return (
@@ -3064,18 +3267,52 @@ def _status_for_asset(
     )
 
 
+_PROXY_TRIGGER_HINTS = {
+    "spatial_load": "High spatial load",
+    "pixel_throughput": "High pixel throughput",
+    "decode_format_risk": "Decode format risk",
+    "unknown_frame_rate": "Frame rate not verified yet",
+    "unknown_decode_facts": "Decode complexity not known yet",
+    "hardware_decode_measured_benefit": "Measured hardware decode benefit",
+    "user_force": "Proxy mode set to Generate",
+    "user_off": "Proxy mode set to Off",
+    "sustained_over_budget": "Original decode is sustained over the frame budget",
+    "slow_seek": "Seeking the original media is sustained slow",
+}
+
+
+def _proxy_reason_hint(trigger: str | None) -> str:
+    """Translate one stable policy reason token into a row tooltip."""
+
+    if not trigger:
+        return ""
+    return _tr(_PROXY_TRIGGER_HINTS.get(trigger, ""))
+
+
 def _proxy_state_label(
     proxy_state: ProxyWorkState | None,
+    *,
+    mode: ProxyMode = ProxyMode.AUTO,
+    trigger: str | None = None,
 ) -> tuple[str, str, str] | None:
     """Project one runtime proxy status as an informational row state.
 
-    Only the four user-visible proxy states are projected.  A proxy that is not
-    needed, cancelled or stale keeps the media status, because the original
-    media is still the decode source in those cases.
+    A policy reason is shown as the *reason*, never as a claim about decoding:
+    "ready" only means the verified artefact exists, and the resolver still
+    decides per demand. Only the four user-visible proxy states are projected; a
+    proxy that is not needed, cancelled or stale keeps the media status, because
+    the original media is still the decode source in those cases.
     """
 
+    if mode is ProxyMode.OFF:
+        return (
+            "proxy_off",
+            _tr("Proxy off, using original media"),
+            _tr("Preview, Timeline and Export decode the original media"),
+        )
     if proxy_state is None:
         return None
+    reason = _proxy_reason_hint(trigger)
     if proxy_state is ProxyWorkState.GENERATING:
         return (
             "proxy_generating",
@@ -3086,7 +3323,17 @@ def _proxy_state_label(
         return (
             "proxy_queued",
             _tr("Proxy media queued"),
-            _tr("Preview and Timeline keep using the original media meanwhile"),
+            " ".join(
+                item
+                for item in (
+                    _tr(
+                        "Preview and Timeline keep using the original media "
+                        "meanwhile"
+                    ),
+                    reason,
+                )
+                if item
+            ),
         )
     if proxy_state is ProxyWorkState.READY:
         # READY only means the proxy artefact is verified and available. The
@@ -3095,16 +3342,30 @@ def _proxy_state_label(
         return (
             "proxy_ready",
             _tr("Proxy media ready"),
-            _tr(
-                "The proxy is available for Preview; Export always reads the "
-                "original media."
+            " ".join(
+                item
+                for item in (
+                    _tr(
+                        "The proxy is available for Preview; Export always "
+                        "reads the original media."
+                    ),
+                    reason,
+                )
+                if item
             ),
         )
     if proxy_state is ProxyWorkState.FAILED:
         return (
             "proxy_failed",
             _tr("Proxy generation failed, using original media"),
-            _tr("Editing, Preview and Export are unaffected"),
+            " ".join(
+                item
+                for item in (
+                    _tr("Editing, Preview and Export are unaffected"),
+                    reason,
+                )
+                if item
+            ),
         )
     return None
 

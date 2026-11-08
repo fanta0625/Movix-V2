@@ -200,7 +200,7 @@ def _proxy_binding(
         derived_height_pixels=identity.display_height_pixels,
         decode_file=decode_file,
         proxy_revision=revision,
-        proxy_spec=ProxySpec(720),
+        proxy_spec=ProxySpec(),
         generator_version=PROXY_GENERATOR_VERSION,
     )
 
@@ -237,6 +237,7 @@ class _Port:
         *,
         original_path: Path,
         latest_source_time: Time,
+        proxy_mode: object = None,
     ) -> TimelineFilmstripDecodeBinding | None:
         self.calls.append((identity.source_presentation_time, latest_source_time))
         return self._binding_factory(identity, original_path)
@@ -346,7 +347,7 @@ def test_accurate_proxy_sample_carries_full_provenance() -> None:
         assert artifact.decode_source_kind == FILMSTRIP_DECODE_SOURCE_PROXY
         assert artifact.decode_source_identity == "proxy:test-binding:proxy-revision-7"
         assert artifact.proxy_revision == "proxy-revision-7"
-        assert source.proxy_spec == ProxySpec(720)
+        assert source.proxy_spec == ProxySpec()
         assert source.proxy_spec.generator_version == PROXY_GENERATOR_VERSION
         assert source.generator_version == PROXY_GENERATOR_VERSION
         assert source.stream_binding == identity.binding

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 from stat import S_ISREG
 from threading import Event
@@ -170,11 +171,63 @@ class ObservedVideoStreamColor:
 
 
 @dataclass(frozen=True, slots=True)
+class ObservedVideoStreamDecodeFacts:
+    """Header-only decode complexity facts of one observed video stream.
+
+    Runtime observation values only: they explain the import-time proxy
+    prediction and the Preview decode backend decision. They are never stored in
+    the Project, history or the persistent media baseline, and every field may
+    be unknown when the container does not describe it.
+    """
+
+    container_stream_index: int
+    format_stream_id: int | None
+    codec: str | None = None
+    bit_depth: int | None = None
+    chroma_subsampling: str | None = None
+    declared_frame_rate: Fraction | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.container_stream_index, bool)
+            or not isinstance(self.container_stream_index, int)
+            or self.container_stream_index < 0
+        ):
+            raise ValueError("container_stream_index must be a non-negative int")
+        if self.format_stream_id is not None and (
+            isinstance(self.format_stream_id, bool)
+            or not isinstance(self.format_stream_id, int)
+        ):
+            raise TypeError("format_stream_id must be an int or None")
+        for name in ("codec", "chroma_subsampling"):
+            value = getattr(self, name)
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(f"{name} must be a non-empty string or None")
+        if self.bit_depth is not None and (
+            isinstance(self.bit_depth, bool)
+            or not isinstance(self.bit_depth, int)
+            or self.bit_depth <= 0
+        ):
+            raise ValueError("bit_depth must be a positive int or None")
+        if self.declared_frame_rate is not None and (
+            not isinstance(self.declared_frame_rate, Fraction)
+            or isinstance(self.declared_frame_rate, bool)
+            or self.declared_frame_rate <= 0
+        ):
+            raise ValueError(
+                "declared_frame_rate must be a positive Fraction or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class AssetObservedMedia:
     asset_id: str
     location: MediaLocationObservation
     revision_signature: ExpectedMediaBaseline
     video_color: tuple[ObservedVideoStreamColor, ...] = ()
+    video_decode_facts: tuple[ObservedVideoStreamDecodeFacts, ...] = ()
     outcome: MediaObservationOutcome = field(
         init=False,
         default=MediaObservationOutcome.OBSERVED,
@@ -199,6 +252,23 @@ class AssetObservedMedia:
         if indexes != tuple(sorted(indexes)) or len(indexes) != len(set(indexes)):
             raise ValueError(
                 "video_color stream indexes must be unique and ascending"
+            )
+        if not isinstance(self.video_decode_facts, tuple) or any(
+            not isinstance(item, ObservedVideoStreamDecodeFacts)
+            for item in self.video_decode_facts
+        ):
+            raise TypeError(
+                "video_decode_facts must be a tuple of "
+                "ObservedVideoStreamDecodeFacts"
+            )
+        decode_indexes = tuple(
+            item.container_stream_index for item in self.video_decode_facts
+        )
+        if decode_indexes != tuple(sorted(decode_indexes)) or len(
+            decode_indexes
+        ) != len(set(decode_indexes)):
+            raise ValueError(
+                "video_decode_facts stream indexes must be unique and ascending"
             )
 
 
@@ -477,13 +547,31 @@ def observe_media_target(
         for stream in probe.streams
         if isinstance(stream, ProbedVideoStream)
     )
+    video_decode_facts = tuple(
+        ObservedVideoStreamDecodeFacts(
+            stream.container_stream_index,
+            stream.format_stream_id,
+            codec=stream.codec,
+            bit_depth=stream.bit_depth,
+            chroma_subsampling=stream.chroma_subsampling,
+            declared_frame_rate=stream.declared_frame_rate,
+        )
+        for stream in probe.streams
+        if isinstance(stream, ProbedVideoStream)
+    )
     for entry in video_color:
         if (
             entry.facts.media_size_bytes,
             entry.facts.media_modified_time_ns,
         ) != (after.st_size, after.st_mtime_ns):
             return _observation_changed_result(asset_id, location)
-    return AssetObservedMedia(asset_id, location, baseline, video_color)
+    return AssetObservedMedia(
+        asset_id,
+        location,
+        baseline,
+        video_color,
+        video_decode_facts,
+    )
 
 
 def compare_media_revision_signatures(

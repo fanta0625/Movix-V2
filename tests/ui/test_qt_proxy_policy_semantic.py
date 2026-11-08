@@ -1,0 +1,524 @@
+"""Real Workspace proxy policy: auto / force / off through the product controls.
+
+The Media Panel control is the real Qt entry: one QAction per mode, applied to
+the current selection. Everything below is the product path - the session policy
+owner, the one generation scheduler, the one decode-source resolver and the real
+Program Preview adapter - so these cases prove the wiring, not a helper.
+
+Session-only means: no Project, history, dirty, revision, recovery or Export
+state changes, and closing the label drops the choice.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from movix.app import (
+    ProxyGenerationScheduler,
+    ProxyPolicyOwner,
+    ProxySourceContext,
+)
+from movix.core import (
+    FrameRate,
+    StreamKind,
+    Time,
+    TrackKind,
+    VideoStream,
+)
+from movix.media import ProxyMode
+from movix.media._native import load_native_module
+
+PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
+NATIVE_AVAILABLE = importlib.util.find_spec("movix._native") is not None
+MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+SMALL_FIXTURE = MEDIA_ROOT / "preview_25fps.mp4"
+
+# The real, non-standard UHD shape this policy exists for: 3840x2088 is not
+# standard UHD (3840x2160) and was silently skipped by the old pixel threshold.
+NONSTANDARD_UHD = (3840, 2088)
+
+pytestmark = pytest.mark.skipif(
+    not PYAV_AVAILABLE,
+    reason="PyAV is required to observe and generate proxy media",
+)
+
+native_required = pytest.mark.skipif(
+    not NATIVE_AVAILABLE,
+    reason="The native Preview executor is not available",
+)
+
+
+def _write_nonstandard_uhd_fixture(path: Path) -> Path:
+    """A short 3840x2088 H.264 clip: non-standard UHD, long-ish GOP."""
+
+    import av
+
+    if path.exists():
+        return path
+    width, height = NONSTANDARD_UHD
+    container = av.open(
+        str(path), mode="w", format="mp4", options={"movflags": "+faststart"}
+    )
+    stream = container.add_stream("h264", rate=30)
+    stream.width = width
+    stream.height = height
+    stream.pix_fmt = "yuv420p"
+    stream.options = {"g": "8", "preset": "veryfast", "crf": "30"}
+    for index in range(30):
+        frame = av.VideoFrame(width, height, "yuv420p")
+        for plane in range(3):
+            frame.planes[plane].update(
+                bytes([(index * 20 + plane * 40) % 256])
+                * frame.planes[plane].buffer_size
+            )
+        frame.pts = index
+        frame.time_base = Fraction(1, 30)
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    for packet in stream.encode(None):
+        container.mux(packet)
+    container.close()
+    return path
+
+
+def _media_target(path: Path):
+    from tests.core.support import local_media_target
+
+    return local_media_target(path)
+
+
+def _project(tmp_path: Path, media_path: Path, *, asset_id: str) -> Path:
+    """One fully verified Asset whose baseline matches its real observation."""
+
+    from movix.media import (
+        CadenceProbeMode,
+        MediaLocationObservation,
+        MediaUriKind,
+        import_probed_asset,
+        observe_media_target,
+        probe_local_media,
+    )
+    from tests.core.support import make_empty_project
+    from tests.ui.support.composite import video_clip
+
+    target = _media_target(media_path)
+    location = MediaLocationObservation(
+        target.normalized_absolute_path,
+        MediaUriKind.ABSOLUTE_LOCAL,
+        target.resolved_location_key,
+    )
+    probe = probe_local_media(
+        media_path,
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    observation = observe_media_target(
+        asset_id,
+        target,
+        location=location,
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    confirmed = tuple(
+        f"video-stream-{stream.container_stream_index}"
+        for stream in probe.streams
+        if stream.kind is StreamKind.VIDEO
+    )
+    video_rate = next(
+        (
+            stream.frame_rate
+            for stream in probe.streams
+            if stream.kind is StreamKind.VIDEO
+            and stream.frame_rate is not None
+        ),
+        FrameRate(25, 1),
+    )
+    project = make_empty_project(
+        name="Proxy policy workspace",
+        project_id=f"proxy-policy-{asset_id}",
+        edit_rate=video_rate,
+    )
+    asset = import_probed_asset(
+        project,
+        probe,
+        asset_id=asset_id,
+        name=asset_id,
+        semantic_media_target=target,
+        expected_media_baseline=observation.revision_signature,
+        confirmed_stream_ids=confirmed,
+    )
+    stream = next(
+        value
+        for value in asset.streams
+        if isinstance(value, VideoStream) and value.binding is not None
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    clip_duration = stream.duration
+    if clip_duration is None or clip_duration > Time.seconds(2):
+        clip_duration = Time.seconds(2)
+    editor.insert_clip(
+        "v1",
+        video_clip(
+            f"clip-{asset_id}",
+            asset_id,
+            stream.id,
+            duration=clip_duration,
+            timeline_start=Time.zero(),
+        ),
+    )
+    path = tmp_path / f"{asset_id}.movix"
+    project.save_json(path)
+    return path
+
+
+def _open_workspace(qt_application, project_path: Path, *, encoder=None):
+    from movix.app import Workspace
+    from movix.ui.qt import WorkspaceWindow
+    from tests.ui.support import WorkspaceDriver
+
+    workspace = Workspace(
+        _proxy_cache_directory=project_path.parent / "proxies"
+    )
+    if encoder is not None:
+        workspace._proxy_generation_scheduler = ProxyGenerationScheduler(
+            workspace.proxy_generation_scheduler.proxy_owner,
+            encoder=encoder,
+        )
+    window = WorkspaceWindow(workspace=workspace)
+    window.resize(1_600, 900)
+    assert window.open_project(project_path) is not None
+    window.show()
+    qt_application.processEvents()
+    driver = WorkspaceDriver(window, application=qt_application)
+    return window, driver
+
+
+def _panel(window):
+    return window._current_runtime().media_panel_runtime.panel
+
+
+def _runtime(window):
+    return window._current_runtime().media_panel_runtime
+
+
+def _row(window, asset_id: str):
+    return next(
+        projection
+        for projection in _panel(window).projections
+        if projection.asset_id == asset_id
+    )
+
+
+def _trigger_mode(driver, window, asset_id: str, mode: str) -> None:
+    """Select the card and activate the real Media Panel proxy action."""
+
+    media = driver.media_panel()
+    media.select_asset(asset_id)
+    driver.wait_for(
+        lambda: media.selected_asset_ids() == (asset_id,),
+        description="Media Panel selection",
+        observe=lambda: media.selected_asset_ids(),
+    )
+    media.click_proxy_mode(mode)
+    driver.wait_for(
+        lambda: media.proxy_mode_label().endswith(
+            {"force": "Generate", "off": "Off", "auto": "Auto"}[mode]
+        ),
+        description=f"proxy control to show {mode}",
+        observe=lambda: media.proxy_mode_label(),
+    )
+
+
+def _proxy_modes(window) -> dict[str, str]:
+    state = window.workspace.observe()
+    tab = next(tab for tab in state.tabs if tab.is_current)
+    policy = window.workspace.proxy_policy
+    return {
+        asset_id: policy.mode_for(tab.tab_id, asset_id).value
+        for asset_id in ("asset-small", "asset-uhd")
+    }
+
+
+def _project_state(window):
+    from movix.core import create_project_semantic_snapshot
+
+    state = window.workspace.observe()
+    tab = next(tab for tab in state.tabs if tab.is_current)
+    session = window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+    observation = session.observe()
+    return (
+        create_project_semantic_snapshot(observation.project),
+        observation.editing.history,
+        observation.state.project_revision,
+        observation.state.is_dirty,
+    )
+
+
+def _resolve(window, asset_id: str, media_path: Path, mode: ProxyMode):
+    from movix.app.runtime_decode_source import decode_stream_facts
+
+    from tests.ui.test_qt_timeline_filmstrip_proxy_semantic import _observe
+
+    observation = _observe(media_path, asset_id=asset_id)
+    facts = decode_stream_facts(observation, asset_id=asset_id)[0]
+    return window.workspace.decode_source_resolver.bind(
+        facts.request(
+            original_path=media_path,
+            required_start=Fraction(0),
+            proxy_mode=mode,
+        )
+    )
+
+
+def _context(media_path: Path, scope: str) -> ProxySourceContext:
+    """The proxy context one label holds for the shared media file."""
+
+    from movix.app.proxy_policy import proxy_context_from_stream_facts
+    from movix.app.runtime_decode_source import decode_stream_facts
+
+    from tests.ui.test_qt_timeline_filmstrip_proxy_semantic import _observe
+
+    observation = _observe(media_path, asset_id="asset-small")
+    facts = decode_stream_facts(observation, asset_id="asset-small")[0]
+    return proxy_context_from_stream_facts(
+        scope=scope,
+        target=media_path,
+        stream=facts,
+    )
+
+
+def _close(window, qt_application) -> None:
+    try:
+        from tests.ui.support import WorkspaceDriver
+
+        WorkspaceDriver(
+            window, application=qt_application
+        ).close_tab_with_discard(0)
+    finally:
+        qt_application.processEvents()
+
+
+def test_auto_is_the_default_and_generates_a_non_standard_uhd_proxy(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    project_path = _project(tmp_path, media_path, asset_id="asset-uhd")
+    window = None
+    try:
+        window, driver = _open_workspace(qt_application, project_path)
+        before = _project_state(window)
+        assert _panel(window).proxy_mode_projection()[1] == "Proxy: Auto"
+        driver.wait_for(
+            lambda: _row(window, "asset-uhd").status_token == "proxy_ready",
+            description="Media Panel to project the auto-generated proxy",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        policy = window.workspace.proxy_policy
+        state = window.workspace.observe()
+        tab = next(tab for tab in state.tabs if tab.is_current)
+        snapshot = policy.snapshot(tab.tab_id, "asset-uhd")
+        assert snapshot.mode is ProxyMode.AUTO
+        assert snapshot.requested_reason == "spatial_load"
+        assert window.workspace.proxy_generation_scheduler.diagnostics()[
+            "completed"
+        ] == 1
+        # The proxy artefact is verified and the resolver uses it for the same
+        # revision; the Project is untouched.
+        resolved = _resolve(window, "asset-uhd", media_path, ProxyMode.AUTO)
+        assert resolved.is_proxy is True
+        assert _project_state(window) == before
+    finally:
+        if window is not None:
+            _close(window, qt_application)
+
+
+@native_required
+def test_the_accepted_preview_frame_reports_the_proxy_decode_source(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    project_path = _project(tmp_path, media_path, asset_id="asset-uhd")
+    window = None
+    try:
+        window, driver = _open_workspace(qt_application, project_path)
+        driver.wait_for(
+            lambda: _row(window, "asset-uhd").status_token == "proxy_ready",
+            description="proxy media ready",
+            timeout_ms=120_000,
+        )
+        preview = window._current_runtime().preview_runtime.panel
+        # Ask the real monitor for a frame; the resolver now has a proxy.
+        driver.preview().click_next_frame()
+        driver.wait_for(
+            lambda: preview.av_state is not None
+            and preview.av_state.frame is not None
+            and any(
+                source.kind.value == "proxy"
+                for source in preview.av_state.frame.decode_sources
+            ),
+            description="accepted Preview frame decoded from the proxy",
+            observe=lambda: None
+            if preview.av_state is None or preview.av_state.frame is None
+            else [
+                (source.asset_id, source.kind.value)
+                for source in preview.av_state.frame.decode_sources
+            ],
+            timeout_ms=60_000,
+        )
+    finally:
+        if window is not None:
+            _close(window, qt_application)
+
+
+def test_force_then_off_switches_a_cheap_source_back_to_the_original(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    media_path = SMALL_FIXTURE.resolve()
+    project_path = _project(tmp_path, media_path, asset_id="asset-small")
+    window = None
+    try:
+        window, driver = _open_workspace(qt_application, project_path)
+        before = _project_state(window)
+        # AUTO predicts this small H.264 source as lightweight: no proxy.
+        assert _row(window, "asset-small").status_token == "match"
+        assert _proxy_modes(window)["asset-small"] == "auto"
+        _trigger_mode(driver, window, "asset-small", "force")
+        driver.wait_for(
+            lambda: _row(window, "asset-small").status_token == "proxy_ready",
+            description="forced proxy to become ready",
+            timeout_ms=120_000,
+        )
+        policy = window.workspace.proxy_policy
+        state = window.workspace.observe()
+        tab = next(tab for tab in state.tabs if tab.is_current)
+        assert policy.snapshot(tab.tab_id, "asset-small").requested_reason == (
+            "user_force"
+        )
+        forced = _resolve(window, "asset-small", media_path, ProxyMode.AUTO)
+        assert forced.is_proxy is True
+        payload = forced.path
+        assert payload is not None and payload.exists()
+
+        _trigger_mode(driver, window, "asset-small", "off")
+        driver.wait_for(
+            lambda: _row(window, "asset-small").status_token == "proxy_off",
+            description="Media Panel to project the proxy-off policy",
+            observe=lambda: _row(window, "asset-small").status_text,
+        )
+        assert _row(window, "asset-small").status_text == (
+            "Proxy off, using original media"
+        )
+        off = _resolve(window, "asset-small", media_path, ProxyMode.OFF)
+        assert off.is_proxy is False
+        assert off.path == media_path
+        assert off.fallback_reason.value == "proxy_disabled"
+        # Turning the consumer off never deletes the artefact of other labels.
+        assert payload.exists() is True
+        # No Project, history, dirty or revision change was involved.
+        assert _project_state(window) == before
+        assert _proxy_modes(window)["asset-small"] == "off"
+    finally:
+        if window is not None:
+            _close(window, qt_application)
+
+
+def test_the_mode_is_session_only_and_resets_when_the_label_closes(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    media_path = SMALL_FIXTURE.resolve()
+    project_path = _project(tmp_path, media_path, asset_id="asset-small")
+    window = None
+    try:
+        window, driver = _open_workspace(qt_application, project_path)
+        before = _project_state(window)
+        _trigger_mode(driver, window, "asset-small", "off")
+        assert _proxy_modes(window)["asset-small"] == "off"
+        assert _project_state(window) == before
+        # Reopening the same file starts from the default policy again.
+        _close(window, qt_application)
+        reopened, reopen_driver = _open_workspace(
+            qt_application, project_path
+        )
+        window = reopened
+        assert _panel(window).proxy_mode_projection()[1] == "Proxy: Auto"
+        state = window.workspace.observe()
+        tab = next(tab for tab in state.tabs if tab.is_current)
+        assert (
+            window.workspace.proxy_policy.mode_for(
+                tab.tab_id, "asset-small"
+            ).value
+            == "auto"
+        )
+        del reopen_driver
+    finally:
+        if window is not None:
+            _close(window, qt_application)
+
+
+def test_two_labels_share_one_encode_and_off_keeps_the_shared_job(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    """One original + one spec is one encode across labels.
+
+    A label turning its proxy policy off withdraws only its own interest; the
+    other label's shared work keeps running and finishes.
+    """
+
+    media_path = SMALL_FIXTURE.resolve()
+    project_path = _project(tmp_path, media_path, asset_id="asset-small")
+    second_project = tmp_path / "second" / "asset-small.movix"
+    second_project.parent.mkdir(parents=True, exist_ok=True)
+    second_project.write_bytes(project_path.read_bytes())
+    window = None
+    try:
+        window, driver = _open_workspace(qt_application, project_path)
+        assert window.open_project(second_project) is not None
+        driver.wait_for(
+            lambda: len(window.workspace.observe().tabs) == 2,
+            description="second label to open",
+        )
+        policy: ProxyPolicyOwner = window.workspace.proxy_policy
+        scheduler = window.workspace.proxy_generation_scheduler
+        scopes = [tab.tab_id for tab in window.workspace.observe().tabs]
+        for scope in scopes:
+            policy.set_mode(
+                scope,
+                "asset-small",
+                ProxyMode.FORCE,
+                context=_context(media_path, scope),
+            )
+        driver.wait_for(
+            lambda: scheduler.diagnostics()["shared_requests"] >= 1
+            or scheduler.diagnostics()["completed"] >= 1,
+            description="both labels to share one encode",
+        )
+        policy.set_mode(scopes[0], "asset-small", ProxyMode.OFF)
+        # The other label's interest keeps the artefact/job for this binding.
+        driver.wait_for(
+            lambda: scheduler.status("asset-small").state.value == "ready",
+            description="shared proxy to finish for the remaining label",
+            timeout_ms=120_000,
+        )
+        assert scheduler.diagnostics()["completed"] == 1
+    finally:
+        if window is not None:
+            try:
+                window.close()
+            finally:
+                qt_application.processEvents()
