@@ -302,3 +302,56 @@
   明细与执行边界见[优化计划 §18.10](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#1810-timeline-代理接入后的同机复测2026-11-08)。
 - **未覆盖**：物理窗口/DPI/RHI、严格 present 与真实设备性能门仍 `DEFERRED`；"播放中 Timeline 铺满"与
   DPR 矩阵未单独采样；1080p 及以下素材无代理路径可测。
+
+## 带音轨中后段 seek 的音频读取放大（2026-11-08 修复）
+
+**症状与归因**：真实 Workspace（3840×2088、30 fps、240.98 s 屏幕录制 + 原音轨，代理视频、原始音频）播放中把
+播放头拖到 120/220 s 后，accepted video 仍是代理帧，但反复出现 `audio_output_underrun`；220 s 处 4.038 s 墙钟
+只推进约 1.1 s。此前只能证明反复缓冲，不能证明永久死锁。
+
+**根因**（不是水位，也不是代理）：唯一 audio decode session 在解封装层保留了容器全部流。该素材的视频流 GOP
+很长（关键帧稀疏），按音频流 seek 时 demuxer 把视频流退回**上一个视频关键帧（0 s）**，于是每次 250 ms 音频
+refill 都先交出从 0 s 到目标位置的全部视频包（220 s 处 6617 个、约 929 MB payload）。成本随位置增长，250 ms
+窗口的补给明显慢于设备消耗，于是反复 reset/rebuffer。
+
+**修复**：session 在首次 seek/read 前把目标 Audio Stream 设为 `AVDISCARD_DEFAULT`、其余流设为
+`AVDISCARD_ALL`（只作用于本 session 的 `AVFormatContext`）。语义、owner 与证据边界见
+[音频契约 §17](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md#17-音频解码会话的-demux-流选择2026-11-08-修复)。
+没有新增 decoder、scheduler、timer、兼容双跑或第二媒体 owner。
+
+**同机正式 native 路径（真实素材，250 ms 音频窗口，3 次中位）**：
+
+| 目标 | warm decode 前 | warm decode 后 | 非目标 packet 前→后 |
+| --- | --- | --- | --- |
+| 0 s | 1.36 ms | 1.14 ms | 20 → 0 |
+| 30 s | 27.61 ms | 0.95 ms | 927 → 0 |
+| 120 s | 99.62 ms | 1.00 ms | 3625 → 0 |
+| 220 s | 191.26 ms | 1.05 ms | 6626 → 0 |
+
+cold（含容器 open）由 99.88/127.92/239.72/292.79 ms 变为 99.20/105.80/104.61/94.94 ms，即只剩一次容器解析；第二次 3 次复测 warm 为 0.83/1.39/1.47/1.29 ms、cold 为 95–100 ms、非目标 packet 仍为 0；复测命令为 `python tools/perf/preview_audio_seek_baseline/main.py`（见该工具 README）。
+真实 1 GB 文件首次冷跑曾测得 220 s cold 561 ms / warm 272 ms，说明文件 page cache 冷热会影响绝对值，正负
+两轮都记录在任务证据里。四个位置解码出的 PCM SHA-256 修复前后逐字节一致。
+
+**真实 Workspace（offscreen、真实 Qt 音频设备、鼠标拖动、拖动后 4 s 窗口）**：
+
+| 位置 | 修复前：推进 / buffering 次数 / 首个 PCM | 修复后：推进 / buffering 次数 / 首个 PCM |
+| --- | --- | --- |
+| 30 s | 2.50 s / 11 / 285 ms | 3.36 s / 1 / 224 ms |
+| 120 s | 1.50 s / 7 / 475 ms | 3.39 s / 1 / 201 ms |
+| 220 s | 1.00 s / 5 / 675 ms（epoch 22→27） | 3.37 s / 0 / 183 ms（epoch 7→8） |
+
+纯视频对照两轮均约 3.86–3.89 s 推进、首帧 120–139 ms，无 buffering，说明视频/代理路径未退化。
+
+**未实施（测量决定）**：
+
+- *连续 decoder/游标复用*：单窗口已降到约 1 ms，剩余成本是一次 seek 与容器级 demux，不再构成欠载来源；
+  复用会牵动 AAC priming、重采样相位与跨窗口 DSP 状态，收益不足以承担样本正确性风险。
+- *水位调整*：修复后 220 s 窗口无欠载、无额外 buffering；30 s/120 s 每轮仍可能各有一次起始 buffering
+  （约 0.3–0.4 s），属设备 reset 后的首批填充，未观测到反复缓冲。水位保持 60/250/500 ms，避免用更大缓冲
+  掩盖上游成本或增加 seek 恢复延迟。
+
+**回归**：`native/movix_native/src/audio.rs` 的 demux 计数回归（修复前失败：0 s 就有 2 个非目标 packet，220 s
+222 个）、`tests/media/test_playback_audio.py`（生产适配器 + `demux_stats` + 后段音调内容）、
+`tests/ui/test_qt_preview_audio_seek_recovery.py`（真实 Workspace + 鼠标拖动 + 生产音频组合）。证据边界：
+offscreen 且使用 `FakeAudioDevice` 时钟的自动回归不能替代物理声音与真实设备性能门；真实素材测量仍为
+offscreen 自动测量。

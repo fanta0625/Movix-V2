@@ -28,6 +28,8 @@
 use std::ffi::c_int;
 use std::path::Path;
 use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ffmpeg::format::sample::Type as SampleType;
 use ffmpeg::format::Sample as FfSample;
@@ -698,6 +700,60 @@ impl DecodeSession {
     }
 }
 
+/// Bounded demux accounting for one DSP session owner.
+///
+/// These counters describe what the *demuxer* handed back through
+/// `av_read_frame`: packet count and `AVPacket.size` payload bytes, split into
+/// the stream the request bound and every other stream of the same container.
+/// They are not physical disk I/O, not file size, and carry no timing; a
+/// container demuxer may consume file bytes without returning a packet (for
+/// example when a stream is discarded) or return packets of a stream this
+/// session never decodes.  Counters accumulate across all decode calls of one
+/// [`SessionCache`] and are reset explicitly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DemuxStats {
+    pub consumed_packets: u64,
+    pub consumed_payload_bytes: u64,
+    pub foreign_packets: u64,
+    pub foreign_payload_bytes: u64,
+}
+
+#[derive(Debug, Default)]
+struct DemuxCounters {
+    consumed_packets: AtomicU64,
+    consumed_payload_bytes: AtomicU64,
+    foreign_packets: AtomicU64,
+    foreign_payload_bytes: AtomicU64,
+}
+
+impl DemuxCounters {
+    fn record(&self, consumed: bool, payload_bytes: u64) {
+        let (packets, bytes) = if consumed {
+            (&self.consumed_packets, &self.consumed_payload_bytes)
+        } else {
+            (&self.foreign_packets, &self.foreign_payload_bytes)
+        };
+        packets.fetch_add(1, Ordering::Relaxed);
+        bytes.fetch_add(payload_bytes, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> DemuxStats {
+        DemuxStats {
+            consumed_packets: self.consumed_packets.load(Ordering::Relaxed),
+            consumed_payload_bytes: self.consumed_payload_bytes.load(Ordering::Relaxed),
+            foreign_packets: self.foreign_packets.load(Ordering::Relaxed),
+            foreign_payload_bytes: self.foreign_payload_bytes.load(Ordering::Relaxed),
+        }
+    }
+
+    fn reset(&self) {
+        self.consumed_packets.store(0, Ordering::Relaxed);
+        self.consumed_payload_bytes.store(0, Ordering::Relaxed);
+        self.foreign_packets.store(0, Ordering::Relaxed);
+        self.foreign_payload_bytes.store(0, Ordering::Relaxed);
+    }
+}
+
 /// Bounded LRU cache of open decode sessions owned by one DSP consumer.
 ///
 /// Reusing the open container keeps the one-time demuxer parse (and its
@@ -708,6 +764,7 @@ pub struct SessionCache {
     budget: usize,
     sessions: Vec<DecodeSession>,
     opened: u64,
+    demux: Arc<DemuxCounters>,
 }
 
 impl SessionCache {
@@ -716,6 +773,7 @@ impl SessionCache {
             budget: budget.max(1),
             sessions: Vec::new(),
             opened: 0,
+            demux: Arc::new(DemuxCounters::default()),
         }
     }
 
@@ -729,6 +787,19 @@ impl SessionCache {
 
     pub fn opened(&self) -> u64 {
         self.opened
+    }
+
+    /// Demuxer-level packet/byte counters of this session owner.
+    pub fn demux_stats(&self) -> DemuxStats {
+        self.demux.snapshot()
+    }
+
+    pub fn reset_demux_stats(&self) {
+        self.demux.reset();
+    }
+
+    fn demux_counters(&self) -> Arc<DemuxCounters> {
+        Arc::clone(&self.demux)
     }
 
     fn acquire<IO: BlockingIo>(
@@ -746,7 +817,7 @@ impl SessionCache {
             self.sessions.insert(0, session);
             return Ok(&mut self.sessions[0]);
         }
-        let session = open_session(request, io, cancelled)?;
+        let session = open_session(request, io, cancelled, &self.demux)?;
         self.opened += 1;
         self.sessions.insert(0, session);
         self.sessions.truncate(self.budget);
@@ -754,10 +825,53 @@ impl SessionCache {
     }
 }
 
+/// Restrict one decode session's demuxing to the single stream it consumes.
+///
+/// `AVStream.discard` is libavformat's documented switch for packets that do
+/// not need to be demuxed (`AVDISCARD_ALL`).  The MP4/MOV demuxer honours it on
+/// the packet path: a discarded stream's samples are not read at all
+/// (`mov_read_packet` guards its `avio_seek` with
+/// `st->discard != AVDISCARD_ALL`) and are never returned by `av_read_frame`.
+/// `av_seek_frame` only uses the requested stream as its time base; it is not
+/// `avformat_seek_file`'s "closest point where every active stream can be
+/// presented" search, and this session does not rely on such a guarantee —
+/// after the seek the demuxer repositions every stream, and the discarded ones
+/// then cost index bookkeeping instead of sample reads.  A session that keeps
+/// unrelated streams active therefore reads and returns every packet between
+/// the container's last video keyframe and the requested window; declaring them
+/// discarded bounds the work to the bound Audio Stream, as mpv
+/// (`select_tracks`) and MLT (`set_up_discard`) do per context.
+///
+/// The bound stream is set to `AVDISCARD_DEFAULT` (not `NONE`) so the demuxer
+/// keeps its normal "useless packet" policy.  Nothing outside this session's
+/// own `AVFormatContext` is touched, so other sessions, other audio tracks and
+/// the video executor keep their own stream selection.
+fn restrict_demux_to_stream(
+    input: &mut ffmpeg::format::context::Input,
+    target: i64,
+) {
+    let context = unsafe { input.as_mut_ptr() };
+    unsafe {
+        let streams = (*context).streams;
+        for position in 0..(*context).nb_streams {
+            let stream = *streams.add(position as usize);
+            if stream.is_null() {
+                continue;
+            }
+            (*stream).discard = if position as i64 == target {
+                ffmpeg::Discard::Default.into()
+            } else {
+                ffmpeg::Discard::All.into()
+            };
+        }
+    }
+}
+
 fn open_session<IO: BlockingIo>(
     request: &DecodeRequest,
     io: &IO,
     cancelled: &mut dyn FnMut() -> bool,
+    demux: &DemuxCounters,
 ) -> Result<DecodeSession, AudioError> {
     let path = Path::new(&request.media_path);
     if !path.exists() {
@@ -779,7 +893,7 @@ fn open_session<IO: BlockingIo>(
         )
     })?;
 
-    let input = io
+    let mut input = io
         .detached(|| ffmpeg::format::input(path))
         .map_err(|error| {
             AudioError::new(
@@ -854,6 +968,10 @@ fn open_session<IO: BlockingIo>(
         )
     };
 
+    // Declare which container streams this session consumes *before* the first
+    // read or seek, so no unrelated packet is demuxed for this session.
+    restrict_demux_to_stream(&mut input, index);
+
     let source_rate = decoder.rate() as i64;
     if source_rate != request.source_sample_rate {
         return Err(AudioError::indexed(
@@ -870,6 +988,7 @@ fn open_session<IO: BlockingIo>(
             &stream_time_base,
             io,
             cancelled,
+            demux,
         )?
     } else {
         physical_time(start_timestamp, &stream_time_base)
@@ -922,6 +1041,7 @@ pub fn decode_segment<IO: BlockingIo>(
         sample_index_at_or_after(&timeline_end, request.output.sample_rate);
 
     let index = request.container_stream_index;
+    let demux = cache.demux_counters();
     let session = cache.acquire(request, io, cancelled)?;
     if session.source_sample_rate != request.source_sample_rate {
         return Err(AudioError::indexed(
@@ -1072,7 +1192,12 @@ pub fn decode_segment<IO: BlockingIo>(
                 "Unable to read media file",
             ));
         }
-        if unsafe { (*packet.as_ptr()).stream_index } != index as c_int {
+        let packet_stream = unsafe { (*packet.as_ptr()).stream_index } as i64;
+        demux.record(
+            packet_stream == index,
+            unsafe { (*packet.as_ptr()).size }.max(0) as u64,
+        );
+        if packet_stream != index {
             continue;
         }
         let sent = io.detached(|| unsafe {
@@ -1375,6 +1500,7 @@ fn decode_first_presentation_time<IO: BlockingIo>(
     stream_time_base: &Rational,
     io: &IO,
     cancelled: &mut dyn FnMut() -> bool,
+    demux: &DemuxCounters,
 ) -> Result<Rational, AudioError> {
     let context = unsafe { input.as_ptr() } as *mut ffi::AVFormatContext;
     let packet = OwnedPacket::new()?;
@@ -1422,7 +1548,12 @@ fn decode_first_presentation_time<IO: BlockingIo>(
         if read < 0 {
             break;
         }
-        if unsafe { (*packet.as_ptr()).stream_index } != index as c_int {
+        let packet_stream = unsafe { (*packet.as_ptr()).stream_index } as i64;
+        demux.record(
+            packet_stream == index,
+            unsafe { (*packet.as_ptr()).size }.max(0) as u64,
+        );
+        if packet_stream != index {
             continue;
         }
         let sent = io.detached(|| unsafe {
@@ -2346,5 +2477,258 @@ mod tests {
             .expect_err("mismatched first PTS");
         assert_eq!(error.code(), "media_audio_timing_unavailable");
         assert_eq!(cache.opened(), 1, "the mismatch is rejected without reopening");
+    }
+
+    /// Direct FFmpeg I/O that records what the demuxer actually handed back.
+    ///
+    /// The counters describe `av_read_frame` output only: packet count and
+    /// `AVPacket.size` payload bytes per stream, plus the number of blocking
+    /// calls and the wall time each call took. They are demux counters, not
+    /// physical disk I/O.
+    struct CountingIo {
+        reads: std::cell::Cell<u64>,
+        seeks: std::cell::Cell<u64>,
+        read_micros: std::cell::Cell<u128>,
+        seek_micros: std::cell::Cell<u128>,
+        per_stream: std::cell::RefCell<std::collections::BTreeMap<i32, (u64, u64)>>,
+    }
+
+    impl CountingIo {
+        fn new() -> Self {
+            CountingIo {
+                reads: std::cell::Cell::new(0),
+                seeks: std::cell::Cell::new(0),
+                read_micros: std::cell::Cell::new(0),
+                seek_micros: std::cell::Cell::new(0),
+                per_stream: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            }
+        }
+
+        fn stream(&self, index: i32) -> (u64, u64) {
+            *self.per_stream.borrow().get(&index).unwrap_or(&(0, 0))
+        }
+
+        fn foreign(&self, target: i32) -> (u64, u64) {
+            let mut packets = 0;
+            let mut bytes = 0;
+            for (index, (count, size)) in self.per_stream.borrow().iter() {
+                if *index != target {
+                    packets += count;
+                    bytes += size;
+                }
+            }
+            (packets, bytes)
+        }
+
+        fn payload_bytes(&self) -> u64 {
+            self.per_stream
+                .borrow()
+                .values()
+                .map(|(_, size)| *size)
+                .sum()
+        }
+    }
+
+    impl BlockingIo for CountingIo {
+        fn read_frame(
+            &self,
+            context: *mut ffi::AVFormatContext,
+            packet: *mut ffi::AVPacket,
+        ) -> c_int {
+            let started = std::time::Instant::now();
+            let result = unsafe { ffi::av_read_frame(context, packet) };
+            self.read_micros
+                .set(self.read_micros.get() + started.elapsed().as_micros());
+            self.reads.set(self.reads.get() + 1);
+            if result >= 0 {
+                let index = unsafe { (*packet).stream_index };
+                let size = unsafe { (*packet).size }.max(0) as u64;
+                let mut per_stream = self.per_stream.borrow_mut();
+                let entry = per_stream.entry(index).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 += size;
+            }
+            result
+        }
+
+        fn seek_frame(
+            &self,
+            context: *mut ffi::AVFormatContext,
+            stream_index: c_int,
+            timestamp: i64,
+        ) -> c_int {
+            self.seeks.set(self.seeks.get() + 1);
+            let started = std::time::Instant::now();
+            let result = unsafe {
+                ffi::av_seek_frame(
+                    context,
+                    stream_index,
+                    timestamp,
+                    AVSEEK_FLAG_BACKWARD,
+                )
+            };
+            self.seek_micros
+                .set(self.seek_micros.get() + started.elapsed().as_micros());
+            result
+        }
+
+        fn detached<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
+            f()
+        }
+    }
+
+    fn stream_discards(session: &DecodeSession) -> Vec<ffmpeg::Discard> {
+        session
+            .input
+            .streams()
+            .map(|stream| stream.discard())
+            .collect()
+    }
+
+    #[test]
+    fn session_discards_every_stream_it_does_not_consume() {
+        let mut cancel = || false;
+        let long = request(
+            "av_long_seek.mp4",
+            r(220, 1),
+            r(220, 1),
+            r(1, 4),
+            r(0, 1),
+            22_050,
+            int16_stereo(),
+        );
+        let session = open_session(
+            &long,
+            &DirectIo,
+            &mut cancel,
+            &DemuxCounters::default(),
+        )
+        .expect("open long fixture");
+        assert_eq!(
+            stream_discards(&session),
+            vec![ffmpeg::Discard::All, ffmpeg::Discard::Default],
+            "the video stream must be discarded and the bound audio stream kept"
+        );
+
+        // A four-stream container bound to its non-default audio track: both
+        // video streams and the other audio track must stay out of this session.
+        let mut multi = request(
+            "av_multistream.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            44_100,
+            int16_stereo(),
+        );
+        multi.container_stream_index = 3;
+        multi.format_stream_id = Some(4);
+        let session = open_session(
+            &multi,
+            &DirectIo,
+            &mut cancel,
+            &DemuxCounters::default(),
+        )
+        .expect("open multistream fixture");
+        assert_eq!(
+            stream_discards(&session),
+            vec![
+                ffmpeg::Discard::All,
+                ffmpeg::Discard::All,
+                ffmpeg::Discard::All,
+                ffmpeg::Discard::Default,
+            ]
+        );
+    }
+
+    #[test]
+    fn late_audio_window_demuxes_only_the_bound_stream() {
+        let mut cache = SessionCache::new(2);
+        let mut cancel = || false;
+        let mut observed = Vec::new();
+        for position in [r(0, 1), r(30, 1), r(120, 1), r(220, 1)] {
+            let io = CountingIo::new();
+            let request = request(
+                "av_long_seek.mp4",
+                position,
+                position,
+                r(1, 4),
+                r(0, 1),
+                22_050,
+                int16_stereo(),
+            );
+            let segment =
+                decode_segment(&request, &mut cache, &io, &mut cancel).expect("decode");
+            let payload: usize = segment
+                .blocks
+                .iter()
+                .map(|block| block.payload.len())
+                .sum();
+            assert_eq!(payload, 12_000 * 4, "250 ms of 48 kHz stereo int16");
+            let (foreign_packets, foreign_bytes) = io.foreign(1);
+            let (consumed_packets, _) = io.stream(1);
+            assert_eq!(
+                foreign_packets, 0,
+                "position {position:?} demuxed a stream this session never decodes"
+            );
+            assert_eq!(foreign_bytes, 0);
+            assert!(
+                consumed_packets <= 32,
+                "position {position:?} read {consumed_packets} audio packets for 250 ms"
+            );
+            observed.push((
+                position,
+                consumed_packets,
+                io.payload_bytes(),
+                io.reads.get(),
+                io.read_micros.get(),
+                io.seek_micros.get(),
+            ));
+        }
+        for row in &observed {
+            println!(
+                "position={:?} consumed_packets={} payload_bytes={} reads={} read_us={} seek_us={}",
+                row.0, row.1, row.2, row.3, row.4, row.5
+            );
+        }
+        assert_eq!(cache.opened(), 1, "one container serves every window");
+        assert_eq!(cache.retained(), 1);
+        cache.clear();
+        assert_eq!(cache.retained(), 0, "close releases the container");
+    }
+
+    #[test]
+    fn bound_non_default_audio_track_is_the_only_one_demuxed() {
+        let mut cache = SessionCache::new(2);
+        let mut cancel = || false;
+        let mut payloads = Vec::new();
+        for index in [1_i64, 3_i64] {
+            let io = CountingIo::new();
+            let mut request = request(
+                "av_multistream.mp4",
+                r(0, 1),
+                r(0, 1),
+                r(1, 10),
+                r(0, 1),
+                if index == 1 { 48_000 } else { 44_100 },
+                int16_stereo(),
+            );
+            request.container_stream_index = index;
+            request.format_stream_id = Some(if index == 1 { 2 } else { 4 });
+            let segment =
+                decode_segment(&request, &mut cache, &io, &mut cancel).expect("decode");
+            let (foreign_packets, foreign_bytes) = io.foreign(index as i32);
+            assert_eq!(foreign_packets, 0, "stream {index} demuxed another stream");
+            assert_eq!(foreign_bytes, 0);
+            let (packets, _) = io.stream(index as i32);
+            assert!(packets > 0, "stream {index} produced no packet");
+            let payload = join(&segment.blocks);
+            assert!(payload.iter().any(|byte| *byte != 0), "fixture is silent");
+            payloads.push(payload);
+        }
+        assert_ne!(
+            payloads[0], payloads[1],
+            "the two audio tracks carry different content"
+        );
     }
 }

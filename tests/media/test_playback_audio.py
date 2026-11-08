@@ -12,6 +12,7 @@ from movix.media import (
     AudioDecodeCancelled,
     AudioOutputSpec,
     AudioSampleFormat,
+    DecodedAudioSegment,
     MediaError,
     PyAVAudioDecodeRequest,
     decode_audio_with_pyav,
@@ -214,6 +215,167 @@ def test_adjacent_partitions_keep_output_and_source_phase_continuous() -> None:
         decoded_first.blocks[-1].output_end_frame
         == decoded_second.blocks[0].output_start_frame
     )
+
+
+def test_late_window_demuxes_only_the_bound_audio_stream() -> None:
+    """Regression: a deep seek must not demux the container's other streams.
+
+    The one session that decodes a bound Audio Stream has to declare every
+    other stream of its own container as ``AVDISCARD_ALL`` before its first
+    seek/read.  ``av_long_seek.mp4`` keeps a single video keyframe at 0 s, so a
+    session that leaves the video stream active makes the demuxer hand back
+    every video packet between that keyframe and the requested audio window:
+    the number of packets grows with the playback position, exactly what a
+    30 fps screen recording with a very long GOP does.  The counter is a demux
+    packet/byte counter, not physical disk I/O.
+    """
+
+    from movix.media._native import load_native_module
+
+    module = load_native_module()
+    mixer = module.NativeAudioMixer()
+    try:
+        mixer.reset_demux_stats()
+        decoded = decode_audio_with_pyav(
+            _long_seek_request(Time.seconds(220), Time(1, 4)),
+            mixer=mixer,
+        )
+        (
+            consumed_packets,
+            consumed_bytes,
+            foreign_packets,
+            foreign_bytes,
+        ) = mixer.demux_stats
+
+        assert decoded.window.output_frame_count == 12_000
+        assert sum(len(block.payload) for block in decoded.blocks) == 12_000 * 4
+        assert foreign_packets == 0, (
+            "the 220 s audio window demuxed packets of a stream this session "
+            "never decodes"
+        )
+        assert foreign_bytes == 0
+        # A 250 ms window at 22.05 kHz is a handful of AAC packets; the bound
+        # is structural (one packet per decoded frame plus the 100 ms preroll),
+        # not a tuned performance threshold.
+        assert 0 < consumed_packets <= 32
+        assert 0 < consumed_bytes <= 16_384
+        assert mixer.sessions_opened == 1
+        assert mixer.retained_sessions == 1
+    finally:
+        mixer.close()
+    assert mixer.retained_sessions == 0
+
+
+def test_late_window_samples_are_the_tone_at_that_position() -> None:
+    """The deep window still carries the real samples of that time span.
+
+    ``av_long_seek.mp4`` alternates a 440 Hz and a 660 Hz tone every whole
+    second under a slow amplitude envelope.  The zero-crossing rate therefore
+    identifies which second was decoded, so a session that silently decoded a
+    different source position (or the wrong stream) cannot pass.
+    """
+
+    from movix.media._native import load_native_module
+
+    module = load_native_module()
+    mixer = module.NativeAudioMixer()
+    try:
+        even = decode_audio_with_pyav(
+            _long_seek_request(Time.seconds(220), Time(1, 4)),
+            mixer=mixer,
+        )
+        odd = decode_audio_with_pyav(
+            _long_seek_request(Time.seconds(221), Time(1, 4)),
+            mixer=mixer,
+        )
+    finally:
+        mixer.close()
+
+    assert even.window.output_start_frame == 10_560_000
+    assert odd.window.output_start_frame == 10_608_000
+    assert _measured_tone_hz(even) == pytest.approx(440.0, abs=8.0)
+    assert _measured_tone_hz(odd) == pytest.approx(660.0, abs=12.0)
+
+
+def test_bound_audio_track_is_the_only_stream_demuxed() -> None:
+    """A non-default audio track is selected exactly, with no foreign reads."""
+
+    from movix.media._native import load_native_module
+
+    module = load_native_module()
+    mixer = module.NativeAudioMixer()
+    payloads: list[bytes] = []
+    try:
+        for audio_index, audio_format_id, source_rate in (
+            (1, 2, 48_000),
+            (3, 4, 44_100),
+        ):
+            mixer.reset_demux_stats()
+            request = _multistream_request(
+                audio_index=audio_index,
+                audio_format_id=audio_format_id,
+                source_rate=source_rate,
+                timeline_start=Time.zero(),
+                source_start=Time.zero(),
+                duration=Time(1, 10),
+            )
+            decoded = decode_audio_with_pyav(request, mixer=mixer)
+            (
+                consumed_packets,
+                consumed_bytes,
+                foreign_packets,
+                foreign_bytes,
+            ) = mixer.demux_stats
+            assert consumed_packets > 0
+            assert consumed_bytes > 0
+            assert foreign_packets == 0, (
+                f"track {audio_index} demuxed another stream of the container"
+            )
+            assert foreign_bytes == 0
+            payload = b"".join(block.payload for block in decoded.blocks)
+            assert any(byte != 0 for byte in payload), "fixture is silent"
+            payloads.append(payload)
+    finally:
+        mixer.close()
+
+    # The two tracks carry different square-wave periods, so a session that
+    # ignored the binding and decoded the default track would produce the
+    # other track's bytes.
+    assert payloads[0] != payloads[1]
+
+
+def _long_seek_request(
+    position: Time,
+    duration: Time,
+) -> PyAVAudioDecodeRequest:
+    return PyAVAudioDecodeRequest(
+        media_path=MEDIA_ROOT / "av_long_seek.mp4",
+        timeline_range=TimeRange(position, duration),
+        source_range=TimeRange(position, duration),
+        binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+        physical_first_presentation_time=Time.zero(),
+        source_sample_rate=22_050,
+        output_spec=AudioOutputSpec(48_000, 2, AudioSampleFormat.INT16),
+    )
+
+
+def _measured_tone_hz(decoded: DecodedAudioSegment) -> float:
+    """Zero-crossing frequency of the decoded left channel.
+
+    Only used on fixtures whose content is one periodic tone, where two
+    crossings per period are exact and no FFT or float tolerance against a
+    recorded provider digest is involved.
+    """
+
+    payload = b"".join(block.payload for block in decoded.blocks)
+    samples = struct.unpack(f"<{len(payload) // 2}h", payload)[::2]
+    crossings = sum(
+        1
+        for left, right in zip(samples, samples[1:])
+        if (left < 0) != (right < 0)
+    )
+    seconds = decoded.window.output_frame_count / 48_000
+    return crossings / (2.0 * seconds)
 
 
 def test_consecutive_decodes_reuse_one_bounded_native_session() -> None:

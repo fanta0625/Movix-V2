@@ -79,6 +79,30 @@ python tests\fixtures\media\generate_av_sync_fixture.py --project-only
 Project JSON 不进入媒体二进制 SHA 清单，生成脚本会同时输出媒体与 Project 的 hash
 供核对。
 
+## 长 GOP 音频 seek fixture（2026-11-08）
+
+`av_long_seek.mp4` 是 Preview 音频 seek/refill 的 demux 结构 fixture：250 秒，
+MPEG-4 Part 2 视频 1 fps、96×64、单一静态画面且**只有一个关键帧位于 0 秒**，
+AAC-LC mono 音频 22 050 Hz / 8 kbit/s。音频内容不是静音也不是恒定音：每整秒在
+440 Hz 与 660 Hz 之间交替，并叠加 3 秒周期的幅度包络，因此各窗口可以核对真实
+样本与连续拼接。
+
+它的用途是让“无关流是否参与解封装”可测量：视频只有 0 秒一个关键帧，任何按音频
+Stream 的中后段 seek 都会把视频流退回 0 秒；若该会话仍启用视频流，`av_read_frame`
+会先交出 0 秒到目标位置之间的全部视频包（数量随位置增长，220 秒约 222 个），
+丢弃这些流后只交出目标音频窗口的包。它是低分辨率技术 fixture，不是编码质量素材。
+
+重新生成：
+
+```powershell
+python -m pip install -e ".[media]"
+python tests\fixtures\media\generate_audio_seek_fixture.py
+```
+
+当前规范 hash 为
+`24a3f92cf3f8b447dbb9039d5c96c70b5c6ed05bbf116b7cce86a6fe5670b48b`。重新生成会改变
+字节（编码器版本相关）；必须重跑 seek 回归并显式更新 `SHA256SUMS`。
+
 ## v0.11.2 offline export
 
 `export_bt709_multistream.mp4` 是 4 秒、160×96 的严格 binding 与 audio phase
@@ -123,6 +147,7 @@ python tests\fixtures\media\generate_export_orientation_fixtures.py
 
 ```text
 d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989  av_cfr_offset.mp4
+24a3f92cf3f8b447dbb9039d5c96c70b5c6ed05bbf116b7cce86a6fe5670b48b  av_long_seek.mp4
 f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e  av_multistream.mp4
 74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b  av_sync_preview.mp4
 35d8ef548ad6903ff4670063e7ea2568ac914b0bec45f46f985c9180e60309df  export_bt709_asymmetric.mp4

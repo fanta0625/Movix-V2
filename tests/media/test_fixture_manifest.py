@@ -18,6 +18,7 @@ def test_committed_media_fixtures_match_sha256_manifest() -> None:
 
     assert entries == [
         "av_cfr_offset.mp4",
+        "av_long_seek.mp4",
         "av_multistream.mp4",
         "av_sync_preview.mp4",
         "export_bt709_asymmetric.mp4",

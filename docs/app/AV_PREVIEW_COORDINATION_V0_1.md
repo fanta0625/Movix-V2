@@ -230,6 +230,7 @@ hard queue cap    500 ms
 - 每个请求不超过 high target；所有 block end 必须位于 current position + hard cap 内。
 - block 必须 generation/epoch 当前、absolute indexes 连续、payload 长度与 format/channel/frame count 相等。
 - gap silence 按同一 grid 生成全零 fake PCM；content 不得用零填充隐藏错误。
+- 每次 refill 的每个音频窗口只解封装该 contribution 绑定的 Audio Stream（其余流 `AVDISCARD_ALL`，见[音频契约 §17](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md#17-音频解码会话的-demux-流选择2026-11-08-修复)）；因此 high/low watermark 只需覆盖真实音频补给，不再为无关解封装留余量。2026-11-08 修复后水位默认值未调整（真实素材证据见[响应性计划](PREVIEW_RESPONSIVENESS_PLAN.md#带音轨中后段-seek-的音频读取放大2026-11-08-修复)）。
 - pause 不继续无界预取；seek/edit/refresh/close reset queue。
 
 这些默认只属于 v0.10 工程调优，不进入 Project/JSON、语言向量或永久公共格式。`AVPlaybackTuning` 是 runtime session 配置；v0.10.3 可以凭真实设备证据调整默认并同步 ADR/测试。

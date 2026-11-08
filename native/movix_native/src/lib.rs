@@ -2089,6 +2089,32 @@ impl NativeAudioMixer {
     fn sessions_opened(&self) -> u64 {
         self.sessions.lock().unwrap().opened()
     }
+
+    /// Bounded demuxer-level counters of this DSP session owner.
+    ///
+    /// Returns ``(consumed_packets, consumed_payload_bytes,
+    /// foreign_packets, foreign_payload_bytes)`` for packets the demuxer
+    /// actually handed back through ``av_read_frame`` since the last
+    /// ``reset_demux_stats()``.  ``consumed`` is the Audio Stream the request
+    /// bound; ``foreign`` is every other stream of the same container.  These
+    /// are demux counters, not physical disk I/O, and they are never logged by
+    /// the GUI: they exist so audio seek/refill cost can be attributed in
+    /// tests and offline measurement against the production path.
+    #[getter]
+    fn demux_stats(&self) -> (u64, u64, u64, u64) {
+        let stats = self.sessions.lock().unwrap().demux_stats();
+        (
+            stats.consumed_packets,
+            stats.consumed_payload_bytes,
+            stats.foreign_packets,
+            stats.foreign_payload_bytes,
+        )
+    }
+
+    /// Reset the bounded demux counters of this session owner.
+    fn reset_demux_stats(&self) {
+        self.sessions.lock().unwrap().reset_demux_stats();
+    }
 }
 
 /// Incremental BS.1770 loudness / true-peak meter of the shared DSP.
