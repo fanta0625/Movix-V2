@@ -36,6 +36,7 @@ pytestmark = pytest.mark.skipif(
 
 
 MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+_FIXTURE_25FPS = (MEDIA_ROOT / "preview_25fps.mp4").resolve()
 
 
 def _identity_for_fixture(
@@ -272,8 +273,12 @@ def test_progressive_viewport_fills_before_refinement_and_caches_only_exact(
                 sample = decoder.decode_at(
                     delivery.request.identity.source_presentation_time
                 )
-                expected = owner._build_artifact(delivery.request.identity,
-                                                 sample, decoder)
+                expected = owner._build_artifact(
+                    delivery.request.identity,
+                    sample,
+                    decoder,
+                    delivery.result.artifact.decode_source,
+                )
             assert delivery.result.artifact == expected
     finally:
         release_preview.set()
@@ -1916,5 +1921,116 @@ def test_close_tab_releases_the_warm_decoders_recorded_for_that_tab() -> None:
         owner.close_tab(tab_scope.tab_id)
         assert not owner._idle_decoders
         assert not owner._idle_decoder_scopes
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_visible_filmstrip_cell_still_delivers_while_background_decode_is_paused() -> None:
+    """A Preview interaction parks background work, never the visible Timeline.
+
+    The user is looking at these cells, so they keep decoding while the
+    physical FULL_SCAN, Timeline prefetch and card thumbnails are parked.
+    """
+
+    from movix.media import (
+        background_decode_pause,
+        background_decode_pause_depth,
+    )
+
+    identity = _identity_for_path(_FIXTURE_25FPS, 0, source_time=Time.zero())
+    owner = TimelineFilmstripOwner(max_workers=1)
+    pause = background_decode_pause("preview_scrub")
+    try:
+        assert background_decode_pause_depth() == 1
+        _subscriptions, deliveries = _await_samples(
+            owner,
+            (_request(identity),),
+            timeout=30.0,
+        )
+        delivery = next(iter(deliveries.values()))
+        assert delivery.lifecycle is MediaSampleLifecycle.READY
+    finally:
+        pause.release()
+        _close_filmstrip_owner(owner)
+    assert background_decode_pause_depth() == 0
+
+
+def test_prefetch_yields_while_background_decode_is_paused() -> None:
+    """Prefetch is background work: it starts only after the pause is released."""
+
+    from movix.media import background_decode_pause
+
+    identity = _identity_for_path(_FIXTURE_25FPS, 0, source_time=Time.zero())
+    owner = TimelineFilmstripOwner(max_workers=1)
+    pause = background_decode_pause("preview_playback")
+    deliveries: list[object] = []
+    try:
+        owner.subscribe_batch(
+            (
+                _request(
+                    identity,
+                    priority=TimelineFilmstripSamplePriority.PREFETCH,
+                ),
+            ),
+            deliveries.append,
+        )
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            assert deliveries == []
+            time.sleep(0.02)
+    finally:
+        pause.release()
+    deadline = time.monotonic() + 30.0
+    while not deliveries and time.monotonic() < deadline:
+        time.sleep(0.01)
+    try:
+        assert deliveries, "prefetch never resumed after the pause was released"
+        assert deliveries[0].lifecycle is MediaSampleLifecycle.READY
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_visible_filmstrip_cell_delivers_while_a_preview_lease_is_stuck() -> None:
+    """A stuck interactive Preview demand cannot stall the visible Timeline."""
+
+    from movix.media import interactive_decode_priority
+
+    identity = _identity_for_path(_FIXTURE_25FPS, 0, source_time=Time.zero())
+    owner = TimelineFilmstripOwner(max_workers=1)
+    with interactive_decode_priority("stuck_preview_demand"):
+        _subscriptions, deliveries = _await_samples(
+            owner,
+            (_request(identity),),
+            timeout=30.0,
+        )
+        delivery = next(iter(deliveries.values()))
+        assert delivery.lifecycle is MediaSampleLifecycle.READY
+    _close_filmstrip_owner(owner)
+
+
+def test_loaded_region_returns_from_cache_without_opening_a_decoder() -> None:
+    """Returning to an already loaded region costs no new decoder."""
+
+    identity = _identity_for_path(_FIXTURE_25FPS, 0, source_time=Time.zero())
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        _subscriptions, deliveries = _await_samples(
+            owner,
+            (_request(identity),),
+            timeout=30.0,
+        )
+        assert next(iter(deliveries.values())).lifecycle is (
+            MediaSampleLifecycle.READY
+        )
+        opens = owner.decoder_open_count
+        _subscriptions_again, deliveries_again = _await_samples(
+            owner,
+            (_request(identity, scope=_scope("tab-2")),),
+            timeout=30.0,
+        )
+        assert next(iter(deliveries_again.values())).lifecycle is (
+            MediaSampleLifecycle.READY
+        )
+        assert owner.decoder_open_count == opens
     finally:
         _close_filmstrip_owner(owner)

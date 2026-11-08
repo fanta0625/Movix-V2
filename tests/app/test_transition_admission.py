@@ -269,7 +269,7 @@ def test_cancel_during_decode_is_terminal_and_never_ready(
 
     captured: dict[str, object] = {}
 
-    def fake_open(source, *, cancel_token=None):
+    def fake_open(source, *, cancel_token=None, **_kwargs):
         captured["token"] = cancel_token
         assert cancel_token is not None
         return FakeSession()
@@ -388,7 +388,7 @@ def test_cancel_before_worker_start_releases_running_count(
 
     monkeypatch.setattr(
         "movix.app._transition_admission.open_preview_video_session",
-        lambda source, *, cancel_token=None: FakeSession(),
+        lambda source, *, cancel_token=None, **_kwargs: FakeSession(),
     )
     owner = TransitionHandleOwner(max_workers=1)
     results = []

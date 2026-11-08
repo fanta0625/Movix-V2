@@ -1,0 +1,482 @@
+"""Runtime proxy media: verified facts, typed state, revision binding, quota.
+
+A proxy is derived runtime media. It never enters the Project, history, dirty,
+revision or Export, it is bound to the original media revision and the
+generator version, and an invalid, unverified or failed proxy always leaves the
+original path in use instead of silently switching product routes.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from movix.media import (
+    PROXY_GENERATOR_VERSION,
+    PROXY_GENERATION_CANCELLED,
+    PROXY_GENERATION_NOT_EQUIVALENT,
+    PROXY_MAX_GOP_FRAMES,
+    PROXY_TRIGGER_MIN_PIXELS,
+    ProxyBinding,
+    ProxyGenerationError,
+    ProxyMediaFacts,
+    ProxyMediaOwner,
+    ProxyMetadata,
+    ProxyRecord,
+    ProxySpec,
+    ProxyState,
+    compare_proxy_facts,
+    generate_proxy_media,
+    proxy_spec_for,
+    publish_proxy_metadata,
+    sha256_file,
+)
+
+PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+def _facts(
+    *,
+    start: Fraction = Fraction(0),
+    duration: Fraction = Fraction(2),
+    frame_count: int = 50,
+    width: int = 160,
+    height: int = 96,
+    frame_rate_mode: str = "constant",
+    frame_rate: Fraction = Fraction(25),
+    display_transform: str = "rotate-0",
+    pixel_aspect_ratio: Fraction = Fraction(1),
+    color: tuple[str | None, ...] = (None, None, None, None),
+    cadence_complete: bool = True,
+) -> ProxyMediaFacts:
+    return ProxyMediaFacts(
+        presentation_start=start,
+        duration=duration,
+        frame_rate_mode=frame_rate_mode,
+        declared_frame_rate=(
+            None if frame_rate_mode != "constant" else frame_rate
+        ),
+        frame_count=frame_count,
+        display_transform=display_transform,
+        pixel_aspect_ratio=pixel_aspect_ratio,
+        color_primaries=color[0],
+        color_transfer=color[1],
+        color_matrix=color[2],
+        color_range=color[3],
+        coded_width=width,
+        coded_height=height,
+        cadence_complete=cadence_complete,
+    )
+
+
+def _binding(
+    tmp_path: Path,
+    *,
+    revision: str = "rev-a",
+    spec: ProxySpec | None = None,
+) -> ProxyBinding:
+    original = tmp_path / "original_4k.mp4"
+    original.write_bytes(b"not really a 4k file")
+    return ProxyBinding(
+        original,
+        revision,
+        spec or ProxySpec(720),
+    )
+
+
+def _publish(
+    owner: ProxyMediaOwner,
+    binding: ProxyBinding,
+    *,
+    payload: bytes = b"proxy-payload",
+    facts: ProxyMediaFacts | None = None,
+    original_facts: ProxyMediaFacts | None = None,
+) -> ProxyMetadata:
+    plan = owner.plan(binding)
+    assert plan is not None
+    plan.target_path.parent.mkdir(parents=True, exist_ok=True)
+    plan.target_path.write_bytes(payload)
+    return publish_proxy_metadata(
+        plan,
+        facts=facts or _facts(width=1280, height=720),
+        original_facts=original_facts or _facts(),
+    )
+
+
+def test_only_4k_and_above_sources_are_proxied() -> None:
+    assert PROXY_TRIGGER_MIN_PIXELS == 3840 * 2160
+    assert proxy_spec_for(1920, 1080) is None
+    assert proxy_spec_for(3840, 2160) == ProxySpec(720)
+    assert proxy_spec_for(7680, 4320) == ProxySpec(720)
+    spec = proxy_spec_for(3840, 2160)
+    assert spec is not None
+    assert spec.gop_frames <= PROXY_MAX_GOP_FRAMES
+    assert spec.generator_version == PROXY_GENERATOR_VERSION
+
+
+def test_binding_identity_is_bound_to_revision_and_spec(tmp_path: Path) -> None:
+    first = _binding(tmp_path)
+    same = _binding(tmp_path)
+    other_revision = _binding(tmp_path, revision="rev-b")
+    other_spec = _binding(tmp_path, spec=ProxySpec(540))
+    assert first.key == same.key
+    assert first.key != other_revision.key
+    assert first.key != other_spec.key
+
+
+def test_unavailable_state_when_no_proxy_was_generated(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    record = owner.record(_binding(tmp_path))
+    assert record.state is ProxyState.UNAVAILABLE
+    assert record.path is None
+    assert owner.resolve(_binding(tmp_path)) is None
+
+
+def test_failed_generation_keeps_the_original_path_in_use(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    owner.mark_generating(binding)
+    assert owner.record(binding).state is ProxyState.GENERATING
+    record = owner.mark_failed(binding, "proxy_encode_failed")
+    assert record.state is ProxyState.FAILED
+    assert record.failure == "proxy_encode_failed"
+    assert owner.resolve(binding) is None
+    assert binding.original_path.exists()
+
+
+def test_metadata_of_another_revision_is_stale_never_ready(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    _publish(owner, binding)
+    assert owner.record(binding).state is ProxyState.READY
+    plan = owner.plan(binding)
+    assert plan is not None
+    assert owner.resolve(binding) == plan.target_path
+
+    newer = _binding(tmp_path, revision="rev-b")
+    newer_plan = owner.plan(newer)
+    assert newer_plan is not None
+    assert newer_plan.metadata_path != plan.metadata_path
+    assert owner.record(newer).state is ProxyState.UNAVAILABLE
+
+    # A reused metadata file whose revision no longer matches is stale.
+    plan.metadata_path.write_text(
+        plan.metadata_path.read_text(encoding="utf-8").replace(
+            '"rev-a"', '"rev-b"'
+        ),
+        encoding="utf-8",
+    )
+    assert owner.record(binding).state is ProxyState.STALE
+    assert owner.resolve(binding) is None
+
+
+def test_published_metadata_carries_every_verified_fact(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    metadata = _publish(owner, binding)
+    plan = owner.plan(binding)
+    assert plan is not None
+    document = json.loads(plan.metadata_path.read_text(encoding="utf-8"))
+    for key in (
+        "original",
+        "media_revision",
+        "spec",
+        "generator_version",
+        "facts",
+        "original_facts",
+        "bytes",
+        "frame_count",
+        "presentation_start_shift",
+        "payload_sha256",
+        "metadata_checksum",
+    ):
+        assert key in document
+    facts = document["facts"]
+    for key in (
+        "presentation_start",
+        "duration",
+        "frame_rate_mode",
+        "declared_frame_rate",
+        "frame_count",
+        "display_transform",
+        "pixel_aspect_ratio",
+        "color_primaries",
+        "color_transfer",
+        "color_matrix",
+        "color_range",
+        "coded_width",
+        "coded_height",
+    ):
+        assert key in facts
+    assert metadata.payload_checksum == sha256_file(plan.target_path)
+
+
+def test_corrupted_metadata_checksum_is_stale(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    _publish(owner, binding)
+    plan = owner.plan(binding)
+    assert plan is not None
+    document = json.loads(plan.metadata_path.read_text(encoding="utf-8"))
+    document["facts"]["duration"] = "9/1"
+    plan.metadata_path.write_text(json.dumps(document), encoding="utf-8")
+    assert owner.record(binding).state is ProxyState.STALE
+    assert owner.resolve(binding) is None
+
+
+def test_incomplete_metadata_is_stale_never_ready(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    plan = owner.plan(binding)
+    assert plan is not None
+    plan.target_path.parent.mkdir(parents=True, exist_ok=True)
+    plan.target_path.write_bytes(b"proxy-payload")
+    plan.metadata_path.write_text(
+        json.dumps({"version": 1, "bytes": 13}),
+        encoding="utf-8",
+    )
+    assert owner.record(binding).state is ProxyState.STALE
+    assert owner.resolve(binding) is None
+
+
+def test_truncated_proxy_payload_is_stale_never_wrong_pixels(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    _publish(owner, binding)
+    plan = owner.plan(binding)
+    assert plan is not None
+    plan.target_path.write_bytes(b"x")
+    assert owner.record(binding).state is ProxyState.STALE
+    assert owner.resolve(binding) is None
+
+
+def test_mark_ready_requires_published_metadata(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    plan = owner.plan(binding)
+    assert plan is not None
+    plan.target_path.parent.mkdir(parents=True, exist_ok=True)
+    plan.target_path.write_bytes(b"payload")
+    with pytest.raises(ValueError):
+        owner.mark_ready(binding, plan.target_path)
+
+
+def test_invalidate_drops_only_that_originals_proxies(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    first = _binding(tmp_path)
+    second_original = tmp_path / "second_4k.mp4"
+    second_original.write_bytes(b"second")
+    second = ProxyBinding(second_original, "rev-a", ProxySpec(720))
+    paths = {}
+    for binding in (first, second):
+        _publish(owner, binding, payload=b"payload")
+        plan = owner.plan(binding)
+        assert plan is not None
+        owner.record(binding)
+        paths[binding.key] = plan
+    dropped = owner.invalidate(first.original_path)
+    assert [binding.key for binding in dropped] == [first.key]
+    assert paths[first.key].target_path.exists() is False
+    assert owner.resolve(first) is None
+    assert owner.resolve(second) == paths[second.key].target_path
+
+
+def test_byte_quota_evicts_least_recently_used_proxies(tmp_path: Path) -> None:
+    owner = ProxyMediaOwner(tmp_path / "proxies", byte_quota=10)
+    for index in range(3):
+        original = tmp_path / f"clip_{index}.mp4"
+        original.write_bytes(b"source")
+        binding = ProxyBinding(original, "rev-a", ProxySpec(720))
+        _publish(owner, binding, payload=b"p" * 6)
+    snapshot = owner.snapshot()
+    assert snapshot.entries == 3
+    assert snapshot.byte_quota == 10
+    evicted = owner.enforce_quota()
+    assert evicted >= 1
+    assert owner.snapshot().bytes_used <= owner.byte_quota
+
+
+def test_record_types_are_typed() -> None:
+    with pytest.raises(ValueError):
+        ProxySpec(1080)
+    with pytest.raises(ValueError):
+        ProxySpec(720, gop_frames=PROXY_MAX_GOP_FRAMES + 1)
+    binding = ProxyBinding(Path("C:/media/clip.mp4"), "rev-a", ProxySpec(720))
+    with pytest.raises(ValueError):
+        ProxyRecord(binding, ProxyState.READY)
+    with pytest.raises(ValueError):
+        ProxyRecord(binding, ProxyState.FAILED)
+    with pytest.raises(ValueError):
+        ProxyRecord(binding, ProxyState.READY, Path("x.proxy.mp4"))
+
+
+def test_proxy_owner_never_imports_project_or_app() -> None:
+    import movix.media.proxy as implementation
+
+    source = Path(implementation.__file__).read_text(encoding="utf-8")
+    for forbidden in ("from movix.core", "from movix.app", "import movix.core"):
+        assert forbidden not in source
+
+
+def test_proxy_equivalence_accepts_only_provable_proxies() -> None:
+    original = _facts(width=3840, height=2160)
+    equivalent = _facts(width=1280, height=720)
+    report = compare_proxy_facts(original, equivalent)
+    assert report.compatible is True
+    assert report.mismatches == ()
+    assert report.presentation_start_shift == 0
+
+    # Coded raster, bit depth and codec are free to change; frame count may
+    # differ by the documented single-frame tail tolerance.
+    assert compare_proxy_facts(
+        original,
+        _facts(width=1280, height=720, frame_count=49),
+    ).compatible
+
+    for replacement, reason in (
+        (_facts(width=1280, height=720, duration=Fraction(4)), "duration"),
+        (
+            _facts(
+                width=1280,
+                height=720,
+                display_transform="rotate-90",
+            ),
+            "display_transform",
+        ),
+        (
+            _facts(width=1280, height=720, pixel_aspect_ratio=Fraction(2)),
+            "pixel_aspect_ratio",
+        ),
+        (_facts(width=1280, height=720, frame_count=45), "frame_count"),
+        (
+            _facts(width=1280, height=720, cadence_complete=False),
+            "presentation_pts_not_monotonic",
+        ),
+        (
+            _facts(width=1280, height=720, frame_rate_mode="unknown"),
+            "proxy_cadence_unknown",
+        ),
+        (
+            _facts(width=1280, height=720, color=("bt709", None, None, None)),
+            "color_primaries",
+        ),
+    ):
+        report = compare_proxy_facts(original, replacement)
+        assert report.compatible is False
+        assert reason in report.mismatches
+
+
+def test_proxy_presentation_start_may_be_rebased_to_the_origin() -> None:
+    original = _facts(start=Fraction(1), duration=Fraction(2))
+    rebased = _facts(start=Fraction(0), duration=Fraction(2))
+    report = compare_proxy_facts(original, rebased)
+    assert report.compatible is True
+    assert report.presentation_start_shift == Fraction(-1)
+    shifted = _facts(start=Fraction(2), duration=Fraction(2))
+    assert compare_proxy_facts(original, shifted).compatible is False
+
+
+@pytest.mark.skipif(
+    not PYAV_AVAILABLE,
+    reason='PyAV is not installed; run python -m pip install -e ".[media]"',
+)
+def test_generate_proxy_media_publishes_a_revision_bound_proxy(
+    tmp_path: Path,
+) -> None:
+    import av
+
+    source = FIXTURES / "preview_25fps.mp4"
+    binding = ProxyBinding(
+        source,
+        "rev-a",
+        ProxySpec(720, gop_frames=PROXY_MAX_GOP_FRAMES),
+    )
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    plan = owner.plan(binding)
+    assert plan is not None
+    owner.mark_generating(binding)
+    target = generate_proxy_media(plan)
+    record = owner.mark_ready(binding, target)
+    assert record.state is ProxyState.READY
+    assert owner.resolve(binding) == target
+    assert record.metadata is not None
+    metadata = record.metadata
+    assert metadata.media_revision == "rev-a"
+    assert metadata.spec == binding.spec
+    assert metadata.generator_version == PROXY_GENERATOR_VERSION
+    assert metadata.facts.coded_height == 96  # smaller than the 720p target
+    assert metadata.facts.frame_count == 50
+    assert metadata.facts.duration == Fraction(2)
+    assert metadata.facts.pts_monotonic
+    assert metadata.facts.color_range == metadata.original_facts.color_range
+    assert record.proxy_revision == metadata.proxy_revision
+
+    # The encoded proxy is a real, decodable, editing-friendly file.
+    container = av.open(str(target))
+    try:
+        stream = container.streams.video[0]
+        assert stream.codec_context.name in ("h264", "libx264")
+        keyframe_gaps: list[int] = []
+        index = 0
+        last_keyframe = None
+        for packet in container.demux(stream):
+            if packet.is_keyframe:
+                if last_keyframe is not None:
+                    keyframe_gaps.append(index - last_keyframe)
+                last_keyframe = index
+            index += 1
+        assert index > 0
+        assert all(gap <= PROXY_MAX_GOP_FRAMES for gap in keyframe_gaps)
+    finally:
+        container.close()
+    assert record.byte_size > 0
+
+
+@pytest.mark.skipif(
+    not PYAV_AVAILABLE,
+    reason='PyAV is not installed; run python -m pip install -e ".[media]"',
+)
+def test_cancelled_proxy_generation_keeps_the_original_and_state_failed(
+    tmp_path: Path,
+) -> None:
+    from threading import Event
+
+    source = FIXTURES / "preview_25fps.mp4"
+    binding = ProxyBinding(source, "rev-a", ProxySpec(720))
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    plan = owner.plan(binding)
+    assert plan is not None
+    cancel_event = Event()
+    cancel_event.set()
+    with pytest.raises(ProxyGenerationError) as failure:
+        generate_proxy_media(plan, cancel_event=cancel_event)
+    assert failure.value.code == PROXY_GENERATION_CANCELLED
+    owner.mark_failed(binding, failure.value.code)
+    assert owner.resolve(binding) is None
+    assert plan.target_path.exists() is False
+    assert plan.metadata_path.exists() is False
+    assert binding.original_path.exists() is True
+
+
+@pytest.mark.skipif(
+    not PYAV_AVAILABLE,
+    reason='PyAV is not installed; run python -m pip install -e ".[media]"',
+)
+def test_incompatible_original_facts_publish_nothing(tmp_path: Path) -> None:
+    source = FIXTURES / "preview_25fps.mp4"
+    binding = ProxyBinding(source, "rev-a", ProxySpec(720))
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    plan = owner.plan(binding)
+    assert plan is not None
+    incompatible = _facts(display_transform="rotate-90")
+    with pytest.raises(ProxyGenerationError) as failure:
+        generate_proxy_media(plan, original_facts=incompatible)
+    assert failure.value.code == PROXY_GENERATION_NOT_EQUIVALENT
+    assert plan.target_path.exists() is False
+    assert plan.metadata_path.exists() is False
+    assert owner.record(binding).state is ProxyState.UNAVAILABLE

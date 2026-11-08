@@ -647,3 +647,62 @@ def test_close_drops_pending_scrub_target(
     finally:
         window.close()
         qt_application.processEvents()
+
+
+def test_scrub_coalescing_window_stays_inside_the_bounded_range() -> None:
+    """The merge window must stay 50-80 ms: newest target, no latch.
+
+    Shorter windows re-introduce one generation per pointer sample; longer ones
+    make the newest scrub target visibly late. The value is a private constant of
+    the Preview owner, not Product state.
+    """
+
+    from movix.ui.qt import _workspace_preview
+
+    assert 50 <= _workspace_preview._SCRUB_COALESCE_FLUSH_MS <= 80
+
+
+def test_repeated_direction_changes_only_commit_the_latest_target(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Changing direction repeatedly never replays an abandoned target."""
+
+    window, driver, timeline = _open_window(qt_application, tmp_path)
+    try:
+        session = _current_session(window)
+        before = _project_fingerprint(session)
+        seeks = _count_seeks(window)
+
+        timeline.press_ruler(Time.zero())
+        targets = [
+            Fraction(1, 5),
+            Fraction(2, 5),
+            Fraction(1, 5),
+            Fraction(3, 5),
+            Fraction(1, 5),
+            Fraction(4, 5),
+            Fraction(1, 5),
+        ]
+        for fraction in targets:
+            timeline.move_ruler_pointer_to(Time.seconds(fraction))
+        timeline.release_ruler_pointer()
+
+        # Coalescing bounds the work: one in-flight demand plus merged targets,
+        # never one generation per direction change.
+        assert len(seeks) <= len(targets)
+
+        preview = driver.preview()
+        final = Time.seconds(targets[-1])
+        driver.wait_for(
+            lambda: (
+                preview.position() is not None
+                and abs(preview.position().to_fraction() - final.to_fraction())
+                <= _ONE_FRAME
+            ),
+            description="released scrub to land on the last target",
+            observe=preview.position,
+        )
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)

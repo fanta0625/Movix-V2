@@ -36,6 +36,7 @@ from movix.editing import ProjectEditVersion
 from movix.media import (
     MediaError,
     MediaObservationScope,
+    PreviewFrameCache,
     PreviewVideoCancelToken,
     PreviewVideoDecodeCancelled,
     PreviewVideoSource,
@@ -385,11 +386,27 @@ class _Entry:
 class TransitionHandleOwner:
     """The Workspace's one cancellable handle-decode worker."""
 
-    def __init__(self, *, max_workers: int = 2) -> None:
+    def __init__(
+        self,
+        *,
+        max_workers: int = 2,
+        frame_cache: PreviewFrameCache | None = None,
+    ) -> None:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer")
         if not 1 <= max_workers <= 4:
             raise ValueError("max_workers must be between 1 and 4")
+        if frame_cache is not None and not isinstance(
+            frame_cache, PreviewFrameCache
+        ):
+            raise TypeError(
+                "frame_cache must be a PreviewFrameCache or None"
+            )
+        # Handle verification re-decodes the same exact source frames whenever
+        # a transition is re-confirmed. The cache is revision-bound runtime
+        # state: it is never written to the Project and never read by Export.
+        self._owns_frame_cache = frame_cache is None
+        self._frame_cache = frame_cache or PreviewFrameCache()
         self._lock = RLock()
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
@@ -553,6 +570,14 @@ class TransitionHandleOwner:
                         TransitionHandleFailure.BINDING_MISSING,
                         "The transition source has no confirmed binding",
                     )
+                media_revision = next(
+                    (
+                        revision
+                        for revision in request.media
+                        if revision.asset_id == sample.asset_id
+                    ),
+                    None,
+                )
                 try:
                     session = open_preview_video_session(
                         PreviewVideoSource(
@@ -560,6 +585,12 @@ class TransitionHandleOwner:
                             binding,
                         ),
                         cancel_token=entry.cancel_token,
+                        frame_cache=self._frame_cache,
+                        media_revision=(
+                            None
+                            if media_revision is None
+                            else _handle_cache_revision(media_revision)
+                        ),
                     )
                 except MediaError as error:
                     raise _TransitionHandleError(
@@ -698,6 +729,14 @@ class TransitionHandleOwner:
                 if entry.future is not None and entry.future.cancel():
                     self._release_running_locked()
         self._executor.shutdown(wait=False, cancel_futures=True)
+        if self._owns_frame_cache:
+            self._frame_cache.close()
+
+
+def _handle_cache_revision(revision: TransitionMediaRevision) -> str:
+    """Exact media revision token one handle frame is bound to."""
+
+    return f"{revision.signature!r}|{revision.baseline!r}"
 
 
 class _TransitionHandleError(Exception):

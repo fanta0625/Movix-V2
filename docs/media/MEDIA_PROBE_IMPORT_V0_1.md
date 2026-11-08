@@ -576,3 +576,82 @@ FAILED 对 Preview 仍阻塞）、`tests/app/test_media_validation.py`（重试 
 失败保留编辑）、`tests/ui/test_qt_media_panel_timeline_edit_semantic.py`（显式 Recheck 在移动/Undo
 后仍是同一强制检查、真实文件变化后重新观察）、`tests/ui/test_qt_timeline_resource_runtime.py`
 （播放头 cell 选为 P0）。性能数据由 §10.4 工具产生，属诊断证据而非自动门禁。
+
+## 11. Preview 交互期间的 FULL_SCAN 让位（2026-11-08 交付）
+
+后台完整校验不再是「导入后必然持续跑满」：用户正在 scrub、拖动播放头或播放时，物理解码让位给
+Preview，但证据等级、观察 owner 与事务边界完全不变。
+
+### 11.1 唯一暂停闸门
+
+`movix.media._decode_budget` 的 `BackgroundDecodePause`（`background_decode_pause(reason)`）是进程级、
+可嵌套、可释放的暂停。它与 `InteractiveDecodeLease` 不同：租约只把后台解码压后一个有界窗口，暂停
+在交互期间完全不让后台推进下一次物理解码。
+
+| 消费者 | 交互/暂停期间的行为 | 依据 |
+| --- | --- | --- |
+| `FULL_SCAN`（后台完整校验） | 停在该帧的闸门处，不再解码；释放后从原 decoder 位置继续，证据等级/事务不变 | `_probe_video` 每帧检查暂停状态 |
+| Timeline 预取（P2） | 让位，暂停期间不开始新的解码 | `timeline_filmstrip` 的 prefetch 路径 |
+| Media Panel 代表缩略图 | 让位 | `representative_thumbnail` |
+| Timeline 可见格子（P0/P1） | 不受暂停影响，照常解码交付 | 用户正在看的内容 |
+| Program Preview | 不受暂停影响；它自己持有暂停 | `_WorkspacePreviewRuntime` |
+| 精确转场 handle admission | 仍要求完整证据，不被普通 Preview 跳过 | §9.7 / AV Preview §27 |
+
+### 11.2 不变量
+
+- 暂停不关闭、不取消、不回绕 decoder，也不取消观察任务；释放后同一观察继续。
+- 闸门等待永远同时检查调用方的 `cancel_event`：取消中的 worker 不会永久阻塞，也不会替其他 owner
+  释放暂停。
+- 多标签同时交互为引用计数：最后一个释放才恢复后台工作；关闭标签必然释放该标签持有的暂停。
+- 暂停是运行时状态：不进入 Project、history、dirty、revision、Recovery 或 Project JSON。
+- Media Panel 显式 `Recheck` 仍是 `FULL_SCAN_FAILED` 的唯一重验入口；暂停不改变它的语义。
+- `FULL_SCAN` 仍保留给声明完整证据的消费者（精确转场等），普通 Preview 不再等待它。
+
+### 11.3 代理事实、`verification_paused` 与消费者规则（2026-11-08 交付）
+
+代理是 `movix.media.ProxyMediaOwner` 拥有的运行时派生媒体，不是工程事实：路径、状态、spec 与
+generator version 都不进入 Project/history/dirty/revision/Recovery/Export。它的可用性由**代理文件自身
+再次 probe 并证明与原始媒体等价**决定：
+
+- metadata 必须包含原始 identity/revision、generator version、spec、presentation 起点与映射位移、
+  duration、cadence mode、declared frame rate、frame count、display transform、PAR、
+  primaries/transfer/matrix/range、coded raster、proxy raster、文件大小、metadata checksum 与
+  payload checksum；缺项即 `stale`，绝不当成可用代理。
+- 允许不同：coded raster、bitrate、codec、GOP 结构、尾部一个编辑帧以内的 frame count。
+- 必须一致或可证明映射：presentation 起点（允许 rebase 到资产原点并记录位移）、duration、
+  PTS 单调性（完整 cadence 扫描证明）、time base、display transform、PAR、颜色解释、可消费时间范围。
+- revision identity 只由物理文件事实派生（file identity、size、mtime、每流 time_base/首 PTS/
+  presentation offset/display transform/coded raster/PAR/sample rate/channels）。cadence 与实测 duration
+  属于**证据等级**，provisional → verified 不得表现为新 revision，否则每次完成 `FULL_SCAN` 都会让代理
+  （和在途 Preview 帧）失效。
+
+消费者规则：
+
+| 消费者 | 规则 |
+| --- | --- |
+| Program Preview | 经唯一 `movix.app.RuntimeDecodeSourceResolver` 选择 ORIGINAL/PROXY；不可用/过期/事实不匹配即回退原始，不等待、不阻塞 |
+| Timeline filmstrip | 目前仍只读原始媒体（代理 provenance 接入未完成，见 [Filmstrip §13.4](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)） |
+| Media Panel | 只投影 typed 状态（排队/生成中/READY/失败）与 `verification_paused`，不写 Project |
+| Export / Delivery / Burn-in | 永不读取代理，永远使用原始媒体与其既有 PTS/颜色/质量契约 |
+
+`verification_paused` 是 Media Panel 与 Program Monitor 对「`FULL_SCAN_PENDING` 且
+`BackgroundDecodePause` 生效」的同一只读组合（持久 record、后台暂停、Preview 可用性与代理状态）：
+行状态显示 `Preview available · background verification paused`（zh_CN：预览可用 · 后台校验已暂停），
+tooltip 说明停止播放或拖动后将继续完整校验。它不改证据等级、不取消观察、不写 Project；暂停释放后下一次
+行投影即恢复 `Verifying media`。Program Monitor 的 provisional 舞台徽标用同一组合显示该非阻塞提示，暂停
+释放后经一个有界 idle 窗口（250 ms，一次 deferred 投影，不是轮询或新调度器）恢复 `Verifying media`；
+它只更新徽标文案，不清除当前已接受画面，也不重新提交 decode demand。代理状态同样只是运行时投影
+（`Generating proxy media` / `Proxy media queued` / `Proxy media ready` /
+`Proxy generation failed, using original media`），真实媒体失败等门禁优先于代理状态显示。
+scheduler 的 `READY` 只表示代理文件已验证并可用，**不**表示 resolver 已为该帧选择 `PROXY`：resolver
+仍按需逐次裁决并可能回退原始媒体，因此 Media Panel 的 READY 文案与 tooltip 不宣称当前 Preview 或
+Timeline 正在使用代理；由 resolver 选出代理的层仍可在 Preview/Timeline 内部诊断中看到实际解码源。
+
+### 11.4 证据
+
+`tests/media/test_background_decode_pause.py`、`tests/media/test_timeline_filmstrip.py`
+（可见格不被暂停 / 预取让位 / 卡住租约下仍交付）、
+`tests/ui/test_qt_preview_background_pause_semantic.py`（播放与 scrub 持有暂停、Media Panel 与舞台文案、
+失败不被暂停覆盖、双标签引用计数、关标签必然释放、Project/history/dirty/revision 不变）、
+`tests/ui/test_qt_media_panel_proxy_status.py`（状态组合与四种代理文案），同机 4K 暂停实测见
+[优化计划 §18.7](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#187-同机-4k-实测12-s-4k30-长-gop-合成素材windows)。

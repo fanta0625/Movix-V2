@@ -13,6 +13,7 @@ from movix.core import FrameRate, Time, VideoDisplayTransform, VideoFrameRateMod
 
 from ._decode_budget import (
     apply_background_decode_budget,
+    background_decode_is_paused,
     wait_for_background_decode_turn,
 )
 from .color import VideoColorFacts
@@ -361,9 +362,17 @@ def _probe_video(
                 # The full scan is the longest background decode on the same
                 # file the user is scrubbing: defer one step whenever an
                 # interactive decode is in flight instead of competing with it
-                # for codec threads.
-                if decoded_frame_count % _BACKGROUND_GATE_FRAME_INTERVAL == 0:
-                    wait_for_background_decode_turn()
+                # for codec threads. A live Preview interaction pauses it
+                # outright, and the wait always watches this work's cancel
+                # event so a cancelled scan never blocks on the gate.
+                if (
+                    decoded_frame_count % _BACKGROUND_GATE_FRAME_INTERVAL == 0
+                    or background_decode_is_paused()
+                ):
+                    wait_for_background_decode_turn(
+                        cancel_event=cancel_event
+                    )
+                    _check_cancelled(cancel_event)
                 decoded_frame_count += 1
                 if first_frame_color_values is None:
                     first_frame_color_values = {

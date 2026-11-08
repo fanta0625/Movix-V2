@@ -219,21 +219,93 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
     # the Qt Preview bridge share it.
     coordination_names = {
         "InteractiveDecodeLease",
+        "BackgroundDecodePause",
+        "background_decode_is_paused",
+        "background_decode_pause",
+        "background_decode_pause_depth",
         "decode_priority_snapshot",
         "interactive_decode_priority",
         "wait_for_background_decode_turn",
     }
     assert coordination_names <= set(public_media.__all__)
+    # Runtime-only derived media owners: the revision-bound Preview GOP frame
+    # cache, the proxy owner and the Preview decode backend capability are
+    # public because consumers and Diagnostics read them, but none of them is
+    # Project state or an observation owner.
+    derived_media_names = {
+        "PREVIEW_DECODER_IMPLEMENTATION_VERSION",
+        "DEFAULT_PREVIEW_FRAME_CACHE_BYTES",
+        "DEFAULT_PREVIEW_FRAMES_PER_SOURCE",
+        "PreviewFrameCache",
+        "PreviewFrameCacheKey",
+        "PreviewFrameCacheStats",
+        "PROXY_GENERATOR_VERSION",
+        "PROXY_MAX_GOP_FRAMES",
+        "PROXY_TRIGGER_MIN_PIXELS",
+        "PROXY_FRAME_COUNT_TOLERANCE",
+        "PROXY_GENERATION_CANCELLED",
+        "PROXY_GENERATION_ENCODE_FAILED",
+        "PROXY_GENERATION_NOT_EQUIVALENT",
+        "PROXY_GENERATION_PROBE_FAILED",
+        "PROXY_METADATA_VERSION",
+        "ProxyEquivalence",
+        "ProxyGenerationError",
+        "ProxyMediaFacts",
+        "ProxyMetadata",
+        "build_proxy_metadata",
+        "compare_proxy_facts",
+        "proxy_facts_from_probe",
+        "read_proxy_metadata",
+        "sha256_file",
+        "DEFAULT_PROXY_QUOTA_BYTES",
+        "ProxySpec",
+        "ProxyBinding",
+        "ProxyRecord",
+        "ProxyState",
+        "ProxyGenerationPlan",
+        "ProxyQuotaSnapshot",
+        "ProxyMediaOwner",
+        "proxy_spec_for",
+        "publish_proxy_metadata",
+        "generate_proxy_media",
+        "default_proxy_cache_root",
+        "MIN_HARDWARE_SPEEDUP",
+        "PreviewDecodeBackend",
+        "PreviewHardwareSupport",
+        "PreviewSourceDecodeFacts",
+        "PreviewDecodeMeasurement",
+        "PreviewDecodeCapability",
+        "select_preview_decode_backend",
+        "probe_preview_decode_capability",
+        "available_hardware_decode_devices",
+        "preview_decode_diagnostics",
+    }
+    assert derived_media_names <= set(public_media.__all__)
     # The derived Timeline filmstrip sample quality grade and the derived
     # on-disk cache location are public: consumers must be able to distinguish a
     # temporary borrowed image from exact evidence and to manage the cache.
+    from movix.media import timeline_filmstrip as filmstrip_module
+
     filmstrip_cache_names = {
+        "FILMSTRIP_DECODE_SOURCE_ORIGINAL",
+        "FILMSTRIP_DECODE_SOURCE_PROXY",
+        "FILMSTRIP_PROXY_DECODE_FAILED_REASON",
+        "SampleDecodeFile",
+        "TimelineFilmstripCacheKey",
+        "TimelineFilmstripDecodeBinding",
+        "TimelineFilmstripDecodeSourceKind",
+        "TimelineFilmstripDecodeSourcePort",
         "TimelineFilmstripSampleQuality",
+        "TimelineFilmstripStreamFacts",
         "default_timeline_filmstrip_cache_root",
     }
     assert filmstrip_cache_names <= set(public_media.__all__)
-    assert len(public_media.__all__) == 194
-    assert len(set(public_media.__all__)) == 194
+    for name in filmstrip_cache_names:
+        assert getattr(public_media, name) is getattr(
+            filmstrip_module, name, getattr(public_media, name)
+        )
+    assert len(public_media.__all__) == 253
+    assert len(set(public_media.__all__)) == 253
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)

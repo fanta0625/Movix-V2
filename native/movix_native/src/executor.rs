@@ -71,6 +71,23 @@ pub const MAX_CANVAS_WORKING_BYTES: usize = 192 * 1024 * 1024;
 /// Rows between cooperative cancellation checks during composition.
 const CANVAS_CANCEL_CHECK_ROWS: usize = 16;
 
+/// Largest number of cached decoded frames one video source may occupy.
+pub const MAX_GOP_FRAMES_PER_SOURCE: usize = 64;
+/// Process-wide byte budget of the executor-owned GOP frame cache.
+pub const DEFAULT_GOP_FRAME_CACHE_BYTES: usize = 256 * 1024 * 1024;
+/// Version of the Preview decoded-frame selection/decoding implementation.
+///
+/// Every cached frame is bound to this value, so a change in frame selection,
+/// swizzling or the scaler policy invalidates older pixels instead of mixing
+/// two decoder implementations in one cache.
+pub const DECODER_IMPLEMENTATION_VERSION: u32 = 1;
+/// Colour interpretation identity of the shared Preview scaler.
+///
+/// The decoded RGB24 bytes depend on this policy as much as on the codec, so it
+/// is part of the cache identity: a future colour change must not reuse pixels
+/// produced under the previous interpretation.
+const DECODER_COLOR_IDENTITY: &str = "bt709-limited-to-rgb24-full/bilinear";
+
 /// One resolved video demand derived from the Program execution window.
 ///
 /// The contribution also carries the Core-issued video display transform, so
@@ -105,6 +122,12 @@ pub struct WindowVideoContribution {
     pub opacity: Rational,
     /// Closed Clip blend-mode token (0 normal, 1 multiply, 2 screen, 3 overlay).
     pub blend_mode: u8,
+    /// Which physical file this contribution decodes from: `original` or
+    /// `proxy`.  It is a runtime-only decode-source fact resolved by
+    /// `movix.app`; it never comes from the Project and never changes Program
+    /// semantics.  It is part of the source identity so a proxy frame can never
+    /// be served, promoted or cached for the original (or the reverse).
+    pub decode_source_kind: String,
     /// Core Program canvas raster width in pixels (`ProgramCanvas.width_pixels`).
     pub canvas_width_pixels: i64,
     /// Core Program canvas raster height in pixels (`ProgramCanvas.height_pixels`).
@@ -136,6 +159,7 @@ impl WindowVideoContribution {
             format_stream_id: self.format_stream_id,
             binding_kind: self.binding_kind.clone(),
             source_revision: self.media_revision,
+            decode_source_kind: self.decode_source_kind.clone(),
         }
     }
 }
@@ -148,6 +172,203 @@ pub struct SourceIdentity {
     pub format_stream_id: Option<i64>,
     pub binding_kind: String,
     pub source_revision: i64,
+    /// Runtime decode source kind (`original` or `proxy`).  A different path
+    /// already implies a different session, but the identity states the kind
+    /// explicitly so diagnostics and the frame cache can never conflate them.
+    pub decode_source_kind: String,
+}
+
+/// Exact cache identity of one decoded Preview source frame.
+///
+/// A cached frame is only ever reused for the same physical source (path,
+/// binding, media revision and decode source kind), the same exact demanded
+/// source sample time, the same preview raster scale, the same decoder
+/// implementation version and the same colour interpretation.  No field may be
+/// omitted to improve the hit rate: two frames that differ in any of them are
+/// different pictures.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GopFrameKey {
+    pub source: SourceIdentity,
+    pub source_sample_time: Rational,
+    pub preview_scale: Rational,
+    pub decoder_version: u32,
+    pub color_identity: &'static str,
+}
+
+impl GopFrameKey {
+    fn new(
+        source: SourceIdentity,
+        source_sample_time: Rational,
+        preview_scale: Rational,
+    ) -> Self {
+        GopFrameKey {
+            source,
+            source_sample_time,
+            preview_scale,
+            decoder_version: DECODER_IMPLEMENTATION_VERSION,
+            color_identity: DECODER_COLOR_IDENTITY,
+        }
+    }
+}
+
+/// Diagnostic counters of one executor-owned GOP frame cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GopFrameCacheStats {
+    pub frames: usize,
+    pub bytes: usize,
+    pub hits: u64,
+    pub misses: u64,
+    pub evictions: u64,
+    pub refused: u64,
+}
+
+#[derive(Debug)]
+struct GopFrameEntry {
+    frame: FrameData,
+    byte_size: usize,
+}
+
+/// Bounded LRU cache of decoded source frames owned by the executor.
+///
+/// It exists so a scrub that returns to an already decoded region does not pay
+/// for the same long-GOP seek again.  It is runtime state only: it never enters
+/// the Project, history, revision or Export, and the worker loop owns (and
+/// therefore drops) it, so closing an executor/tab releases every cached frame.
+#[derive(Debug)]
+pub struct GopFrameCache {
+    entries: HashMap<GopFrameKey, GopFrameEntry>,
+    order: VecDeque<GopFrameKey>,
+    bytes: usize,
+    max_bytes: usize,
+    max_frames_per_source: usize,
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+    refused: u64,
+}
+
+impl GopFrameCache {
+    pub fn new(max_bytes: usize, max_frames_per_source: usize) -> Self {
+        GopFrameCache {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            max_bytes,
+            max_frames_per_source,
+            hits: 0,
+            misses: 0,
+            evictions: 0,
+            refused: 0,
+        }
+    }
+
+    /// The cached frame for this exact identity, or `None` (counted as a miss).
+    pub fn lookup(&mut self, key: &GopFrameKey) -> Option<FrameData> {
+        let frame = match self.entries.get(key) {
+            Some(entry) => entry.frame.clone(),
+            None => {
+                self.misses += 1;
+                return None;
+            }
+        };
+        self.order.retain(|existing| existing != key);
+        self.order.push_back(key.clone());
+        self.hits += 1;
+        Some(frame)
+    }
+
+    /// Cache one decoded frame; returns whether it stayed cached.
+    ///
+    /// The stored payload is exactly the bytes the decode path produced, so a
+    /// later hit is byte-identical to a miss of the same demand.
+    pub fn store(&mut self, key: GopFrameKey, frame: &FrameData) -> bool {
+        let byte_size = frame.payload.len();
+        if byte_size > self.max_bytes || byte_size == 0 {
+            self.refused += 1;
+            return false;
+        }
+        if let Some(existing) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(existing.byte_size);
+            self.order.retain(|candidate| candidate != &key);
+        }
+        self.bytes = self.bytes.saturating_add(byte_size);
+        self.entries.insert(
+            key.clone(),
+            GopFrameEntry {
+                frame: frame.clone(),
+                byte_size,
+            },
+        );
+        self.order.push_back(key.clone());
+        self.enforce_per_source(&key.source);
+        self.enforce_byte_budget(&key);
+        self.entries.contains_key(&key)
+    }
+
+    /// Drop every frame of one source (a revision or decode-source change).
+    pub fn discard_source(&mut self, source: &SourceIdentity) {
+        let stale: Vec<GopFrameKey> = self
+            .entries
+            .keys()
+            .filter(|key| &key.source == source)
+            .cloned()
+            .collect();
+        for key in stale {
+            self.remove(&key, false);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
+
+    pub fn stats(&self) -> GopFrameCacheStats {
+        GopFrameCacheStats {
+            frames: self.entries.len(),
+            bytes: self.bytes,
+            hits: self.hits,
+            misses: self.misses,
+            evictions: self.evictions,
+            refused: self.refused,
+        }
+    }
+
+    fn enforce_per_source(&mut self, source: &SourceIdentity) {
+        loop {
+            let source_keys: Vec<GopFrameKey> = self
+                .order
+                .iter()
+                .filter(|key| &key.source == source)
+                .cloned()
+                .collect();
+            if source_keys.len() <= self.max_frames_per_source {
+                return;
+            }
+            self.remove(&source_keys[0], true);
+        }
+    }
+
+    fn enforce_byte_budget(&mut self, keep: &GopFrameKey) {
+        while self.bytes > self.max_bytes {
+            let victim = self.order.iter().find(|key| *key != keep).cloned();
+            let Some(victim) = victim else {
+                return;
+            };
+            self.remove(&victim, true);
+        }
+    }
+
+    fn remove(&mut self, key: &GopFrameKey, count_eviction: bool) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.bytes = self.bytes.saturating_sub(entry.byte_size);
+            if count_eviction {
+                self.evictions += 1;
+            }
+        }
+        self.order.retain(|candidate| candidate != key);
+    }
 }
 
 /// A continuous source-time mapping, independent of Clip presentation parameters.
@@ -270,6 +491,7 @@ impl VideoDemand {
 
 }
 
+#[derive(Debug, Clone)]
 pub struct FrameData {
     pub presentation: Rational,
     pub width: u32,
@@ -1362,6 +1584,16 @@ struct Shared {
     stage_pack: AtomicU64,
     stage_compose: AtomicU64,
     frames_composed: AtomicUsize,
+    /// Diagnostics of the executor-owned GOP frame cache.  The cache itself is
+    /// worker-owned; these atomics only publish its bounded counters.
+    cache_hits: AtomicU64,
+    cache_misses: AtomicU64,
+    cache_evictions: AtomicU64,
+    cache_refused: AtomicU64,
+    cache_bytes: AtomicUsize,
+    cache_frames: AtomicUsize,
+    /// Cumulative explicit seek/flush operations executed by this executor.
+    seek_count: AtomicU64,
 }
 
 /// A live executor worker.  Dropping/closing it stops the worker thread.
@@ -1386,6 +1618,13 @@ impl VideoExecutor {
             stage_pack: AtomicU64::new(0),
             stage_compose: AtomicU64::new(0),
             frames_composed: AtomicUsize::new(0),
+            cache_hits: AtomicU64::new(0),
+            cache_misses: AtomicU64::new(0),
+            cache_evictions: AtomicU64::new(0),
+            cache_refused: AtomicU64::new(0),
+            cache_bytes: AtomicUsize::new(0),
+            cache_frames: AtomicUsize::new(0),
+            seek_count: AtomicU64::new(0),
         });
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || worker_loop(worker_shared));
@@ -1536,6 +1775,41 @@ impl VideoExecutor {
     /// Number of frames this executor composed and delivered.
     pub fn frames_composed(&self) -> usize {
         self.shared.frames_composed.load(Ordering::SeqCst)
+    }
+
+    /// GOP frame cache hits (a decoded source frame answered without a seek).
+    pub fn cache_hits(&self) -> u64 {
+        self.shared.cache_hits.load(Ordering::SeqCst)
+    }
+
+    /// GOP frame cache misses (the exact frame had to be decoded).
+    pub fn cache_misses(&self) -> u64 {
+        self.shared.cache_misses.load(Ordering::SeqCst)
+    }
+
+    /// Frames evicted by the per-source or global byte budget.
+    pub fn cache_evictions(&self) -> u64 {
+        self.shared.cache_evictions.load(Ordering::SeqCst)
+    }
+
+    /// Frames refused because one frame alone exceeded the byte budget.
+    pub fn cache_refused(&self) -> u64 {
+        self.shared.cache_refused.load(Ordering::SeqCst)
+    }
+
+    /// Bytes currently retained by the GOP frame cache.
+    pub fn cache_bytes(&self) -> usize {
+        self.shared.cache_bytes.load(Ordering::SeqCst)
+    }
+
+    /// Frames currently retained by the GOP frame cache.
+    pub fn cache_frames(&self) -> usize {
+        self.shared.cache_frames.load(Ordering::SeqCst)
+    }
+
+    /// Cumulative explicit seek/flush operations this executor executed.
+    pub fn seek_count(&self) -> u64 {
+        self.shared.seek_count.load(Ordering::SeqCst)
     }
 }
 
@@ -1745,6 +2019,13 @@ fn worker_loop(shared: Arc<Shared>) {
     let mut sessions: HashMap<DecodeContextIdentity, VideoSourceSession> = HashMap::new();
     let mut order: VecDeque<DecodeContextIdentity> = VecDeque::new();
     let mut accumulator = Vec::new();
+    // The decoded-frame cache is owned by this worker loop, exactly like the
+    // source sessions: closing the executor (tab close) ends the loop and drops
+    // every cached frame, so no native decoder or cache outlives its tab.
+    let mut frame_cache = GopFrameCache::new(
+        DEFAULT_GOP_FRAME_CACHE_BYTES,
+        MAX_GOP_FRAMES_PER_SOURCE,
+    );
     while let Some(work) = next_work(&shared) {
         let task = match work {
             Work::InlinePromoted(task) => {
@@ -1804,7 +2085,14 @@ fn worker_loop(shared: Arc<Shared>) {
                 task
             }
         };
-        match decode_task(&shared, &mut sessions, &mut order, &task, &mut accumulator) {
+        match decode_task(
+            &shared,
+            &mut sessions,
+            &mut order,
+            &mut frame_cache,
+            &task,
+            &mut accumulator,
+        ) {
             Ok(frame) => {
                 if task.kind.is_authoritative() {
                     push_delivery(
@@ -1878,11 +2166,25 @@ fn worker_loop(shared: Arc<Shared>) {
                 }
             }
         }
+        publish_cache_stats(&shared, &frame_cache);
         let keep = shared.state.lock().unwrap().pinned_sources.clone();
         prune_sessions(&shared, &mut sessions, &mut order, &keep);
     }
     sessions.clear();
+    frame_cache.clear();
+    publish_cache_stats(&shared, &frame_cache);
     shared.retained_sessions.store(0, Ordering::SeqCst);
+}
+
+/// Publish the worker-owned cache counters for the executor's diagnostics.
+fn publish_cache_stats(shared: &Shared, cache: &GopFrameCache) {
+    let stats = cache.stats();
+    shared.cache_hits.store(stats.hits, Ordering::SeqCst);
+    shared.cache_misses.store(stats.misses, Ordering::SeqCst);
+    shared.cache_evictions.store(stats.evictions, Ordering::SeqCst);
+    shared.cache_refused.store(stats.refused, Ordering::SeqCst);
+    shared.cache_bytes.store(stats.bytes, Ordering::SeqCst);
+    shared.cache_frames.store(stats.frames, Ordering::SeqCst);
 }
 
 /// Choose the session to evict when the budget is reached: the oldest entry
@@ -1973,6 +2275,7 @@ fn decode_task(
     shared: &Shared,
     sessions: &mut HashMap<DecodeContextIdentity, VideoSourceSession>,
     order: &mut VecDeque<DecodeContextIdentity>,
+    frame_cache: &mut GopFrameCache,
     task: &Task,
     accumulator: &mut Vec<f64>,
 ) -> Result<FrameData, DecodeError> {
@@ -1995,22 +2298,68 @@ fn decode_task(
         let identity = decode_context(
             layer, task.demand.program_time, task.kind == TaskKind::Prewarm,
         );
-        ensure_session(
-            shared, sessions, order, contribution, &identity, &task_contexts,
-        )?;
-        shared.cancel_flag.store(false, Ordering::SeqCst);
-        // Reset the previous interrupt before a new decode: only a cancel that
-        // arrives after this point may abort it.
-        let session = sessions.get_mut(&identity).expect("session inserted above");
-        session.set_output_scale(task.demand.preview_scale)?;
-        let stage_before = session.stage_nanos();
-        let decode_result = session.decode_native(
+        // The key names the exact demanded source sample time: the session's
+        // selection rule (largest PTS <= target, first frame when the target is
+        // before the stream) is a pure function of the file, so an equal demand
+        // always selects the same frame and a hit is byte-identical to a miss.
+        // A neighbouring frame is never substituted for a different demand.
+        let cache_key = GopFrameKey::new(
+            layer.source_identity(),
             layer.sample_time,
-            task.demand.generation,
-            &mut || composition_cancel(),
-        )?;
-        let stage_after = session.stage_nanos();
-        accumulate_stage(&shared, &stage_before, &stage_after);
+            task.demand.preview_scale,
+        );
+        // A leftover interrupt from the previous in-flight decode must not
+        // cancel this one: only a cancel that arrives after this point may
+        // abort the work, exactly like the decode path below.
+        shared.cancel_flag.store(false, Ordering::SeqCst);
+        if task_should_abort(shared, task) {
+            return Err(DecodeError::Cancelled);
+        }
+        let cached = frame_cache.lookup(&cache_key);
+        let decode_result = match cached {
+            Some(frame) => frame,
+            None => {
+                ensure_session(
+                    shared, sessions, order, contribution, &identity, &task_contexts,
+                )?;
+                shared.cancel_flag.store(false, Ordering::SeqCst);
+                // Reset the previous interrupt before a new decode: only a
+                // cancel that arrives after this point may abort it.
+                let session = sessions
+                    .get_mut(&identity)
+                    .expect("session inserted above");
+                session.set_output_scale(task.demand.preview_scale)?;
+                let stage_before = session.stage_nanos();
+                let seek_before = session.seek_count();
+                let decoded = session.decode_native(
+                    layer.sample_time,
+                    task.demand.generation,
+                    &mut || composition_cancel(),
+                )?;
+                let decoded = FrameData {
+                    presentation: decoded.presentation,
+                    width: decoded.width,
+                    height: decoded.height,
+                    line_size: decoded.line_size,
+                    payload: decoded.payload,
+                };
+                let stage_after = session.stage_nanos();
+                accumulate_stage(&shared, &stage_before, &stage_after);
+                let seeks = session.seek_count().saturating_sub(seek_before);
+                if seeks > 0 {
+                    shared
+                        .seek_count
+                        .fetch_add(seeks as u64, Ordering::SeqCst);
+                }
+                if !composition_cancel() {
+                    // Only a result that still belongs to a live demand may
+                    // enter the cache: a superseded or cancelled decode must
+                    // never publish pixels for a demand nobody asked for.
+                    frame_cache.store(cache_key, &decoded);
+                }
+                decoded
+            }
+        };
         if presentation.is_none() {
             presentation = Some(decode_result.presentation);
         }
@@ -2100,6 +2449,7 @@ mod tests {
             stream_id: "video".to_string(),
             media_path: format!("/media/{asset}.mp4"),
             container_stream_index: 0,
+            decode_source_kind: "original".to_string(),
             format_stream_id: Some(0),
             binding_kind: "video".to_string(),
             media_revision: revision,
@@ -2142,6 +2492,170 @@ mod tests {
             program_time: Rational::new(timeline_num, 25),
             preview_scale: Rational::new(1, 1),
         }
+    }
+
+    fn source(asset: &str, revision: i64, kind: &str) -> SourceIdentity {
+        SourceIdentity {
+            media_path: format!("/media/{asset}.mp4"),
+            container_stream_index: 0,
+            format_stream_id: Some(0),
+            binding_kind: "video".to_string(),
+            source_revision: revision,
+            decode_source_kind: kind.to_string(),
+        }
+    }
+
+    fn cache_key(asset: &str, revision: i64, kind: &str, sample: i64) -> GopFrameKey {
+        GopFrameKey::new(
+            source(asset, revision, kind),
+            Rational::new(sample, 25),
+            Rational::new(1, 1),
+        )
+    }
+
+    #[test]
+    fn gop_cache_hit_returns_the_exact_cached_bytes() {
+        let mut cache = GopFrameCache::new(1024 * 1024, 4);
+        let key = cache_key("a", 1, "original", 0);
+        let decoded = frame(7);
+        assert!(cache.store(key.clone(), &decoded));
+        let hit = cache.lookup(&key).expect("exact identity must hit");
+        assert_eq!(hit.payload, decoded.payload);
+        assert_eq!(hit.presentation, decoded.presentation);
+        assert_eq!(hit.line_size, decoded.line_size);
+        let stats = cache.stats();
+        assert_eq!(stats.hits, 1);
+        assert_eq!(stats.misses, 0);
+        assert_eq!(stats.frames, 1);
+        assert_eq!(stats.bytes, 3);
+    }
+
+    #[test]
+    fn gop_cache_is_isolated_by_source_revision_and_decode_kind() {
+        let mut cache = GopFrameCache::new(1024 * 1024, 4);
+        let original = cache_key("a", 1, "original", 0);
+        assert!(cache.store(original.clone(), &frame(1)));
+        // A newer media revision is a different picture, never a hit.
+        assert!(cache.lookup(&cache_key("a", 2, "original", 0)).is_none());
+        // A proxy frame can never answer an original demand (or the reverse).
+        assert!(cache.lookup(&cache_key("a", 1, "proxy", 0)).is_none());
+        // Another asset is another source.
+        assert!(cache.lookup(&cache_key("b", 1, "original", 0)).is_none());
+        // The exact original identity still hits.
+        assert!(cache.lookup(&original).is_some());
+        let stats = cache.stats();
+        assert_eq!(stats.misses, 3);
+        assert_eq!(stats.hits, 1);
+    }
+
+    #[test]
+    fn gop_cache_is_isolated_by_sample_time_and_raster_scale() {
+        let mut cache = GopFrameCache::new(1024 * 1024, 4);
+        let key = cache_key("a", 1, "original", 0);
+        assert!(cache.store(key.clone(), &frame(1)));
+        assert!(cache.lookup(&cache_key("a", 1, "original", 1)).is_none());
+        let other_scale = GopFrameKey::new(
+            source("a", 1, "original"),
+            Rational::new(0, 1),
+            Rational::new(1, 2),
+        );
+        assert!(cache.lookup(&other_scale).is_none());
+        assert!(cache.lookup(&key).is_some());
+    }
+
+    #[test]
+    fn gop_cache_evicts_the_oldest_frame_to_stay_inside_its_byte_budget() {
+        let mut cache = GopFrameCache::new(6, 64);
+        let first = cache_key("a", 1, "original", 0);
+        let second = cache_key("a", 1, "original", 1);
+        let third = cache_key("a", 1, "original", 2);
+        assert!(cache.store(first.clone(), &frame(1)));
+        assert!(cache.store(second.clone(), &frame(2)));
+        assert!(cache.store(third.clone(), &frame(3)));
+        let stats = cache.stats();
+        assert!(stats.bytes <= 6);
+        assert_eq!(stats.frames, 2);
+        assert!(stats.evictions >= 1);
+        assert!(cache.lookup(&first).is_none());
+        assert!(cache.lookup(&third).is_some());
+    }
+
+    #[test]
+    fn gop_cache_keeps_at_most_the_per_source_frame_limit() {
+        let mut cache = GopFrameCache::new(1024 * 1024, 2);
+        let keys: Vec<GopFrameKey> = (0..4)
+            .map(|index| cache_key("a", 1, "original", index))
+            .collect();
+        for (index, key) in keys.iter().enumerate() {
+            assert!(cache.store(key.clone(), &frame(index as u8)));
+        }
+        let stats = cache.stats();
+        assert_eq!(stats.frames, 2);
+        assert!(cache.lookup(&keys[0]).is_none());
+        assert!(cache.lookup(&keys[3]).is_some());
+        // Another source still gets its own per-source allowance.
+        let other = cache_key("b", 1, "original", 0);
+        assert!(cache.store(other.clone(), &frame(9)));
+        assert_eq!(cache.stats().frames, 3);
+    }
+
+    #[test]
+    fn gop_cache_refuses_a_single_frame_larger_than_its_budget() {
+        let mut cache = GopFrameCache::new(2, 8);
+        let key = cache_key("a", 1, "original", 0);
+        assert!(!cache.store(key.clone(), &frame(1)));
+        let stats = cache.stats();
+        assert_eq!(stats.refused, 1);
+        assert_eq!(stats.frames, 0);
+        assert_eq!(stats.bytes, 0);
+    }
+
+    #[test]
+    fn gop_cache_discard_source_drops_only_that_source() {
+        let mut cache = GopFrameCache::new(1024 * 1024, 8);
+        let proxy = cache_key("a", 1, "proxy", 0);
+        let original = cache_key("a", 1, "original", 0);
+        assert!(cache.store(proxy.clone(), &frame(1)));
+        assert!(cache.store(original.clone(), &frame(2)));
+        cache.discard_source(&source("a", 1, "proxy"));
+        assert!(cache.lookup(&proxy).is_none());
+        assert!(cache.lookup(&original).is_some());
+        cache.clear();
+        assert_eq!(cache.stats().frames, 0);
+        assert_eq!(cache.stats().bytes, 0);
+    }
+
+    #[test]
+    fn gop_cache_revision_change_is_a_new_session_identity() {
+        // Session reuse and cache identity must both move with the revision.
+        let before = demand(1, "a", 0);
+        let mut after = demand(1, "a", 0);
+        after.layers = vec![VideoLayerDemand {
+            contribution: contribution("a", 2),
+            source_time: Rational::new(0, 1),
+            sample_time: Rational::new(0, 1),
+            source_frame: Some(0),
+            source_pixel_aspect: Rational::new(1, 1),
+        }];
+        assert_ne!(
+            before.top_layer().source_identity(),
+            after.top_layer().source_identity()
+        );
+    }
+
+    #[test]
+    fn gop_cache_proxy_and_original_have_distinct_source_identities() {
+        let mut proxy = contribution("a", 1);
+        Arc::get_mut(&mut proxy)
+            .expect("sole owner")
+            .decode_source_kind = "proxy".to_string();
+        let mut contribution_value = (*proxy).clone();
+        contribution_value.decode_source_kind = "proxy".to_string();
+        assert_eq!(contribution_value.decode_source_kind, "proxy");
+        assert_ne!(
+            contribution_value.source_identity(),
+            contribution("a", 1).source_identity()
+        );
     }
 
     fn frame(marker: u8) -> FrameData {
@@ -2206,8 +2720,9 @@ mod tests {
                 state.submit(current, index);
                 state.authoritative.take().unwrap()
             };
+            let mut cache = GopFrameCache::new(DEFAULT_GOP_FRAME_CACHE_BYTES, 8);
             let output = decode_task(
-                &shared, &mut sessions, &mut order, &task, &mut scratch,
+                &shared, &mut sessions, &mut order, &mut cache, &task, &mut scratch,
             ).expect("multi-layer frame");
             assert_eq!(output.payload.len(), 100 * 40 * 3);
             assert_eq!(sessions.len(), 2);
@@ -2240,7 +2755,9 @@ mod tests {
             state.set_prewarm(Some(future));
             state.prewarm.take().unwrap()
         };
-        decode_task(&shared, &mut sessions, &mut order, &warm, &mut scratch).unwrap();
+        let mut cache = GopFrameCache::new(DEFAULT_GOP_FRAME_CACHE_BYTES, 8);
+        decode_task(&shared, &mut sessions, &mut order, &mut cache, &warm, &mut scratch)
+            .unwrap();
         assert_eq!(sessions.len(), 4, "two live and two isolated warm cursors");
         let mut current = demand(1, "a", 8);
         current.layers = [8, 38].into_iter().map(|index| {
@@ -2253,7 +2770,8 @@ mod tests {
             state.submit(current, 8);
             state.authoritative.take().unwrap()
         };
-        decode_task(&shared, &mut sessions, &mut order, &next, &mut scratch).unwrap();
+        decode_task(&shared, &mut sessions, &mut order, &mut cache, &next, &mut scratch)
+            .unwrap();
         let keep: Vec<_> = next.demand.layers.iter().map(|sample| {
             decode_context(sample, next.demand.program_time, false)
         }).collect();
@@ -2768,6 +3286,13 @@ mod tests {
             stage_pack: AtomicU64::new(0),
             stage_compose: AtomicU64::new(0),
             frames_composed: AtomicUsize::new(0),
+            cache_hits: AtomicU64::new(0),
+            cache_misses: AtomicU64::new(0),
+            cache_evictions: AtomicU64::new(0),
+            cache_refused: AtomicU64::new(0),
+            cache_bytes: AtomicUsize::new(0),
+            cache_frames: AtomicUsize::new(0),
+            seek_count: AtomicU64::new(0),
         }
     }
 

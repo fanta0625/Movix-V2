@@ -34,6 +34,7 @@ Timeline 投影与正式入口接线。
 | --- | --- | --- |
 | Clip→source presentation time 映射、conform、display transform、VFR 语义 | `movix.core`（`resolve_clip_video_sample`，与 `resolve_video_at` 共享同一 `_resolve_layer` 实现） | 解码、缓存、UI |
 | 真实解码、派生样本 identity/缓存/失效领域语义、有界 work | `movix.media`（`_frame_sampling` 共享解码、`timeline_filmstrip` owner、`sample_state` 共享状态词汇） | Project、history、Router、Qt |
+| 每个 work 的 ORIGINAL/PROXY 解码源裁决 | `movix.app.RuntimeDecodeSourceResolver`（经 `TimelineFilmstripDecodeSourceAdapter` 注入 `TimelineFilmstripDecodeSourcePort`） | 第二 resolver、第二 decoder 路线、Project 写入 |
 | 每标签 lifecycle、acceptance gate、当前 visible plan、leaf publication | `movix.ui.qt`（`_WorkspaceTimelineResourceRuntime` + `_TimelineQuickAdapter`） | 媒体真相、Project mutation、第二 observation feed |
 | 可绘制几何与 opaque sample token | `movix.ui.viewmodel._timeline_render_projection` 的 immutable envelope | 媒体 path/bytes、decoder、Project 对象、异常 |
 
@@ -52,13 +53,18 @@ Core/Project 对象或 raw exception。
 ```text
 asset_id, stream_id, target, binding, media_revision, revision_signature,
 source_presentation_time(请求时间), presentation_offset, display_transform,
-display_width_pixels, display_height_pixels, implementation_revision
+display_width_pixels, display_height_pixels, implementation_revision,
+stream_facts(观测到的物理流事实，可为 None)
 ```
 
-- 该 identity 同时是**物理 work 去重键**与**内容 cache 键**：同一 Asset/Stream/revision/时间/显示规格的
-  不同 Clip、不同「同源不同 offset」引用共享同一份派生像素。
+- 该 identity 是**物理 work 去重键**与**请求身份**；**派生像素的 cache 键**是
+  `TimelineFilmstripCacheKey(identity, decode_source)`（见 §13.3），其中 `decode_source` 是本次 work
+  解析出的原始/代理 provenance。同一 Asset/Stream/revision/时间/显示规格且**同一解码来源**的不同 Clip、
+  不同「同源不同 offset」引用共享同一份派生像素；原始与代理永不共享。
 - `media_revision` 是**从文件 revision 签名（size/mtime/identity/stream facts）派生的稳定值**，不是 observation batch 的
   单调计数；同一未变文件的重新 observation（例：Project 编辑后的重新接受）不得改变 token。
+- `stream_facts` 是已接受 observation 的媒体侧投影（coded 栅格、PAR、presentation 起点、duration、
+  cadence、display 旋转/镜像、颜色解释）；它是代理等价比对的输入，缺失时不绑定任何代理，样本走原始媒体。
 - `TimelineFilmstripSampleRequest` 在 identity 之上追加 `scope`（tab/session/runtime/project revision/…）与
   `generation`；**接受权与可复用性分离**：cache 命中不等于请求仍有接受权，Qt 侧每次交付仍要校验当前 generation 与当前 plan。
 - `progressive` 默认 `False`；正式 Timeline 为 `True`。渐进订阅可先收到 `PENDING/LOADING` 的
@@ -73,14 +79,15 @@ display_width_pixels, display_height_pixels, implementation_revision
     二者不得混淆：`ACCURATE`/`KEYFRAME_PREVIEW` 的 `origin_identity` 必须为 `None`。
 - 附近复用由请求上的 `nearby_source_tolerance` 显式限额（精确 `Time`，仅渐进订阅可带）：来源必须与目标
   同属一个 source group（Asset/Stream/`media_revision`/binding/revision signature/presentation offset/
-  display transform/派生尺寸/实现版本逐值相同，第二素材、旧 revision 与不兼容颜色解释一律不合格），
-  且 `|Δ source_presentation_time|` 不超过
+  display transform/`stream_facts`/派生尺寸/实现版本/**decode provenance** 逐值相同，第二素材、旧 revision、
+  不兼容颜色解释与另一解码来源一律不合格），且 `|Δ source_presentation_time|` 不超过
   `max(目标网格步长, 来源样本所属计划的网格步长)`。因此一张临时图最多覆盖它自己计划格的宽度，绝不会把
-  远处图片铺满整条胶片带。
+  远处图片铺满整条胶片带，也不会把代理像素当作原始样本的临时图。
 - token 由 identity 的规范 repr 的 SHA-1 前 24 位十六进制派生（`fs-…`），是 leaf 唯一可见的样本身份；token 不泄露 path。
-- 缓存命中还要求 `revision_signature` 与实际文件 stat 一致；解码前后各校验一次 revision（见 §6）。
-- 内存命中、磁盘命中与解码结果共用同一 `identity`；磁盘文件名是其 `repr(identity)` 的 SHA-256，
-  临时图（`KEYFRAME_PREVIEW`/`NEIGHBOUR_PREVIEW`）永不写入磁盘缓存（见 §7）。
+- 缓存命中还要求 `revision_signature`（原始）或已验证派生文件的 stat 身份（代理）与实际文件一致；
+  解码前后各校验一次 revision（见 §6、§13.3）。
+- 内存命中、磁盘命中与解码结果共用同一 `TimelineFilmstripCacheKey`；磁盘文件名是其 `repr(cache_key)`
+  的 SHA-256，临时图（`KEYFRAME_PREVIEW`/`NEIGHBOUR_PREVIEW`）永不写入磁盘缓存（见 §7）。
 
 ## 4. Clip / viewport 到取样位置与 source presentation time
 
@@ -157,7 +164,10 @@ display_width_pixels, display_height_pixels, implementation_revision
   一个 `RLock`；所有 work/cache/subscriber 状态在同一临界区内变更。
 - `subscribe_batch(requests, continuation)` 把同一 stream/offset/transform 组的 miss 合并为**一个 work**，
   一个 decoder 顺序解码；cache 命中立即以 `READY` 交付（fire-and-forget，不阻塞订阅方）。一个 work 内的 identity 按 `source_presentation_time` 升序解码，使前向解码游程可以继续；交付仍逐 subscription 绑定各自 identity 与接受权，与订阅顺序无关。
-- 暖 decoder 复用：owner 保留最多 `max_idle_decoders`（默认 2，可配置为 0 关闭）个已完成 work 的已打开 decoder，按 `VideoSampleSource`（target/binding/revision signature/offset/display transform）索引。下一次同源 work 取用前在该 worker 线程重新验证当前文件 revision 并重绑当前 work 的 cancel port；验证失败或取消中的项直接关闭并新建 decoder，不使 work 失败、不继承上一 work 的取消。owner `close` 关闭全部保留的 decoder。复用不改变样本身份、缓存键或接受权，只减少容器打开与流事实校验次数。
+- **解码源在 work 起点固定**（2026-11-08）：每个 work 在自己的 worker 上解析一次 ORIGINAL/PROXY binding（§13.3），
+  之后整组 identity 都从该文件解码；代理在 work 内解码失败时不是中途切换来源，而是把该 work 的剩余 identity
+  以禁用代理的新一轮运行重新入队（每 work 至多一次，绝不循环），因此不会出现同一格在同一 work 内混用两来源。
+- 暖 decoder 复用：owner 保留最多 `max_idle_decoders`（默认 2，可配置为 0 关闭）个已完成 work 的已打开 decoder，按 `VideoSampleSource`（target/binding/revision signature/offset/display transform/**decode file**）索引（原始与代理因此各自独立、互不复用）。下一次同源 work 取用前在该 worker 线程重新验证当前文件 revision 并重绑当前 work 的 cancel port；验证失败或取消中的项直接关闭并新建 decoder，不使 work 失败、不继承上一 work 的取消。owner `close` 关闭全部保留的 decoder。复用不改变样本身份、缓存键或接受权，只减少容器打开与流事实校验次数。
 - 暖 decoder 的生命周期属于**造成它的观察范围**（2026-11-06 起）：owner 记录每个保留 decoder 最近一次 work 的 `MediaObservationScope` 集合，`close_scope(scope)` 只为该 scope 释放，`close_tab(tab_id)` 释放该标签记录的全部保留 decoder（tab 身份永不复用，因此不会误关其他标签仍在用的 decoder）。被取消/失效的 work（`cancel_event` 已置）**不回填**暖池：否则在标签关闭后到达的收尾 work 会把 decoder 重新放回一个已无消费者的池里。理由与实测：一个 4K 暖 decoder 约占用 170 MiB（codec 线程帧池 + pending/previous 帧），只按数量设上限会让它超出造成它的标签的生命周期；证据见[优化计划 §16](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#16-4k-播放内存调查与修复2026-11-06-交付)。
 - work 按 identity 去重：同一 identity 已在飞行且尚未解码时，新订阅者附着在同一 work 上；已解码则命中 cache。
   附着同时**提升该 work 的秩**：新订阅者要求更高优先级或渐进阶段时，work 改用自己的新 `(phase, priority)`
@@ -242,7 +252,8 @@ display_width_pixels, display_height_pixels, implementation_revision
 
 ## 7. 缓存位置、容量与图片驻留
 
-- **内存 LRU**（`OrderedDict`）按 identity 存 `TimelineFilmstripSampleArtifact`（RGB bytes）。默认
+- **内存 LRU**（`OrderedDict`）按 `TimelineFilmstripCacheKey`（identity + 解码 provenance）存
+  `TimelineFilmstripSampleArtifact`（RGB bytes）。默认
   `max_cache_entries = 2048`、`max_cache_bytes = 64 MiB`；两个上限任一超限即从最旧开始淘汰，单个条目自身超字节预算时同样被淘汰
   （缓存保持有界，不因避免清空而留下超预算项）。`cache_size`/`cache_bytes` 可观察，`clear_cache()` 立即释放。
 - 缓存命中仍需重新校验当前文件 revision（stat + expected baseline）；不匹配时丢弃旧像素并作为 miss 重新解码，
@@ -251,10 +262,10 @@ display_width_pixels, display_height_pixels, implementation_revision
 - **磁盘派生缓存（2026-11-06）**：`<app-data>/Movix/filmstrip`（`MOVIX_FILMSTRIP_CACHE_DIR` 可覆盖，
   不可用即禁用）保存准确样本的 RGB24 像素，跨重启与跨标签复用。它是**可删除、可重建的派生资源**：
   不进入 Project/history/dirty/revision，不参与恢复，删除只需重新解码。
-  - 键 = `sha256(repr(identity))`（含 Asset/Stream/binding/revision signature/`media_revision`/请求时间/
-    presentation offset/display transform/派生尺寸/实现版本），文件内另有 magic、栅格尺寸、payload
-    SHA-256 与**该帧真实 presentation time**；任何一项不符、长度不符或摘要不符都按 miss 处理并删除该文件，
-    绝不把损坏或替换过的文件当作像素来源。
+  - 键 = `sha256(repr(TimelineFilmstripCacheKey(identity, decode_source)))`（含 Asset/Stream/binding/
+    revision signature/`media_revision`/请求时间/presentation offset/display transform/派生尺寸/实现版本，
+    以及 §13.3 的解码 provenance），文件内另有 magic、栅格尺寸、payload SHA-256 与**该帧真实 presentation
+    time**；任何一项不符、长度不符或摘要不符都按 miss 处理并删除该文件，绝不把损坏或替换过的文件当作像素来源。
   - 原子发布：同目录 `.tmp` + `os.replace`；中断只留下可回收的临时文件（超过 1 小时清理）。
   - 有界：默认 256 MiB 总预算（`max_disk_cache_bytes`），超限时按 mtime 最旧优先淘汰；写入后立即收敛。
   - 读写与 revision 复核**只在 owner 的 worker 线程**执行（GUI 线程不接触磁盘）；任何读/写失败只按 miss 处理，
@@ -323,7 +334,8 @@ display_width_pixels, display_height_pixels, implementation_revision
 | move（source mapping 不变） | 单次结构化编辑 | source time 不变、只改 card 位置；像素直接复用并正确对齐 |
 | trim（左侧/右短）/ slip / split | 单次结构化编辑 | 仍落在范围内的 cell 按真实 source mapping 保持 identity 并复用；越界/变化范围重新取样；不承诺全部旧样本保留 |
 | delete / Undo / Redo | 单次结构化编辑 | 删除对象的 card 消失，其 token 不在 plan；缓存可保留但不再被引用，且不复活对象 |
-| Relink / Replace / Reselect | 单次结构化编辑 | 新 revision/binding 进入 identity，旧 token 全部失效并重建 |
+| Relink / Replace / Reselect | 单次结构化编辑 | 新 revision/binding 进入 identity，旧 token 全部失效并重建；同一编辑也让 resolver 丢弃旧代理（原始 revision 变化），旧代理像素与派生文件不再被引用 |
+| 代理 ready / stale / 失败 / 被删除 | 运行时（非工程编辑） | 已显示图片按原 token 保留（不闪黑），新计划解析新 binding：代理可用则用代理，否则回退原始并记录 typed reason；缓存键不同，故不会互相顶替 |
 | 切标签 / 关标签 / 窗口关闭 | session/生命周期 | 先 revoke acceptance，取消 work、清空图片与「最近显示」缓存；迟到交付无接受权；已发布的准确派生文件保留（可删除、可重建） |
 | 派生缓存目录被删除/损坏 | 不变 | 全部按 miss 重新解码；损坏文件在读时删除；不影响工程打开、保存或播放 |
 | Preview / Export 竞争 | 不变 | 派生 work 有界，不阻塞结构编辑或 Save；线程池上限即资源边界 |
@@ -396,7 +408,12 @@ offscreen 通过不升级为正式产品证据。
 - **AI / RAG 上下文**：需要 AI 任务授权与 scope 设计；本轮只提供 identity/时间/来源/失效语义。
 - **变速 / speed mapping**：已由 [Clip 时间映射 Contract](../core/CLIP_TIME_MAPPING_CONTRACT_V0_1.md) 落地。样本身份经 `ResolvedElementSample.source_time` 取得映射后的真实源时刻，恒定变速与定格不需要第二套 identity：速度改变即改变源时刻，旧样本自然失效；定格 Clip 的全部取样点解析到同一持帧。
 - **正式性能阈值与 DPR 矩阵**：需要 Product 锁定设备、负载与 cold/warm 口径后形成正式证据；
-  当前实现只保证有界与 dpr-aware。
+  当前实现只保证有界与 dpr-aware。代理接入后的同机实测见
+  [优化计划 §18.10](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#1810-timeline-代理接入后的同机复测2026-11-08)，
+  它仍是诊断数据，不是物理 present/DPI/RHI 证据。
+- **代理覆盖与回退边界**：代理触发仍只按源栅格（≥4K）；1080p 及以下素材没有代理，也没有代理路径可测。
+  代理 ready 后只影响**新计划**的格子（滚动/缩放/视口变化）；已显示的准确原始图不会为「改用代理」而重新解码，
+  这是刻意的：避免无意义的重复解码与闪烁。
 - **waveform**：属 Audio 范围，使用独立 owner 边界，不复用本文件的 sample identity。
 
 ## 12. 复合 Clip / Element 下的样本身份与映射（`OPEN-087`，技术契约已收口）
@@ -406,7 +423,98 @@ offscreen 通过不升级为正式产品证据。
 - **请求单位**：一次 filmstrip plan 以 **视频 Element** 为单位，而不是 Clip。plan item 携带 `(track_id, clip_id, element_id)` 与私有 request scope；`element_id` 是 sample 归属的最终 oracle，`clip_id` 只用于定位与诊断。
 - **映射入口**：Core `resolve_clip_video_sample(project, clip_id, at)` 由 `resolve_element_video_sample(project, element_id, at)` 取代（名字以实现后 `__all__` 为准）。它对某视频 Element 与节目时间 `t` 计算：先取 Element 绝对有效范围 `[clip.start + clip_range.start, clip.start + clip_range.end)`，未命中即不产生样本；命中时 `source_time = element.source_range.start + (t - element_absolute_start)`，其余 conform/presentation_offset/帧对齐规则与第 4.1 节逐值相同。
 - **取样位置**：cell 网格仍锚定 Asset presentation-time 原点、步长与密度规则不变；但裁剪边界从 `Clip.timeline_range` 改为 Element 的绝对有效范围，因此同一 Clip 内不同视频 Element 各自拥有独立的计划窗口与 partial cell。
-- **identity**：`TimelineFilmstripSampleIdentity` 增加 `element_id`，其余字段不变。同一 Clip 内两个视频 Element 引用同一 Stream 且 `source_range` 相同时，样本 identity 因 `element_id` 不同而不同——这是刻意的：Element 是归属与迟到接受的单位，跨 Element 复用像素会让分离后的迟到结果贴到错误卡片。
+- **identity**（勘误 2026-11-08：`element_id` 未进入 identity，Element 归属由 plan/request 携带；身份字段以 package
+  `__all__` 与 §3 为准）：同一 Clip 内两个视频 Element 引用同一 Stream 且 `source_range` 相同时，样本 identity 相同，
+  接受权由每个 Element 的独立 request/scope 决定。同一 Clip 内两个视频 Element 引用同一 Stream 且 `source_range` 相同时，样本 identity 因 `element_id` 不同而不同——这是刻意的：Element 是归属与迟到接受的单位，跨 Element 复用像素会让分离后的迟到结果贴到错误卡片。
 - **迟到接受**：分离后旧 Clip 不再存在。任何以已消失 `(clip_id, element_id)` 组合交付的样本必须被丢弃；Element ID 在新 Clip 中继续有效且 `source_range`/`clip_range`/`stream_id`/display 规格逐值未变时可继续复用已接受像素。
 - **取消项移除**：第 4.2 节末句“linked A/V 仍是同一 composite card，filmstrip 只由 Video 成员提供”失效。复合 Clip 的 filmstrip 由 `primary_element_id` 命中的视频 Element 提供；没有视频 Element 的 Clip 不产生 filmstrip plan，也不伪造视频缩略图。
 - **反向检查**：plan、identity 与 leaf 中不存在 `linked`/`companion` 成员推导；`resolve_clip_video_sample` 与 timeline resolver 的逐值一致测试改为 Element 级 oracle。
+
+## 13. 与 Preview / FULL_SCAN 的解耦（2026-11-08 交付）
+
+Filmstrip 的取样身份、调度秩、临时图质量与磁盘缓存边界不变；本轮明确并回归它与 Preview、后台完整
+校验的让位关系，避免 4K 交互时三者互相抢解码。
+
+### 13.1 不等待规则
+
+- Timeline 永远不等待 Preview：可见格子不进入 Preview 的请求队列，也不复用 Preview decoder。
+- Timeline 永远不等待 `FULL_SCAN`：可见格子不请求完整证据，媒体准入仍按既有 provisional 规则
+  （可以放置/修剪/显示缩略图，但不声明 verified）。
+- 可见格子（P0/P1）在 `BackgroundDecodePause` 生效或 Preview 持有卡住的 interactive lease 时照常解码
+  交付：用户正在看的内容不被后台让位规则冻结。
+- 预取（P2）是后台工作：交互租约下压后有界让位，暂停期间真正停住，释放后从计划位置继续；它永远不
+  抢在可见窗口之前。
+- 旧视口仍然被撤销、预取格升级为可见格仍然要重新订阅并补齐，规则见 §6/§15；本轮未改变。
+
+### 13.2 缓存边界（不变，明确记录）
+
+- 内存缓存与身份一一对应；identity 自带 `media_revision`、`revision_signature` 与
+  `implementation_revision`，因此 revision 变化或实现版本变化都不会命中旧像素。
+- 临时图（`KEYFRAME_PREVIEW`/`NEIGHBOUR_PREVIEW`）携带 quality、origin identity 与真实 source PTS，
+  从不写准确帧缓存、也从不以 `READY` 交付。
+- 磁盘派生缓存以同一 identity 派生 key（包含 revision 与实现版本），`temp + os.replace` 原子写、
+  头部摘要与尺寸校验、损坏即 miss 并删除、字节配额 + 最久未用淘汰；删除目录只损失重新解码。
+- 关闭标签释放该标签的暖 decoder 与 scope 缓存；其他标签不受影响。
+- 缩略图像素不进入 Project、history、dirty、revision 或 Export。
+
+### 13.3 代理创作的 ACCURATE 样本（2026-11-08 已接入）
+
+Timeline filmstrip 现在与 Preview 共用唯一 `movix.app.RuntimeDecodeSourceResolver`：`movix.media`
+的 filmstrip owner 只接受一个 `TimelineFilmstripDecodeSourcePort`（由
+`movix.app.TimelineFilmstripDecodeSourceAdapter` 实现），不新增第二个 resolver、第二个 decoder owner
+或第二套解码路线。
+
+- **每个 work 解析一次 binding，work 内固定**：`TimelineFilmstripOwner._resolve_decode_source` 在该 work
+  自己的 worker 线程上、产生任何像素之前调用一次；payload checksum 等真实文件 I/O 因此永不在 GUI 线程。
+  binding（`TimelineFilmstripDecodeBinding`）携带 source kind（ORIGINAL/PROXY）、`decode_source_identity`、
+  原始 asset 身份（由 identity 携带）、原始 media revision、stream binding、`raster_scale`、派生尺寸、
+  typed `fallback_reason`，以及代理专属的 proxy revision、`ProxySpec`、generator version 与已验证派生文件
+  （`SampleDecodeFile`：路径、stat 身份、coded 栅格、PAR、presentation 起点、duration、frame rate）。
+  同一 work 内不得在原始与代理之间切换。
+- **代理 ACCURATE 的前提**（缺一即回退，见下）：resolver 返回 `PROXY`，即 metadata 完整、payload checksum
+  正确、代理自身 probe 成功且 facts 与原始等价、PTS 单调、所需 source 时间被覆盖、generator/spec 受支持；
+  发布前 decoder 再证一次派生文件 stat 身份（`ensure_revision_current`）才算「当前 binding 仍有效」。
+  `ACCURATE` 的含义仍是「该 cell 请求的精确 source PTS 的真实像素」，与解码的是原始还是代理无关。
+- **provenance 随结果保留**：`TimelineFilmstripSampleArtifact.decode_source` 携带
+  `TimelineFilmstripDecodeBinding`，对外暴露 `decode_source_kind`、`decode_source_identity`、
+  `proxy_revision`、`cache_key`，并保留 `identity`（请求样本）、`origin_identity`（仅邻近临时图）与
+  `source_presentation_time`（真实 source PTS）。准确性代理图与准确性原始图互不覆盖：QT 侧只在
+  「当前 token + 当前 identity + 当前 revision」全部匹配时原位替换。
+- **缓存身份分离**：内存与磁盘的派生像素键是 `TimelineFilmstripCacheKey(identity, decode_source)`，
+  因而包含 source kind、原始 media revision、proxy revision、proxy spec、generator version、stream
+  binding、source presentation time、`raster_scale`、派生尺寸、实现版本与派生文件 stat 身份。原始与代理
+  永不命中同一条目；代理失效/revision 变化/文件被替换后旧代理 key 自然 miss（并受字节与数量上限约束）。
+  与当前工程 revision 无关的编辑不清空仍然有效的媒体图片。
+- **临时图永不升级**：`KEYFRAME_PREVIEW`/`NEIGHBOUR_PREVIEW` 即使来自代理也保持临时等级，携带同一
+  provenance，且邻近借用要求完全相同 source group（含 decode provenance）。临时图永不写准确缓存。
+- **回退**：proxy `unavailable`/`generating`/`failed`/`stale`、metadata 损坏、checksum 不符、facts 不兼容、
+  原始 revision 变化、代理文件被删除/替换、proxy decoder 打开或解码失败，一律使用 ORIGINAL 并把
+  `fallback_reason` 记入 provenance（resolver 的 typed reason；解码期失败用
+  `FILMSTRIP_PROXY_DECODE_FAILED_REASON = "proxy_decode_failed"`，与
+  `movix.app.DecodeFallbackReason.PROXY_DECODE_FAILED` 同一 token，由测试锁定）。回退不阻塞 Timeline、
+  不产生空白永久等待、不改 Project/history/dirty/revision，迟到代理结果不得覆盖当前原始帧。
+- **不等待**：可见 P0 仍先于其他可见格，临时图铺满仍先于精修，预取仍让位可见窗口与 `FULL_SCAN` 暂停，
+  Preview 不等待 Timeline、Timeline 不等待 Preview 与 `FULL_SCAN`；`_idle_decoders` 现在按
+  「原始/代理文件 + facts」区分暖 decoder，关闭标签仍整体释放。
+- **Export 不变**：Export 从不读取代理，也不经过该 port（见 `tests/export/test_export_original_source_with_proxy.py`）。
+
+诊断：`TimelineFilmstripOwner.decode_source_statistics()` 给出 `proxy_accurate_samples`、
+`original_accurate_samples`、`proxy_preview_samples`、`proxy_fallbacks`、`proxy_decode_failures`、
+`memory_cache_hits`/`disk_cache_hits`/`cache_misses`/`cache_evictions`/`decoder_opens` 与缓存占用，
+供性能与回归区分 ORIGINAL/PROXY 路径。
+
+### 13.4 证据
+
+代理接入（2026-11-08）：`tests/media/test_timeline_filmstrip_proxy.py`（原始/代理永不共享缓存条目、
+准确代理样本 provenance、代理 keyframe 仍是临时图、邻近图不跨解码来源、代理不可读/被替换时回退原始且
+仍交付像素、磁盘 key 隔离）、`tests/app/test_runtime_decode_source.py`（adapter 的 PROXY/原始 binding、
+facts 不兼容、revision 变化、range 覆盖、无 stream facts 不绑定、token 一致性）、
+`tests/ui/test_qt_timeline_filmstrip_proxy_semantic.py`（真实 Workspace：代理解码、生成中仍出图、
+payload 消失后回退、代理 READY 后新视口用代理、关标签释放 work/暖 decoder，且 Project/history/dirty/
+revision 不变）。
+
+`tests/media/test_timeline_filmstrip.py`：`test_visible_filmstrip_cell_still_delivers_while_background_decode_is_paused`、
+`test_prefetch_yields_while_background_decode_is_paused`、
+`test_visible_filmstrip_cell_delivers_while_a_preview_lease_is_stuck`、
+`test_loaded_region_returns_from_cache_without_opening_a_decoder`，以及既有临时图/预取/磁盘缓存/取消矩阵；
+Qt 侧证据见 `tests/ui/test_qt_timeline_filmstrip_*` 与语义 Driver。

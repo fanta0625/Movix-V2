@@ -1,10 +1,15 @@
 # Media Import 与 Timeline Filmstrip 优化计划 v0.1
 
-状态：**PARTIAL（2026-11-06 实测后更新）**：§9–§11 的导入、临时图铺满与调度优化已交付；
+状态：**本轮代理接入与交互优化已交付，整体计划仍为 PARTIAL（2026-11-08 更新）**：
+§9–§11 的导入、临时图铺满与调度优化已交付；
 §12 交付交互优先调度、相邻视口预取与后台解码线程上限（并已勘误其 318 ms/铺满与“播放边界”结论）；
 §13 消除证据确认的合成器与跨语言冗余拷贝、落实全局交互优先协调，并用正式 Preview 路径复测 4K 30 fps；
-§14 收口 1920×1080 工程播放（轴对齐缩放与精确对半内核，compose 12.0 → 5.8–6.2 ms，30 s×6 进程达标）。
-仍未达成的是跨语言共享缓冲协议、原生侧约 8–10 ms 未细分开销与合成器 SIMD。
+§14 收口 1920×1080 工程播放（轴对齐缩放与精确对半内核，compose 12.0 → 5.8–6.2 ms，30 s×6 进程达标）；
+§18 已交付交互期间后台暂停、最新 seek 优先、代理运行时 owner、Preview 与 Timeline 的代理解码源接入，
+以及唯一 Rust `VideoExecutor` 内的主 Preview GOP 帧缓存。Timeline 原始/代理缓存隔离、代理失效回退与
+接入后的 4K 分组同机复测见 §18.10；后台校验暂停与代理就绪文案已按实际运行时状态投影。
+仍未完成的是跨语言共享缓冲协议、原生侧约 8–10 ms 未细分开销与合成器 SIMD；
+物理窗口/DPI/RHI、严格 present 与正式性能门仍为 DEFERRED，同机诊断不代表剪映性能等效。
 本文是开发计划，不改变 `MEDIA_PROBE_IMPORT_V0_1.md`、`TIMELINE_FILMSTRIP_SAMPLING_V0_1.md`
 与 `EXPECTED_MEDIA_BASELINE_V0_1.md` 的已写定契约；已交付项已同步回各自 owner 文档。
 
@@ -1196,3 +1201,243 @@ provisional A/V；区间内属性变化；Core 仍拒绝 provisional 变速）�
 未覆盖：本次未测量正式 4K 素材的 Check→Start 实际节省时间（只以 quick 0.31 s vs FULL_SCAN 50 s 的既有
 基线说明量级），物理窗口/DPI/严格性能证据仍 `DEFERRED`；区间内损坏覆盖几何/像素格式/颜色信号与
 解码失败，单帧级像素级损坏的启发式检测不在范围。
+
+## 18. 4K Preview / Seek / Timeline 缩略图交互优化（2026-11-08 交付）
+
+目标是把 4K 长 GOP 素材的交互拉回剪辑软件的观感：导入后立即可以放入 Timeline、Preview 不等待
+`FULL_SCAN`、拖动只处理最新目标、交互期间后台扫描让位、Timeline 先出临时图再原位精修、回到已加载
+区域直接命中缓存、代理与各项缓存都不改 Project/history/dirty/revision/Export。
+
+### 18.1 交互期间暂停后台解码（唯一暂停闸门）
+
+`movix.media._decode_budget` 新增进程级、可嵌套、可释放的 `BackgroundDecodePause`
+（`background_decode_pause(reason)`，`BackgroundDecodePause.nested()`/`release()`，诊断
+`background_decode_is_paused()`、`background_decode_pause_depth()`、`decode_priority_snapshot()` 中的
+`background_pauses`/`pauses_acquired`/`pause_deferrals`）。它与既有 `InteractiveDecodeLease` 是两个
+不同机制：租约只把后台解码压后一个有界窗口（0.25 s），暂停则在交互期间完全不让后台推进下一次物理
+解码。
+
+- 暂停期间 `FULL_SCAN` 停在当前帧的闸门处不再解码；Timeline 预取（P2）与 Media Panel 代表缩略图同样
+  让位；可见 Timeline 格子与 Program Preview 本身 `respect_pause=False`，用户正在看的内容永不被暂停
+  卡住。
+- 闸门从不关闭、取消或回绕 decoder，也不取消任何观察任务；释放后同一 decoder 从原位置继续。
+- 闸门等待始终同时检查调用方的 `cancel_event`，正在取消的 worker 不会阻塞在闸门上（`_probe_video`
+  每帧检查暂停状态，并在等待返回后立即 `_check_cancelled`）。
+- 暂停是可嵌套的引用计数：多标签同时交互时，只有最后一个释放才恢复后台工作。
+- Preview 的一侧由 `_WorkspacePreviewRuntime` 持有两个 token（scrub、playback），在 scrub
+  start/update/release、播放状态观察、失焦暂停、`close` 与 teardown 处同步；关闭标签必然释放。
+- Media Panel 显式 `Recheck` 仍是唯一重验入口；`FULL_SCAN` 仍保留给精确转场 handle 等声明完整证据的
+  消费者，只是不再阻塞普通 Preview。
+
+### 18.2 最新 seek 优先（沿用既有合并，窗口收口到 50 ms）
+
+既有 `_WorkspacePreviewRuntime` 的 scrub 合并已满足「只保留最新 target、旧请求按 generation/serial
+丢弃、释放提交精确最终 target、不新增第二个 decoder owner」，本轮不重写：合并窗口从 32 ms 收口到
+`_SCRUB_COALESCE_FLUSH_MS = 50`（要求区间 50–80 ms），并补齐方向反复变化与窗口边界的回归。
+释放路径仍是「未提交的最终 target 立即精确提交」，尚无固定 `sleep`。
+
+### 18.3 按源媒体的 GOP 帧缓存
+
+`movix.media.preview_video` 新增 `PreviewFrameCache`（公共类型 `PreviewFrameCacheKey`、
+`PreviewFrameCacheStats`、`DEFAULT_PREVIEW_FRAME_CACHE_BYTES`、`DEFAULT_PREVIEW_FRAMES_PER_SOURCE`、
+`PREVIEW_DECODER_IMPLEMENTATION_VERSION`）：
+
+- 键包含 source identity、media revision、stream binding、presentation PTS、raster scale 与 decoder
+  implementation version；任一不同即为不同画面，没有「近似命中」。
+- 每次命中都重新校验 revision；`declare_source` 的 revision 变化立即丢弃该源全部帧。
+- 旧 generation 的解码结果不得覆盖当前 demand（`store` 拒绝更旧 generation 并计数），命中发放的是
+  该精确 PTS 的原始帧，不改变精确 PTS 语义。
+- 单源上限 `DEFAULT_PREVIEW_FRAMES_PER_SOURCE = 64`，全局字节预算
+  `DEFAULT_PREVIEW_FRAME_CACHE_BYTES = 256 MiB`，超限按全局 LRU 淘汰；关闭标签/owner 即释放。
+- 生产 consumer：`movix.app._transition_admission.TransitionHandleOwner` 的可取消 handle 校验复用同一
+  缓存（绑定 `TransitionMediaRevision` 的 signature+baseline），重复确认转场不再重复长 GOP 解码。
+- 主 Program Preview 的逐层解码仍由唯一 Rust `NativeVideoExecutor` 拥有；本缓存不新建第二 Preview
+  路线，命中/未命中计数可从 `PreviewFrameCache.stats()` 读取。2026-11-08 补充：主 Program Preview 的
+  GOP 帧缓存已归 Rust executor（`GopFrameCache`，键含 source identity、decode source kind、media
+  revision、stream binding、exact source sample time、raster scale、decoder implementation version 与
+  颜色策略；单源 64 帧 / 全局 256 MiB / LRU / executor 关闭即清空），Python 缓存只保留精确转场 handle
+  这一 consumer，不构成第二解码路线。
+
+### 18.4 代理媒体（运行时 owner + Preview 解码源接入，2026-11-08 更新）
+
+`movix.media.proxy` 是唯一运行时代理 owner（`ProxyMediaOwner`/`ProxySpec`/`ProxyBinding`/
+`ProxyRecord`/`ProxyState`/`ProxyGenerationPlan`/`ProxyMediaFacts`/`ProxyMetadata`/
+`ProxyEquivalence`/`generate_proxy_media`/`publish_proxy_metadata`/`read_proxy_metadata`）：
+
+- 触发条件只按源栅格：`PROXY_TRIGGER_MIN_PIXELS = 3840×2160`；首版 720p（显式 540p 回退可选）、
+  H.264、GOP ≤ 15、`PROXY_GENERATOR_VERSION` 变更即失效。
+- 生成顺序固定：临时 payload → close/flush → **重新 probe 代理文件（完整 cadence）** → 临时 metadata →
+  校验 metadata 与 probe 结果并与原始事实等价 → `os.replace` payload → `os.replace` metadata →
+  调用方才置 READY。任一失败删除临时文件、抛 typed `ProxyGenerationError` 并保留原始媒体路径。
+- metadata 记录原始 identity/revision、generator version、spec、presentation 起点与映射位移、duration、
+  cadence mode、declared frame rate、frame count、display transform、PAR、primaries/transfer/matrix/range、
+  coded raster、proxy raster、文件 size、metadata checksum 与 payload checksum。
+- 等价性：coded raster、bitrate、codec、GOP 结构与一个编辑帧以内的尾部 frame count 可以不同；
+  presentation 起点（可 rebase 到资产原点）、duration、PTS 单调性、time base、display transform、PAR、
+  颜色解释与可消费时间范围必须一致（`compare_proxy_facts`）。
+- 绑定原始 media revision + spec + generator version；原始变化 `invalidate()` 立即删除该源代理。
+- 目录有显式字节配额（默认 8 GiB）与 LRU 淘汰；删除目录只损失重新生成。
+- `src/movix/media/proxy.py` 没有任何 Project 依赖：代理路径、状态与参数不进入
+  Project/history/dirty/revision/recovery。
+
+**本轮新增：预览真正改用代理。** 唯一运行时裁决者是 `movix.app.RuntimeDecodeSourceResolver`
+（typed `RuntimeDecodeBinding`、`DecodeSourceKind`、`DecodeSourceDecision`、
+`DecodeFallbackReason`），它只读 Project、fresh observation 与 proxy owner，输出 ORIGINAL 或 PROXY。
+代理只有同时满足 revision 匹配、metadata 完整、payload checksum 正确、代理 probe 成功且事实等价、
+所需时间范围覆盖、generator/spec 受支持时才成为解码源；否则返回 ORIGINAL 并带 typed fallback 原因
+（不阻塞 Preview、不写 Project、不伪装成 READY）。Preview demand 经
+`encode_native_video_layer`/`encode_native_video_demand` 携带 `decode_source_kind` 进入 native
+`SourceIdentity`，因此代理/原始在 session 复用、speculative promotion 与帧缓存中永久隔离。
+
+生成由 `movix.app.ProxyGenerationScheduler` 调度（单飞、默认 1 并行、可取消、随标签关闭回收，
+状态投影 `queued`/`generating`/`ready`/`failed`/`stale`/`cancelled`/`not_proxied`）。生成期间 Preview 与
+Timeline 继续用原始媒体；完成后 `epoch` 变化触发同一 demand 重新提交并平滑切到代理，不闪黑。
+
+**Timeline filmstrip 的代理接入已于 2026-11-08 补齐**（见 §18.10 与
+[Filmstrip §13.3](TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)）：filmstrip owner 通过
+`TimelineFilmstripDecodeSourcePort`/`TimelineFilmstripDecodeSourceAdapter` 消费同一个 resolver，
+每个 work 在 worker 线程解析一次 binding 并在 work 内固定；派生像素键为
+`TimelineFilmstripCacheKey(identity, decode_source)`，原始与代理永不共享缓存条目；代理不可用/生成中/失败/
+过期/事实不兼容/文件被删或替换/解码失败一律回退原始并记录 typed reason。
+
+### 18.5 Timeline 与 Preview / FULL_SCAN 解耦
+
+Filmstrip owner 已有可见窗口优先、预取让位、临时图（`KEYFRAME_PREVIEW`/`NEIGHBOUR_PREVIEW` 携带
+origin identity 与真实 PTS，identity 自带 revision 与 `implementation_revision`）、准确图原位替换与
+有界磁盘缓存（revision+generator key、原子写、摘要校验、字节配额、LRU）。本轮补强的是**交互让位
+规则**与回归：P2 预取在暂停期间真正停住（并在释放后继续），可见格子即使有暂停或卡住的 Preview 租约
+也照常交付，已加载区域重新订阅零 decoder 打开。
+
+### 18.6 硬件解码与软件回退（结论：继续软件）
+
+`movix.media.preview_capability` 新增 `PreviewSourceDecodeFacts`/`PreviewDecodeMeasurement`/
+`PreviewDecodeCapability`/`select_preview_decode_backend`/`probe_preview_decode_capability`/
+`preview_decode_diagnostics`：唯一 Preview decoder owner 的能力选择结果是可诊断的 typed 事实，不新建
+第二解码路径，也不会因为硬解初始化失败而阻塞 Preview（失败一律回退同一 owner 的软件能力）。
+
+- 策略：仅有实测证据的平台（Windows）才可能选硬解；codec 不在 h264/hevc/av1、10-bit 或 HDR、
+  未测量、或实测加速比低于 `MIN_HARDWARE_SPEEDUP = 1.10` 全部保持软件。
+- 同机 4K H.264 实测（本轮 `tools/perf/preview_4k_interaction`，含 Preview 必需的 RGB24 读回）：
+  软件中位 5.75 ms/帧，`d3d11va` 中位 5.95 ms/帧（speedup 0.966），因此保持软件；更早的真实摄像机
+  4K 素材基线同样是硬解 41 ms 对软件 24 ms。逐帧 GPU→CPU 回读使「加速」反而更慢，故不引入硬解后端。
+- `probe_preview_decode_capability` 只做诊断（枚举 PyAV/FFmpeg 可见的 hw devices），不打开 decoder；
+  Export 仍走原有完整质量路径，与本档位无关。
+
+### 18.7 同机 4K 实测（12 s 4K30 长 GOP 合成素材，Windows）
+
+| 指标 | 值 |
+| --- | --- |
+| 快速索引导入（`CadenceProbeMode.NONE`） | 203 ms（之后可立即放入 Timeline，不等待 FULL_SCAN） |
+| 首次 Preview 首帧 | 79 ms |
+| 顺序 Preview 解码 | 中位 34.3 ms / p95 37.0 ms（含 RGB24 转换） |
+| 冷 scrub 精确 seek（长 GOP） | 中位 225 ms / p95 266 ms |
+| 回到已解码区域（GOP cache 命中） | 中位 0.02 ms；本轮 24 次采样命中率 0.833（预算 256 MiB 只装下 10 张全分辨率 4K 帧，逐源 64 帧上限先被字节预算约束） |
+| 交互暂停期间的 FULL_SCAN | 1 s 内未完成、`pause_deferrals=1`，释放后继续并于 2.04 s 完成 |
+| Timeline 首图 / 10 格铺满 | 154 ms / 1103 ms |
+| 代理生成（12 s 4K→720p，GOP 15） | 4.24 s；生成后同一目标首帧 20 ms、顺序 0.86 ms/帧 |
+| Preview 进程峰值工作集（30 帧解码循环） | 703 MB |
+| 软解 vs 硬解 | 5.75 ms vs 5.95 ms（含读回，speedup 0.966）；保持软件 |
+
+测量脚本：`tools/perf/preview_4k_interaction/main.py`，结果写入 `tests/.tmp/<task-id>/report.json`，
+不进入默认 pytest，也不是物理 present/DPI/RHI 证据。
+
+### 18.8 验证
+
+`tests/media/test_background_decode_pause.py`（停住/恢复/嵌套引用计数/取消不阻塞/取消不释放他人 token/
+FULL_SCAN 不推进/取消不被闸门挂住）、`tests/media/test_preview_frame_cache.py`（命中/键差异/revision
+失效/旧 generation 不覆盖/字节与单源上限/关闭释放/真实 native 命中零 decoder/同 GOP 一次打开/跨 GOP
+精确 PTS）、`tests/media/test_proxy_media.py`（触发/revision 与 spec 绑定/typed 状态/元数据与截断检测/
+invalidate 隔离/配额 LRU/真实编码与取消）、`tests/media/test_preview_decode_capability.py`（选择矩阵与
+诊断）、`tests/media/test_timeline_filmstrip.py`（可见格不被暂停/预取让位/卡住租约下仍交付/零 decoder
+回访）、`tests/ui/test_qt_preview_background_pause_semantic.py`（播放与 scrub 持暂停、双标签引用计数、
+关标签必然释放、Project/history/dirty/revision 不变）、
+`tests/ui/test_qt_preview_scrub_coalescing_semantic.py`（窗口 50–80 ms、方向反复变化只提交最新目标）。
+
+Timeline 代理接入（2026-11-08 补测）：`tests/media/test_timeline_filmstrip_proxy.py`（原始/代理缓存隔离、
+provenance、代理临时图仍是临时图、邻近图不跨来源、不可读/被替换代理回退原始仍交付、磁盘 key 隔离、
+两条路径的已加载区域回访零 decoder）、`tests/ui/test_qt_timeline_filmstrip_proxy_semantic.py`（真实 Workspace
+的代理解码、生成中仍出图、payload 消失回退、代理 ready 后新视口用代理、关标签释放 work/暖 decoder，
+Project/history/dirty/revision 不变）；adapter 侧的 PROXY/回退/revision/range 矩阵见
+`tests/app/test_runtime_decode_source.py`。
+
+代理接入与本轮扩写（2026-11-08）：`tests/media/test_proxy_media.py`（facts、metadata 原子发布与损坏检测、
+等价性拒绝、截断、配额、真实编码与取消、facts 不兼容时零发布）、
+`tests/app/test_runtime_decode_source.py`（代理选择与每类 fallback、revision 变化即 STALE、epoch 语义、
+无 Project/Qt 依赖）、`tests/app/test_proxy_generation.py`（排队/生成中/READY/失败/取消/stale、单飞、
+并行上限、resolver 联动）、`tests/ui/test_qt_preview_proxy_source.py`（layer 解编码源、代理不可用时回退、
+GOP cache 命中逐字节一致、source kind/revision/raster scale 隔离、关闭释放）、
+`tests/ui/test_qt_media_panel_proxy_status.py`（暂停与四个代理状态文案）、
+`tests/export/test_export_original_source_with_proxy.py`（Export 始终原始路径、代理模块零引用）；
+原生 `cargo test` 249 passed（含 8 个 GOP cache 用例）。
+
+### 18.9 未完成
+
+- 代理覆盖：触发仍只按源栅格（≥4K）；1080p 及以下素材没有代理路径。540p 回退档仍只有显式入口，
+  没有自动降档策略。
+- 已显示的准确原始缩略图不会因为代理 ready 而重新解码（只有新计划/新格子使用代理）；若 Product 需要
+  「已显示格子也切换代理」，必须为此单独定义重订阅与不闪黑规则。
+- 物理窗口/DPI/RHI、严格 present、真实设备与性能门仍 `DEFERRED`。
+- 跨语言共享缓冲协议、原生侧约 8–10 ms 未细分开销与合成器 SIMD 仍未开始。
+- Timeline 代理路径的正式性能门（目标设备、冷/暖口径、DPR 矩阵）未锁定；§18.10 只是同机诊断。
+
+### 18.10 Timeline 代理接入后的同机复测（2026-11-08）
+
+本轮重新生成了任务临时素材（12 s 3840×2160 / 30 fps / H.264 / keyint 250，`tests/.tmp/timeline-proxy-closeout/fixture/`，
+不是 fixture、不进默认 pytest），用 `tools/perf/preview_4k_interaction` 对**接入后的真实 filmstrip owner**
+分组测量：可见窗口 10 格、cell 96×54、`progressive=True`。
+
+| 行 | 首图 ms | 铺满 ms | 准确精修 ms | decoder opens | 内存/磁盘命中 | provenance |
+| --- | --- | --- | --- | --- | --- | --- |
+| ORIGINAL cold（无磁盘缓存） | 175.6 | 1369.6 | 2122.2 | 1 | 0 / 0 | original |
+| ORIGINAL cache miss（重复冷跑） | 180.7 | 1342.9 | 2112.7 | 1 | 0 / 0 | original |
+| ORIGINAL cache hit（同窗口回访） | 8.8 | 59.9 | 59.9 | 0 | 0 / 10 | original |
+| PROXY cold（代理 ready，无磁盘缓存） | 105.2 | 754.3 | 1038.9 | 1 | 0 / 0 | proxy |
+| PROXY cache miss（重复冷跑） | 96.3 | 744.7 | 1028.2 | 1 | 0 / 0 | proxy |
+| PROXY cache hit（同窗口回访） | 12.9 | 65.2 | 65.2 | 0 | 0 / 10 | proxy |
+| 代理生成中（GENERATING） | 186.1 | 1360.1 | 2130.8 | 1 | 0 / 0 | original（`proxy_generating`） |
+| 代理失效后回退（payload 已删） | 180.7 | 1360.4 | 2085.2 | 1 | 0 / 0 | original（`proxy_unavailable`） |
+| PROXY 冷跑与真实 `FULL_SCAN` 并发 | 97.5 | 777.3 | 1106.6 | 1 | 0 / 0 | proxy |
+| 代理下返回已加载区域（首次，新区间） | 102.2 | 757.9 | 1071.6 | 1 | 0 / 0 | proxy |
+| 代理下返回已加载区域（第二次，同区间） | 18.4 | 62.6 | 62.6 | 0 | 0 / 10 | proxy |
+
+同一次运行的其它口径：
+
+| 指标 | 值 |
+| --- | --- |
+| 代理生成（12 s 4K→720p，GOP 15，真实 `generate_proxy_media`） | 5935.6 ms，8.56 MB |
+| 冷准确 seek（Preview 长 GOP，24 次） | 中位 243.0 ms / p95 296.2 ms |
+| 已解码区域 Preview 回访 | 中位 0.03 ms，命中率 0.833 |
+| Preview 顺序解码（30 帧） | 中位 28.17 ms / p95 32.81 ms，首帧 80.2 ms |
+| 交互暂停期间 `FULL_SCAN` | 1 s 内未完成、`pause_deferrals=1`，释放后 2.34 s 完成 |
+| 本次进程峰值工作集 | 704.3 MB |
+
+结论与边界：
+
+- 代理路径把 Timeline 10 格铺满从 ~1.34 s 降到 ~0.75 s、准确精修从 ~2.12 s 降到 ~1.04 s（同机同素材同窗口），
+  首图从 ~176 ms 降到 ~105 ms；命中缓存后两条路径都只花 60–65 ms。
+- 代理 `GENERATING`、`STALE`/payload 消失时都是**原始路径的同一量级**（1360/2085–2131 ms），没有出现空白等待：
+  回退是同一秒级路径，只是少了代理的加速。
+- 并发的真实 `FULL_SCAN` 不与代理 filmstrip 争到把铺满翻倍（777 vs 754 ms）。
+- Preview 的播放/scrub/paused 口径与上一轮一致（顺序中位 28.17 ms、冷 seek 243 ms、暂停期间 `FULL_SCAN`
+  不推进）；Timeline 的以上行均为 paused（无人持有播放租约）。**没有**测量「播放中 Timeline 铺满」的独立行：
+  该场景下 Timeline 可见格仍不进入 Preview 队列，但本轮未单独采样，因此不作为结论。
+- 这些数字是同一台机器、单次运行的诊断数据：不是物理 present/DPI/RHI、不是目标设备性能门，也不代表 1080p 素材
+  （无代理路径）的表现。
+
+#### 18.10.1 本轮复核的 UI 失败归因（2026-11-08）
+
+`tests/ui/test_qt_workspace_export_runtime.py::test_retry_of_provisional_media_is_admitted_by_the_quick_index`
+（上一轮报告的全量失败项）本轮复核结果：
+
+| 条件 | 结果 |
+| --- | --- |
+| 当前工作区单独运行 5 次 + 再 6 次 | 6/6 通过；5 次批次中有 1 次失败，未捕获堆栈，后续 14 次（含 8 个 CPU 满载进程并发）未复现 |
+| 当前工作区整文件（35 项） | 35 passed |
+| 当前工作区全量 `tests/ui`（2289 项，改动前基线） | 该测试通过；另有 3 项既有负载敏感失败（`test_qt_frame_size_pixels::test_rotated_fill…`、两项 `test_qt_hang_watchdog`） |
+| 当前工作区全量 `tests`（最终代码态） | 6881 passed / 6 skipped，0 failed（含该测试与上述 4 项） |
+| `git archive HEAD` 最小基线副本，同测试单独运行 | 无 native provider 时 5/5 失败（`capability_unsupported`）；补上 native 后失败于 `Active delivery must reach terminal before runtime teardown`，另一次同条件 3/3 通过 |
+| `tests/ui/test_qt_timeline_filmstrip_semantic.py::test_visible_previews_render_while_exact_decode_is_blocked_then_replace` 单独运行 | 当前工作区 3/3 失败、HEAD 副本 3/3 失败，断言同为 `assert entered.is_set()`（提交测试在同一 work 的最后一个临时图交付后立即断言精修已开始，属既有竞态）；全量运行下通过 |
+
+结论：该失败**不是本轮引入**——HEAD 副本在该测试上本身就不稳定/失败，而当前工作区在单跑、整文件、全量三种
+负载下均通过（除一次未捕获堆栈、不可复现的瞬态）。剩余的两个既有负载敏感项（hang watchdog 子进程计时与
+旋转铺满的 Preview/Export 像素差）与本轮代码无关，本轮未修复，保留为既有缺口。

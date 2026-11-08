@@ -20,12 +20,12 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from enum import IntEnum
+from enum import Enum, IntEnum
 from fractions import Fraction
 import hashlib
 from pathlib import Path
 from threading import Event, RLock
-from typing import Callable
+from typing import Callable, Protocol
 from uuid import uuid4
 
 from movix.core import (
@@ -48,6 +48,7 @@ from ._filmstrip_disk_cache import (
 from ._frame_sampling import (
     DecodedVideoSample,
     SampleDecodeCancelled,
+    SampleDecodeFile,
     VideoSampleDecoder,
     VideoSampleSource,
     _ensure_revision,
@@ -56,7 +57,8 @@ from ._frame_sampling import (
     _stat_regular_file,
     resize_rgb_to_cover,
 )
-from .errors import MediaError
+from .errors import MediaError, _media_error
+from .proxy import ProxySpec
 from .observation_owner import MediaObservationScope
 from .sample_state import (
     MediaSampleLifecycle,
@@ -66,6 +68,17 @@ from .sample_state import (
 
 
 TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION = 1
+
+FILMSTRIP_DECODE_SOURCE_ORIGINAL = "original"
+FILMSTRIP_DECODE_SOURCE_PROXY = "proxy"
+"""Decode source kinds of one filmstrip sample (mirrors the resolver)."""
+
+FILMSTRIP_PROXY_DECODE_FAILED_REASON = "proxy_decode_failed"
+"""Fallback reason recorded when a verified proxy could not be decoded.
+
+``movix.app.DecodeFallbackReason.PROXY_DECODE_FAILED`` uses the same token; the
+app adapter verifies it so the vocabulary cannot drift.
+"""
 
 
 class TimelineFilmstripSamplePriority(IntEnum):
@@ -114,6 +127,254 @@ _DEFAULT_DISK_CACHE_BYTES = 256 * 1024 * 1024
 _QUEUE_FULL_FAILURE_CODE = "media_filmstrip_queue_full"
 
 
+class TimelineFilmstripDecodeSourceKind(str, Enum):
+    """Closed vocabulary of the physical file a sample was decoded from."""
+
+    ORIGINAL = FILMSTRIP_DECODE_SOURCE_ORIGINAL
+    PROXY = FILMSTRIP_DECODE_SOURCE_PROXY
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripStreamFacts:
+    """Fresh physical video facts of one observed stream.
+
+    This is the media-side projection of the facts the decode-source resolver
+    verifies a proxy against; the app adapter maps it 1:1 without ``movix.media``
+    depending on ``movix.app``. ``None`` means the consumer did not observe the
+    stream, so no proxy may be bound to it.
+    """
+
+    container_stream_index: int
+    format_stream_id: int | None
+    coded_width_pixels: int
+    coded_height_pixels: int
+    pixel_aspect_ratio: Fraction
+    presentation_start: Time
+    duration: Time | None
+    frame_rate_mode: str
+    declared_frame_rate: Fraction | None
+    display_rotation_degrees_cw: int = 0
+    mirrored_horizontally: bool = False
+    color_primaries: str | None = None
+    color_transfer: str | None = None
+    color_matrix: str | None = None
+    color_range: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.container_stream_index, bool)
+            or not isinstance(self.container_stream_index, int)
+            or self.container_stream_index < 0
+        ):
+            raise ValueError(
+                "container_stream_index must be a non-negative integer"
+            )
+        if self.format_stream_id is not None and (
+            isinstance(self.format_stream_id, bool)
+            or not isinstance(self.format_stream_id, int)
+        ):
+            raise TypeError("format_stream_id must be an integer or None")
+        for name in ("coded_width_pixels", "coded_height_pixels"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer")
+            if value < 1:
+                raise ValueError(f"{name} must be positive")
+        if (
+            not isinstance(self.pixel_aspect_ratio, Fraction)
+            or self.pixel_aspect_ratio <= 0
+        ):
+            raise ValueError("pixel_aspect_ratio must be a positive Fraction")
+        if not isinstance(self.presentation_start, Time):
+            raise TypeError("presentation_start must be a Time")
+        if self.duration is not None and not isinstance(self.duration, Time):
+            raise TypeError("duration must be a Time or None")
+        if self.presentation_start < Time.zero():
+            raise ValueError("presentation_start must be non-negative")
+        if self.frame_rate_mode not in ("constant", "variable", "unknown"):
+            raise ValueError("frame_rate_mode must be a cadence token")
+        if self.declared_frame_rate is not None and (
+            not isinstance(self.declared_frame_rate, Fraction)
+            or self.declared_frame_rate <= 0
+        ):
+            raise ValueError(
+                "declared_frame_rate must be a positive Fraction or None"
+            )
+        if self.display_rotation_degrees_cw not in (0, 90, 180, 270):
+            raise ValueError("display rotation must be 0, 90, 180 or 270")
+        if not isinstance(self.mirrored_horizontally, bool):
+            raise TypeError("mirrored_horizontally must be a boolean")
+        for name in (
+            "color_primaries",
+            "color_transfer",
+            "color_matrix",
+            "color_range",
+        ):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{name} must be a string or None")
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripDecodeBinding:
+    """One fixed decode source of a filmstrip work with full provenance.
+
+    The binding is resolved once per work and never changes inside it: every
+    pixel a work publishes was decoded from exactly this file, with this cached
+    identity. Provenance is part of the sample's cache identity, so ORIGINAL and
+    PROXY pixels can never share a cache entry, and a stale proxy revision can
+    never stand in for the current one.
+
+    ``decode_file`` is ``None`` only for ``ORIGINAL``: the original path is then
+    decoded against its accepted observation baseline (the strongest identity
+    the media already owns). A proxy always carries the verified derived-file
+    descriptor it must be validated against.
+    """
+
+    kind: TimelineFilmstripDecodeSourceKind
+    source_identity: str
+    original_media_revision: str
+    stream_binding: ContainerStreamBinding
+    raster_scale: Fraction
+    derived_width_pixels: int
+    derived_height_pixels: int
+    decode_file: SampleDecodeFile | None = None
+    proxy_revision: str | None = None
+    proxy_spec: ProxySpec | None = None
+    generator_version: int | None = None
+    fallback_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, TimelineFilmstripDecodeSourceKind):
+            raise TypeError(
+                "kind must be a TimelineFilmstripDecodeSourceKind"
+            )
+        _require_identity(self.source_identity, "source_identity")
+        _require_identity(
+            self.original_media_revision, "original_media_revision"
+        )
+        if not isinstance(self.stream_binding, ContainerStreamBinding):
+            raise TypeError("stream_binding must be a ContainerStreamBinding")
+        if not isinstance(self.raster_scale, Fraction):
+            raise TypeError("raster_scale must be a Fraction")
+        if self.raster_scale <= 0 or self.raster_scale > 1:
+            raise ValueError("raster_scale must be in (0, 1]")
+        _require_display_size(
+            self.derived_width_pixels, "derived_width_pixels"
+        )
+        _require_display_size(
+            self.derived_height_pixels, "derived_height_pixels"
+        )
+        if self.decode_file is not None and not isinstance(
+            self.decode_file, SampleDecodeFile
+        ):
+            raise TypeError("decode_file must be a SampleDecodeFile or None")
+        if self.generator_version is not None and (
+            isinstance(self.generator_version, bool)
+            or not isinstance(self.generator_version, int)
+            or self.generator_version < 1
+        ):
+            raise ValueError("generator_version must be a positive integer")
+        if self.kind is TimelineFilmstripDecodeSourceKind.PROXY:
+            if self.decode_file is None:
+                raise ValueError("a proxy binding carries its decode file")
+            if self.fallback_reason is not None:
+                raise ValueError("a proxy binding carries no fallback reason")
+            _require_identity(self.proxy_revision, "proxy_revision")
+            if not isinstance(self.proxy_spec, ProxySpec):
+                raise ValueError("a proxy binding carries its proxy spec")
+            if self.generator_version is None:
+                raise ValueError("a proxy binding carries its generator")
+            if self.generator_version != self.proxy_spec.generator_version:
+                raise ValueError(
+                    "generator_version must equal the proxy spec version"
+                )
+            return
+        if self.decode_file is not None:
+            raise ValueError(
+                "an original binding decodes the original Asset path"
+            )
+        if self.raster_scale != 1:
+            raise ValueError("an original binding has raster_scale 1")
+        for name in ("proxy_revision", "proxy_spec", "generator_version"):
+            if getattr(self, name) is not None:
+                raise ValueError(
+                    f"an original binding carries no {name}"
+                )
+        if self.fallback_reason is not None:
+            _require_identity(self.fallback_reason, "fallback_reason")
+
+    @property
+    def is_proxy(self) -> bool:
+        return self.kind is TimelineFilmstripDecodeSourceKind.PROXY
+
+    @classmethod
+    def original(
+        cls,
+        identity: TimelineFilmstripSampleIdentity,
+        *,
+        fallback_reason: str | None = None,
+    ) -> TimelineFilmstripDecodeBinding:
+        """The provenance of pixels decoded from the original Asset path."""
+
+        return cls(
+            kind=TimelineFilmstripDecodeSourceKind.ORIGINAL,
+            source_identity=(
+                f"original:{identity.asset_id}:{identity.media_revision}"
+            ),
+            original_media_revision=str(identity.media_revision),
+            stream_binding=identity.binding,
+            raster_scale=Fraction(1),
+            derived_width_pixels=identity.display_width_pixels,
+            derived_height_pixels=identity.display_height_pixels,
+            fallback_reason=fallback_reason,
+        )
+
+
+class TimelineFilmstripDecodeSourcePort(Protocol):
+    """Runtime authority that binds one filmstrip work to a decode source.
+
+    Implemented by ``movix.app.RuntimeDecodeSourceResolver``'s adapter; the
+    media owner only ever calls it on a worker thread, once per work, and treats
+    every failure as a typed fallback to the original media.
+    """
+
+    def resolve_filmstrip_decode_source(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+        *,
+        original_path: Path,
+        latest_source_time: Time,
+    ) -> TimelineFilmstripDecodeBinding | None:
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripCacheKey:
+    """Derived-pixel cache identity: the sample plus its decode provenance."""
+
+    identity: TimelineFilmstripSampleIdentity
+    decode_source: TimelineFilmstripDecodeBinding
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.identity, TimelineFilmstripSampleIdentity):
+            raise TypeError("identity must be a sample identity")
+        if not isinstance(
+            self.decode_source, TimelineFilmstripDecodeBinding
+        ):
+            raise TypeError("decode_source must be a decode binding")
+        if (
+            self.decode_source.derived_width_pixels,
+            self.decode_source.derived_height_pixels,
+        ) != (
+            self.identity.display_width_pixels,
+            self.identity.display_height_pixels,
+        ):
+            raise ValueError(
+                "decode provenance must keep the sample display size"
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class TimelineFilmstripSampleIdentity:
     """Cacheable sample identity without any consumer scope or generation.
@@ -135,6 +396,7 @@ class TimelineFilmstripSampleIdentity:
     display_width_pixels: int
     display_height_pixels: int
     implementation_revision: int
+    stream_facts: TimelineFilmstripStreamFacts | None = None
 
     def __post_init__(self) -> None:
         _require_identity(self.asset_id, "asset_id")
@@ -185,6 +447,18 @@ class TimelineFilmstripSampleIdentity:
             raise ValueError(
                 "requested display transform differs from fresh observation"
             )
+        if self.stream_facts is not None:
+            if not isinstance(self.stream_facts, TimelineFilmstripStreamFacts):
+                raise TypeError(
+                    "stream_facts must be TimelineFilmstripStreamFacts or None"
+                )
+            if (
+                self.stream_facts.container_stream_index
+                != self.binding.container_stream_index
+            ):
+                raise ValueError(
+                    "stream facts must describe the bound stream"
+                )
 
     @property
     def source(self) -> VideoSampleSource:
@@ -262,6 +536,7 @@ class TimelineFilmstripSampleArtifact:
         TimelineFilmstripSampleQuality.ACCURATE
     )
     origin_identity: TimelineFilmstripSampleIdentity | None = None
+    decode_source: TimelineFilmstripDecodeBinding | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.quality, TimelineFilmstripSampleQuality):
@@ -288,12 +563,50 @@ class TimelineFilmstripSampleArtifact:
             raise ValueError(
                 "only a neighbour preview carries an origin identity"
             )
+        if self.decode_source is not None and not isinstance(
+            self.decode_source, TimelineFilmstripDecodeBinding
+        ):
+            raise TypeError(
+                "decode_source must be a TimelineFilmstripDecodeBinding or None"
+            )
 
     @property
     def is_preview(self) -> bool:
         """Whether these pixels are a temporary image, not exact evidence."""
 
         return self.quality is not TimelineFilmstripSampleQuality.ACCURATE
+
+    @property
+    def decode_source_kind(self) -> str | None:
+        """Physical source of these pixels (``original``/``proxy``)."""
+
+        if self.decode_source is None:
+            return None
+        return self.decode_source.kind.value
+
+    @property
+    def decode_source_identity(self) -> str | None:
+        return (
+            None
+            if self.decode_source is None
+            else self.decode_source.source_identity
+        )
+
+    @property
+    def proxy_revision(self) -> str | None:
+        return (
+            None
+            if self.decode_source is None
+            else self.decode_source.proxy_revision
+        )
+
+    @property
+    def cache_key(self) -> TimelineFilmstripCacheKey | None:
+        """Cache identity of these pixels, or ``None`` without provenance."""
+
+        if self.decode_source is None:
+            return None
+        return TimelineFilmstripCacheKey(self.identity, self.decode_source)
 
     @property
     def byte_size(self) -> int:
@@ -423,6 +736,12 @@ class _Work:
     preview_complete: bool = False
     progressive: bool = False
     prefetch: bool = False
+    # Fixed once per run, before any pixel is produced: the physical decode
+    # source of every identity this work owes. ``None`` means "not resolved
+    # yet". ``proxy_disabled`` makes the next run resolve the original instead
+    # of retrying a proxy that already failed to produce pixels.
+    decode_source: TimelineFilmstripDecodeBinding | None = None
+    proxy_disabled: bool = False
 
     @property
     def order(self) -> tuple[int, int]:
@@ -445,6 +764,7 @@ class TimelineFilmstripOwner:
         max_idle_decoders: int = _DEFAULT_IDLE_DECODERS,
         disk_cache_directory: Path | None = None,
         max_disk_cache_bytes: int = _DEFAULT_DISK_CACHE_BYTES,
+        decode_source_port: TimelineFilmstripDecodeSourcePort | None = None,
     ) -> None:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer")
@@ -480,6 +800,13 @@ class TimelineFilmstripOwner:
             disk_cache_directory, Path
         ):
             raise TypeError("disk_cache_directory must be a Path or None")
+        if decode_source_port is not None and not hasattr(
+            decode_source_port, "resolve_filmstrip_decode_source"
+        ):
+            raise TypeError(
+                "decode_source_port must implement "
+                "resolve_filmstrip_decode_source"
+            )
         if (
             isinstance(max_disk_cache_bytes, bool)
             or not isinstance(max_disk_cache_bytes, int)
@@ -514,16 +841,25 @@ class TimelineFilmstripOwner:
             set[MediaObservationScope],
         ] = {}
         self._cache: OrderedDict[
-            TimelineFilmstripSampleIdentity,
+            TimelineFilmstripCacheKey,
             TimelineFilmstripSampleArtifact,
         ] = OrderedDict()
         self._cache_bytes = 0
-        # Per source-group index of cached identities, so a neighbour lookup is
-        # bounded by one Asset/Stream/revision/display-size group instead of
-        # scanning the whole LRU for every cell.
+        # Per source-group index of cached keys, so a neighbour lookup is
+        # bounded by one Asset/Stream/revision/decode-source/display-size group
+        # instead of scanning the whole LRU for every cell.
         self._cache_groups: dict[
-            tuple[object, ...], set[TimelineFilmstripSampleIdentity]
+            tuple[object, ...], set[TimelineFilmstripCacheKey]
         ] = {}
+        self._decode_source_port = decode_source_port
+        self._memory_cache_hit_count = 0
+        self._cache_miss_count = 0
+        self._cache_eviction_count = 0
+        self._proxy_sample_count = 0
+        self._original_sample_count = 0
+        self._proxy_preview_count = 0
+        self._proxy_fallback_count = 0
+        self._proxy_decode_failure_count = 0
         self._disk_cache = (
             None
             if disk_cache_directory is None
@@ -676,6 +1012,39 @@ class TimelineFilmstripOwner:
             self._disk_cache_hit_count = 0
             self._disk_cache_write_count = 0
             self._disk_cache_failure_count = 0
+
+    @property
+    def memory_cache_hit_count(self) -> int:
+        """Samples served from the in-memory derived cache (no decode)."""
+
+        with self._lock:
+            return self._memory_cache_hit_count
+
+    @property
+    def proxy_fallback_count(self) -> int:
+        """Works whose proxy could not be used and fell back to the original."""
+
+        with self._lock:
+            return self._proxy_fallback_count
+
+    def decode_source_statistics(self) -> dict[str, int]:
+        """Diagnostic view of decode-source, cache-hit and eviction counters."""
+
+        with self._lock:
+            return {
+                "proxy_accurate_samples": self._proxy_sample_count,
+                "original_accurate_samples": self._original_sample_count,
+                "proxy_preview_samples": self._proxy_preview_count,
+                "proxy_fallbacks": self._proxy_fallback_count,
+                "proxy_decode_failures": self._proxy_decode_failure_count,
+                "memory_cache_hits": self._memory_cache_hit_count,
+                "disk_cache_hits": self._disk_cache_hit_count,
+                "cache_misses": self._cache_miss_count,
+                "cache_evictions": self._cache_eviction_count,
+                "decoder_opens": self._decoder_open_count,
+                "cached_entries": len(self._cache),
+                "cached_bytes": self._cache_bytes,
+            }
 
     def subscribe(
         self,
@@ -844,15 +1213,25 @@ class TimelineFilmstripOwner:
     def _cached_revision_is_current(
         self,
         identity: TimelineFilmstripSampleIdentity,
+        decode_source: TimelineFilmstripDecodeBinding,
     ) -> bool:
         """Re-validate cached pixels against the current file revision.
 
-        This always runs on a bounded worker, never on the caller's thread.
+        This always runs on a bounded worker, never on the caller's thread. A
+        proxy-bound cache entry is only trusted while the derived payload still
+        has the stat identity and stream facts of its verified binding, so a
+        deleted, replaced or re-generated proxy is a natural miss.
         """
 
+        decode_file = decode_source.decode_file
         try:
-            stat_result = _stat_regular_file(_path_from_target(identity.target))
-            _ensure_revision(identity.revision_signature, stat_result)
+            if decode_file is None:
+                stat_result = _stat_regular_file(
+                    _path_from_target(identity.target)
+                )
+                _ensure_revision(identity.revision_signature, stat_result)
+                return True
+            _ensure_decode_file_current(decode_file)
         except Exception:
             return False
         return True
@@ -1130,7 +1509,10 @@ class TimelineFilmstripOwner:
         work_scopes = _work_scopes(work)
         failure_code: str | None = None
         yielded = False
+        proxy_failed = False
         preview_phase = work.progressive and not work.preview_complete
+        decode_source = self._resolve_decode_source(work)
+        source = _source_for_decode_source(work.source, decode_source)
         try:
             if preview_phase:
                 # Fill still-missing cells from nearby accurate cached samples
@@ -1158,22 +1540,42 @@ class TimelineFilmstripOwner:
                     # image of this cell) is already on screen; the exact
                     # refinement below owns the remaining work.
                     continue
-                served = self._serve_cached_sample(work, identity)
+                served = self._serve_cached_sample(
+                    work, identity, decode_source
+                )
                 if served is not None:
                     for callback, delivery in served:
                         _invoke_callback(callback, delivery)
                     continue
                 if decoder is None:
-                    decoder = self._acquire_decoder(
-                        work.source,
-                        work.cancel_event,
-                    )
+                    try:
+                        decoder = self._acquire_decoder(
+                            source,
+                            work.cancel_event,
+                        )
+                    except Exception:
+                        # A verified proxy that cannot even be opened (deleted,
+                        # replaced or undecodable between resolution and use)
+                        # falls back to the original media instead of leaving
+                        # the strip blank. Nothing was published from it, and
+                        # the retry is a fresh work with a fresh binding.
+                        if decode_source.is_proxy:
+                            proxy_failed = True
+                            break
+                        raise
                 # The accepted viewport is what the user is looking at, so its
                 # decode step holds the interactive priority for as long as it
                 # runs; a neighbouring-viewport prefetch is background work and
                 # defers to any interactive decode already in flight.
                 if work.prefetch:
-                    wait_for_background_decode_turn()
+                    # A neighbouring-viewport prefetch is background work: it
+                    # yields to an interactive decode and stays parked while a
+                    # Preview interaction pauses background decode. Visible
+                    # cells the user is looking at never pass through here, so
+                    # a paused verification scan cannot freeze the Timeline.
+                    wait_for_background_decode_turn(
+                        cancel_event=work.cancel_event
+                    )
                 try:
                     with interactive_decode_priority(
                         "timeline_filmstrip_prefetch"
@@ -1195,19 +1597,28 @@ class TimelineFilmstripOwner:
                         # An unavailable sync picture does not decide whether
                         # accurate decoding can succeed. No pixels are invented.
                         continue
+                    if decode_source.is_proxy:
+                        proxy_failed = True
+                        break
                     failure_code = error.code
                     break
                 except Exception:
                     if preview_phase:
                         continue
+                    if decode_source.is_proxy:
+                        proxy_failed = True
+                        break
                     failure_code = "media_decode_failed"
                     break
                 try:
                     # Validate the media revision again before publishing this
                     # sample so a file that changed during decode can never be
-                    # delivered as current evidence.
+                    # delivered as current evidence. For a proxy this re-proves
+                    # the derived payload's stat identity.
                     decoder.ensure_revision_current()
-                    artifact = self._build_artifact(identity, sample, decoder)
+                    artifact = self._build_artifact(
+                        identity, sample, decoder, decode_source
+                    )
                     if preview_phase:
                         artifact = replace(
                             artifact,
@@ -1217,6 +1628,9 @@ class TimelineFilmstripOwner:
                             ),
                         )
                 except MediaError as error:
+                    if decode_source.is_proxy and not preview_phase:
+                        proxy_failed = True
+                        break
                     failure_code = error.code
                     break
                 if not preview_phase:
@@ -1237,7 +1651,7 @@ class TimelineFilmstripOwner:
                     if self._yield_slot_locked(work):
                         yielded = True
                         break
-            decoder_is_reusable = failure_code is None
+            decoder_is_reusable = failure_code is None and not proxy_failed
         except MediaError as error:
             failure_code = error.code
         except (SampleDecodeCancelled, CancelledError):
@@ -1258,7 +1672,7 @@ class TimelineFilmstripOwner:
                 # be closed, and a decoder kept warm then would outlive the tab
                 # that caused it with no consumer left to release it.
                 self._release_decoder(
-                    work.source,
+                    source,
                     decoder,
                     reusable=(
                         decoder_is_reusable and not work.cancel_event.is_set()
@@ -1267,8 +1681,13 @@ class TimelineFilmstripOwner:
                 )
             rescheduled = yielded
             if (
-                not yielded and preview_phase and failure_code is None
+                proxy_failed and not yielded
                 and not work.cancel_event.is_set()
+            ):
+                rescheduled = self._retry_without_proxy(work)
+            if (
+                not rescheduled and not yielded and preview_phase
+                and failure_code is None and not work.cancel_event.is_set()
             ):
                 with self._lock:
                     if (
@@ -1285,6 +1704,89 @@ class TimelineFilmstripOwner:
                 for callback, delivery in self._finish_work(work, failure_code):
                     _invoke_callback(callback, delivery)
 
+    def _resolve_decode_source(
+        self,
+        work: _Work,
+    ) -> TimelineFilmstripDecodeBinding:
+        """Resolve this work's decode binding once, before any pixel exists.
+
+        Runs on the work's own worker thread: checking a proxy payload checksum
+        is real file I/O, so it must never run on the consumer's thread. Every
+        failure (no port, unusable proxy, incompatible facts, an unavailable
+        path, a proxy that already failed inside this work) resolves to the
+        original Asset path with a typed provenance record, so a cell is never
+        left waiting for a proxy that cannot serve it.
+        """
+
+        identity = work.identities[0]
+        latest = max(
+            (
+                item.source_presentation_time
+                for item in work.identities
+            ),
+            default=identity.source_presentation_time,
+        )
+        binding: TimelineFilmstripDecodeBinding | None = None
+        port = self._decode_source_port
+        if port is not None and not work.proxy_disabled:
+            try:
+                binding = port.resolve_filmstrip_decode_source(
+                    identity,
+                    original_path=_path_from_target(identity.target),
+                    latest_source_time=latest,
+                )
+            except Exception:
+                binding = None
+        if binding is not None and not isinstance(
+            binding, TimelineFilmstripDecodeBinding
+        ):
+            binding = None
+        if work.proxy_disabled:
+            binding = None
+            reason = FILMSTRIP_PROXY_DECODE_FAILED_REASON
+        else:
+            reason = None if binding is None else binding.fallback_reason
+        if binding is not None and not _binding_matches_identity(
+            binding, identity
+        ):
+            # A binding for another stream, another derived raster or an
+            # unlabelled derived file can never describe these pixels.
+            binding = None
+        if binding is None:
+            binding = TimelineFilmstripDecodeBinding.original(
+                identity, fallback_reason=reason
+            )
+        work.decode_source = binding
+        if not binding.is_proxy and binding.fallback_reason is not None:
+            with self._lock:
+                self._proxy_fallback_count += 1
+        return binding
+
+    def _retry_without_proxy(self, work: _Work) -> bool:
+        """Re-run this work's remaining cells from the original media.
+
+        The proxy is only retried when it produced nothing at all, and only
+        once: the follow-up run resolves a fresh binding with the proxy
+        disabled, so a broken derived file can never make the Timeline blank
+        and can never alternate between two sources inside one decode run.
+        """
+
+        with self._lock:
+            if work.decode_source is not None and work.decode_source.is_proxy:
+                self._proxy_decode_failure_count += 1
+            work.proxy_disabled = True
+            work.decode_source = None
+            if (
+                self._closed or self._works.get(work.token) is not work
+                or not work.subscribers or work.cancel_event.is_set()
+                or not _has_undecoded(work)
+            ):
+                return False
+            self._running.discard(work.token)
+            self._waiting[work.priority].append(work)
+            self._pump_locked()
+            return True
+
     def _record_preview(
         self, work: _Work, identity: TimelineFilmstripSampleIdentity,
         artifact: TimelineFilmstripSampleArtifact,
@@ -1298,6 +1800,11 @@ class TimelineFilmstripOwner:
             ):
                 return callbacks
             work.previews[identity] = artifact
+            if (
+                artifact.decode_source is not None
+                and artifact.decode_source.is_proxy
+            ):
+                self._proxy_preview_count += 1
             for subscriber in work.subscribers.values():
                 request = subscriber.subscription.request
                 if request.identity != identity or not request.progressive:
@@ -1384,6 +1891,7 @@ class TimelineFilmstripOwner:
         self,
         work: _Work,
         identity: TimelineFilmstripSampleIdentity,
+        decode_source: TimelineFilmstripDecodeBinding,
     ) -> list[
         tuple[
             Callable[[TimelineFilmstripSampleDelivery], None],
@@ -1392,63 +1900,72 @@ class TimelineFilmstripOwner:
     ] | None:
         """Serve one cell from the derived caches or return ``None``.
 
-        Memory first, then the bounded on-disk cache. Both are only trusted
+        Memory first, then the bounded on-disk cache. Both are keyed by the
+        sample identity *plus* the resolved decode provenance, so original and
+        proxy pixels can never serve each other, and both are only trusted
         after the current file revision is re-proven on this worker thread, so
         a changed file can never be served from stale derived pixels. The
         returned list may be empty when the work was revoked meanwhile; that
         still means the cell is resolved and no decoder should run for it.
         """
 
-        cached = self._peek_cached(identity)
+        cache_key = TimelineFilmstripCacheKey(identity, decode_source)
+        cached = self._peek_cached(cache_key)
         if cached is not None:
-            if not self._cached_revision_is_current(identity):
-                self._drop_cached(identity)
+            if not self._cached_revision_is_current(identity, decode_source):
+                self._drop_cached(cache_key)
                 return None
+            with self._lock:
+                self._memory_cache_hit_count += 1
             return self._record_sample(work, identity, cached)
+        with self._lock:
+            self._cache_miss_count += 1
         if self._disk_cache is None:
             return None
-        if not self._cached_revision_is_current(identity):
+        if not self._cached_revision_is_current(identity, decode_source):
             # The file changed or disappeared since it was observed: decode
             # (and fail honestly) instead of trusting a derived file.
             return None
-        restored = self._read_disk_cached(identity)
+        restored = self._read_disk_cached(cache_key)
         if restored is None:
             return None
-        self._store(identity, restored)
+        self._store(cache_key, restored)
         return self._record_sample(work, identity, restored)
 
     def _peek_cached(
         self,
-        identity: TimelineFilmstripSampleIdentity,
+        cache_key: TimelineFilmstripCacheKey,
     ) -> TimelineFilmstripSampleArtifact | None:
         with self._lock:
-            return self._cache.get(identity)
+            return self._cache.get(cache_key)
 
     def _drop_cached(
         self,
-        identity: TimelineFilmstripSampleIdentity,
+        cache_key: TimelineFilmstripCacheKey,
     ) -> None:
         with self._lock:
-            existing = self._cache.pop(identity, None)
+            existing = self._cache.pop(cache_key, None)
             if existing is not None:
                 self._cache_bytes -= existing.byte_size
-                self._discard_group_member(identity)
+                self._discard_group_member(cache_key)
                 if self._cache_bytes < 0:
                     self._cache_bytes = 0
 
     def _nearby_cached_artifact(
         self,
         identity: TimelineFilmstripSampleIdentity,
+        decode_source: TimelineFilmstripDecodeBinding,
         tolerance: Time,
     ) -> TimelineFilmstripSampleArtifact | None:
         """Nearest accurate cached sample of the same source group within reach.
 
         Only the exact same Asset/Stream/revision/presentation offset/display
-        transform/display size group qualifies, so a temporary image can never
-        come from another Asset, an old revision or another colour/display
-        interpretation. The distance is bounded by the caller's exact
-        tolerance (one planned grid step), which keeps one image from being
-        stretched over arbitrary distant cells.
+        transform/display size *and* decode provenance group qualifies, so a
+        temporary image can never come from another Asset, an old revision,
+        another colour/display interpretation or another decode source. The
+        distance is bounded by the caller's exact tolerance (one planned grid
+        step), which keeps one image from being stretched over arbitrary
+        distant cells.
         """
 
         limit = tolerance.to_fraction()
@@ -1456,13 +1973,15 @@ class TimelineFilmstripOwner:
             return None
         target = identity.source_presentation_time.to_fraction()
         with self._lock:
-            members = self._cache_groups.get(_neighbour_group_key(identity))
+            members = self._cache_groups.get(
+                _neighbour_group_key(identity, decode_source)
+            )
             if not members:
                 return None
             best: TimelineFilmstripSampleArtifact | None = None
             best_distance: Fraction | None = None
             for candidate in members:
-                if candidate == identity:
+                if candidate.identity == identity:
                     continue
                 artifact = self._cache.get(candidate)
                 if (
@@ -1472,7 +1991,8 @@ class TimelineFilmstripOwner:
                 ):
                     continue
                 distance = abs(
-                    candidate.source_presentation_time.to_fraction() - target
+                    candidate.identity.source_presentation_time.to_fraction()
+                    - target
                 )
                 if distance > limit:
                     continue
@@ -1504,6 +2024,9 @@ class TimelineFilmstripOwner:
                 TimelineFilmstripSampleDelivery,
             ]
         ] = []
+        decode_source = work.decode_source
+        if decode_source is None:
+            return callbacks
         for identity in work.identities:
             if work.cancel_event.is_set():
                 break
@@ -1512,7 +2035,9 @@ class TimelineFilmstripOwner:
             tolerance = _neighbour_tolerance(work, identity)
             if tolerance is None:
                 continue
-            nearest = self._nearby_cached_artifact(identity, tolerance)
+            nearest = self._nearby_cached_artifact(
+                identity, decode_source, tolerance
+            )
             if nearest is None:
                 continue
             artifact = replace(
@@ -1520,6 +2045,7 @@ class TimelineFilmstripOwner:
                 identity=identity,
                 quality=TimelineFilmstripSampleQuality.NEIGHBOUR_PREVIEW,
                 origin_identity=nearest.identity,
+                decode_source=decode_source,
             )
             work.neighbour_previews.add(identity)
             callbacks.extend(
@@ -1529,22 +2055,30 @@ class TimelineFilmstripOwner:
 
     def _disk_cache_key(
         self,
-        identity: TimelineFilmstripSampleIdentity,
+        cache_key: TimelineFilmstripCacheKey,
     ) -> str:
-        return hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()
+        """Derived-cache key: sample identity plus full decode provenance.
+
+        The key therefore separates original from proxy pixels and every proxy
+        revision/spec/generator from the next, so a stale derived image can
+        never be served for the current decode source.
+        """
+
+        return hashlib.sha256(repr(cache_key).encode("utf-8")).hexdigest()
 
     def _read_disk_cached(
         self,
-        identity: TimelineFilmstripSampleIdentity,
+        cache_key: TimelineFilmstripCacheKey,
     ) -> TimelineFilmstripSampleArtifact | None:
         """Read one accurate sample from the derived disk cache (worker only)."""
 
+        identity = cache_key.identity
         cache = self._disk_cache
         if cache is None:
             return None
         try:
             payload = cache.read(
-                self._disk_cache_key(identity),
+                self._disk_cache_key(cache_key),
                 width=identity.display_width_pixels,
                 height=identity.display_height_pixels,
             )
@@ -1560,6 +2094,7 @@ class TimelineFilmstripOwner:
                 width_pixels=identity.display_width_pixels,
                 height_pixels=identity.display_height_pixels,
                 rgb_bytes=rgb_bytes,
+                decode_source=cache_key.decode_source,
             )
         except (TypeError, ValueError):
             with self._lock:
@@ -1578,12 +2113,18 @@ class TimelineFilmstripOwner:
         cache = self._disk_cache
         if cache is None:
             return
+        decode_source = artifact.decode_source
+        if decode_source is None:
+            # Without provenance the pixels cannot be bound to a decode
+            # source, so they are never published as derived evidence.
+            return
+        cache_key = TimelineFilmstripCacheKey(artifact.identity, decode_source)
         with self._lock:
             if self._closed:
                 return
         try:
             published = cache.write(
-                self._disk_cache_key(artifact.identity),
+                self._disk_cache_key(cache_key),
                 width=artifact.width_pixels,
                 height=artifact.height_pixels,
                 rgb_bytes=artifact.rgb_bytes,
@@ -1603,6 +2144,7 @@ class TimelineFilmstripOwner:
         identity: TimelineFilmstripSampleIdentity,
         sample: DecodedVideoSample,
         decoder: VideoSampleDecoder,
+        decode_source: TimelineFilmstripDecodeBinding,
     ) -> TimelineFilmstripSampleArtifact:
         resized, width, height = resize_rgb_to_cover(
             sample.rgb_bytes,
@@ -1620,6 +2162,7 @@ class TimelineFilmstripOwner:
             width_pixels=width,
             height_pixels=height,
             rgb_bytes=resized,
+            decode_source=decode_source,
         )
 
     def _record_sample(
@@ -1643,7 +2186,16 @@ class TimelineFilmstripOwner:
                 return callbacks
             work.decoded.add(identity)
             work.previews.pop(identity, None)
-            self._store(identity, artifact)
+            decode_source = artifact.decode_source
+            if decode_source is not None:
+                self._store(
+                    TimelineFilmstripCacheKey(identity, decode_source),
+                    artifact,
+                )
+                if decode_source.is_proxy:
+                    self._proxy_sample_count += 1
+                else:
+                    self._original_sample_count += 1
             for subscription_id, subscriber in tuple(
                 work.subscribers.items()
             ):
@@ -1715,39 +2267,45 @@ class TimelineFilmstripOwner:
 
     def _store(
         self,
-        identity: TimelineFilmstripSampleIdentity,
+        cache_key: TimelineFilmstripCacheKey,
         artifact: TimelineFilmstripSampleArtifact,
     ) -> None:
-        existing = self._cache.pop(identity, None)
+        existing = self._cache.pop(cache_key, None)
         if existing is not None:
             self._cache_bytes -= existing.byte_size
-            self._discard_group_member(identity)
-        self._cache[identity] = artifact
+            self._discard_group_member(cache_key)
+        self._cache[cache_key] = artifact
         self._cache_groups.setdefault(
-            _neighbour_group_key(identity), set()
-        ).add(identity)
+            _neighbour_group_key(
+                cache_key.identity, cache_key.decode_source
+            ),
+            set(),
+        ).add(cache_key)
         self._cache_bytes += artifact.byte_size
         while (
             len(self._cache) > self._max_cache_entries
             or self._cache_bytes > self._max_cache_bytes
         ):
-            evicted_identity, evicted = self._cache.popitem(last=False)
+            evicted_key, evicted = self._cache.popitem(last=False)
+            self._cache_eviction_count += 1
             self._cache_bytes -= evicted.byte_size
-            self._discard_group_member(evicted_identity)
+            self._discard_group_member(evicted_key)
         if self._cache_bytes < 0:
             self._cache_bytes = 0
 
     def _discard_group_member(
         self,
-        identity: TimelineFilmstripSampleIdentity,
+        cache_key: TimelineFilmstripCacheKey,
     ) -> None:
-        """Drop one identity from the neighbour index (caller holds the lock)."""
+        """Drop one key from the neighbour index (caller holds the lock)."""
 
-        key = _neighbour_group_key(identity)
+        key = _neighbour_group_key(
+            cache_key.identity, cache_key.decode_source
+        )
         members = self._cache_groups.get(key)
         if members is None:
             return
-        members.discard(identity)
+        members.discard(cache_key)
         if not members:
             self._cache_groups.pop(key, None)
 
@@ -1900,32 +2458,127 @@ def _has_undecoded(work: _Work) -> bool:
 def _group_key(
     identity: TimelineFilmstripSampleIdentity,
 ) -> tuple[object, ...]:
+    """Source group one decode run may serve in one work.
+
+    Everything that decides the resolved decode source and the derived raster
+    is part of the group, so one work can never mix two provenance records or
+    two display sizes: Asset identity, bound stream, file revision, the facts a
+    proxy is verified against, presentation mapping, display transform and the
+    planned cell size.
+    """
+
     return (
+        identity.asset_id,
         identity.target,
         identity.binding,
         identity.revision_signature,
+        identity.stream_facts,
         identity.presentation_offset,
         identity.display_transform,
+        identity.display_width_pixels,
+        identity.display_height_pixels,
     )
 
 
 def _neighbour_group_key(
     identity: TimelineFilmstripSampleIdentity,
+    decode_source: TimelineFilmstripDecodeBinding,
 ) -> tuple[object, ...]:
     """Source group a temporary neighbour image may be borrowed from.
 
-    It is the decode/group key plus the exact derived raster size and sample
-    implementation revision: pixels of another Asset, another revision, another
-    colour/display interpretation or an incompatible raster size never qualify.
+    It is the decode/group key plus the exact file revision, the resolved decode
+    provenance and the sample implementation revision: pixels of another Asset,
+    another revision, another colour/display interpretation, another decode
+    source or an incompatible raster size never qualify.
     """
 
     return (
         *_group_key(identity),
         identity.media_revision,
+        identity.implementation_revision,
+        _decode_source_key(decode_source),
+    )
+
+
+def _binding_matches_identity(
+    binding: TimelineFilmstripDecodeBinding,
+    identity: TimelineFilmstripSampleIdentity,
+) -> bool:
+    """Whether a resolved binding can describe this exact sample request."""
+
+    if binding.stream_binding != identity.binding:
+        return False
+    if (
+        binding.derived_width_pixels,
+        binding.derived_height_pixels,
+    ) != (
         identity.display_width_pixels,
         identity.display_height_pixels,
-        identity.implementation_revision,
+    ):
+        return False
+    decode_file = binding.decode_file
+    return decode_file is None or decode_file.kind == FILMSTRIP_DECODE_SOURCE_PROXY
+
+
+def _decode_source_key(
+    decode_source: TimelineFilmstripDecodeBinding,
+) -> tuple[object, ...]:
+    """Everything that makes two decode sources physically different."""
+
+    return (
+        decode_source.kind,
+        decode_source.source_identity,
+        decode_source.original_media_revision,
+        decode_source.proxy_revision,
+        (
+            None
+            if decode_source.proxy_spec is None
+            else decode_source.proxy_spec.identity
+        ),
+        decode_source.generator_version,
+        decode_source.raster_scale,
+        decode_source.derived_width_pixels,
+        decode_source.derived_height_pixels,
+        decode_source.fallback_reason,
+        (
+            None
+            if decode_source.decode_file is None
+            else (
+                str(decode_source.decode_file.path),
+                decode_source.decode_file.byte_size,
+                decode_source.decode_file.modified_time_ns,
+            )
+        ),
     )
+
+
+def _source_for_decode_source(
+    source: VideoSampleSource,
+    decode_source: TimelineFilmstripDecodeBinding,
+) -> VideoSampleSource:
+    """The physical source this work decodes from (original or verified proxy).
+
+    The original Asset target and its accepted revision baseline stay the
+    engineering identity of the media; only the file the decoder opens changes.
+    """
+
+    if decode_source.decode_file is None:
+        return source
+    return replace(source, decode_file=decode_source.decode_file)
+
+
+def _ensure_decode_file_current(decode_file: SampleDecodeFile) -> None:
+    """Re-prove that a verified derived payload still has its stat identity."""
+
+    stat_result = _stat_regular_file(decode_file.path)
+    if (
+        stat_result.st_size != decode_file.byte_size
+        or stat_result.st_mtime_ns != decode_file.modified_time_ns
+    ):
+        raise _media_error(
+            "media_revision_changed",
+            "Derived decode file differs from the verified binding",
+        )
 
 
 def _neighbour_tolerance(
@@ -1968,7 +2621,11 @@ def _require_neighbour_origin(
         raise ValueError(
             "neighbour preview must record the origin frame time"
         )
-    if _neighbour_group_key(origin) != _neighbour_group_key(artifact.identity):
+    if artifact.decode_source is None:
+        raise ValueError("neighbour preview requires decode provenance")
+    if _neighbour_group_key(origin, artifact.decode_source) != (
+        _neighbour_group_key(artifact.identity, artifact.decode_source)
+    ):
         raise ValueError(
             "neighbour preview must share the sample source group"
         )
@@ -2050,7 +2707,14 @@ def _require_display_size(value: object, name: str) -> None:
 
 
 __all__ = [
+    "FILMSTRIP_DECODE_SOURCE_ORIGINAL",
+    "FILMSTRIP_DECODE_SOURCE_PROXY",
+    "FILMSTRIP_PROXY_DECODE_FAILED_REASON",
     "TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION",
+    "TimelineFilmstripCacheKey",
+    "TimelineFilmstripDecodeBinding",
+    "TimelineFilmstripDecodeSourceKind",
+    "TimelineFilmstripDecodeSourcePort",
     "TimelineFilmstripOwner",
     "TimelineFilmstripSampleArtifact",
     "TimelineFilmstripSampleDelivery",
@@ -2060,5 +2724,6 @@ __all__ = [
     "TimelineFilmstripSampleRequest",
     "TimelineFilmstripSampleResult",
     "TimelineFilmstripSampleSubscription",
+    "TimelineFilmstripStreamFacts",
     "default_timeline_filmstrip_cache_root",
 ]

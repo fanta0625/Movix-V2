@@ -605,8 +605,10 @@ def _decode_representative_thumbnail(
     with VideoSampleDecoder(source, cancel_event) as decoder:
         decoder.validate_first_frame()
         # A Media Panel card thumbnail is background work: it never competes
-        # with an interactive Program or Timeline decode.
-        wait_for_background_decode_turn()
+        # with an interactive Program or Timeline decode, and it stays parked
+        # while Preview pauses background decode. The wait watches this work's
+        # cancel event, so cancelling an observation never blocks here.
+        wait_for_background_decode_turn(cancel_event=cancel_event)
         sample = decoder.decode_at(request.source_time)
         resized, output_width, output_height = resize_rgb_to_fit(
             sample.rgb_bytes,

@@ -211,11 +211,80 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "local_media_path",
         "default_sdr_assumed_fields",
         "qualifies_for_default_sdr_interpretation",
+        "BackgroundDecodePause",
+        "DEFAULT_PREVIEW_FRAMES_PER_SOURCE",
+        "DEFAULT_PREVIEW_FRAME_CACHE_BYTES",
+        "DEFAULT_PROXY_QUOTA_BYTES",
+        "MIN_HARDWARE_SPEEDUP",
+        "PREVIEW_DECODER_IMPLEMENTATION_VERSION",
+        "PROXY_GENERATOR_VERSION",
+        "PROXY_MAX_GOP_FRAMES",
+        "PROXY_TRIGGER_MIN_PIXELS",
+        "PreviewDecodeBackend",
+        "PreviewDecodeCapability",
+        "PreviewDecodeMeasurement",
+        "PreviewFrameCache",
+        "PreviewFrameCacheKey",
+        "PreviewFrameCacheStats",
+        "PreviewHardwareSupport",
+        "PreviewSourceDecodeFacts",
+        "ProxyBinding",
+        "ProxyGenerationPlan",
+        "ProxyMediaOwner",
+        "ProxyQuotaSnapshot",
+        "ProxyRecord",
+        "ProxySpec",
+        "ProxyState",
+        "available_hardware_decode_devices",
+        "background_decode_is_paused",
+        "background_decode_pause",
+        "background_decode_pause_depth",
+        "default_proxy_cache_root",
+        "generate_proxy_media",
+        "preview_decode_diagnostics",
+        "probe_preview_decode_capability",
+        "proxy_spec_for",
+        "publish_proxy_metadata",
+        "select_preview_decode_backend",
     }
 
+    # Runtime proxy facts and their verified metadata are public because the
+    # decode-source resolver and the Media Panel consume them; none of them is
+    # Project state or an observation owner.
+    expected |= {
+        "PROXY_FRAME_COUNT_TOLERANCE",
+        "PROXY_GENERATION_CANCELLED",
+        "PROXY_GENERATION_ENCODE_FAILED",
+        "PROXY_GENERATION_NOT_EQUIVALENT",
+        "PROXY_GENERATION_PROBE_FAILED",
+        "PROXY_METADATA_VERSION",
+        "ProxyEquivalence",
+        "ProxyGenerationError",
+        "ProxyMediaFacts",
+        "ProxyMetadata",
+        "build_proxy_metadata",
+        "compare_proxy_facts",
+        "proxy_facts_from_probe",
+        "read_proxy_metadata",
+        "sha256_file",
+    }
+    # The Timeline filmstrip consumes the one runtime decode-source resolver
+    # through a media-owned port, so the resolved provenance vocabulary, its
+    # cache key and the verified derived-file descriptor are public values.
+    expected |= {
+        "FILMSTRIP_DECODE_SOURCE_ORIGINAL",
+        "FILMSTRIP_DECODE_SOURCE_PROXY",
+        "FILMSTRIP_PROXY_DECODE_FAILED_REASON",
+        "SampleDecodeFile",
+        "TimelineFilmstripCacheKey",
+        "TimelineFilmstripDecodeBinding",
+        "TimelineFilmstripDecodeSourceKind",
+        "TimelineFilmstripDecodeSourcePort",
+        "TimelineFilmstripStreamFacts",
+    }
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 194
-    assert len(set(media.__all__)) == 194
+    assert len(media.__all__) == 253
+    assert len(set(media.__all__)) == 253
     for name in expected:
         assert getattr(media, name) is not None
 

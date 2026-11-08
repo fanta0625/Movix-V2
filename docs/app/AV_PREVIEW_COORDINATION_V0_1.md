@@ -1013,3 +1013,138 @@ Program Preview 允许显示尚未提交的参数草稿，用于拖动/离散步
 provider 与构建证据见 [`native/README.md`](../../native/README.md)：Windows 采用 BtbN `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`（SHA-256 `92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97`，FFmpeg 8.1 LGPL shared），`ffmpeg-next`/`ffmpeg-sys-next` 8.1.0 与 `pyo3` 0.29.2；与 PyAV 17.1.0 的 FFmpeg 8.0 同主 ABI 共存。
 
 本批仍为单一 CPU 呈现路径，不声称硬解或零拷贝。正式 `movix PATH_TO_PROJECT` 的可见窗口、物理声音、主观 A/V sync、DPI/RHI 呈现与功能交互已由用户于 2026-09-28 经物理 Windows console 确认通过（**不是** `DEFERRED`）；**尚未测量**的物理性能指标（Preview 帧呈现的物理 present——PresentMon/DXGI 在本次配置下只捕获到 Timeline `QQuickView` 表面且未取得可归属 Preview 的呈现事件、音频设备端物理延迟、外部光学 present、正式进程内部 drop/rebuffer 计数）见 §27.5 与 [hard-cut smoke](../../test/人工smoke/2026-09-24-preview-hard-cut.md#物理性能门已有证据与最小剩余工作2026-09-28)。offscreen/QTest 结果不替代物理设备证据，也不证明物理流畅度。
+
+## 28. 4K 交互：最新 seek 优先、后台暂停与 GOP 帧缓存（2026-11-08 交付）
+
+本轮把用户在 4K 长 GOP 素材上的交互路径补齐为：只在最新目标上工作、交互期间彻底让后台扫描让位、
+返回已解码区域直接命中缓存。既有 generation/serial/request identity 与 stale delivery 规则一字不改，
+也没有第二个 Preview decoder owner。
+
+### 28.1 最新 seek 优先
+
+`_WorkspacePreviewRuntime` 的 scrub 合并沿用既有设计（`_scrub_target`/`_scrub_pending_target`/
+`_scrub_submitted_target`/`_scrub_seek_in_flight`/`_scrub_in_flight_generation`）：
+
+- 连续拖动只保留最新 target；in-flight 期间的中间 target 被合并，不重放。
+- 合并窗口为 `_SCRUB_COALESCE_FLUSH_MS = 50`（要求区间 50–80 ms），不是固定 `sleep` 同步；释放路径
+  不受窗口延迟影响。
+- 旧请求按 generation 在交付边界丢弃；运行中的旧 seek 不覆盖最新 target（既有 stale 规则）。
+- 鼠标释放立即提交尚未提交的精确最终 target（不等待 flush 定时器）。
+- 播放中进入 scrub 会暂停播放，释放后恢复播放意图；scrub/暂停/失败都零 Project 副作用。
+
+### 28.2 交互期间的后台解码暂停
+
+Preview 在 scrub（含 in-flight seek）与 `requested_playing` 时各持有一个
+`movix.media.BackgroundDecodePause` token：
+
+- 暂停是进程级引用计数，多标签同时交互时后台工作保持停住，最后一个释放才恢复。
+- 释放点：scrub release、`_reset_scrub_coalescing`、播放停止/暂停、失焦暂停、`close` 与 teardown。
+  关闭标签必然释放，不存在遗留 token 卡住全应用后台扫描。
+- 暂停只让位：不关闭、不取消、不回绕 decoder，也不取消观察任务；释放后同一 decoder 从原位置继续。
+- 可见 Timeline 格子与 Program Preview 本身不受暂停影响；`FULL_SCAN`、Timeline 预取与代表缩略图
+  让位（详见 [Media Probe / Import §11](../media/MEDIA_PROBE_IMPORT_V0_1.md#11-preview-交互期间的-full_scan-让位2026-11-08-交付)）。
+
+### 28.3 GOP 帧缓存
+
+`movix.media.preview_video.PreviewFrameCache` 是 revision 绑定的运行时帧缓存：
+
+- 键 = source identity + media revision + stream binding + presentation PTS + raster scale +
+  `PREVIEW_DECODER_IMPLEMENTATION_VERSION`；命中前重新校验 revision。
+- 旧 generation 的解码结果不得覆盖当前 demand；命中发放精确 PTS 的原始帧，不冒充「最近帧」。
+- 单源上限 64 帧、全局 256 MiB、LRU 淘汰、关闭标签/owner 即释放；不进入 Project JSON、不改变 Export。
+- 生产 consumer 是精确转场 handle 校验（`TransitionHandleOwner`，绑定 `TransitionMediaRevision`
+  signature+baseline）；主 Program Preview 的逐层解码仍由唯一 Rust `NativeVideoExecutor` 拥有（暖会话 +
+  原位 seek），本缓存不新建第二路线。
+- 同机 4K 实测：冷精确 seek 中位 225 ms，命中后回到同区域中位 0.02 ms；24 次采样命中率 0.833（全分辨率
+  4K 帧受 256 MiB 预算约束，逐源 64 帧上限先被字节预算先命中）。
+
+### 28.4 解码后端能力
+
+`movix.media.preview_capability` 记录唯一 Preview owner 的能力选择（软件/硬件、支持状态、原因、实测
+帧耗时），供 Diagnostics 读取：Windows 4K H.264 实测含 RGB24 读回为软件 5.75 ms vs `d3d11va`
+5.95 ms（speedup 0.966），因此继续保持软件；`MIN_HARDWARE_SPEEDUP = 1.10` 防止噪声驱动的切换。
+硬解初始化失败只回退同一 owner 的软件能力，不阻塞 Preview，也不产生第二条产品路线。
+
+### 28.5 证据
+
+`tests/ui/test_qt_preview_scrub_coalescing_semantic.py`（窗口区间、方向反复变化、释放精确落地、
+迟到结果丢弃、播放中 scrub 恢复）、`tests/ui/test_qt_preview_background_pause_semantic.py`、
+`tests/media/test_preview_frame_cache.py`、`tests/app/test_transition_admission.py`、
+`tests/app/test_clip_copy_admission.py`、`tests/media/test_preview_decode_capability.py`，
+同机测量脚本 `tools/perf/preview_4k_interaction/main.py`。
+
+### 28.6 运行时解码源、代理 provenance 与主 Preview GOP 帧缓存（2026-11-08 交付）
+
+本轮把「已生成且已验证的代理媒体」真正接进 Preview 解码边界，并把主 Program Preview 的 GOP 帧缓存
+放进唯一 Rust `NativeVideoExecutor`。不改变 Program 语义、transport、generation 规则或 Export。
+
+**唯一运行时解码源 owner（`movix.app`）**：`RuntimeDecodeSourceResolver` 是
+「这一层用原始媒体还是代理」的唯一裁决者。它只读 Project 事实、fresh media observation 与
+`movix.media.ProxyMediaOwner`，输出 typed `RuntimeDecodeBinding`：
+
+| 字段 | 语义 |
+| --- | --- |
+| `source_kind` | `original` / `proxy`（closed enum） |
+| `path` | 该层实际解码的物理文件 |
+| `original_asset_id` / `original_media_revision` | 工程侧 identity 与 revision identity（runtime digest，不落盘） |
+| `decode_source_identity` | `original:<asset>:<revision>` 或 `proxy:<binding key>:<proxy revision>` |
+| `container_stream_index` / `format_stream_id` / `stream_kind` | proxy 使用代理文件自己的流（单一视频流，索引 0） |
+| `coded_raster` / `pixel_aspect_ratio` / `display_transform` | 该解码源的物理事实 |
+| `proxy_binding_key` / `proxy_revision` / `proxy_spec` / `generator_version` | 代理 provenance |
+| `decision` / `fallback_reason` | `proxy` / `original` / `original_fallback` 与 typed 原因 |
+
+代理成为解码源的必要条件（全部满足，缺一即回退原始）：原始 media revision 仍匹配；metadata 完整
+（含 facts、generator、spec）；payload SHA-256 与 metadata 一致；代理自身 probe 成功且事实可证明等价；
+所需 source 时间范围被代理覆盖；generator/spec 仍受支持。任一项失败都返回 ORIGINAL 并带 typed
+`DecodeFallbackReason`（`proxy_unavailable`/`proxy_generating`/`proxy_failed`/`proxy_stale`/
+`proxy_checksum_mismatch`/`proxy_facts_incompatible`/`proxy_spec_unsupported`/
+`proxy_range_insufficient`/`proxy_no_directory`/`not_proxied`），Preview 不等待、不失败、不写 Project。
+`suspender`/`resume` 不存在：回退只是另一次 `bind`。
+
+**代理 provenance**：代理 metadata 记录原始 identity/revision、generator version、spec、presentation
+起点与映射位移、duration、cadence mode、declared frame rate、frame count、display transform、PAR、
+primaries/transfer/matrix/range、coded raster、proxy raster、文件大小、metadata checksum 与 payload
+checksum。发布顺序固定为「临时 payload → close → 重新 probe（完整 cadence）→ 临时 metadata →
+校验 metadata/probe/原始事实等价 → `os.replace` payload → `os.replace` metadata → READY」；任一失败
+删除临时文件、返回 typed failure 并保留原始路径。coded raster、bitrate、codec、GOP 结构与一个编辑帧
+范围内的尾部 frame count 允许不同；presentation 起点（允许 rebase 到资产原点，位移入 metadata）、
+duration（≤1 帧）、PTS 单调性、time base、display transform、PAR、颜色解释与可消费时间范围必须一致。
+
+**Preview 侧接线**：`_WorkspacePreviewRuntime` 把同一次 observation delivery 的
+`AssetObservedMedia` 投影成 `DecodeStreamFacts`（原始 path、revision identity、coded raster、PAR、
+display transform、颜色、cadence），交给 `PyAVVideoDecoderAdapter` →
+`_PreviewVideoDecodeThread` → `encode_native_video_demand(..., decode_source_resolver=...,
+decode_source_facts=...)`。`encode_native_video_layer` 只替换 `media_path`、stream binding 与
+`decode_source_kind`；sample/PTS、Transform、effects、颜色、opacity、blend、mask、transition、audio
+与 Export 一律不变。native `WindowVideoContribution.decode_source_kind` 进入 `SourceIdentity`，
+因此 session 复用、speculative promotion 与帧缓存都不可能把代理帧用于原始层（或反向）。
+
+**源切换生命周期**：resolver 的 `epoch` 只在「这一层的解码源决定发生变化」时递增（代理变 READY/STALE、
+原始 revision 变化）。adapter 的重复请求判定含该 epoch，因此同一 Program demand 会在代理就绪后被重新提交；
+旧 serial 的帧只在更新的 demand 已提交时才按 epoch 丢弃（`_is_stale_decode_source`），未替换前照常显示，
+所以切换不闪黑、旧原始帧不会覆盖新代理帧。切换是纯运行时状态，不进 Project/history/dirty/revision。
+原始媒体 revision 变化时 `note_original_revision` 立即 `invalidate()` 该文件的代理并使所有在途帧失效。
+
+**主 Preview GOP 帧缓存（Rust）**：`GopFrameCache` 由唯一 `NativeVideoExecutor` worker 拥有。
+
+- 键 = `SourceIdentity`（path、stream index、format stream id、binding kind、media revision、
+  decode source kind）+ exact demanded source sample time + preview raster scale +
+  `DECODER_IMPLEMENTATION_VERSION` + 解码颜色策略 identity；缺任一即为不同画面，没有「近似命中」。
+- 命中直接返回当时解码出的 RGB24 字节（与 miss 路径逐字节一致），随后仍走同一共享合成器；
+  不使用邻近帧冒充 exact PTS：选择规则（PTS ≤ target 中最大者、target 早于首帧取首帧）对同一文件是纯函数。
+- 解码策略不变：同 GOP 顺序前进、目标在缓存中直接返回、跨 GOP 从最近关键帧 seek 恢复、latest request
+  替换旧 request、取消/关闭/identity 变化协作退出；旧 generation 或已取消任务的解码结果不入缓存。
+- 有界：单源最多 64 帧、全局默认 256 MiB、按字节优先淘汰、executor/session 释放即清空；标签关闭后不
+  保留 native decoder 或缓存。命中/未命中/淘汰/拒绝/字节/帧数与 seek 次数进入既有诊断计数器
+  （`gop_cache_hits`/`gop_cache_misses`/`gop_cache_evictions`/`gop_cache_refused`/`gop_cache_bytes`/
+  `gop_cache_frames`/`seek_count`）。
+- 复位规则：新任务开始前清掉上一轮遗留的 interrupt flag；只有在此之后到达的取消才能中断本轮工作
+  （否则一次历史取消会静默吞掉新 demand 的帧）。
+
+**证据**：`tests/media/test_proxy_media.py`（facts 写入、metadata 原子发布/损坏检测、等价性拒绝、
+截断与配额）、`tests/app/test_runtime_decode_source.py`（代理选择、revision/checksum/facts/range/spec
+回退、epoch 语义）、`tests/app/test_proxy_generation.py`（排队/进行中/READY/失败/取消/stale、单飞与上限）、
+`tests/ui/test_qt_preview_proxy_source.py`（layer 解编码源、demand 回退、GOP cache 命中逐字节一致、
+source kind/revision/scale 隔离、executor 关闭释放）、`tests/ui/test_qt_media_panel_proxy_status.py`、
+`tests/export/test_export_original_source_with_proxy.py`、原生 `cargo test`（249 passed，含 8 个
+GOP cache 用例）。

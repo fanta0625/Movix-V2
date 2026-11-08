@@ -22,12 +22,18 @@ from movix.core import (
 from movix.core._project_codec import project_from_dict
 from movix.media import (
     MediaObservationOwner,
+    ProxyMediaOwner,
     RepresentativeThumbnailOwner,
     TimelineFilmstripOwner,
     TimelineWaveformOwner,
 )
 
 from ._transition_admission import TransitionHandleOwner
+from .proxy_generation import ProxyGenerationScheduler
+from .runtime_decode_source import (
+    RuntimeDecodeSourceResolver,
+    TimelineFilmstripDecodeSourceAdapter,
+)
 from .project_recovery import ProjectRecoveryOwner
 from .project_session import (
     DocumentSourceKind,
@@ -1398,6 +1404,8 @@ class Workspace:
         _identity_factory: Callable[[str], EntityId] | None = None,
         _project_recovery: ProjectRecoveryOwner | None = None,
         _timeline_filmstrip_cache_directory: Path | None = None,
+        _proxy_cache_directory: Path | None = None,
+        _proxy_generation_scheduler: ProxyGenerationScheduler | None = None,
     ) -> None:
         self._lock = RLock()
         self._workspace_id = _new_id("workspace")
@@ -1425,13 +1433,36 @@ class Workspace:
         self._media_observation_owner = MediaObservationOwner()
         self._transition_handle_owner = TransitionHandleOwner()
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
+        # Runtime proxy media: derived, deletable and rebuildable. The owner,
+        # the single decode-source resolver and the bounded generation
+        # scheduler are application-global because the cache directory and its
+        # byte quota are per user, not per tab. A plain Workspace keeps the cache
+        # directory off unless the composition root injects one.
+        self._proxy_media_owner = ProxyMediaOwner(
+            None
+            if _proxy_cache_directory is None
+            else Path(_proxy_cache_directory),
+            use_default_directory=False,
+        )
+        self._decode_source_resolver = RuntimeDecodeSourceResolver(
+            self._proxy_media_owner
+        )
+        self._proxy_generation_scheduler = (
+            _proxy_generation_scheduler
+            if _proxy_generation_scheduler is not None
+            else ProxyGenerationScheduler(self._proxy_media_owner)
+        )
         # The derived filmstrip cache is deletable and rebuildable: it never
         # enters Project, history, dirty or revision state, and an unavailable
         # location only costs a re-decode. The product entry injects the
         # per-user location; a plain Workspace (tests, tools) keeps it off so no
-        # derived file is ever written outside an explicit directory.
+        # derived file is ever written outside an explicit directory. Filmstrip
+        # works ask the one resolver through its adapter, once per work.
         self._timeline_filmstrip_owner = TimelineFilmstripOwner(
             disk_cache_directory=_timeline_filmstrip_cache_directory,
+            decode_source_port=TimelineFilmstripDecodeSourceAdapter(
+                self._decode_source_resolver
+            ),
         )
         self._timeline_waveform_owner = TimelineWaveformOwner()
         self._project_recovery_owner = _project_recovery
@@ -1472,6 +1503,21 @@ class Workspace:
     def transition_handle_owner(self) -> TransitionHandleOwner:
         """Return the Workspace's one cancellable transition handle owner."""
         return self._transition_handle_owner
+
+    @property
+    def proxy_media_owner(self) -> ProxyMediaOwner:
+        """Return the Workspace's unique runtime proxy media owner."""
+        return self._proxy_media_owner
+
+    @property
+    def decode_source_resolver(self) -> RuntimeDecodeSourceResolver:
+        """Return the single original/proxy decode-source resolver."""
+        return self._decode_source_resolver
+
+    @property
+    def proxy_generation_scheduler(self) -> ProxyGenerationScheduler:
+        """Return the Workspace's bounded proxy generation scheduler."""
+        return self._proxy_generation_scheduler
 
     @property
     def media_thumbnail_owner(self) -> RepresentativeThumbnailOwner:

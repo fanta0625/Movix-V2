@@ -269,6 +269,7 @@ from movix.media import (
     ColorReadinessState,
     MediaObservationScope,
     VideoColorState,
+    default_proxy_cache_root,
     derive_color_interpretation,
     observe_video_color,
     resolve_color_readiness,
@@ -1310,6 +1311,19 @@ class _LifecycleFlow:
     payload: object | None = None
 
 
+def _default_proxy_cache_directory() -> Path | None:
+    """Per-user runtime proxy directory, or ``None`` when unavailable.
+
+    The directory only ever holds deletable derived media; an unavailable
+    location costs a re-generation and never blocks editing, Preview or Export.
+    """
+
+    try:
+        return default_proxy_cache_root()
+    except Exception:  # pragma: no cover - defensive
+        return None
+
+
 class WorkspaceWindow(QMainWindow):
     """Real Qt product window backed only by Workspace/ProjectSession owners."""
 
@@ -1341,9 +1355,18 @@ class WorkspaceWindow(QMainWindow):
                 _timeline_filmstrip_cache_directory=(
                     _timeline_filmstrip_cache_directory
                 ),
+                _proxy_cache_directory=_default_proxy_cache_directory(),
             )
         else:
             self._workspace = workspace
+        # Runtime proxy media is application-global: one owner, one decode-source
+        # resolver and one bounded generation scheduler are shared by every tab,
+        # so the cache byte quota is enforced once and no tab keeps a second
+        # original/proxy decision.  None of these values enter the Project.
+        self._decode_source_resolver = self._workspace.decode_source_resolver
+        self._proxy_generation_scheduler = (
+            self._workspace.proxy_generation_scheduler
+        )
         self._diagnostics_runtime = _diagnostics_runtime
         self._media_favorites = (
             self._create_media_favorites_owner()
@@ -4479,6 +4502,11 @@ class WorkspaceWindow(QMainWindow):
                     current_runtime.voiceover_panel.refresh()
                 if current_runtime.preview_runtime is not None:
                     current_runtime.preview_runtime.resume_for_foreground_gain()
+                if current_runtime.media_panel_runtime is not None:
+                    # Background decode is process-wide, so a returning tab
+                    # must re-read the current pause instead of keeping the
+                    # row copy it projected while another tab was playing.
+                    current_runtime.media_panel_runtime.refresh_media_status()
                 self._tabs.setCurrentWidget(current_runtime.page)
             self._sync_timeline_resource_runtimes(state, live_tabs)
         finally:
@@ -4690,6 +4718,8 @@ class WorkspaceWindow(QMainWindow):
             thumbnail_owner=self._workspace.media_thumbnail_owner,
             import_action=self._actions["import_media"],
             parent=page,
+            proxy_generation_scheduler=self._proxy_generation_scheduler,
+            decode_source_resolver=self._decode_source_resolver,
         )
         source_context = session_owner._observe_source_context()
         media_validation_runtime = _WorkspaceMediaValidationRuntime(
@@ -5309,8 +5339,17 @@ class WorkspaceWindow(QMainWindow):
             observation_owner=self._workspace.media_observation_owner,
             diagnostics_observer=self._diagnostics_observer,
             playback_arbiter=playback_arbiter,
+            decode_source_resolver=self._decode_source_resolver,
         )
         runtime.preview_runtime = preview_runtime
+        if media_panel_runtime is not None:
+            # A pause/release is a runtime interaction fact: the Media Panel
+            # row copy must re-read it without restarting any observation.
+            preview_runtime.background_decode_paused_changed.connect(
+                lambda _paused, panel=media_panel_runtime: (
+                    panel.refresh_media_status()
+                )
+            )
         preview_panel.clip_transform_committed.connect(
             lambda clip_id, transform, owned=runtime: (
                 self._dispatch_clip_transform(owned, clip_id, transform)

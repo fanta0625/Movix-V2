@@ -228,6 +228,12 @@ _PREVIEW_PROVISIONAL_STAGE = QT_TRANSLATE_NOOP(
     "ReferencePreviewPanel",
     "Verifying media",
 )
+# The same notice while the interaction has parked that verification: Preview
+# still plays real frames, so the stage must not imply a blocking wait.
+_PREVIEW_PROVISIONAL_PAUSED_STAGE = QT_TRANSLATE_NOOP(
+    "ReferencePreviewPanel",
+    "Preview available \u00b7 background verification paused",
+)
 
 _PREVIEW_TRANSPORT_BUTTON_SIZE = 28
 _PREVIEW_TRANSPORT_GAP = 2
@@ -5389,6 +5395,7 @@ class ReferencePreviewPanel(QWidget):
         self._state: PreviewState | None = None
         self._av_state: AVPreviewState | None = None
         self._provisional_media_verification = False
+        self._provisional_verification_paused = False
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
         self._retain_stable_frame_during_scrub = False
@@ -6716,6 +6723,9 @@ class ReferencePreviewPanel(QWidget):
         stage_state = _preview_stage_status(
             state,
             provisional_media_verification=self._provisional_media_verification,
+            provisional_verification_paused=(
+                self._provisional_verification_paused
+            ),
         )
         if keep_stable_frame:
             stage_state = ("frame", _PREVIEW_STAGE_LABELS["frame"])
@@ -6874,11 +6884,39 @@ class ReferencePreviewPanel(QWidget):
         if self._provisional_media_verification == active:
             return
         self._provisional_media_verification = active
+        if not active:
+            self._provisional_verification_paused = False
         if self._av_state is not None:
             self._set_stage_status(
                 *_preview_stage_status(
                     self._av_state,
                     provisional_media_verification=active,
+                    provisional_verification_paused=(
+                        self._provisional_verification_paused
+                    ),
+                )
+            )
+
+    def set_provisional_verification_paused(self, active: bool) -> None:
+        """Show or clear the non-blocking "verification paused" stage notice.
+
+        Only the badge label changes: the current frame stays on screen, no
+        demand is re-submitted and no media evidence or Project state moves.
+        """
+
+        if not isinstance(active, bool):
+            raise TypeError("active must be a bool")
+        if self._provisional_verification_paused == active:
+            return
+        self._provisional_verification_paused = active
+        if self._av_state is not None:
+            self._set_stage_status(
+                *_preview_stage_status(
+                    self._av_state,
+                    provisional_media_verification=(
+                        self._provisional_media_verification
+                    ),
+                    provisional_verification_paused=active,
                 )
             )
 
@@ -7716,6 +7754,7 @@ def _preview_stage_status(
     state: PreviewState | AVPreviewState,
     *,
     provisional_media_verification: bool = False,
+    provisional_verification_paused: bool = False,
 ) -> tuple[str, str]:
     if isinstance(state, PreviewState):
         status_map = {
@@ -7766,7 +7805,10 @@ def _preview_stage_status(
     if provisional_media_verification and state_key in ("frame", "loading"):
         # Provisional media keeps showing its real frames under an explicit
         # verification badge instead of a "Frame" badge that implies verified
-        # evidence. Only the label changes; the stage styling stays neutral.
+        # evidence. A parked verification is stated instead of the plain
+        # running notice; only the label changes and the styling stays neutral.
+        if provisional_verification_paused:
+            return "loading", _PREVIEW_PROVISIONAL_PAUSED_STAGE
         return "loading", _PREVIEW_PROVISIONAL_STAGE
     return state_key, _PREVIEW_STAGE_LABELS[state_key]
 

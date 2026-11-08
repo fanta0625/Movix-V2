@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from importlib.util import find_spec
@@ -35,10 +36,13 @@ from movix.program import (
 )
 from movix.app import (
     AVPreviewFrame,
+    DecodeStreamFacts,
     PlaybackError,
     PlaybackErrorKind,
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
+    RuntimeDecodeBinding,
+    RuntimeDecodeSourceResolver,
     preview_display_raster_size,
 )
 from movix.media import (
@@ -286,6 +290,8 @@ class _PreviewVideoDecodeThread(QThread):
         signals: _VideoDecodeSignals,
         forward_window: Time,
         parent: QObject | None = None,
+        *,
+        decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
     ) -> None:
         super().__init__(parent)
         self._signals = signals
@@ -295,6 +301,11 @@ class _PreviewVideoDecodeThread(QThread):
         self._module = None
         self._executor_error: Exception | None = None
         self._requests: dict[int, PreviewRequest] = {}
+        self._request_epochs: dict[int, int] = {}
+        self._decode_source_resolver = decode_source_resolver
+        self._decode_source_facts: dict[
+            tuple[str, int], DecodeStreamFacts
+        ] = {}
         self._latest_serial = 0
         self._promotions = 0
         self._closed = False
@@ -520,7 +531,58 @@ class _PreviewVideoDecodeThread(QThread):
         if module is None:
             module = load_native_module()
             self._module = module
-        return encode_native_video_demand(module, request)
+        with self._condition:
+            facts = dict(self._decode_source_facts)
+        return encode_native_video_demand(
+            module,
+            request,
+            decode_source_resolver=self._decode_source_resolver,
+            decode_source_facts=facts,
+        )
+
+    @property
+    def decode_source_epoch(self) -> int:
+        """Runtime decode-source generation (never a Project revision)."""
+
+        resolver = self._decode_source_resolver
+        return 0 if resolver is None else resolver.epoch
+
+    def set_decode_source_facts(
+        self,
+        facts: Mapping[tuple[str, int], DecodeStreamFacts] | None,
+    ) -> None:
+        """Replace the runtime media facts proxies are verified against."""
+
+        with self._condition:
+            self._decode_source_facts = (
+                {} if facts is None else dict(facts)
+            )
+
+    @property
+    def gop_cache_stats(self) -> dict[str, int]:
+        """Diagnostic view of the executor-owned GOP frame cache."""
+
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return {
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0,
+                "refused": 0,
+                "bytes": 0,
+                "frames": 0,
+                "seeks": 0,
+            }
+        return {
+            "hits": int(executor.gop_cache_hits),
+            "misses": int(executor.gop_cache_misses),
+            "evictions": int(executor.gop_cache_evictions),
+            "refused": int(executor.gop_cache_refused),
+            "bytes": int(executor.gop_cache_bytes),
+            "frames": int(executor.gop_cache_frames),
+            "seeks": int(executor.seek_count),
+        }
 
     @property
     def promoted_frames(self) -> int:
@@ -559,6 +621,12 @@ class _PreviewVideoDecodeThread(QThread):
             self._drop_lease(delivery.serial)
             if request is None:
                 return
+            if self._is_stale_decode_source(delivery.serial):
+                # A frame decoded from a source that was replaced (for example
+                # the original after the proxy became ready) may never overwrite
+                # the current decode source's frame.  The demand was re-submitted
+                # under the new source epoch, so dropping this one is safe.
+                return
             if bool(getattr(delivery, "promoted", False)):
                 self._promotions += 1
             frame = _build_qt_frame(request, delivery)
@@ -584,6 +652,8 @@ class _PreviewVideoDecodeThread(QThread):
                 )
             )
         elif kind == "finished":
+            with self._condition:
+                self._request_epochs.pop(delivery.serial, None)
             request = self._take_request(delivery.serial)
             self._drop_lease(delivery.serial)
             if request is None:
@@ -595,6 +665,26 @@ class _PreviewVideoDecodeThread(QThread):
                     cancelled=bool(delivery.cancelled),
                 )
             )
+
+    def _is_stale_decode_source(self, serial: int) -> bool:
+        """True when a *superseded* frame belongs to an older decode source.
+
+        A decode-source change (a proxy becoming ready or stale) re-submits the
+        same demand under a new serial, so a frame of the previous source is
+        only dropped once that newer demand exists. Until then the frame is the
+        same Program picture and is displayed normally, so a source switch never
+        flashes black.
+        """
+
+        resolver = self._decode_source_resolver
+        if resolver is None:
+            return False
+        with self._condition:
+            epoch = self._request_epochs.get(serial)
+            superseded = serial < self._latest_serial
+        return (
+            epoch is not None and epoch != resolver.epoch and superseded
+        )
 
     def _retain_request(self, serial: int, request: PreviewRequest) -> bool:
         """Keep one bounded request identity and its matching priority lease.
@@ -611,11 +701,17 @@ class _PreviewVideoDecodeThread(QThread):
                 return False
             self._latest_serial = serial
             self._requests[serial] = request
+            self._request_epochs[serial] = (
+                0
+                if self._decode_source_resolver is None
+                else self._decode_source_resolver.epoch
+            )
             while len(self._requests) > _MAX_RETAINED_REQUESTS:
                 oldest = min(self._requests)
                 if oldest == serial:
                     break
                 del self._requests[oldest]
+                self._request_epochs.pop(oldest, None)
                 evicted.append(oldest)
         for stale in evicted:
             self._drop_lease(stale)
@@ -756,16 +852,28 @@ class PyAVVideoDecoderAdapter(QObject):
         parent: QObject | None = None,
         *,
         forward_window: Time = _DEFAULT_FORWARD_WINDOW,
+        decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
     ) -> None:
         super().__init__(parent)
         if not isinstance(forward_window, Time) or forward_window <= Time.zero():
             raise ValueError("forward_window must be a positive Time")
+        if decode_source_resolver is not None and not isinstance(
+            decode_source_resolver, RuntimeDecodeSourceResolver
+        ):
+            raise TypeError(
+                "decode_source_resolver must be a RuntimeDecodeSourceResolver"
+            )
         self._latest_request: PreviewRequest | None = None
         self._latest_serial = 0
+        self._latest_epoch = 0
         self._has_live_request = False
         self._closed = False
         self._signals = _VideoDecodeSignals()
-        self._thread = _PreviewVideoDecodeThread(self._signals, forward_window)
+        self._thread = _PreviewVideoDecodeThread(
+            self._signals,
+            forward_window,
+            decode_source_resolver=decode_source_resolver,
+        )
         self._signals.frame_ready.connect(self._forward_frame)
         self._signals.error_ready.connect(self._forward_error)
         self._signals.finished.connect(self._task_finished)
@@ -813,8 +921,11 @@ class PyAVVideoDecoderAdapter(QObject):
             raise TypeError("request must be a PreviewRequest")
         if self._closed:
             raise RuntimeError("PyAV video decoder adapter is closed")
+        epoch = self._thread.decode_source_epoch
         duplicate = (
-            request == self._latest_request and self._has_live_request
+            request == self._latest_request
+            and self._has_live_request
+            and epoch == self._latest_epoch
         )
         if duplicate:
             # Only a value-identical demand that also passes sample validation
@@ -825,11 +936,28 @@ class PyAVVideoDecoderAdapter(QObject):
                 return
         self._latest_serial += 1
         self._latest_request = request
+        self._latest_epoch = epoch
         self._has_live_request = True
         self._thread.submit(
             request,
             self._latest_serial,
         )
+
+    def set_decode_source_facts(
+        self,
+        facts: Mapping[tuple[str, int], DecodeStreamFacts] | None,
+    ) -> None:
+        """Update the runtime media facts used to verify proxies."""
+
+        self._thread.set_decode_source_facts(facts)
+
+    @property
+    def decode_source_epoch(self) -> int:
+        return self._thread.decode_source_epoch
+
+    @property
+    def gop_cache_stats(self) -> dict[str, int]:
+        return self._thread.gop_cache_stats
 
     def request_prepared(self, request: PreviewRequest) -> None:
         if not isinstance(request, PreviewRequest):
@@ -838,6 +966,7 @@ class PyAVVideoDecoderAdapter(QObject):
             raise RuntimeError("PyAV video decoder adapter is closed")
         self._latest_serial += 1
         self._latest_request = request
+        self._latest_epoch = self._thread.decode_source_epoch
         self._has_live_request = True
         self._thread.submit_prepared(request, self._latest_serial)
 
@@ -1058,6 +1187,7 @@ def encode_native_video_layer(
     layer: PreviewLayerRequest,
     *,
     canvas: ProgramCanvas,
+    decode_source: RuntimeDecodeBinding | None = None,
 ) -> object:
     """Encode one ordered frame layer as a pure native contribution value.
 
@@ -1065,27 +1195,45 @@ def encode_native_video_layer(
     native executor can produce the final canvas-composed Program frame; the
     source pixel aspect travels on the layer demand because it is an admitted
     resource fact, not part of the Program contribution.
+
+    ``decode_source`` is the runtime-resolved file this layer is decoded from:
+    the original media or a verified proxy of it.  Only the physical decode
+    source, its stream binding and the decode-source kind change; every Program
+    value (sample, transform, effects, colour, blend, transition) is untouched.
     """
 
     if not isinstance(layer, PreviewLayerRequest):
         raise TypeError("layer must be a PreviewLayerRequest")
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
-    media_path = local_media_path_from_target(layer.media_target)
-    binding = layer.binding
-    if binding is None:
-        binding_kind = ""
-        container_stream_index = -1
-        format_stream_id = None
+    if decode_source is not None and not isinstance(
+        decode_source, RuntimeDecodeBinding
+    ):
+        raise TypeError("decode_source must be a RuntimeDecodeBinding or None")
+    if decode_source is None:
+        media_path = local_media_path_from_target(layer.media_target)
+        binding = layer.binding
+        if binding is None:
+            binding_kind = ""
+            container_stream_index = -1
+            format_stream_id = None
+        else:
+            if binding.kind is not StreamKind.VIDEO:
+                raise _MediaDecodeError(
+                    "media_binding_kind_mismatch",
+                    "Preview binding kind is not video",
+                )
+            binding_kind = binding.kind.value
+            container_stream_index = binding.container_stream_index
+            format_stream_id = binding.format_stream_id
+        decode_source_kind = "original"
     else:
-        if binding.kind is not StreamKind.VIDEO:
-            raise _MediaDecodeError(
-                "media_binding_kind_mismatch",
-                "Preview binding kind is not video",
-            )
-        binding_kind = binding.kind.value
-        container_stream_index = binding.container_stream_index
-        format_stream_id = binding.format_stream_id
+        # A resolved binding already proved the stream binding it decodes.
+        media_path = decode_source.path
+        binding_kind = decode_source.stream_kind
+        container_stream_index = decode_source.container_stream_index
+        format_stream_id = decode_source.format_stream_id
+        decode_source_kind = decode_source.source_kind.value
 
     display_transform = layer.display_transform
     transform = layer.transform
@@ -1099,6 +1247,7 @@ def encode_native_video_layer(
         container_stream_index=container_stream_index,
         binding_kind=binding_kind,
         media_revision=layer.source_revision,
+        decode_source_kind=decode_source_kind,
         format_stream_id=format_stream_id,
         canvas_width_pixels=canvas.width_pixels,
         canvas_height_pixels=canvas.height_pixels,
@@ -1146,8 +1295,20 @@ def encode_native_video_layer(
 def encode_native_video_demand(
     module: object,
     request: PreviewRequest,
+    *,
+    decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
+    decode_source_facts: Mapping[
+        tuple[str, int], DecodeStreamFacts
+    ] | None = None,
 ) -> object:
-    """Encode one authoritative multi-layer frame demand as a native value."""
+    """Encode one authoritative multi-layer frame demand as a native value.
+
+    ``decode_source_resolver`` is the single runtime owner that decides whether
+    each layer is decoded from the original media or from a verified proxy of
+    it.  It only chooses the physical decode source; the Program demand stays
+    authoritative and unchanged.  Without a resolver (and without facts) every
+    layer decodes from its original media, which is the pre-proxy behaviour.
+    """
 
     if not isinstance(request, PreviewRequest):
         raise TypeError("request must be a PreviewRequest")
@@ -1162,6 +1323,11 @@ def encode_native_video_demand(
             module,
             layer,
             canvas=request.canvas,
+            decode_source=_resolve_decode_source(
+                layer,
+                resolver=decode_source_resolver,
+                facts=decode_source_facts,
+            ),
         )
         aspect = layer.source_pixel_aspect_ratio
         source = layer.source_time.to_fraction()
@@ -1189,6 +1355,42 @@ def encode_native_video_demand(
         preview_scale_num=scale.numerator,
         preview_scale_den=scale.denominator,
     )
+
+
+def _resolve_decode_source(
+    layer: PreviewLayerRequest,
+    *,
+    resolver: RuntimeDecodeSourceResolver | None,
+    facts: Mapping[tuple[str, int], DecodeStreamFacts] | None,
+) -> RuntimeDecodeBinding | None:
+    """The runtime decode source of one layer, or ``None`` (original).
+
+    Resolution is best effort by design: a proxy owner without a cache
+    directory, a stale/invalid/unsupported proxy, a changed original revision or
+    missing media facts all keep the original media in use. It never blocks
+    Preview and never modifies the Project.
+    """
+
+    if resolver is None or facts is None:
+        return None
+    binding = layer.binding
+    if binding is None:
+        return None
+    stream_facts = facts.get((layer.asset_id, binding.container_stream_index))
+    if stream_facts is None:
+        return None
+    source_time = layer.source_time.to_fraction()
+    try:
+        request = stream_facts.request(
+            original_path=local_media_path_from_target(layer.media_target),
+            required_start=source_time,
+            required_duration=None,
+        )
+        return resolver.bind(request)
+    except Exception:
+        # A resolver failure is never a Preview failure: the original path is
+        # still a correct decode source for this demand.
+        return None
 
 
 def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFrame:

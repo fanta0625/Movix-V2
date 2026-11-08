@@ -46,6 +46,17 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.app.proxy_generation import (
+    ProxyGenerationRequest,
+    ProxyGenerationScheduler,
+    ProxyWorkState,
+    ProxyWorkStatus,
+)
+from movix.app.runtime_decode_source import (
+    DecodeStreamFacts,
+    RuntimeDecodeSourceResolver,
+    decode_stream_facts,
+)
 from movix.core import (
     Asset,
     AudioElement,
@@ -97,6 +108,10 @@ from movix.media import (
     compare_media_revision_signatures,
 )
 
+from .media_validation_status import (
+    MediaValidationStatus,
+    media_validation_status,
+)
 from ._media_panel_grid import (
     _ElidedTextLabel,
     _MediaCardContent,
@@ -309,6 +324,7 @@ class _MediaPanelSignals(QObject):
 
     delivery = Signal(object)
     thumbnail_delivery = Signal(object)
+    proxy_status = Signal(object)
 
 
 class _WorkspaceMediaPanel(QWidget):
@@ -1403,6 +1419,8 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         import_action: QAction,
         parent: QWidget,
         thumbnail_owner: RepresentativeThumbnailOwner | None = None,
+        proxy_generation_scheduler: ProxyGenerationScheduler | None = None,
+        decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
     ) -> None:
         super().__init__(parent)
         if not _is_media_panel_project(project):
@@ -1429,6 +1447,22 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._project_revision = _revision(project_revision, "project_revision")
         self._session = session
         self._observation_owner = observation_owner
+        if proxy_generation_scheduler is not None and not isinstance(
+            proxy_generation_scheduler, ProxyGenerationScheduler
+        ):
+            raise TypeError(
+                "proxy_generation_scheduler must be a "
+                "ProxyGenerationScheduler"
+            )
+        if decode_source_resolver is not None and not isinstance(
+            decode_source_resolver, RuntimeDecodeSourceResolver
+        ):
+            raise TypeError(
+                "decode_source_resolver must be a RuntimeDecodeSourceResolver"
+            )
+        self._proxy_scheduler = proxy_generation_scheduler
+        self._decode_source_resolver = decode_source_resolver
+        self._proxy_status: dict[str, ProxyWorkStatus] = {}
         self._thumbnail_owner = thumbnail_owner
         self._owns_thumbnail_owner = owns_thumbnail_owner
         self.panel = _WorkspaceMediaPanel(import_action, self)
@@ -1445,6 +1479,18 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             self._accept_thumbnail_delivery,
             Qt.ConnectionType.QueuedConnection,
         )
+        self._signals.proxy_status.connect(
+            self._accept_proxy_status,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        if self._proxy_scheduler is not None:
+            # The scheduler owns generation; this runtime only projects its
+            # typed status. The listener may be called from the generation
+            # worker, so delivery goes through a queued Qt signal.
+            self._proxy_status_listener = self._signals.proxy_status.emit
+            self._proxy_scheduler.add_status_listener(
+                self._proxy_status_listener
+            )
         self._closed = False
         self._suspended = False
         self._generation = 0
@@ -1825,6 +1871,15 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._closed = True
         self._suspended = False
         self._rows.clear()
+        self._proxy_status.clear()
+        if self._proxy_scheduler is not None:
+            self._proxy_scheduler.remove_status_listener(
+                self._proxy_status_listener
+            )
+            # Proxies are derived runtime media, so closing the tab cancels its
+            # queued/in-flight generation. The shared owner keeps anything
+            # already published, because other tabs may be decoding it.
+            self._proxy_scheduler.cancel_scope(self._tab_id)
         if self._owns_thumbnail_owner:
             self._thumbnail_owner.close()
 
@@ -1971,11 +2026,103 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                     member,
                     gate.plan.scope,
                 )
+                self._request_proxy_for_member(
+                    _asset_by_id(self._project, asset_id)
+                )
         except (KeyError, TypeError, ValueError):
             return
         self._subscriptions.pop(delivery.subscription_id, None)
         self._gates.pop(delivery.subscription_id, None)
         self._refresh_rows_for_project(self._project)
+
+    def _validation_status_for(self, asset: Asset) -> MediaValidationStatus:
+        """Combine one Asset's evidence level with its runtime decode facts.
+
+        The persistent state comes from the Asset record; the pause, the
+        Preview availability and the proxy state are runtime observations. The
+        combination is read-only and never becomes a Project fact.
+        """
+
+        result = self._observed_results.get(asset.id)
+        observation = None if result is None else result.observation
+        proxy_status = self._proxy_status_for(asset)
+        return media_validation_status(
+            asset.validation,
+            preview_available=isinstance(observation, AssetObservedMedia),
+            proxy_state=(
+                None if proxy_status is None else proxy_status.state
+            ),
+        )
+
+    def refresh_media_status(self) -> None:
+        """Re-project runtime-only media status without starting observation.
+
+        A paused background verification, a released pause and a proxy status
+        change are runtime facts, so the rows must be recomputed on the UI
+        thread. This never restarts a scan, edits the Project or changes the
+        persistent evidence level.
+        """
+
+        if self._closed:
+            return
+        self._refresh_rows_for_project(self._project)
+
+    @Slot(object)
+    def _accept_proxy_status(self, status: object) -> None:
+        """Apply one queued scheduler status to the rows of this tab."""
+
+        if self._closed or not isinstance(status, ProxyWorkStatus):
+            return
+        if status.asset_id not in {asset.id for asset in self._project.assets}:
+            return
+        if self._proxy_status.get(status.asset_id) == status:
+            return
+        self._proxy_status[status.asset_id] = status
+        self._refresh_rows_for_project(self._project)
+
+    def _proxy_status_for(self, asset: Asset) -> ProxyWorkStatus | None:
+        if self._proxy_scheduler is None:
+            return None
+        return self._proxy_status.get(asset.id) or self._proxy_scheduler.status(
+            asset.id
+        )
+
+    def _request_proxy_for_member(self, asset: Asset) -> None:
+        """Start one bounded background proxy for a heavy, observed source.
+
+        Only a 4K-and-above source with a fresh observation is proxied, and the
+        request is runtime-only: the scheduler owns the queue, the status and
+        the cancellation, and the original media stays the decode source until
+        a verified proxy is published.
+        """
+
+        scheduler = self._proxy_scheduler
+        if scheduler is None:
+            return
+        result = self._observed_results.get(asset.id)
+        observation = None if result is None else result.observation
+        if not isinstance(observation, AssetObservedMedia):
+            return
+        streams = _single_confirmed_video_stream(asset)
+        binding = None if streams is None else streams.binding
+        if streams is None or binding is None:
+            return
+        facts = _proxy_stream_facts(asset, observation, binding)
+        if facts is None:
+            return
+        status = scheduler.request(
+            ProxyGenerationRequest(
+                scope=self._tab_id,
+                asset_id=asset.id,
+                original_path=Path(
+                    asset.semantic_media_target.normalized_absolute_path
+                ),
+                media_revision=facts.media_revision,
+                coded_width=facts.coded_width,
+                coded_height=facts.coded_height,
+            )
+        )
+        self._proxy_status[asset.id] = status
 
     def _start_thumbnail_for_member(
         self,
@@ -2279,6 +2426,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 checking=asset.id in self._checking_asset_ids,
                 thumbnail_state=self._thumbnail_states.get(asset.id),
                 thumbnail_artifact=self._thumbnail_artifacts.get(asset.id),
+                validation_status=self._validation_status_for(asset),
                 is_favorite=self._is_favorite_asset(asset),
                 bin_path=(
                     media_bin_path_label(
@@ -2658,18 +2806,27 @@ def _projection_for_asset(
     checking: bool,
     thumbnail_state: MediaSampleState | None = None,
     thumbnail_artifact: RepresentativeThumbnailArtifact | None = None,
+    validation_status: MediaValidationStatus | None = None,
     is_favorite: bool = False,
     bin_path: str = "",
 ) -> _MediaPanelAssetProjection:
+    """Build one frozen row projection from media and runtime facts."""
+
     target = asset.semantic_media_target
     path = target.normalized_absolute_path
     path_object = Path(path)
+    if validation_status is None:
+        validation_status = media_validation_status(
+            asset.validation,
+            preview_available=isinstance(observation, AssetObservedMedia),
+        )
     status_token, status_text, recovery_text = _status_for_asset(
         asset,
         observation=observation,
         failure=failure,
         cancelled=cancelled,
         checking=checking,
+        validation_status=validation_status,
     )
     resolved_thumbnail_state = (
         _thumbnail_state_for_asset(
@@ -2770,7 +2927,22 @@ def _status_for_asset(
     failure: MediaObservationFailure | None,
     cancelled: bool,
     checking: bool,
+    validation_status: MediaValidationStatus | None = None,
 ) -> tuple[str, str, str]:
+    """Project one Asset's Media Panel status.
+
+    ``validation_status`` is the read-only combination of the persistent record
+    with the runtime pause, Preview availability and proxy state. It never
+    writes the Project, history, dirty or revision, and every media-fact gate
+    below stays authoritative.
+    """
+
+    if validation_status is None:
+        validation_status = media_validation_status(
+            asset.validation,
+            preview_available=isinstance(observation, AssetObservedMedia),
+        )
+
     if checking:
         return (
             "checking",
@@ -2818,11 +2990,26 @@ def _status_for_asset(
         )
         if isinstance(comparison, MediaBaselineMatch):
             if not asset.validation.is_full_scan_ready:
+                if validation_status.verification_paused:
+                    return (
+                        "verifying_paused",
+                        _tr(
+                            "Preview available \u00b7 background verification "
+                            "paused"
+                        ),
+                        _tr(
+                            "Full verification continues after playback or "
+                            "scrubbing stops"
+                        ),
+                    )
                 return (
                     "verifying",
                     _tr("Verifying media"),
                     _tr("Full media verification is still running"),
                 )
+            proxy_state = _proxy_state_label(validation_status.proxy_state)
+            if proxy_state is not None:
+                return proxy_state
             return (
                 "match",
                 _tr("Match"),
@@ -2875,6 +3062,51 @@ def _status_for_asset(
         _tr("Check failed"),
         _tr("Try rechecking the media"),
     )
+
+
+def _proxy_state_label(
+    proxy_state: ProxyWorkState | None,
+) -> tuple[str, str, str] | None:
+    """Project one runtime proxy status as an informational row state.
+
+    Only the four user-visible proxy states are projected.  A proxy that is not
+    needed, cancelled or stale keeps the media status, because the original
+    media is still the decode source in those cases.
+    """
+
+    if proxy_state is None:
+        return None
+    if proxy_state is ProxyWorkState.GENERATING:
+        return (
+            "proxy_generating",
+            _tr("Generating proxy media"),
+            _tr("Preview and Timeline keep using the original media meanwhile"),
+        )
+    if proxy_state is ProxyWorkState.QUEUED:
+        return (
+            "proxy_queued",
+            _tr("Proxy media queued"),
+            _tr("Preview and Timeline keep using the original media meanwhile"),
+        )
+    if proxy_state is ProxyWorkState.READY:
+        # READY only means the proxy artefact is verified and available. The
+        # resolver still decides per demand and may fall back to the original,
+        # so the row must not claim the current Preview is using the proxy.
+        return (
+            "proxy_ready",
+            _tr("Proxy media ready"),
+            _tr(
+                "The proxy is available for Preview; Export always reads the "
+                "original media."
+            ),
+        )
+    if proxy_state is ProxyWorkState.FAILED:
+        return (
+            "proxy_failed",
+            _tr("Proxy generation failed, using original media"),
+            _tr("Editing, Preview and Export are unaffected"),
+        )
+    return None
 
 
 def _binding_state(
@@ -3132,6 +3364,26 @@ def _thumbnail_state_for_asset(
     return MediaSampleState.LOADING
 
 
+def _proxy_stream_facts(
+    asset: Asset,
+    observation: AssetObservedMedia,
+    binding: ContainerStreamBinding,
+) -> DecodeStreamFacts | None:
+    """The fresh video facts of the stream a proxy would be bound to."""
+
+    try:
+        streams = decode_stream_facts(
+            observation,
+            asset_id=asset.id,
+        )
+    except (TypeError, ValueError):
+        return None
+    for stream in streams:
+        if stream.container_stream_index == binding.container_stream_index:
+            return stream
+    return None
+
+
 def _confirmed_video_streams(asset: Asset) -> tuple[VideoStream, ...]:
     return tuple(
         stream
@@ -3158,7 +3410,12 @@ def _representative_thumbnail_request(
         cancelled=False,
         checking=False,
     )[0]
-    if status_token not in {"unverified", "verifying", "match"}:
+    if status_token not in {
+        "unverified",
+        "verifying",
+        "verifying_paused",
+        "match",
+    }:
         return None
     stream = _single_confirmed_video_stream(asset)
     observation = member.result

@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import os
+from threading import Event
 import threading
 import time
 from typing import Protocol
@@ -47,6 +48,19 @@ DEFAULT_BACKGROUND_TURN_WAIT_SECONDS = 0.25
 The wait is per decode step, so a long interaction only slows background work
 down instead of stopping it: the scan or the prefetch resumes as soon as the
 interactive demand is served or this bound expires.
+
+An explicit :class:`BackgroundDecodePause` is different: it is not bounded,
+because the user is actively driving Preview (scrubbing, dragging the playhead
+or playing back) and a physical verification scan must not advance at all for
+the duration. It is always interruptible by the caller's cancel event, so a
+worker that is being cancelled never blocks on the gate.
+"""
+
+BACKGROUND_GATE_POLL_SECONDS = 0.02
+"""Longest one waiting background step blocks before re-checking its gate.
+
+The poll only re-reads the shared condition and the caller's cancel event; it
+is not a decode step, so a paused scan stays parked from one frame to the next.
 """
 
 
@@ -105,9 +119,13 @@ class _DecodePriorityCoordinator:
     def __init__(self) -> None:
         self._condition = threading.Condition()
         self._leases: dict[int, float] = {}
+        self._pauses: dict[int, str] = {}
         self._next_lease_id = 0
+        self._next_pause_id = 0
         self._acquired = 0
         self._expired = 0
+        self._pause_acquired = 0
+        self._pause_waits = 0
         self._deferrals = 0
         self._deferred_seconds = 0.0
 
@@ -124,6 +142,42 @@ class _DecodePriorityCoordinator:
             self._leases.pop(lease_id, None)
             if not self._leases:
                 self._condition.notify_all()
+
+    def begin_pause(self, reason: str) -> int:
+        """Open one nested background-decode pause and return its identity.
+
+        Pauses are reference counted: two tabs interacting at the same time
+        hold two live pauses, and background work may only resume once both
+        were released.
+        """
+
+        if not isinstance(reason, str) or not reason:
+            raise ValueError("reason must be a non-empty string")
+        with self._condition:
+            self._next_pause_id += 1
+            pause_id = self._next_pause_id
+            self._pauses[pause_id] = reason
+            self._pause_acquired += 1
+            return pause_id
+
+    def end_pause(self, pause_id: int) -> None:
+        with self._condition:
+            if self._pauses.pop(pause_id, None) is None:
+                return
+            if not self._pauses:
+                self._condition.notify_all()
+
+    @property
+    def paused(self) -> bool:
+        """Whether at least one owner currently pauses background decode."""
+
+        with self._condition:
+            return bool(self._pauses)
+
+    @property
+    def pause_depth(self) -> int:
+        with self._condition:
+            return len(self._pauses)
 
     def _live_leases_locked(self, now: float) -> dict[int, float]:
         """Drop leases nobody released in time and return the live ones."""
@@ -155,26 +209,54 @@ class _DecodePriorityCoordinator:
     def wait_for_turn(
         self,
         max_wait_seconds: float = DEFAULT_BACKGROUND_TURN_WAIT_SECONDS,
+        *,
+        cancel_event: Event | None = None,
+        respect_pause: bool = True,
     ) -> bool:
-        """Block until no interactive lease is active, at most ``max_wait_seconds``.
+        """Block until this background step may decode.
 
-        Returns ``True`` when this call actually deferred to an interactive
-        demand, ``False`` when no interactive decode was in flight.
+        A live :class:`BackgroundDecodePause` parks the step until every pause
+        is released (unbounded, because the user is interacting); an
+        interactive lease additionally defers it for at most
+        ``max_wait_seconds`` so verification still makes progress during long
+        playback. ``cancel_event`` ends the wait immediately, so a cancelled
+        worker never blocks on the gate.
+
+        Returns ``True`` when this call actually deferred, ``False`` when it
+        could run straight away (or was cancelled).
         """
 
         if max_wait_seconds < 0:
             raise ValueError("max_wait_seconds must be non-negative")
-        deadline = time.monotonic() + max_wait_seconds
+
+        def cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
+        if cancelled():
+            return False
+        deferred = False
         with self._condition:
+            if respect_pause and self._pauses:
+                self._pause_waits += 1
+                deferred = True
+                while self._pauses:
+                    if cancelled():
+                        return True
+                    self._condition.wait(BACKGROUND_GATE_POLL_SECONDS)
             if not self._live_leases_locked(time.monotonic()):
-                return False
+                return deferred
+            deadline = time.monotonic() + max_wait_seconds
             started = time.monotonic()
             self._deferrals += 1
             while self._live_leases_locked(time.monotonic()):
+                if cancelled():
+                    break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                self._condition.wait(min(remaining, 0.05))
+                self._condition.wait(
+                    min(remaining, BACKGROUND_GATE_POLL_SECONDS)
+                )
             self._deferred_seconds += max(0.0, time.monotonic() - started)
             return True
 
@@ -187,6 +269,9 @@ class _DecodePriorityCoordinator:
                 "interactive_leases": float(live),
                 "leases_acquired": float(self._acquired),
                 "expired_leases": float(self._expired),
+                "background_pauses": float(len(self._pauses)),
+                "pauses_acquired": float(self._pause_acquired),
+                "pause_deferrals": float(self._pause_waits),
                 "background_deferrals": float(self._deferrals),
                 "background_deferred_seconds": round(self._deferred_seconds, 6),
             }
@@ -246,17 +331,98 @@ class InteractiveDecodeLease:
         self.release()
 
 
+class BackgroundDecodePause:
+    """One nested, releasable pause of every background media decode.
+
+    Preview holds a pause while the user is scrubbing, dragging the playhead or
+    playing back: during that window the physical ``FULL_SCAN`` verification,
+    Timeline prefetch and representative thumbnails must not advance their next
+    physical decode step. The pause never closes, cancels or rewinds a decoder,
+    never cancels an observation task and never enters the Project, history,
+    dirty, revision or any saved document; releasing it simply lets the parked
+    work continue from the decoder position it already reached.
+
+    Pauses are process-wide and reference counted, so several tabs that are
+    interacting at the same time keep background work parked until the last of
+    them releases. An owner must release its own pause exactly once (repeated
+    releases are ignored) and must never release another owner's pause.
+    """
+
+    __slots__ = ("_reason", "_pause_id", "_released")
+
+    def __init__(self, reason: str) -> None:
+        if not isinstance(reason, str) or not reason:
+            raise ValueError("reason must be a non-empty string")
+        self._reason = reason
+        self._released = False
+        self._pause_id = _COORDINATOR.begin_pause(reason)
+
+    @property
+    def reason(self) -> str:
+        return self._reason
+
+    @property
+    def released(self) -> bool:
+        return self._released
+
+    def nested(self, reason: str) -> BackgroundDecodePause:
+        """Open a second, independent pause (for example one more tab)."""
+
+        return BackgroundDecodePause(reason or self._reason)
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        _COORDINATOR.end_pause(self._pause_id)
+
+    def __enter__(self) -> BackgroundDecodePause:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
+def background_decode_pause(reason: str) -> BackgroundDecodePause:
+    """Open one background-decode pause owned by the calling runtime."""
+
+    return BackgroundDecodePause(reason)
+
+
+def background_decode_is_paused() -> bool:
+    """Whether any owner currently pauses background media decode."""
+
+    return _COORDINATOR.paused
+
+
+def background_decode_pause_depth() -> int:
+    """How many nested background-decode pauses are live right now."""
+
+    return _COORDINATOR.pause_depth
+
+
 def wait_for_background_decode_turn(
     max_wait_seconds: float = DEFAULT_BACKGROUND_TURN_WAIT_SECONDS,
+    *,
+    cancel_event: Event | None = None,
+    respect_pause: bool = True,
 ) -> bool:
     """Bound one background decode step to the interactive demand.
 
     Call this immediately before a background decode step. It returns ``True``
-    when the step deferred to an interactive decode and ``False`` when it ran
-    straight away, so a caller can report the interference it accepted.
+    when the step deferred to interactive work and ``False`` when it ran
+    straight away (or the caller's ``cancel_event`` was already set), so a
+    caller can report the interference it accepted. ``respect_pause=False`` is
+    reserved for work the user is looking at right now (visible Timeline cells
+    and Program Preview itself), which must keep working while background
+    verification is paused.
     """
 
-    return _COORDINATOR.wait_for_turn(max_wait_seconds)
+    return _COORDINATOR.wait_for_turn(
+        max_wait_seconds,
+        cancel_event=cancel_event,
+        respect_pause=respect_pause,
+    )
 
 
 def interactive_decode_priority(reason: str) -> InteractiveDecodeLease:
@@ -266,10 +432,17 @@ def interactive_decode_priority(reason: str) -> InteractiveDecodeLease:
 
 
 @contextmanager
-def background_decode_step() -> Iterator[bool]:
+def background_decode_step(
+    *,
+    cancel_event: Event | None = None,
+    respect_pause: bool = True,
+) -> Iterator[bool]:
     """Yield whether this background step had to defer to interactive work."""
 
-    yield wait_for_background_decode_turn()
+    yield wait_for_background_decode_turn(
+        cancel_event=cancel_event,
+        respect_pause=respect_pause,
+    )
 
 
 def decode_priority_snapshot() -> dict[str, float]:
@@ -279,8 +452,13 @@ def decode_priority_snapshot() -> dict[str, float]:
 
 
 __all__ = [
+    "BACKGROUND_GATE_POLL_SECONDS",
+    "BackgroundDecodePause",
     "DEFAULT_BACKGROUND_TURN_WAIT_SECONDS",
     "InteractiveDecodeLease",
+    "background_decode_is_paused",
+    "background_decode_pause",
+    "background_decode_pause_depth",
     "MAX_BACKGROUND_DECODE_THREADS",
     "MAX_INTERACTIVE_LEASE_SECONDS",
     "apply_background_decode_budget",

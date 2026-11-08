@@ -256,3 +256,49 @@
 - 阶段出口：拖动和播放都要有独立前后对照、正确性回归及用户可见的验收状态；严格物理 Preview present 未量化时仍保留该证据缺口。专项完成不自动关闭 Preview 首个里程碑或发布门。
 
 专利想法不写入本计划作为事实；只有出现可描述、可复现、相对已知方案具有明确差异的技术方法和对照数据时，另做现有技术检索与专业评估。
+
+## 4K 交互收口（2026-11-08）
+
+- 交互期间的让位从「有界租约」升级为「引用计数暂停」：`movix.media.BackgroundDecodePause` 在 scrub
+  与播放期间完全停住 `FULL_SCAN`、Timeline 预取与代表缩略图；可见 Timeline 格子与 Preview 本身不受
+  影响，取消中的 worker 不会被闸门挂住，关闭标签必然释放。
+- 最新 seek 优先沿用既有合并（generation/serial/stale 规则不变），合并窗口收口到 50 ms。
+- 新增 revision 绑定的 Preview GOP 帧缓存（`PreviewFrameCache`），回到已解码区域命中 0.02 ms 级帧，
+  首个生产 consumer 是精确转场 handle 校验。
+- 硬解复测仍不引入：同机 4K H.264 含读回为软件 5.75 ms vs `d3d11va` 5.95 ms；能力选择与原因改由
+  `movix.media.preview_capability` 记录（`MIN_HARDWARE_SPEEDUP = 1.10`）。
+- 同机 4K 交互数据（导入 203 ms、首帧 79 ms、冷 seek 225 ms、Timeline 首图 154 ms / 铺满 1103 ms、
+  峰值工作集 703 MB）见 [优化计划 §18.7](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#187-同机-4k-实测12-s-4k30-长-gop-合成素材windows)，
+  执行边界与 GOP cache 见 [AV Preview §28](AV_PREVIEW_COORDINATION_V0_1.md#28-4k-交互最新-seek-优先后台暂停与-gop-帧缓存2026-11-08-交付)。
+
+## 代理媒体接入与主 Preview 帧缓存（2026-11-08）
+
+- **代理生成中**：4K 及以上的已观察素材由 `movix.app.ProxyGenerationScheduler` 在有界后台队列里生成
+  代理（单飞、默认 1 个并行、可取消、随标签关闭回收）。生成期间 Preview 与 Timeline 继续解码原始媒体；
+  Media Panel 显示 `Generating proxy media`/`Proxy media queued`，不会出现「假 READY」。
+- **代理切换**：完成后 `movix.media.ProxyMediaOwner` 原子发布 metadata，唯一
+  `RuntimeDecodeSourceResolver` 在接下来的 demand 上返回 `PROXY`；resolver `epoch` 变化使 adapter
+  重新提交同一 Program demand，旧 serial 只有在更新 demand 已提交后才被丢弃，因此切换不闪黑、旧原始帧
+  不会覆盖新代理帧。代理失效（原始 revision 变化、文件被替换、checksum 不符）立即回退原始。
+- **GOP cache 命中**：主 Program Preview 的逐层解码缓存现在由唯一 Rust `NativeVideoExecutor` 拥有
+  （键含 source identity、decode source kind、media revision、stream binding、exact source sample time、
+  raster scale、decoder implementation version、颜色策略）。命中直接返回当时解码出的字节，不发 seek；
+  单源 64 帧、全局 256 MiB、关闭标签即释放，命中/未命中/淘汰/字节与 seek 次数进入诊断计数器。
+  它取代了此前「主 Preview 只有暖会话 + 原位 seek」的形态，但不新增第二解码路线。
+- **seek 目标**：仍只处理最新目标（合并窗口 50 ms、释放即精确提交）；新增的缓存不会改变精确 PTS
+  语义：命中只可能回答**同一** demand 的同一帧，不会用邻近帧替代。
+- **Timeline 也消费同一 resolver（2026-11-08 补齐）**：`movix.media` 的 filmstrip owner 只接受一个
+  `TimelineFilmstripDecodeSourcePort`（实现为 `movix.app.TimelineFilmstripDecodeSourceAdapter`），每个 work
+  在自己的 worker 线程解析一次绑定并在 work 内固定；派生像素键为
+  `TimelineFilmstripCacheKey(identity, decode_source)`，因此 Preview 与 Timeline 不共享派生帧缓存、
+  原始与代理像素不共享 filmstrip 缓存条目、也不存在第二个 resolver 或 decoder owner。Timeline 仍不进入
+  Preview 请求队列，Preview 也不等待 filmstrip；代理生成中、失效、文件被删或代理解码失败都回退原始并记录
+  typed reason（[Filmstrip §13.3](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md#133-代理创作的-accurate-样本2026-11-08-已接入)）。
+- **同机分组复测（2026-11-08，12 s 4K30 长 GOP 合成素材）**：Timeline 10 格（96×54 cell、progressive）
+  ORIGINAL cold 首图 175.6 ms / 铺满 1369.6 ms / 准确精修 2122.2 ms，PROXY cold 105.2 / 754.3 / 1038.9 ms；
+  同窗口回访两条路径都 59.9 / 65.2 ms 且 decoder opens = 0；代理生成中与失效回退回到 ~1360 / ~2085–2131 ms
+  的原始量级（无空白等待）；代理冷跑与真实 `FULL_SCAN` 并发为 777.3 ms 铺满。Preview 本身沿用上一轮口径
+  （顺序中位 28.17 ms、冷 seek 中位 243.0 ms、GOP cache 命中率 0.833），进程峰值工作集 704.3 MB。
+  明细与执行边界见[优化计划 §18.10](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#1810-timeline-代理接入后的同机复测2026-11-08)。
+- **未覆盖**：物理窗口/DPI/RHI、严格 present 与真实设备性能门仍 `DEFERRED`；"播放中 Timeline 铺满"与
+  DPR 矩阵未单独采样；1080p 及以下素材无代理路径可测。

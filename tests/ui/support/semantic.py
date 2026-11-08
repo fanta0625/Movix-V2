@@ -6902,6 +6902,16 @@ class PreviewDriver(QtSemanticDriver):
         state = self.root.av_state
         return state.requested_playing if state is not None else False
 
+    def stage_status_text(self) -> str:
+        """The real Program Monitor stage badge text."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(QLabel, "movix-preview-stage-status")
+        if label is None:
+            raise AssertionError("Preview has no stage status badge")
+        return label.text()
+
     def wait_for_position(self, target: Any, *, timeout_ms: int = 5_000) -> None:
         self.wait_for(
             lambda: self.position() == target,
@@ -8854,6 +8864,18 @@ class MediaPanelDriver(QtSemanticDriver):
             semantic="Media Panel Recheck button",
         )
         self._click_widget(button, description="Media Panel Recheck button")
+
+    def recheck_enabled(self) -> bool:
+        """True while the selected Asset offers its explicit Retry."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.find_child(
+            QToolButton,
+            "movix-media-panel-recheck",
+            semantic="Media Panel Recheck button",
+        )
+        return bool(button.isEnabled())
 
     # -- controlled media bins --------------------------------------------
 

@@ -297,7 +297,7 @@ def test_source_media_change_during_handle_decode_rejects_the_whole_paste(
         def close(self) -> None:
             return
 
-    def fake_open(source, *, cancel_token=None):
+    def fake_open(source, *, cancel_token=None, **_kwargs):
         return _Changer()
 
     monkeypatch.setattr(
@@ -344,7 +344,7 @@ def test_decode_failure_rejects_without_side_effects(
     monkeypatch.setattr(
         admission_module,
         'open_preview_video_session',
-        lambda source, *, cancel_token=None: _Failing(),
+        lambda source, *, cancel_token=None, **_kwargs: _Failing(),
     )
     runner, deliveries, done = _admit(workspace, request)
     _wait(done)
@@ -387,7 +387,7 @@ def test_cancel_during_decode_delivers_once_and_never_commits(
     monkeypatch.setattr(
         admission_module,
         'open_preview_video_session',
-        lambda source, *, cancel_token=None: _Blocking(),
+        lambda source, *, cancel_token=None, **_kwargs: _Blocking(),
     )
     runner, deliveries, done = _admit(workspace, request)
     assert started.wait(30.0)
@@ -431,7 +431,7 @@ def test_late_handle_result_after_cancel_is_discarded(
     monkeypatch.setattr(
         admission_module,
         'open_preview_video_session',
-        lambda source, *, cancel_token=None: _Blocking(),
+        lambda source, *, cancel_token=None, **_kwargs: _Blocking(),
     )
     runner, deliveries, done = _admit(workspace, request)
     assert started.wait(30.0)
@@ -510,7 +510,7 @@ def test_native_cancel_token_failure_delivers_one_terminal_failure(
         token_attempted.set()
         raise RuntimeError('deterministic native cancel token failure')
 
-    def record_decode(source, *, cancel_token=None):
+    def record_decode(source, *, cancel_token=None, **_kwargs):
         decodes.append(source)
         raise AssertionError('a failed cancel token must not start a decode')
 

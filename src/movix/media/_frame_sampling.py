@@ -23,6 +23,7 @@ from typing import Any
 from movix.core import (
     ContainerStreamBinding,
     ExpectedMediaBaseline,
+    FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
     StreamKind,
@@ -46,15 +47,96 @@ class SampleDecodeCancelled(Exception):
     """Internal cooperative cancellation marker for media sampling."""
 
 
+SAMPLE_DECODE_FILE_PROXY = "proxy"
+"""Decode file kinds the shared sampler can read."""
+
+
+@dataclass(frozen=True, slots=True)
+class SampleDecodeFile:
+    """A verified derived file that stands in for one bound video stream.
+
+    A proxy is decoded with exactly the same frame-selection and display
+    transform implementation as the original media; only the physical file, its
+    stat identity and its probed stream facts differ. Every field here comes
+    from the proxy owner's published metadata (facts) plus the file stat taken
+    when the binding was resolved, so a replaced or truncated payload is
+    rejected before pixels are used and re-checked after they are produced.
+    """
+
+    path: Path
+    kind: str
+    byte_size: int
+    modified_time_ns: int
+    coded_width_pixels: int
+    coded_height_pixels: int
+    pixel_aspect_ratio: Fraction
+    first_presentation_time: Time
+    duration: Time | None
+    frame_rate: FrameRate | None
+    display_transform: VideoDisplayTransform
+    file_identity: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "path", Path(self.path))
+        if not isinstance(self.kind, str) or not self.kind:
+            raise ValueError("kind must be a non-empty string")
+        for name in ("byte_size", "modified_time_ns"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer")
+        if self.byte_size < 1:
+            raise ValueError("byte_size must be positive")
+        for name in ("coded_width_pixels", "coded_height_pixels"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer")
+            if value < 1:
+                raise ValueError(f"{name} must be positive")
+        if (
+            not isinstance(self.pixel_aspect_ratio, Fraction)
+            or self.pixel_aspect_ratio <= 0
+        ):
+            raise ValueError("pixel_aspect_ratio must be a positive Fraction")
+        if not isinstance(self.first_presentation_time, Time):
+            raise TypeError("first_presentation_time must be a Time")
+        if self.duration is not None and not isinstance(self.duration, Time):
+            raise TypeError("duration must be a Time or None")
+        if self.frame_rate is not None and not isinstance(
+            self.frame_rate, FrameRate
+        ):
+            raise TypeError("frame_rate must be a FrameRate or None")
+        if not isinstance(self.display_transform, VideoDisplayTransform):
+            raise TypeError(
+                "display_transform must be a VideoDisplayTransform"
+            )
+        if self.file_identity is not None and (
+            not isinstance(self.file_identity, str) or not self.file_identity
+        ):
+            raise ValueError("file_identity must be None or a non-empty string")
+
+
 @dataclass(frozen=True, slots=True)
 class VideoSampleSource:
-    """Immutable identity of one bound video stream to sample."""
+    """Immutable identity of one bound video stream to sample.
+
+    ``decode_file`` is set only when the pixels must come from a verified
+    derived file (a runtime proxy) instead of the original Asset path. The
+    original ``target``/``revision_signature`` stay the engineering identity of
+    the media in both cases.
+    """
 
     target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding
     revision_signature: ExpectedMediaBaseline
     presentation_offset: Time
     display_transform: VideoDisplayTransform
+    decode_file: SampleDecodeFile | None = None
+
+    def __post_init__(self) -> None:
+        if self.decode_file is not None and not isinstance(
+            self.decode_file, SampleDecodeFile
+        ):
+            raise TypeError("decode_file must be a SampleDecodeFile or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,33 +200,53 @@ class VideoSampleDecoder:
         self._exhausted = False
         self._mean_frame_interval: Fraction | None = None
         self._last_decoded_time: Fraction | None = None
-        path = _path_from_target(source.target)
+        decode_file = source.decode_file
+        path = (
+            _path_from_target(source.target)
+            if decode_file is None
+            else decode_file.path
+        )
         _check_cancelled(cancel_event)
         before = _stat_regular_file(path)
-        _ensure_revision(source.revision_signature, before)
+        if decode_file is None:
+            _ensure_revision(source.revision_signature, before)
+        else:
+            _ensure_decode_file(decode_file, before)
         av = _load_pyav()
         container = _open_input(av, path)
         self._av = av
         self._container = container
         try:
             _check_cancelled(cancel_event)
-            stream = select_bound_pyav_stream(container, source.binding)
+            if decode_file is None:
+                stream = select_bound_pyav_stream(container, source.binding)
+            else:
+                stream = _select_decode_file_video_stream(container, source)
             # Sparse timeline samples must decode the intervening GOP. The
             # shared background budget keeps long 4K GOPs from running serially
             # without letting a thumbnail worker claim the cores Preview needs.
             apply_background_decode_budget(stream)
             header = _stream_header(stream)
-            signature = _signature_for_binding(
-                source.revision_signature,
-                source.binding,
-            )
-            if signature is None:
-                raise _media_error(
-                    "media_binding_mismatch",
-                    "Requested video stream is absent from fresh observation",
-                    container_stream_index=source.binding.container_stream_index,
+            if decode_file is None:
+                signature = _signature_for_binding(
+                    source.revision_signature,
+                    source.binding,
                 )
-            _validate_current_stream(header, signature, source.binding)
+                if signature is None:
+                    raise _media_error(
+                        "media_binding_mismatch",
+                        "Requested video stream is absent from fresh "
+                        "observation",
+                        container_stream_index=(
+                            source.binding.container_stream_index
+                        ),
+                    )
+                _validate_current_stream(header, signature, source.binding)
+            else:
+                signature = decode_file
+                _validate_decode_file_stream(
+                    header, decode_file, source.binding,
+                )
             if header.time_base is None:
                 raise _media_error(
                     "media_timing_unavailable",
@@ -504,10 +606,12 @@ class VideoSampleDecoder:
 
         if self._closed:
             raise RuntimeError("video sample decoder is closed")
-        _ensure_revision(
-            self._source.revision_signature,
-            _stat_regular_file(self._path),
-        )
+        stat_result = _stat_regular_file(self._path)
+        decode_file = self._source.decode_file
+        if decode_file is None:
+            _ensure_revision(self._source.revision_signature, stat_result)
+            return
+        _ensure_decode_file(decode_file, stat_result)
 
     def close(self) -> None:
         if self._closed:
@@ -1007,6 +1111,104 @@ def _ensure_revision(
             "media_revision_changed",
             "Media revision differs from the accepted observation",
         )
+
+
+def _ensure_decode_file(
+    decode_file: SampleDecodeFile,
+    stat_result: os.stat_result,
+) -> None:
+    """Validate the derived payload a sample is about to decode from.
+
+    The same stat identity that made the binding valid must still hold: a
+    truncated, replaced or deleted proxy is a typed media failure, never a
+    silently decoded frame of another file.
+    """
+
+    if (
+        stat_result.st_size != decode_file.byte_size
+        or stat_result.st_mtime_ns != decode_file.modified_time_ns
+        or (
+            decode_file.file_identity is not None
+            and _file_identity(stat_result) != decode_file.file_identity
+        )
+    ):
+        raise _media_error(
+            "media_revision_changed",
+            "Derived decode file differs from the verified binding",
+        )
+
+
+def _select_decode_file_video_stream(
+    container: Any,
+    source: VideoSampleSource,
+) -> Any:
+    """Select the single video stream of a verified derived file.
+
+    A proxy is its own container, so the saved global stream index of the
+    original media does not address it; the stream facts were proven
+    equivalent by the owner that published it, and the selected stream is
+    validated against those facts immediately afterwards.
+    """
+
+    stream = next(
+        (
+            candidate
+            for candidate in container.streams
+            if getattr(candidate, "type", None) == StreamKind.VIDEO.value
+        ),
+        None,
+    )
+    if stream is None:
+        raise _media_error(
+            "media_binding_mismatch",
+            "Derived decode file has no video stream",
+            container_stream_index=source.binding.container_stream_index,
+        )
+    return stream
+
+
+def _validate_decode_file_stream(
+    header: Any,
+    decode_file: SampleDecodeFile,
+    binding: ContainerStreamBinding,
+) -> None:
+    """Validate one derived file against its verified stream facts.
+
+    A proxy may legitimately differ in codec, bitrate, GOP structure, time base
+    and stream id, so exactly the consumable facts are checked: the coded
+    raster, the pixel aspect ratio and the presentation mapping. Frame count
+    and tail duration are covered by the owner's fact equivalence, and the
+    presentation start below is the rebased proxy origin.
+    """
+
+    if header.stream_type != StreamKind.VIDEO.value:
+        raise _media_error(
+            "media_binding_kind_mismatch",
+            "Derived decode stream is not video",
+            container_stream_index=binding.container_stream_index,
+        )
+    for field_name in (
+        "coded_width_pixels",
+        "coded_height_pixels",
+        "pixel_aspect_ratio",
+    ):
+        if getattr(header, field_name) != getattr(decode_file, field_name):
+            raise _media_error(
+                "media_stream_fact_changed",
+                "Derived decode stream facts differ from the verified binding",
+                container_stream_index=binding.container_stream_index,
+            )
+    if header.start_time is not None and header.time_base is not None:
+        header_start = Time.seconds(
+            Fraction(header.start_time) * header.time_base
+        )
+        if header_start != decode_file.first_presentation_time:
+            raise _media_error(
+                "media_stream_fact_changed",
+                "Derived decode stream start differs from the verified "
+                "binding",
+                container_stream_index=binding.container_stream_index,
+            )
 
 
 def _file_identity(stat_result: os.stat_result) -> str | None:

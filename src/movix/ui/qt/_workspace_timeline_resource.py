@@ -20,6 +20,7 @@ from movix.app.media_observation_planning import (
     _build_timeline_media_observation_plan,
     _classify_timeline_media_against_asset,
 )
+from movix.app.runtime_decode_source import decode_stream_facts
 from movix.core import (
     AudioStream,
     CoreError,
@@ -45,6 +46,7 @@ from movix.media import (
     TimelineFilmstripSamplePriority,
     TimelineFilmstripSampleRequest,
     TimelineFilmstripSampleSubscription,
+    TimelineFilmstripStreamFacts,
     TimelineWaveformChunkArtifact,
     TimelineWaveformChunkDelivery,
     TimelineWaveformChunkIdentity,
@@ -1499,6 +1501,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 implementation_revision=(
                     TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION
                 ),
+                stream_facts=_filmstrip_stream_facts(
+                    observation, plan.asset_id, stream.binding
+                ),
             )
         except (CoreError, KeyError, TypeError, ValueError):
             return None
@@ -2112,6 +2117,61 @@ def _signature_revision(signature: object) -> int:
 
     digest = hashlib.sha1(repr(signature).encode("utf-8")).hexdigest()
     return int(digest[:8], 16)
+
+
+def _filmstrip_stream_facts(
+    observation: object,
+    asset_id: str,
+    binding: object,
+) -> TimelineFilmstripStreamFacts | None:
+    """Fresh stream facts a proxy is verified against for this sample.
+
+    Filmstrip decoding never invents media facts: they come from the accepted
+    observation of the very Asset/revision this sample is bound to. Without
+    them no proxy can be proven equivalent, so the sample stays on the original
+    media instead of guessing.
+    """
+
+    try:
+        index = binding.container_stream_index  # type: ignore[attr-defined]
+    except AttributeError:
+        return None
+    if not isinstance(index, int) or isinstance(index, bool):
+        return None
+    try:
+        facts = decode_stream_facts(observation, asset_id=asset_id)
+    except (TypeError, ValueError):
+        return None
+    for stream in facts:
+        if stream.container_stream_index != index:
+            continue
+        try:
+            return TimelineFilmstripStreamFacts(
+                container_stream_index=stream.container_stream_index,
+                format_stream_id=stream.format_stream_id,
+                coded_width_pixels=stream.coded_width,
+                coded_height_pixels=stream.coded_height,
+                pixel_aspect_ratio=stream.pixel_aspect_ratio,
+                presentation_start=Time.seconds(stream.presentation_start),
+                duration=(
+                    None
+                    if stream.duration is None
+                    else Time.seconds(stream.duration)
+                ),
+                frame_rate_mode=stream.frame_rate_mode,
+                declared_frame_rate=stream.declared_frame_rate,
+                display_rotation_degrees_cw=(
+                    stream.display_rotation_degrees_cw
+                ),
+                mirrored_horizontally=stream.mirrored_horizontally,
+                color_primaries=stream.color_primaries,
+                color_transfer=stream.color_transfer,
+                color_matrix=stream.color_matrix,
+                color_range=stream.color_range,
+            )
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 def _filmstrip_sample(

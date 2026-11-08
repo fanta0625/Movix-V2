@@ -2340,6 +2340,42 @@ Replace this exact file?
         <translation>完整素材校验仍在进行</translation>
     </message>
     <message>
+        <source>Preview available · background verification paused</source>
+        <translation>预览可用 · 后台校验已暂停</translation>
+    </message>
+    <message>
+        <source>Full verification continues after playback or scrubbing stops</source>
+        <translation>停止播放或拖动后将继续完整校验</translation>
+    </message>
+    <message>
+        <source>Generating proxy media</source>
+        <translation>正在生成代理素材</translation>
+    </message>
+    <message>
+        <source>Proxy media queued</source>
+        <translation>代理素材已排队</translation>
+    </message>
+    <message>
+        <source>Preview and Timeline keep using the original media meanwhile</source>
+        <translation>期间预览与时间线继续使用原始素材</translation>
+    </message>
+    <message>
+        <source>Proxy media ready</source>
+        <translation>代理素材已就绪</translation>
+    </message>
+    <message>
+        <source>The proxy is available for Preview; Export always reads the original media.</source>
+        <translation>代理可供预览使用；导出始终读取原始素材。</translation>
+    </message>
+    <message>
+        <source>Proxy generation failed, using original media</source>
+        <translation>代理生成失败，正在使用原始素材</translation>
+    </message>
+    <message>
+        <source>Editing, Preview and Export are unaffected</source>
+        <translation>编辑、预览与导出不受影响</translation>
+    </message>
+    <message>
         <source>Media verification failed</source>
         <translation>素材完整校验失败</translation>
     </message>
@@ -6626,6 +6662,11 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <location filename="../src/movix/ui/qt/preview_panel.py"/>
         <source>Verifying media</source>
         <translation>正在完整校验素材</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/preview_panel.py"/>
+        <source>Preview available · background verification paused</source>
+        <translation>预览可用 · 后台校验已暂停</translation>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/preview_panel.py"/>

@@ -22,6 +22,7 @@ from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
     CommandId,
+    DecodeStreamFacts,
     MonotonicPlaybackClock,
     PlaybackClockKind,
     PlaybackError,
@@ -32,6 +33,7 @@ from movix.app import (
     PreviewProgramPreflightResult,
     PreviewQualityChoice,
     ProjectSession,
+    RuntimeDecodeSourceResolver,
     RecordRange,
     RecordRangeSession,
     VisualStatus,
@@ -41,6 +43,7 @@ from movix.app.playback_exclusion import (
     PlaybackExclusionArbiter,
     PlaybackTargetKind,
 )
+from movix.app.runtime_decode_source import decode_stream_facts
 from movix.app.media_observation_planning import (
     _build_media_observation_batch_plan_with_result,
 )
@@ -53,12 +56,14 @@ from movix.core import (
 )
 from movix.media import (
     AssetObservedMedia,
+    BackgroundDecodePause,
     CadenceProbeMode,
     MediaObservationBatchDelivery,
     MediaObservationBatchSubscription,
     MediaObservationFailureReason,
     MediaObservationLifecycle,
     MediaObservationOwner,
+    background_decode_pause,
 )
 from .audio_playback import PyAVAudioDecoderAdapter, QtAudioDeviceAdapter
 from .av_preview_controller import QtAVPreviewController
@@ -76,10 +81,17 @@ _PREVIEW_ADMISSION_FALLBACK = "preview_admission_unavailable"
 _PREVIEW_ADMISSION_FALLBACK_MESSAGE = "Preview admission is unavailable."
 # One bounded coalescing window for a continuous scrub. A not-yet-executed
 # scrub target is merged into the single latest target and submitted at most
-# once per window (and only when no scrub seek is in flight). The short delay
-# also lets the just-accepted frame be painted before the next seek clears the
-# panel, without changing any generation/media invalidation rule.
-_SCRUB_COALESCE_FLUSH_MS = 32
+# once per window (and only when no scrub seek is in flight). The window is
+# long enough that pointer samples merge instead of each producing a
+# generation, and short enough that the newest target is never visibly late.
+# It also lets the just-accepted frame be painted before the next seek clears
+# the panel, without changing any generation/media invalidation rule.
+_SCRUB_COALESCE_FLUSH_MS = 50
+# Bounded idle window before the stage badge returns from the "background
+# verification paused" notice to the plain "Verifying media" notice. It is one
+# deferred projection, not a scheduler: no decode demand is re-submitted and no
+# media state changes.
+_VERIFICATION_PAUSE_NOTICE_IDLE_MS = 250
 _PREVIEW_PLAN_CODES = frozenset(
     {
         "invalid_project_type",
@@ -324,6 +336,10 @@ class _WorkspacePreviewRuntime(QObject):
     """Exact per-tab Preview composition; AVPreviewCoordinator owns all state."""
 
     _teardown_requested = Signal()
+    # Runtime-only projection of this tab's interaction pause. The Media Panel
+    # and the stage badge re-read the derived status when it flips; it is never
+    # a Project fact and never changes media evidence.
+    background_decode_paused_changed = Signal(bool)
 
     def __init__(
         self,
@@ -348,6 +364,7 @@ class _WorkspacePreviewRuntime(QObject):
         scrub_callback: Callable[[bool], None] | None = None,
         diagnostics_observer: object | None = None,
         playback_arbiter: PlaybackExclusionArbiter | None = None,
+        decode_source_resolver: RuntimeDecodeSourceResolver | None = None,
     ) -> None:
         super().__init__(parent)
         self._tab_id = tab_id
@@ -357,6 +374,10 @@ class _WorkspacePreviewRuntime(QObject):
         self._session = session
         self._owner = parent
         self._observation_owner = observation_owner
+        self._decode_source_resolver = decode_source_resolver
+        self._decode_source_facts: dict[
+            tuple[str, int], DecodeStreamFacts
+        ] = {}
         self._playback_arbiter = playback_arbiter
         self._project = project
         self._project_id = project.id
@@ -389,6 +410,23 @@ class _WorkspacePreviewRuntime(QObject):
         self._scrub_seek_in_flight = False
         self._scrub_in_flight_generation: int | None = None
         self._scrub_flush_scheduled = False
+        # Interaction-owned background-decode pauses. Preview is the path the
+        # user is watching, so a live scrub or playback parks physical
+        # FULL_SCAN verification, Timeline prefetch and representative
+        # thumbnails. Both tokens are runtime-only and never touch Project,
+        # history, dirty or revision state.
+        self._scrub_pause: BackgroundDecodePause | None = None
+        self._playback_pause: BackgroundDecodePause | None = None
+        self._background_pauses_ended = False
+        self._background_decode_paused = False
+        # Mirror of the accepted admission's evidence level: True while the
+        # Program is shown from quick evidence and still awaits FULL_SCAN.
+        self._provisional_media_verification = False
+        # The stage badge keeps the non-blocking pause notice for one bounded
+        # idle window after the interaction ends, so a short scrub does not
+        # flash between two badges.
+        self._stage_pause_notice = False
+        self._stage_pause_notice_generation = 0
         self._is_foreground = True
         self._last_forwarded_observation: PreviewCommandObservation | None = None
         self._observation_forward_scheduled = False
@@ -549,6 +587,7 @@ class _WorkspacePreviewRuntime(QObject):
         if self._closed:
             return
         self._maybe_resolve_scrub(state)
+        self._sync_background_pauses()
         video_time = getattr(state, "video_time", None)
         if video_time is not None:
             if self._last_transport_position is None:
@@ -654,6 +693,7 @@ class _WorkspacePreviewRuntime(QObject):
                 )
         else:
             raise ValueError("command_id is not a Preview command")
+        self._sync_background_pauses()
         if self._controller is not None:
             self._controller.display_state(state)
         error = state.error if state.playback_status is PlaybackStatus.ERROR else None
@@ -911,6 +951,7 @@ class _WorkspacePreviewRuntime(QObject):
                 self._controller.display_state(self._coordinator.state)
             if self._playback_arbiter is not None:
                 self._playback_arbiter.notify_paused(PlaybackTargetKind.PROGRAM)
+        self._sync_background_pauses()
 
     def update_scrub(self, target: Time) -> None:
         """Coalesce a continuous scrub target into bounded Preview work.
@@ -935,6 +976,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._scrub_target = target
         if self._scrub_seek_in_flight:
             self._scrub_pending_target = target
+            self._sync_background_pauses()
             return
         self._scrub_pending_target = None
         self._submit_scrub_seek(target)
@@ -958,6 +1000,7 @@ class _WorkspacePreviewRuntime(QObject):
             self._submit_scrub_seek(final_target)
         if self._scrub_callback is not None:
             self._scrub_callback(False)
+        self._sync_background_pauses()
         if was_playing and is_fg:
             self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
 
@@ -1039,6 +1082,7 @@ class _WorkspacePreviewRuntime(QObject):
             return
         self._scrub_seek_in_flight = False
         self._scrub_in_flight_generation = None
+        self._sync_background_pauses()
         if getattr(state, "playback_status", None) is PlaybackStatus.ERROR:
             # The failed seek is the last attempted target and is the position
             # the ERROR state must preserve. The coalesced pending target was
@@ -1077,6 +1121,114 @@ class _WorkspacePreviewRuntime(QObject):
         self._scrub_submitted_target = None
         self._scrub_seek_in_flight = False
         self._scrub_in_flight_generation = None
+        self._sync_background_pauses()
+
+    def _sync_background_pauses(self) -> None:
+        """Hold one background-decode pause per live Preview interaction.
+
+        A scrub gesture (including its in-flight seek) and requested playback
+        each own exactly one token; the process-wide gate is reference counted,
+        so several interacting tabs keep background verification, Timeline
+        prefetch and representative thumbnails parked until the last of them
+        stops. Releasing a token never closes or rewinds a decoder: parked work
+        simply continues from where it was.
+        """
+
+        if self._closed or self._background_pauses_ended:
+            self._release_background_pauses()
+            if self._background_decode_paused:
+                self._background_decode_paused = False
+                self._stage_pause_notice = False
+                if not self._closed:
+                    self.background_decode_paused_changed.emit(False)
+            return
+        self._scrub_pause = self._background_pause_token(
+            self._scrub_pause,
+            self._scrub_coalescing_active or self._scrub_seek_in_flight,
+            "preview_scrub",
+        )
+        coordinator = self._coordinator
+        self._playback_pause = self._background_pause_token(
+            self._playback_pause,
+            coordinator is not None and coordinator.state.requested_playing,
+            "preview_playback",
+        )
+        self._publish_background_decode_state()
+
+    @property
+    def background_decode_paused(self) -> bool:
+        """True while this tab holds at least one background pause token."""
+
+        return self._background_decode_paused
+
+    def _publish_background_decode_state(self) -> None:
+        """Project this tab's pause tokens to the Media Panel and the stage.
+
+        The signal carries only the derived runtime state; subscribers re-read
+        the owners they already trust. The stage notice is kept for the bounded
+        idle window after the pause is released.
+        """
+
+        paused = (
+            self._scrub_pause is not None
+            or self._playback_pause is not None
+        )
+        if paused != self._background_decode_paused:
+            self._background_decode_paused = paused
+            if not self._closed:
+                self.background_decode_paused_changed.emit(paused)
+        if paused:
+            self._stage_pause_notice_generation += 1
+            self._set_stage_pause_notice(True)
+        elif self._stage_pause_notice:
+            self._schedule_stage_pause_notice_idle_clear()
+
+    def _set_stage_pause_notice(self, active: bool) -> None:
+        self._stage_pause_notice = active
+        self._panel.set_provisional_verification_paused(
+            active and self._provisional_media_verification
+        )
+
+    def _schedule_stage_pause_notice_idle_clear(self) -> None:
+        self._stage_pause_notice_generation += 1
+        generation = self._stage_pause_notice_generation
+        QTimer.singleShot(
+            _VERIFICATION_PAUSE_NOTICE_IDLE_MS,
+            lambda: self._clear_stage_pause_notice(generation),
+        )
+
+    def _clear_stage_pause_notice(self, generation: int) -> None:
+        if self._closed or not isValid(self):
+            return
+        if generation != self._stage_pause_notice_generation:
+            return
+        self._set_stage_pause_notice(False)
+
+    @staticmethod
+    def _background_pause_token(
+        token: BackgroundDecodePause | None,
+        active: bool,
+        reason: str,
+    ) -> BackgroundDecodePause | None:
+        if active:
+            return token if token is not None else background_decode_pause(reason)
+        if token is not None:
+            token.release()
+        return None
+
+    def _release_background_pauses(self) -> None:
+        """Release every pause this runtime holds (stop, close, teardown).
+
+        Closing a tab must always end its pause: a token left behind would park
+        every background scan in the whole application.
+        """
+
+        for attribute in ("_scrub_pause", "_playback_pause"):
+            token = getattr(self, attribute, None)
+            if token is not None:
+                token.release()
+                setattr(self, attribute, None)
+        self._background_pauses_ended = True
 
     @staticmethod
     def _frame_index(position: Time, edit_rate: FrameRate) -> int:
@@ -1099,6 +1251,7 @@ class _WorkspacePreviewRuntime(QObject):
             self._controller.pause()
             if self._playback_arbiter is not None:
                 self._playback_arbiter.notify_paused(PlaybackTargetKind.PROGRAM)
+        self._sync_background_pauses()
         return self.observe_preview()
 
     def resume_for_foreground_gain(self) -> None:
@@ -1107,6 +1260,7 @@ class _WorkspacePreviewRuntime(QObject):
 
     def close(self) -> PreviewCommandObservation:
         self._scrub_was_playing = False
+        self._release_background_pauses()
         self._reset_scrub_coalescing()
         if self._playback_arbiter is not None:
             self._playback_arbiter.unregister_program()
@@ -1137,8 +1291,9 @@ class _WorkspacePreviewRuntime(QObject):
         if self._closed:
             return
         restored_controller_seek = False
+        self._release_background_pauses()
         try:
-            self._panel.set_provisional_media_verification(False)
+            self._set_provisional_verification(False)
             if self._controller is not None and not self._controller.is_closed:
                 self._panel.seek_requested.connect(self._controller.seek)
                 restored_controller_seek = True
@@ -1571,7 +1726,7 @@ class _WorkspacePreviewRuntime(QObject):
             self._finish_admission(admission)
             return
         self._playback_correlation = delivery_correlation
-        self._panel.set_provisional_media_verification(
+        self._set_provisional_verification(
             _delivery_is_provisional(delivery_members)
         )
         source_revisions = {
@@ -1581,6 +1736,11 @@ class _WorkspacePreviewRuntime(QObject):
         source_pixel_aspect_ratios = _source_pixel_aspect_ratios(
             delivery_members
         )
+        self._decode_source_facts = _decode_stream_facts_for(delivery_members)
+        if self._video_decoder is not None:
+            self._video_decoder.set_decode_source_facts(
+                self._decode_source_facts
+            )
         if self._coordinator is not None and self._controller is not None:
             self._refresh_stack(
                 preflight.program,
@@ -1623,9 +1783,22 @@ class _WorkspacePreviewRuntime(QObject):
             self._retired_admission = (subscription.subscription_id, admission)
         self._active_admission = None
 
+    def _set_provisional_verification(self, active: bool) -> None:
+        """Publish the provisional-media badge and its pause projection.
+
+        The stage notice is only shown for a provisional Program, because a
+        verified Program has no pending background verification to park.
+        """
+
+        self._panel.set_provisional_media_verification(active)
+        self._provisional_media_verification = active
+        self._panel.set_provisional_verification_paused(
+            active and self._stage_pause_notice
+        )
+
     def _set_blocked(self, code: str, message: str) -> None:
         current_pos = self._current_position()
-        self._panel.set_provisional_media_verification(False)
+        self._set_provisional_verification(False)
         self._release_stack()
         self._blocked_state = _blocked_preview_state(
             (code, message),
@@ -1883,7 +2056,11 @@ class _WorkspacePreviewRuntime(QObject):
         source_revisions: Mapping[str, int],
         source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction],
     ) -> None:
-        video_decoder = PyAVVideoDecoderAdapter(self._owner)
+        video_decoder = PyAVVideoDecoderAdapter(
+            self._owner,
+            decode_source_resolver=self._decode_source_resolver,
+        )
+        video_decoder.set_decode_source_facts(self._decode_source_facts)
         audio_decoder = None
         audio_device = None
         startup_audio_error: PlaybackPortFailure | None = None
@@ -2192,6 +2369,31 @@ def _failure_reason_code(failure: object) -> str | None:
     reason = getattr(failure, "reason", None)
     value = getattr(reason, "value", None)
     return value if type(value) is str else None
+
+
+def _decode_stream_facts_for(
+    delivery_members: object,
+) -> dict[tuple[str, int], DecodeStreamFacts]:
+    """Collect the fresh video facts proxies are verified against.
+
+    This is a pure runtime projection of the same observation delivery that
+    supplies the source revisions and pixel aspect ratios; nothing here enters
+    the Project, history or Export.  A member without an observed media value
+    contributes nothing, so the resolver keeps its original decode source.
+    """
+
+    facts: dict[tuple[str, int], DecodeStreamFacts] = {}
+    for member in delivery_members:
+        result = getattr(member, "result", None)
+        if not isinstance(result, AssetObservedMedia):
+            continue
+        try:
+            streams = decode_stream_facts(result)
+        except (TypeError, ValueError):
+            continue
+        for stream in streams:
+            facts[(stream.asset_id, stream.container_stream_index)] = stream
+    return facts
 
 
 def _source_pixel_aspect_ratios(

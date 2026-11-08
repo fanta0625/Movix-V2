@@ -328,6 +328,7 @@ impl NativeExecutionWindowVideo {
         color_grade=None,
         clip_mirrored_horizontally=false,
         creative_lut=None,
+        decode_source_kind=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -367,6 +368,7 @@ impl NativeExecutionWindowVideo {
         color_grade: Option<&Bound<'_, NativeColorGrade>>,
         clip_mirrored_horizontally: bool,
         creative_lut: Option<&Bound<'_, NativeLut>>,
+        decode_source_kind: Option<String>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -430,6 +432,8 @@ impl NativeExecutionWindowVideo {
                 format_stream_id,
                 binding_kind,
                 media_revision,
+                decode_source_kind: decode_source_kind
+                    .unwrap_or_else(|| "original".to_string()),
                 mirrored_horizontally,
                 rotation_degrees_cw,
                 position_x: Rational::new(position_x_num, position_x_den),
@@ -491,6 +495,12 @@ impl NativeExecutionWindowVideo {
     #[getter]
     fn container_stream_index(&self) -> i64 {
         self.inner.container_stream_index
+    }
+
+    /// Runtime decode source kind (`original` or `proxy`).
+    #[getter]
+    fn decode_source_kind(&self) -> &str {
+        &self.inner.decode_source_kind
     }
 
     #[getter]
@@ -1162,6 +1172,48 @@ impl NativeVideoExecutor {
     #[getter]
     fn frames_composed(&self) -> usize {
         self.inner.frames_composed()
+    }
+
+    /// GOP frame cache hits: exact decoded frames answered without a seek.
+    #[getter]
+    fn gop_cache_hits(&self) -> u64 {
+        self.inner.cache_hits()
+    }
+
+    /// GOP frame cache misses: the exact frame had to be decoded.
+    #[getter]
+    fn gop_cache_misses(&self) -> u64 {
+        self.inner.cache_misses()
+    }
+
+    /// Frames evicted by the per-source or global byte budget.
+    #[getter]
+    fn gop_cache_evictions(&self) -> u64 {
+        self.inner.cache_evictions()
+    }
+
+    /// Frames refused because one frame alone exceeded the byte budget.
+    #[getter]
+    fn gop_cache_refused(&self) -> u64 {
+        self.inner.cache_refused()
+    }
+
+    /// Bytes currently retained by the GOP frame cache.
+    #[getter]
+    fn gop_cache_bytes(&self) -> usize {
+        self.inner.cache_bytes()
+    }
+
+    /// Frames currently retained by the GOP frame cache.
+    #[getter]
+    fn gop_cache_frames(&self) -> usize {
+        self.inner.cache_frames()
+    }
+
+    /// Cumulative explicit seek/flush operations executed by this executor.
+    #[getter]
+    fn seek_count(&self) -> u64 {
+        self.inner.seek_count()
     }
 }
 
