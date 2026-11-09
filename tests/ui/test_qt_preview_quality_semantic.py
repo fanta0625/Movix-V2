@@ -25,7 +25,11 @@ import time
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from movix.app import FakePlaybackClock, PreviewQualityChoice
+from movix.app import (
+    FakePlaybackClock,
+    PreviewDisplayCost,
+    PreviewQualityChoice,
+)
 from movix.app.workspace import WorkspaceOperationError
 from movix.core import (
     Clip,
@@ -760,3 +764,173 @@ def test_monitor_zoom_republishes_the_physical_pixels_of_the_canvas(
     finally:
         window.close()
         driver.process_events()
+
+
+
+
+def _is_smaller(
+    pixels: tuple[int, int] | None,
+    reference: tuple[int, int],
+) -> bool:
+    return (
+        pixels is not None
+        and pixels[0] < reference[0]
+        and pixels[1] < reference[1]
+    )
+
+
+def test_the_window_geometry_raises_the_ceiling_but_never_the_tier(
+    qapp: QApplication,
+    tmp_path: Path,
+) -> None:
+    """A bigger monitor raises the ceiling only, and a smaller one is obeyed.
+
+    The real Workspace, Program Monitor and Preview runtime run the whole path:
+    the monitor reports the physical pixels it draws, the automatic ceiling
+    follows them, and while the Preview is playing a *larger* report changes
+    nothing but the ceiling.  Growing the window is not evidence that the
+    machine got faster.  The monitor's own display cost is measured on the same
+    real path and reaches the owning policy with the identity of the frame it
+    was measured for.
+    """
+
+    window, driver, preview, _runtime, preview_runtime, session = _open_preview(
+        qapp, tmp_path
+    )
+    coordinator = preview_runtime.coordinator
+    panel = preview_runtime.panel
+    observed_costs: list[object] = []
+    forward_cost = coordinator.observe_preview_display_cost
+
+    def _record(cost: object) -> None:
+        observed_costs.append(cost)
+        forward_cost(cost)
+
+    coordinator.observe_preview_display_cost = _record
+    try:
+        # The monitor measures every accepted frame it turns into pixels,
+        # and the runtime hands that measurement to the owning policy with
+        # the frame's complete identity.
+        preview.seek_to_time(Time.frames(3, _EDIT_RATE))
+        driver.wait_for(
+            lambda: observed_costs
+            and coordinator.state.video_time == Time.frames(3, _EDIT_RATE),
+            description="a measured display cost of an accepted frame",
+            observe=lambda: len(observed_costs),
+            timeout_ms=15_000,
+        )
+        monitor_pixels = panel.monitor_display_pixels()
+        assert monitor_pixels is not None
+        assert {
+            (report.generation, report.canvas_pixels)
+            for report in observed_costs
+        } >= {(coordinator.state.generation, monitor_pixels)}
+
+        # Idle: the automatic tier *is* the ceiling of the current geometry, and
+        # a smaller monitor is obeyed at once.
+        window.resize(760, 620)
+        driver.wait_for(
+            lambda: _is_smaller(panel.monitor_display_pixels(), (900, 700)),
+            description="physical pixels of the small monitor",
+            observe=panel.monitor_display_pixels,
+            timeout_ms=15_000,
+        )
+        small_pixels = panel.monitor_display_pixels()
+        assert small_pixels is not None
+        small_ceiling = _expected_ceiling(small_pixels)
+        assert small_ceiling < Fraction(1)
+        driver.wait_for(
+            lambda: coordinator.preview_raster_scale == small_ceiling,
+            description="automatic tier of the small monitor",
+            observe=lambda: coordinator.preview_raster_scale,
+            timeout_ms=15_000,
+        )
+
+        # Playing with the transport frozen: the geometry report changes the
+        # ceiling, and only the ceiling. No delivery can arrive, so there is no
+        # evidence window at all - and a larger window must still not upgrade.
+        clock, original_clock = _freeze_clock(coordinator)
+        try:
+            preview.click_play()
+            preview.wait_for_playing(True)
+            window.resize(1_920, 1_080)
+            driver.wait_for(
+                lambda: _is_smaller(
+                    small_pixels, panel.monitor_display_pixels()
+                ),
+                description="physical pixels of the enlarged monitor",
+                observe=panel.monitor_display_pixels,
+                timeout_ms=15_000,
+            )
+            enlarged_ceiling = _expected_ceiling(
+                panel.monitor_display_pixels()
+            )
+            assert enlarged_ceiling > small_ceiling
+            driver.wait_for(
+                lambda: (
+                    coordinator._auto_quality.base_scale == enlarged_ceiling
+                ),
+                description="automatic ceiling of the enlarged monitor",
+                observe=lambda: coordinator._auto_quality.base_scale,
+                timeout_ms=15_000,
+            )
+            assert coordinator.preview_raster_scale == small_ceiling, (
+                "a larger display must not upgrade the tier by itself"
+            )
+            # The accepted picture is retained through the whole change.
+            assert preview.has_preview_image()
+
+            # Restoring the window lowers the ceiling again; the tier can never
+            # sit above it.
+            window.resize(760, 620)
+            driver.wait_for(
+                lambda: (
+                    coordinator._auto_quality.base_scale == small_ceiling
+                ),
+                description="automatic ceiling of the restored monitor",
+                observe=lambda: coordinator._auto_quality.base_scale,
+                timeout_ms=15_000,
+            )
+            assert coordinator.preview_raster_scale == small_ceiling
+            assert preview.has_preview_image()
+        finally:
+            coordinator._clock = original_clock
+
+        observed = session.observe()
+        assert observed.state.is_dirty is False
+        assert not observed.editing.history.can_undo
+        assert not observed.editing.history.can_redo
+        canvas = coordinator.state.video_request.canvas
+        assert (canvas.width_pixels, canvas.height_pixels) == _CANVAS
+    finally:
+        window.close()
+        driver.process_events()
+
+
+def test_a_closed_tab_ignores_late_display_costs(
+    qapp: QApplication,
+    tmp_path: Path,
+) -> None:
+    """A monitor measurement arriving after close has no owner and no effect."""
+
+    window, driver, preview, _runtime, preview_runtime, _session = _open_preview(
+        qapp, tmp_path
+    )
+    coordinator = preview_runtime.coordinator
+    panel = preview_runtime.panel
+    frame = coordinator.state.frame
+    assert frame is not None
+    report = PreviewDisplayCost(
+        generation=frame.generation,
+        clip_id=frame.clip_id,
+        presentation_time=frame.presentation_time,
+        raster_scale=frame.raster_scale,
+        canvas_pixels=panel.monitor_display_pixels() or (1, 1),
+        cost=Time(1, 20),
+    )
+    window.close()
+    driver.process_events()
+    assert preview_runtime.is_closed
+    # The runtime is closed, so its coordinator no longer accepts the report.
+    coordinator.observe_preview_display_cost(report)
+    assert coordinator._auto_quality._pending_delivery is None

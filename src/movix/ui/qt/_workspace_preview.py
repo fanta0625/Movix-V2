@@ -483,6 +483,9 @@ class _WorkspacePreviewRuntime(QObject):
         panel.monitor_display_pixels_changed.connect(
             self._monitor_display_pixels_changed
         )
+        panel.preview_display_cost_measured.connect(
+            self._preview_display_cost_measured
+        )
         self._subscribe_batch(project, project_revision)
 
     @property
@@ -2375,6 +2378,22 @@ class _WorkspacePreviewRuntime(QObject):
         self._publish_state(
             coordinator.set_monitor_display_pixels(int(width), int(height))
         )
+
+    def _preview_display_cost_measured(self, cost: object) -> None:
+        """Forward one measured monitor cost to the automatic policy.
+
+        The coordinator alone decides whether the report belongs to the frame it
+        currently accepts; nothing is published back, because the measurement
+        changes no state by itself and a per-frame state projection would cost
+        exactly what the measurement exists to observe.
+        """
+
+        coordinator = self._coordinator
+        if self._closed or coordinator is None:
+            return
+        if self._coordinator_is_closed(coordinator):
+            return
+        coordinator.observe_preview_display_cost(cost)
 
     @staticmethod
     def _coordinator_is_closed(coordinator: AVPreviewCoordinator) -> bool:

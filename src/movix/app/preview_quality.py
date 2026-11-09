@@ -12,18 +12,25 @@ Export.  The controller has no Qt dependency and no wall clock of its own; the
 existing Preview scheduler supplies an exact ``Time`` so the policy is
 deterministic in tests and identical in the real application.
 
-Why the two evidence signals exist:
+Why the three evidence signals exist:
 
 * **request latency** is the formal processing cost of one Program Preview
   request: the exact ``Time`` between issuing the demand and accepting a frame
   of that demand.  It covers a slow decode, a slow conversion, a slow composite
-  and a slow delivery.
+  and a slow delivery, but *not* what the monitor does with the accepted
+  picture afterwards.
+* **display cost** is what the Qt display adapter measures for the same
+  accepted frame: source ``QImage`` → ``QPixmap`` → smooth scale to the
+  canvas physical size.  It is disjoint from the request latency (it starts
+  where that ends) and it is the part of the per-frame burden that grows
+  purely because the monitor got bigger, so a larger monitor can never look
+  like free headroom.
 * **backlog** is how many edit frames behind the transport the accepted picture
   is.  A pipeline that is so slow that no new frame arrives at all produces no
   latency sample, so latency alone would never react; the sustained backlog
   signal is what turns "no progress" into a downgrade.
 
-Both signals only ever lower the tier while the user is interacting.  A paused,
+All three only ever lower the tier while the user is interacting.  A paused,
 settled monitor returns to the monitor-derived ceiling, which is the tier that
 cannot be distinguished from the full raster on that display.
 """
@@ -174,6 +181,87 @@ def auto_base_raster_scale(
     return PREVIEW_RASTER_TIERS[0]
 
 
+_PreviewFrameKey = tuple[int, str, Time, Fraction]
+"""Complete identity of one accepted Program Preview frame.
+
+The four fields are the ones the Preview already uses to answer "is this the
+frame of that demand": generation, clip identity, exact Program time and the
+raster tier it was delivered in.  Two frames of one generation at two Program
+times are different frames, so a per-frame measurement must name the exact
+frame it belongs to; ``generation`` and the tier alone cannot separate them.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewDisplayCost:
+    """One monitor's own per-frame cost for one accepted Preview frame.
+
+    The Qt display adapter measures the work it performs for exactly one
+    accepted frame (source image → pixmap → smooth scale to the canvas
+    physical size) and reports it with the complete identity of that frame.
+    The value is session-only measurement data: it never enters the Project,
+    history, dirty state, recovery or Export, and it is not a second clock or
+    a second policy.
+
+    ``canvas_pixels`` is the monitor geometry the cost was measured at (canvas
+    rect × device pixel ratio, the same value the automatic ceiling uses), so a
+    report produced at another window size can never be attributed to the
+    current one.  ``cost`` is a wall-clock duration of that one call, never the
+    interval between two events.  ``frame_key`` is what the automatic policy
+    matches against the delivery it is still waiting to complete, so a report
+    measured for one Program frame can never be added to another frame's
+    request sample.
+    """
+
+    generation: int
+    clip_id: str
+    presentation_time: Time
+    raster_scale: Fraction
+    canvas_pixels: tuple[int, int]
+    cost: Time
+
+    @property
+    def frame_key(self) -> _PreviewFrameKey:
+        """Return the complete frame identity this measurement belongs to."""
+
+        return (
+            self.generation,
+            self.clip_id,
+            self.presentation_time,
+            self.raster_scale,
+        )
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.generation, bool)
+            or not isinstance(self.generation, int)
+            or self.generation < 0
+        ):
+            raise ValueError("generation must be a non-negative integer")
+        if not isinstance(self.clip_id, str) or not self.clip_id:
+            raise ValueError("clip_id must be a non-empty string")
+        if not isinstance(self.presentation_time, Time):
+            raise TypeError("presentation_time must be a Time")
+        _require_scale(self.raster_scale)
+        if (
+            not isinstance(self.canvas_pixels, tuple)
+            or len(self.canvas_pixels) != 2
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 0
+                for value in self.canvas_pixels
+            )
+        ):
+            raise ValueError(
+                "canvas_pixels must be two non-negative integers"
+            )
+        if not isinstance(self.cost, Time):
+            raise TypeError("cost must be a Time")
+        if self.cost < Time.zero():
+            raise ValueError("cost must not be negative")
+
+
 @dataclass(frozen=True, slots=True)
 class AutoPreviewQualityTuning:
     """Engineered thresholds of the automatic preview policy (session-only).
@@ -188,6 +276,14 @@ class AutoPreviewQualityTuning:
     * ``sustain`` is the shortest time a backlog may persist before it counts as
       sustained, and ``backlog_frames`` is the smallest backlog that means the
       transport is visibly ahead of the picture;
+    * ``headroom`` is the largest share of the frame budget the *current* tier
+      may use and still qualify for the next larger one.  Adjacent raster tiers
+      cost at most about twice each other in the measured Preview (a tier step
+      roughly halves the delivered pixels but never halves the fixed decode
+      cost), so half the budget is the largest threshold whose next step is
+      predicted to stay inside the budget.  A frame that merely fits the budget
+      is therefore *not* evidence of headroom: at 30 fps a 32 ms delivery uses
+      96 % of the 33.3 ms budget and must not authorise a larger raster;
     * ``cooldown`` bounds how often the tier may change at all and
       ``upgrade_hold`` keeps a lowered tier stable a while longer, so an
       oscillating machine cannot flap between tiers;
@@ -202,7 +298,7 @@ class AutoPreviewQualityTuning:
     cooldown: Time = Time(1, 4)
     upgrade_hold: Time = Time(3, 4)
     settle: Time = Time(1, 4)
-    headroom: Fraction = Fraction(3, 5)
+    headroom: Fraction = Fraction(1, 2)
 
     def __post_init__(self) -> None:
         for name in ("sample_window", "over_budget_samples", "backlog_frames"):
@@ -231,8 +327,9 @@ class AutoPreviewQualityController:
     """Pure, clock-driven automatic preview raster policy.
 
     One instance belongs to one Preview session.  It is driven exclusively by
-    ``observe_delivery`` and ``tick`` calls from the existing Preview scheduler,
-    never by a timer of its own and never by wall-clock time read here.
+    ``observe_delivery``, ``observe_display_cost`` and ``tick`` calls from the
+    existing Preview scheduler, never by a timer of its own and never by
+    wall-clock time read here.
     """
 
     def __init__(
@@ -251,7 +348,13 @@ class AutoPreviewQualityController:
         self._tuning = tuning
         self._base = PREVIEW_RASTER_TIERS[0]
         self._scale = PREVIEW_RASTER_TIERS[0]
-        self._samples: deque[bool] = deque(maxlen=tuning.sample_window)
+        self._samples: deque[Time] = deque(maxlen=tuning.sample_window)
+        # The newest accepted delivery whose monitor cost is still expected,
+        # together with the frame identity that delivery belongs to.  One slot
+        # only: a bounded pairing, not a queue and not a clock.
+        self._pending_delivery: tuple[
+            Time, _PreviewFrameKey | None
+        ] | None = None
         self._backlog_since: Time | None = None
         self._last_change_at: Time | None = None
         self._last_downgrade_at: Time | None = None
@@ -272,6 +375,13 @@ class AutoPreviewQualityController:
     def scale(self) -> Fraction:
         return self._scale
 
+    @property
+    def headroom_budget(self) -> Time:
+        """Largest per-frame cost that still counts as upgrade headroom."""
+
+        value = self._budget.to_fraction() * self._tuning.headroom
+        return Time(value.numerator, value.denominator)
+
     def set_budget(self, budget: Time) -> None:
         """Adopt a new edit-rate frame budget; evidence is kept comparable."""
 
@@ -280,7 +390,7 @@ class AutoPreviewQualityController:
         if budget == self._budget:
             return
         self._budget = budget
-        self._samples.clear()
+        self._clear_evidence()
 
     def set_base_scale(self, scale: Fraction, now: Time) -> None:
         """Adopt the monitor-derived ceiling and settle the idle picture."""
@@ -292,16 +402,91 @@ class AutoPreviewQualityController:
         if self._scale > self._base:
             self._scale = self._base
             self._last_change_at = now
-        self._samples.clear()
+        # Evidence gathered at the previous geometry or ceiling says nothing
+        # about the new one: a bigger monitor is not a faster machine.
+        self._clear_evidence()
 
-    def observe_delivery(self, latency: Time) -> None:
-        """Record one formal request's processing cost (issue → accept)."""
+    def observe_delivery(
+        self,
+        latency: Time,
+        *,
+        frame_key: _PreviewFrameKey | None = None,
+    ) -> None:
+        """Record one formal request's processing cost (issue → accept).
+
+        ``frame_key`` names the exact accepted frame this cost belongs to, so
+        the monitor's own measurement of that frame can be added to the same
+        sample and to no other. The sample is complete only once that report
+        arrives (``observe_display_cost``). A delivery that never gets such a
+        report — a frame the monitor rejected, a headless consumer or an
+        already closed display — is committed as it is by the next
+        ``observe_delivery`` or ``tick``, so no evidence is lost and no
+        unbounded queue is created.
+        """
 
         if not isinstance(latency, Time):
             raise TypeError("latency must be a Time")
         if latency < Time.zero():
             raise ValueError("latency must not be negative")
-        self._samples.append(latency > self._budget)
+        self._commit_pending_delivery()
+        self._pending_delivery = (latency, frame_key)
+
+    def observe_display_cost(
+        self,
+        cost: Time,
+        *,
+        frame_key: _PreviewFrameKey | None = None,
+    ) -> bool:
+        """Attach the monitor's own cost to the delivery of the same frame.
+
+        Returns whether the cost was attributed. ``False`` means the pending
+        delivery names a different frame (a late report of an older frame, a
+        repeated report of a frame whose sample was already committed) or there
+        is no pending delivery at all, so such a report can neither rewrite
+        current tier evidence nor consume the slot of the frame that is still
+        open. A rejected report leaves the slot exactly as it was.
+        """
+
+        if not isinstance(cost, Time):
+            raise TypeError("cost must be a Time")
+        if cost < Time.zero():
+            raise ValueError("cost must not be negative")
+        pending = self._pending_delivery
+        if pending is None:
+            return False
+        latency, pending_key = pending
+        if pending_key != frame_key:
+            return False
+        self._pending_delivery = None
+        self._append_sample(latency + cost)
+        return True
+
+    def discard_pending_delivery(self) -> None:
+        """End the open delivery without recording a sample.
+
+        A generation discontinuity cancels the work that delivery belonged
+        to, so its request cost says nothing about the generation the Preview
+        is now in: it must neither be completed by a late monitor report nor
+        committed by a later ``tick``. The samples that are already complete
+        describe the tier and the machine, not the superseded generation, so
+        they are kept.
+        """
+
+        self._pending_delivery = None
+
+    def _commit_pending_delivery(self) -> None:
+        pending = self._pending_delivery
+        if pending is None:
+            return
+        self._pending_delivery = None
+        self._append_sample(pending[0])
+
+    def _append_sample(self, cost: Time) -> None:
+        self._samples.append(cost)
+
+    def _clear_evidence(self) -> None:
+        self._samples.clear()
+        self._pending_delivery = None
 
     def tick(
         self,
@@ -320,9 +505,10 @@ class AutoPreviewQualityController:
             or backlog_frames < 0
         ):
             raise ValueError("backlog_frames must be a non-negative integer")
+        self._commit_pending_delivery()
         if not interactive:
             self._backlog_since = None
-            self._samples.clear()
+            self._clear_evidence()
             if self._scale != self._base:
                 self._scale = self._base
                 self._last_change_at = now
@@ -334,13 +520,13 @@ class AutoPreviewQualityController:
                 self._scale = self._next_smaller(self._scale)
                 self._last_change_at = now
                 self._last_downgrade_at = now
-                self._samples.clear()
+                self._clear_evidence()
                 self._backlog_since = None
             return self._scale
         if self._headroom_available(now):
             self._scale = self._next_larger(self._scale)
             self._last_change_at = now
-            self._samples.clear()
+            self._clear_evidence()
             self._backlog_since = None
         return self._scale
 
@@ -356,9 +542,9 @@ class AutoPreviewQualityController:
     def _sustained_overspend(self) -> bool:
         if len(self._samples) < self._tuning.sample_window:
             return False
-        return sum(1 for value in self._samples if value) >= (
-            self._tuning.over_budget_samples
-        )
+        return sum(
+            1 for value in self._samples if value > self._budget
+        ) >= self._tuning.over_budget_samples
 
     def _may_change(self, now: Time) -> bool:
         if self._last_change_at is None:
@@ -370,7 +556,13 @@ class AutoPreviewQualityController:
             return False
         if len(self._samples) < self._tuning.sample_window:
             return False
-        if any(self._samples):
+        # A full window of *real* headroom: every sample must stay inside the
+        # headroom share of the budget, not merely inside the budget.  Samples
+        # between the two thresholds keep the tier where it is, which is the
+        # hysteresis band that stops a two-tier flap between an upgrade and a
+        # downgrade.
+        threshold = self.headroom_budget
+        if any(value > threshold for value in self._samples):
             return False
         if not self._may_change(now):
             return False
@@ -416,6 +608,7 @@ __all__ = [
     "AutoPreviewQualityTuning",
     "PREVIEW_RASTER_SCALES",
     "PREVIEW_RASTER_TIERS",
+    "PreviewDisplayCost",
     "PreviewQualityChoice",
     "auto_base_raster_scale",
     "canvas_display_raster_size",

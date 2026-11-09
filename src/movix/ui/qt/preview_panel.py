@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from fractions import Fraction
 import math
+import time
 
 try:
     from PySide6.QtCore import (
@@ -98,6 +99,7 @@ from movix.app import (
     MonitorVideoParameterDraft,
     MonitorVideoTransformSetDraft,
     PlaybackStatus,
+    PreviewDisplayCost,
     PreviewQualityChoice,
     VisualStatus,
     plan_batch_transform,
@@ -5521,6 +5523,11 @@ class ReferencePreviewPanel(QWidget):
     # The physical pixels the Program canvas actually draws
     # (canvas rect x device pixel ratio). Session-only runtime feedback.
     monitor_display_pixels_changed = Signal(int, int)
+    # What one accepted frame cost this monitor to become display pixels
+    # (``PreviewDisplayCost``): source image -> pixmap -> smooth scale. It is
+    # measured work of that one call, never the interval between two events,
+    # and it never enters Project/history/dirty/revision.
+    preview_display_cost_measured = Signal(object)
     # True while a monitor parameter gesture (composition drag or an Inspector
     # slider operation of this monitor) owns Escape, so the window-level Escape
     # shortcut yields to it.
@@ -6665,6 +6672,20 @@ class ReferencePreviewPanel(QWidget):
     def _report_monitor_display_pixels(self) -> None:
         if not self._preview_label.isVisible():
             return
+        pixels = self._physical_canvas_pixels()
+        if pixels == self._monitor_display_pixels:
+            return
+        self._monitor_display_pixels = pixels
+        self.monitor_display_pixels_changed.emit(pixels[0], pixels[1])
+
+    def _physical_canvas_pixels(self) -> tuple[int, int]:
+        """Return the physical pixels the canvas is drawn at.
+
+        One derivation shared by the automatic ceiling report and the per-frame
+        display-cost identity, so a measurement and the geometry it belongs to
+        can never disagree.
+        """
+
         rect = self._preview_label.canvas_rect()
         size = (
             self._preview_label.contentsRect().size()
@@ -6672,14 +6693,10 @@ class ReferencePreviewPanel(QWidget):
             else rect.size()
         )
         ratio = self._preview_label.devicePixelRatioF()
-        pixels = (
+        return (
             max(0, int(round(size.width() * ratio))),
             max(0, int(round(size.height() * ratio))),
         )
-        if pixels == self._monitor_display_pixels:
-            return
-        self._monitor_display_pixels = pixels
-        self.monitor_display_pixels_changed.emit(pixels[0], pixels[1])
 
     def monitor_display_pixels(self) -> tuple[int, int] | None:
         """Return the last reported physical monitor pixel size."""
@@ -7446,10 +7463,9 @@ class ReferencePreviewPanel(QWidget):
         )
         if frame is None:
             return
-        if (
-            self._preview_source_frame is not frame
-            or self._preview_source_pixmap is None
-        ):
+        new_frame = self._preview_source_frame is not frame
+        started = time.perf_counter() if new_frame else 0.0
+        if new_frame or self._preview_source_pixmap is None:
             self._preview_source_frame = frame
             self._preview_source_pixmap = self._create_preview_source_pixmap(
                 frame
@@ -7499,6 +7515,42 @@ class ReferencePreviewPanel(QWidget):
             frame.image,
             _format_time(program_time),
             generation=generation,
+        )
+        if new_frame:
+            self._publish_display_cost(frame, started)
+
+    def _publish_display_cost(self, frame: object, started: float) -> None:
+        """Report what one accepted frame cost this monitor.
+
+        The measured work is exactly what this panel performs for a new
+        accepted frame before anything is painted: the source ``QPixmap`` and
+        the smooth scale to the canvas physical size. The paint that follows
+        is a separate event and is not included, and this is never the
+        wall-clock interval between two events.
+
+        Only a Program Preview frame carries a raster tier, so only it can say
+        anything about the automatic policy. The report names the exact frame
+        that was measured — generation, clip, Program time and raster tier —
+        so a late report for an older frame, another tier or another window
+        size can neither be added to another frame's request sample nor
+        rewrite the current tier's evidence.
+        """
+
+        if not isinstance(frame, QtAVPreviewFrame):
+            return
+        elapsed = time.perf_counter() - started
+        if elapsed < 0.0:  # pragma: no cover - defensive
+            return
+        measured = frame.frame
+        self.preview_display_cost_measured.emit(
+            PreviewDisplayCost(
+                generation=measured.generation,
+                clip_id=measured.clip_id,
+                presentation_time=measured.presentation_time,
+                raster_scale=measured.raster_scale,
+                canvas_pixels=self._physical_canvas_pixels(),
+                cost=Time(int(round(elapsed * 1_000_000.0)), 1_000_000),
+            )
         )
 
 

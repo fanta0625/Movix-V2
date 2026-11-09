@@ -121,7 +121,9 @@ session-only preview_quality 与解析后的 preview_raster_scale
 - **唯一入口**：`set_preview_quality(choice)` 与 `set_monitor_display_pixels(width, height)`。两者都只在解析出的档位真正变化时重新发出 demand，因此重复调用不会产生额外解码。
 - **监视器几何反馈**：Program Monitor 在窗口尺寸、DPR 与 monitor zoom 变化时按 `canvas rect × DPR` 重新上报物理像素（同值去重；重入被推迟为至多一次补测），因此缩放/放大监视器会改变自动上限，而不会无限重发。
 - **既有调度 owner 与暂停交互**：`quality_settle_pending` 表示“暂停且尚未回到上限”，`quality_pump_pending` 表示“自动策略还需要一次唤醒”——后者同时覆盖暂停交互窗口（最近一次 seek/play/pause 之后 `settle` 之内）。初始档位等于上限时没有待补交画面，暂停连续 seek/拖动仍必须经同一个 pump 定时器评估；交互结束后窗口到期即回上限并停表，手动档位从不要求唤醒。两者都不新增第二个调度器。
-- **策略在既有调度 owner**：自动策略（`movix.app.preview_quality.AutoPreviewQualityController`）由 `pump()` 在同一条精确时钟上驱动：交互期按正式请求处理耗时与积压证据降档，暂停/交互稳定后恢复到监视器上限；阈值、冷却与稳定窗口见 [Effects Contract §7.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。纯策略与 Qt 控件分离，Qt 只投影选择器与当前档位反馈。
+- **策略在既有调度 owner**：自动策略（`movix.app.preview_quality.AutoPreviewQualityController`）由 `pump()` 在同一条精确时钟上驱动：交互期按正式请求处理耗时、监视器显示耗时与积压证据降档，暂停/交互稳定后恢复到监视器上限；阈值、冷却与稳定窗口见 [Effects Contract §7.5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。纯策略与 Qt 控件分离，Qt 只投影选择器与当前档位反馈。
+- **升档需要真实余量**：升档资格是“当前档位的整个样本窗口都落在 `预算 × headroom` 以内”（默认 `1/2`），而不是“没有超预算”；超 headroom 但未超预算的样本落入保持带（滞回），因此不会在完整与较低档之间逐帧往返。上限升高（窗口/监视器变大）只抬高允许的最高档位，不改变升档资格；上限降低立即生效。
+- **显示端耗时反馈**：Program Monitor 在渲染一幅已接受帧的那次调用内测量“源图 → `QPixmap` → 平滑缩放到画布物理像素”的自身耗时，并以 `PreviewDisplayCost(generation, clip_id, presentation_time, raster_scale, canvas_pixels, cost)` 经既有面板信号交给 `AVPreviewCoordinator.observe_preview_display_cost`；`frame_key` 逐值相等才允许完成同一次交付（详见 [§34.2](#342-显示端成本进入同一样本)），协调器只额外校验当前几何，其余一律丢弃。该值只追加到那帧的同一有界样本上，不发布新状态、不新建定时器、不进入 Project/history/dirty/revision。
 - **身份与接受**：`raster_scale` 属于 demand 身份（[Effects §7.1](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)），`AVPreviewFrame.raster_scale` 参与 pending 需求匹配与同刻画面优先级：另一档位的帧不清除在途需求、不覆盖同刻已接受的清晰帧；它仍可作为同刻画面保留显示以避免黑屏。面板只接受与协调器已接受帧**完整身份**一致的交付；同刻同贡献的旧档位像素只用于继续显示，不再作为新交付接管画面。
 - **无视频层画布帧**：字幕/图文 gap 的 demand 没有视频层，也就没有解码交付。派生画布帧按当前 demand 与已接受帧的完整身份补交：档位变化后必须为新档位重新合成，而不是等待一次不会发生的解码；合成保持同步、沿用既有 generation/stale 接受权与保留显示，不闪黑、不递归、不重复绘制，迟到低档画布帧同样不得覆盖已接受的清晰画面。
 - **不改变 A/V 语义**：档位既不改变精确选帧/PTS/Program 时间，也不改变音频请求、master clock、buffer/同步阈值或错误路径；`close`/切标签按既有路径释放 session、lease、帧缓冲与线程。
@@ -1468,3 +1470,97 @@ widget 内容发布：一次 `QLabel.setText`/`setPixmap` 会把该标签的尺�
   `test_reference_panel_canvas_publish_keeps_the_layout_stable`（像素/占位文本发布不产生 layout
   请求，`pixmap()`/`text()` 仍返回当前内容）；三者均在修复前失败。
 - 证据边界：仍是应用级接受节奏与 widget 绘制成本，不是物理 present、DPI/RHI、GPU 或物理声音证据。
+
+
+## 34. 自动升档的真实余量门槛与显示端成本反馈（2026-11-09 交付）
+
+上一轮交付后仍有一类用户可见错误：主窗口从普通大小最大化后，自动模式在约 0.4 s 内
+从 `1/2` 升到 `完整`，随后在两者之间往返。根因不在上限，而在**升档证据**：旧实现的
+升档条件只是"12 个样本里没有一个超预算"，于是连续 12 次 32 ms 交付（30 fps 下占
+96 % 预算）也被当作余量，而 32 ms 正是机器已经在吃力的样子；同时"最大化"本身把交付
+像素量提高到四倍，因此错误的升档决定立刻被现实推翻，形成往返。
+
+### 34.1 规则
+
+- `AutoPreviewQualityTuning.headroom`（默认 `1/2`）是**唯一**的升档门槛，且真正参与判定：
+  `AutoPreviewQualityController.headroom_budget = budget × headroom`；只有**整个样本窗口**
+  的每个样本都 `≤ headroom_budget` 时才能升一档。旧的"只要没超预算"不再是证据。
+- 三态判定沿用同一有界窗口（`sample_window`、`over_budget_samples`）与既有冷却/保持窗口：
+  持续超预算 → 降一档；样本落在 `(headroom_budget, budget]` → **保持**（这就是滞回带）；
+  整窗在 headroom 以内 → 升一档。没有新增第二个冷却计时器或第二套样本窗口。
+- 上限升高（窗口/监视器变大、monitor zoom）只抬高允许的最高档位，并**丢弃上一个几何的
+  样本证据**：更大的监视器不是更快的机器。上限降低仍立即生效（`set_base_scale` 直接收敛
+  当前档位）。暂停/交互稳定的补清晰语义与手动档位绕过策略都保持不变。
+- 半预算不是拍出来的：相邻档位在本机实测的总成本比约 1.75–1.96 倍（交付像素减半但软件
+  解码的固定成本不随之减半），因此"当前档位用掉半个预算"恰好是"下一步仍落在预算内"的
+  最大门槛。门槛更松（如 `3/5`）会把 20 ms 级别的交付也当成余量；更紧（如 `2/5`）会让
+  健康机器永远停在低档。
+
+### 34.2 显示端成本进入同一样本
+
+请求耗时只覆盖"发出 demand → 接受该帧"，接受之后的 `QImage`→`QPixmap`→平滑缩放不在其内，
+而这段成本恰好随监视器变大而变大。现在：
+
+- `PreviewDisplayCost`（owner `movix.app.preview_quality`）是该帧显示成本的唯一值类型：
+  `generation` + `clip_id` + `presentation_time` + `raster_scale` + `canvas_pixels`
+  （画布物理像素）+ `cost`（精确 `Time`）；`frame_key` 就是前四项组成的完整帧身份，
+  与 Preview 判定“这帧是不是该 demand 的答案”用的是同一组字段。
+- 测量点是 `ReferencePreviewPanel._render_preview_image` 中这一次调用的自身耗时（源图建立 +
+  平滑缩放），**不是**两个事件之间的墙钟间隔，也**不包含**随后的 `paintEvent`（独立事件）。
+  同一次几何只由 `_physical_canvas_pixels()` 一处派生，自动上限与成本身份不可能互相矛盾。
+- 面板经 `preview_display_cost_measured` → `_WorkspacePreviewRuntime._preview_display_cost_measured`
+  → `AVPreviewCoordinator.observe_preview_display_cost` 交付；协调器校验当前上报物理像素，
+  其余（旧窗口尺寸、未上报几何）丢弃。
+- **配对按帧身份逐值成立（2026-11-09 复审修复）**：上一版只按 `generation + raster_scale +
+  几何`过滤，而同一 generation 内的连续两帧恰好共享这三项。真实 `AVPreviewCoordinator` +
+  `FakeVideoDecoder` 已复现：帧 A（0 s）与帧 B（1/25 s）同 generation、同档位、同几何，B 接受后
+  持有 10 ms 待配对请求耗时，此时 A 的迟到 200 ms 显示报告被配给 B，形成 210 ms 样本。
+  现在待配对槽同时记录**该样本所属帧的 `frame_key`**，显示报告只有 `frame_key` 逐值相等才能
+  完成它；旧帧报告、重复报告、已提交样本的报告都被拒绝且**不清空/不消耗**当前槽，因此被拒之后
+  当前帧的合法报告仍能正确相加。`frame_key` 复用 Preview 已有的帧身份字段（generation、clip、
+  精确 Program 时间、档位），没有第二套身份或第二个状态 owner。
+- **generation 是硬边界（2026-11-09 复审补修）**：上一版在 generation 不连续时保留旧待配对槽。
+  已复现：generation 1 的帧 B 持有 10 ms 待配对请求耗时，`seek` 之后 generation 变为 2 但旧槽仍在，
+  此时提交 B 的迟到 200 ms 显示报告会新增 210 ms 样本；若不提交，下一次 `tick` 又会把该 10 ms
+  按"仅请求耗时"提交——而那批 worker 已随旧 generation 取消。现在：①`observe_preview_display_cost`
+  只接受 `generation` 等于当前 generation 的报告；②`_new_generation` 与 `_begin_refresh`
+  在 generation 递增的同一处调用 `AutoPreviewQualityController.discard_pending_delivery()`，
+  只结束未完成的待配对交付，**不清空**已完成样本（它们描述档位与机器，不描述已结束的 generation，
+  也不改变既有 seek 质量策略）。`frame_key` 逐值配对与"拒绝不消耗新槽"规则不变。
+- 策略侧仍然只有一个"待配对交付"槽（有界，不是队列，也不是第二个时钟）：显示成本追加到同一帧的
+  同一样本；未等到报告（或报告被拒后没有后续）的交付在下一次交付或 `tick` 时按"仅请求耗时"
+  提交，因此离屏/无面板的消费者不会饿死降档路径。`close`/几何变化/预算变化都清空证据与待配对槽，
+  generation 不连续只清空待配对槽。
+
+### 34.3 证据
+
+- 确定性回归：`tests/app/test_preview_quality.py`（30 fps 下 12×32 ms 不是余量、整窗在
+  headroom 内才升档、显示耗时相加后落入保持带、`discard_pending_delivery`、几何升高不绕过资格、上限降低立即生效、
+  一次有界往返、显示报告无待配对交付时无效、预算/几何变化丢弃待配对证据）；
+  `tests/app/test_av_preview_quality.py`（真实协调器上 25 fps 的 30 ms + 5 ms 保持 `1/2`、
+  整窗余量升一档、手动档位忽略、close 后忽略；以及 2026-11-09 复审的帧身份配对回归：
+  同 generation/档位/几何的 A/B 迟到误配、A 的重复报告不消耗 B、
+  拒绝旧报告后 B 的合法报告仍只相加一次、未配对的交付仍由下一次 `tick` 按"仅请求耗时"提交、
+  generation/档位/Program 时间/clip/几何任一不符都被丢弃；以及 generation 边界：
+  `test_a_generation_change_discards_the_pending_delivery`（B 待配对 → `seek` → B 的旧报告被拒、
+  已完成样本保留）、`test_a_superseded_generation_is_not_committed_by_the_next_tick`（`seek` 后的
+  `tick` 不提交旧槽）、`test_the_current_generation_pairs_its_own_report_after_a_seek`
+  （旧报告被拒后当前 generation 的交付与显示报告仍只相加一次）。前三项在"待配对槽只有 `Time`"
+  的上一版规则下失败，后两项两版都成立；三条 generation 用例在"generation 变化不清空待配对槽"
+  的上一版下全部失败）。
+  两项负向对照：①HEAD（`2ea9073`）控制器源码在同样 12×32 ms 下得到 `1`，当前实现得到 `1/2`；
+  ②协调器层在 `headroom = 1` 的"仅不超预算"门槛下升到 `1`，在当前门槛下保持 `1/2`；
+  ③把 `observe_display_cost` 恢复为"任何报告都能完成当前待配对槽"的旧规则时，三条跨帧
+  误配回归全部失败、其余两条仍通过。
+- 真实 Workspace：`tests/ui/test_qt_preview_quality_semantic.py` 新增"真实窗口几何只抬升
+  上限、不抬升档位"（播放中放大 → 上限 `1/2 → 1`、档位保持、画面不消失；恢复 → 上限回
+  `1/2`）与"显示成本经真实面板/运行时到达策略且身份一致"；`tests/ui/test_qt_preview.py`
+  新增面板单帧显示成本报告（身份完整、几何重绘不重报、新帧重报）。
+- 同机窗口相位测量（独立负载条件、6 个合格样本）见
+  [响应性计划](PREVIEW_RESPONSIVENESS_PLAN.md#最大化窗口的自动档位与显示端成本2026-11-09-交付)：
+  普通 `1/2`（960×540 → 728×410 物理像素）源图+缩放 p50 0.79 ms、`paintEvent` 0.41 ms；
+  最大化后 `完整`（1920×1080 → 1485×836）2.06 ms / 1.16 ms；最大化后手动 `1/4`
+  （480×270 → 1485×836）3.39 ms / 0.98 ms。即"降档不一定更轻"，而这段成本以前完全不在证据里。
+- 证据边界：以上是应用级接受节奏与 widget 绘制成本，不是物理 present、DPI/RHI、GPU 或物理声音
+  证据；用户报告的外部 CPU 抢占条件（交付 32 ms、系统总 CPU 77–100 %）未在本环境复现，
+  因此不宣称用户可见流畅度已解决，只宣称判定机制正确且被确定性回归锁定。

@@ -18,6 +18,7 @@ from movix.app import (
     FakePlaybackClock,
     FakeVideoDecoder,
     PlaybackStatus,
+    PreviewDisplayCost,
     PreviewQualityChoice,
     VisualStatus,
 )
@@ -332,6 +333,435 @@ def test_pause_settles_back_and_reissues_the_ceiling_demand() -> None:
     assert settled.video_request.raster_scale == Fraction(1, 2)
     # The restored clear demand is a real, current demand at the same time.
     assert settled.video_request.timeline_time == settled.video_time
+
+
+_REAL_CANVAS = (3_840, 2_088)
+"""Program canvas of the real material the automatic policy was observed on."""
+
+_PAUSED_TUNING = AutoPreviewQualityTuning(
+    sample_window=8, over_budget_samples=6
+)
+
+
+def _report(
+    coordinator,
+    frame,
+    cost: Time,
+    *,
+    generation: int | None = None,
+    clip_id: str | None = None,
+    presentation_time: Time | None = None,
+    raster_scale: Fraction | None = None,
+    canvas_pixels: tuple[int, int] | None = None,
+) -> PreviewDisplayCost:
+    """Build one monitor measurement for the exact frame it belongs to."""
+
+    return PreviewDisplayCost(
+        generation=frame.generation if generation is None else generation,
+        clip_id=frame.clip_id if clip_id is None else clip_id,
+        presentation_time=(
+            frame.presentation_time
+            if presentation_time is None
+            else presentation_time
+        ),
+        raster_scale=(
+            frame.raster_scale if raster_scale is None else raster_scale
+        ),
+        canvas_pixels=(
+            coordinator._monitor_display_pixels
+            if canvas_pixels is None
+            else canvas_pixels
+        ),
+        cost=cost,
+    )
+
+
+def _sample_ms(coordinator) -> list[float]:
+    """Return the bounded evidence window in milliseconds, oldest first."""
+
+    return [
+        round(float(sample.to_fraction() * 1000), 3)
+        for sample in coordinator._auto_quality._samples
+    ]
+
+
+def _playing_frames():
+    """Return two accepted frames of one generation at two Program times.
+
+    Both frames share their generation, their raster tier and the monitor
+    geometry, which is exactly why the frame identity and nothing weaker must
+    decide which request sample a monitor measurement completes.
+    """
+
+    coordinator, clock, decoder = _coordinator(
+        width=_REAL_CANVAS[0],
+        height=_REAL_CANVAS[1],
+        tuning=_PAUSED_TUNING,
+    )
+    coordinator.set_monitor_display_pixels(*_REAL_CANVAS)
+    assert coordinator.play().playback_status is PlaybackStatus.BUFFERING
+    older = decoder.complete_next()
+    coordinator.accept_video_frame(older)
+    clock.advance(coordinator.edit_rate.frame_duration)
+    coordinator.pump()
+    clock.advance(Time(1, 100))  # the newer frame's request cost: 10 ms
+    newer = decoder.complete_next()
+    coordinator.accept_video_frame(newer)
+    assert older.generation == newer.generation
+    assert older.raster_scale == newer.raster_scale
+    assert older.presentation_time != newer.presentation_time
+    return coordinator, clock, decoder, older, newer
+
+
+def _paused_half_tier() -> tuple[
+    AVPreviewCoordinator, FakePlaybackClock, FakeVideoDecoder
+]:
+    """Return a paused Preview driven one step below its full ceiling.
+
+    Sustained over-budget Program seeks bring the automatic tier down to 1/2
+    while the monitor ceiling stays at the canonical full raster, which is the
+    only state in which the policy may climb back.  The accepted picture never
+    lags the transport here, so the sustained-backlog signal is silent and the
+    request cost is the only evidence under test.
+    """
+
+    coordinator, clock, decoder = _coordinator(
+        width=_REAL_CANVAS[0],
+        height=_REAL_CANVAS[1],
+        tuning=_PAUSED_TUNING,
+    )
+    # The monitor reports the canonical raster, so the ceiling is the full
+    # raster and the per-frame display cost has the geometry it belongs to.
+    coordinator.set_monitor_display_pixels(*_REAL_CANVAS)
+    assert coordinator.preview_raster_scale == Fraction(1)
+    _drive_paused(
+        coordinator,
+        clock,
+        decoder,
+        cost=Time(1, 10),
+        samples=_PAUSED_TUNING.sample_window,
+    )
+    assert coordinator.preview_raster_scale == Fraction(1, 2)
+    assert coordinator._auto_quality.base_scale == Fraction(1)
+    # Past the documented hold window: only cost evidence may move the tier now.
+    clock.advance(_PAUSED_TUNING.upgrade_hold)
+    return coordinator, clock, decoder
+
+
+def _drive_paused(
+    coordinator: AVPreviewCoordinator,
+    clock: FakePlaybackClock,
+    decoder: FakeVideoDecoder,
+    *,
+    cost: Time,
+    samples: int,
+    display: Time | None = None,
+    geometry: tuple[int, int] | None = None,
+) -> None:
+    """Deliver ``samples`` paused seeks whose request cost is ``cost``."""
+
+    for index in range(samples):
+        coordinator.seek(Time.frames(index, coordinator.edit_rate))
+        clock.advance(cost)
+        coordinator.accept_video_frame(decoder.complete_next())
+        if display is not None:
+            frame = coordinator.state.frame
+            assert frame is not None
+            coordinator.observe_preview_display_cost(
+                _report(
+                    coordinator,
+                    frame,
+                    display,
+                    canvas_pixels=geometry,
+                )
+            )
+        coordinator.pump()
+
+
+def test_a_near_budget_delivery_never_authorises_a_larger_raster() -> None:
+    """The reported regression, at the coordinator boundary.
+
+    25 fps means a 40 ms budget and a 20 ms headroom share.  Eight deliveries of
+    30 ms plus 5 ms of monitor work stay inside the budget (35 ms) but are
+    nowhere near headroom, so the automatic tier must stay at 1/2 instead of
+    climbing to the full raster.  HEAD decides the opposite: every sample is
+    "not over budget", which it accepted as headroom.
+    """
+
+    coordinator, clock, decoder = _paused_half_tier()
+    _drive_paused(
+        coordinator,
+        clock,
+        decoder,
+        cost=Time(3, 100),
+        display=Time(1, 200),
+        samples=_PAUSED_TUNING.sample_window,
+    )
+    state = coordinator.pump()
+    assert state.preview_quality is PreviewQualityChoice.AUTO
+    assert state.preview_raster_scale == Fraction(1, 2)
+    assert state.video_request is not None
+    assert state.video_request.raster_scale == Fraction(1, 2)
+
+
+def test_sustained_headroom_still_climbs_toward_the_ceiling() -> None:
+    """One step per evidence window, and never before the window is full."""
+
+    coordinator, clock, decoder = _paused_half_tier()
+    window = _PAUSED_TUNING.sample_window
+    # 8 ms request + 3 ms monitor work is well inside the 20 ms share.
+    _drive_paused(
+        coordinator,
+        clock,
+        decoder,
+        cost=Time(1, 125),
+        display=Time(3, 1_000),
+        samples=window - 1,
+    )
+    assert coordinator.pump().preview_raster_scale == Fraction(1, 2)
+    _drive_paused(
+        coordinator,
+        clock,
+        decoder,
+        cost=Time(1, 125),
+        display=Time(3, 1_000),
+        samples=1,
+    )
+    assert coordinator.pump().preview_raster_scale == Fraction(1)
+
+
+def test_display_cost_evidence_is_isolated_by_frame_tier_and_geometry() -> None:
+    """A report may only speak about the frame, tier and monitor it measured."""
+
+    # A report at the previous monitor size is not evidence for this one.
+    coordinator, clock, decoder = _paused_half_tier()
+    _drive_paused(
+        coordinator,
+        clock,
+        decoder,
+        cost=Time(1, 125),
+        display=Time(9, 50),  # 180 ms of monitor work would be enormous
+        samples=_PAUSED_TUNING.sample_window,
+        geometry=(1_920, 1_044),
+    )
+    # It was discarded, so the honest request cost alone still climbed.
+    assert coordinator.pump().preview_raster_scale == Fraction(1)
+
+    for stale in (
+        {"generation": +1},
+        {"raster_scale": Fraction(1, 4)},
+        {"canvas_pixels": (10, 10)},
+        {"canvas_pixels": (1_920, 1_044)},
+        {"presentation_time": Time(2, 5)},
+        {"clip_id": "clip-somewhere-else"},
+    ):
+        coordinator, _clock, _decoder = _paused_half_tier()
+        frame = coordinator.state.frame
+        assert frame is not None
+        payload = dict(
+            generation=frame.generation,
+            clip_id=frame.clip_id,
+            presentation_time=frame.presentation_time,
+            raster_scale=frame.raster_scale,
+            canvas_pixels=coordinator._monitor_display_pixels,
+            cost=Time(9, 50),
+        )
+        for key, value in stale.items():
+            payload[key] = (
+                coordinator.state.generation + value
+                if key == "generation"
+                else value
+            )
+        coordinator.observe_preview_display_cost(PreviewDisplayCost(**payload))
+        # The rejected report never entered the evidence window.
+        assert len(coordinator._auto_quality._samples) == 0
+        assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_a_late_report_of_an_older_frame_cannot_join_the_newer_sample() -> None:
+    """Two frames of one generation share tier and geometry, not identity.
+
+    The reported regression: the newer frame's delivery is still waiting for its
+    own monitor measurement when the older frame's measurement arrives. Only the
+    complete frame identity can tell them apart, so the late report must be
+    dropped instead of turning a 10 ms request into a 210 ms sample.
+    """
+
+    coordinator, _clock, _decoder, older, newer = _playing_frames()
+    before = _sample_ms(coordinator)
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, older, Time(1, 5))  # a late 200 ms report
+    )
+    assert _sample_ms(coordinator) == before
+    assert coordinator._auto_quality._pending_delivery is not None
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, newer, Time(1, 200))  # the newer frame's own 5 ms
+    )
+    assert _sample_ms(coordinator) == [*before, 15.0]
+    assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_a_repeated_report_cannot_consume_another_frames_sample() -> None:
+    """The same frame reported again after its sample was committed is inert."""
+
+    coordinator, _clock, _decoder, older, newer = _playing_frames()
+    before = _sample_ms(coordinator)
+    report = _report(coordinator, older, Time(1, 5))
+    for _ in range(3):
+        coordinator.observe_preview_display_cost(report)
+    assert _sample_ms(coordinator) == before
+    assert coordinator._auto_quality._pending_delivery is not None
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, newer, Time(1, 200))
+    )
+    assert _sample_ms(coordinator) == [*before, 15.0]
+    # The committed frame's report is repeated: there is no slot left for it.
+    for _ in range(2):
+        coordinator.observe_preview_display_cost(
+            _report(coordinator, newer, Time(1, 200))
+        )
+    assert _sample_ms(coordinator) == [*before, 15.0]
+    assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_the_newer_frames_report_still_adds_exactly_once() -> None:
+    """A rejected report leaves the open delivery exactly as it was."""
+
+    coordinator, _clock, _decoder, older, newer = _playing_frames()
+    before = _sample_ms(coordinator)
+    assert (
+        coordinator._auto_quality.observe_display_cost(
+            Time(1, 5),
+            frame_key=(
+                older.generation,
+                older.clip_id,
+                older.presentation_time,
+                older.raster_scale,
+            ),
+        )
+        is False
+    )
+    assert coordinator._auto_quality._pending_delivery is not None
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, newer, Time(1, 200))
+    )
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, newer, Time(1, 200))
+    )
+    assert _sample_ms(coordinator) == [*before, 15.0]
+
+
+def test_an_unpaired_delivery_is_still_committed_by_the_next_tick() -> None:
+    """A delivery that never gets a monitor report is committed as it is."""
+
+    coordinator, clock, _decoder, _older, _newer = _playing_frames()
+    before = _sample_ms(coordinator)
+    assert coordinator._auto_quality._pending_delivery is not None
+    clock.advance(Time(1, 4))
+    coordinator.pump()
+    assert _sample_ms(coordinator) == [*before, 10.0]
+    assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_a_generation_change_discards_the_pending_delivery() -> None:
+    """A seek cancels the work an open delivery belonged to.
+
+    Generation 1's frame still holds its 10 ms request cost when the user
+    seeks. That delivery must end with its generation: its late 200 ms monitor
+    report is not evidence about generation 2, and the completed samples are
+    kept because they describe the tier and the machine, not the generation
+    that ended.
+    """
+
+    coordinator, _clock, _decoder, _older, newer = _playing_frames()
+    assert coordinator._auto_quality._pending_delivery is not None
+    before = _sample_ms(coordinator)
+    seeked = coordinator.seek(Time(1, 2))
+    assert seeked.generation > newer.generation
+    assert coordinator._auto_quality._pending_delivery is None
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, newer, Time(1, 5))  # the superseded 200 ms report
+    )
+    assert _sample_ms(coordinator) == before
+    assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_a_superseded_generation_is_not_committed_by_the_next_tick() -> None:
+    """The old request cost never reaches the evidence window through a tick."""
+
+    coordinator, clock, _decoder, _older, _newer = _playing_frames()
+    before = _sample_ms(coordinator)
+    coordinator.seek(Time(1, 2))
+    clock.advance(Time(1, 10))
+    coordinator.pump()
+    assert _sample_ms(coordinator) == before
+    assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_the_current_generation_pairs_its_own_report_after_a_seek() -> None:
+    """The generation guard is independent of the slot being empty.
+
+    A current-generation delivery is open when the superseded generation's
+    report arrives: it must be rejected without consuming that slot, and the
+    current frame's own report must still complete it exactly once.
+    """
+
+    coordinator, clock, decoder, _older, newer = _playing_frames()
+    initial = _sample_ms(coordinator)
+    seeked = coordinator.seek(Time(1, 2))
+    assert seeked.generation > newer.generation
+    assert _sample_ms(coordinator) == initial
+    current = decoder.complete_next()
+    assert current.generation == coordinator._generation
+    clock.advance(Time(1, 100))  # the current frame's request cost: 10 ms
+    coordinator.accept_video_frame(current)
+    # Accepting the current generation's frame did not commit the discarded one.
+    assert _sample_ms(coordinator) == initial
+    assert coordinator._auto_quality._pending_delivery is not None
+
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, newer, Time(1, 5))  # superseded generation
+    )
+    assert _sample_ms(coordinator) == initial
+    assert coordinator._auto_quality._pending_delivery is not None
+
+    coordinator.observe_preview_display_cost(
+        _report(coordinator, current, Time(1, 200))  # 5 ms of the current frame
+    )
+    assert _sample_ms(coordinator) == [*initial, 15.0]
+    assert coordinator._auto_quality._pending_delivery is None
+
+
+def test_a_manual_tier_ignores_every_display_cost() -> None:
+    coordinator, clock, decoder = _paused_half_tier()
+    assert (
+        coordinator.set_preview_quality(PreviewQualityChoice.QUARTER)
+        .preview_raster_scale
+        == Fraction(1, 4)
+    )
+    _drive_paused(
+        coordinator,
+        clock,
+        decoder,
+        cost=Time(1, 125),
+        display=Time(3, 1_000),
+        samples=_PAUSED_TUNING.sample_window,
+    )
+    assert coordinator.pump().preview_raster_scale == Fraction(1, 4)
+
+
+def test_a_display_cost_after_close_is_ignored() -> None:
+    coordinator, _clock, _decoder = _paused_half_tier()
+    frame = coordinator.state.frame
+    assert frame is not None
+    report = _report(coordinator, frame, Time(1, 100))
+    coordinator.close()
+    coordinator.observe_preview_display_cost(report)
+    with pytest.raises(TypeError):
+        # A wrong value type is a programming error even on a closed owner.
+        coordinator.observe_preview_display_cost(
+            report.cost  # type: ignore[arg-type]
+        )
 
 
 def test_monitor_pixels_derive_the_automatic_ceiling() -> None:

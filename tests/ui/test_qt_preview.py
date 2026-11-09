@@ -1995,3 +1995,132 @@ def test_provisional_media_notice_replaces_the_frame_stage_badge() -> None:
     panel.set_av_preview_state(frame_state)
     assert panel._preview_status_label.text() == "Verifying media"
     panel.close()
+
+
+def test_reference_panel_reports_the_display_cost_of_one_frame() -> None:
+    """The monitor measures its own per-frame work, with a full identity.
+
+    The automatic policy cannot see what the display does with an accepted
+    frame, so the monitor reports it: source image → pixmap → smooth scale
+    to the canvas physical size, for exactly one accepted Program frame,
+    tagged with that frame's generation, raster tier and the monitor
+    geometry the measurement belongs to. A repaint of the same frame at
+    another geometry is not a new frame and must not become per-frame
+    evidence.
+    """
+
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.app import PreviewDisplayCost
+    from movix.core import Time
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator = _make_preview_coordinator()
+    request = coordinator.state.request
+    assert request is not None
+    accepted = AVPreviewFrame(
+        generation=request.generation,
+        clip_id=request.clip_id,
+        presentation_time=request.timeline_time,
+        label="display cost frame",
+    )
+    state = replace(
+        _make_av_preview_state(),
+        generation=request.generation,
+        position=request.timeline_time,
+        video_time=request.timeline_time,
+        video_request=request,
+        frame=accepted,
+    )
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(state)
+    reports: list[PreviewDisplayCost] = []
+    panel.preview_display_cost_measured.connect(reports.append)
+
+    image = QImage(320, 180, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    qt_frame = QtAVPreviewFrame(
+        request=request,
+        frame=accepted,
+        image=image,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
+        media_path=Path("display-cost.mp4"),
+    )
+    assert panel.set_av_preview_frame(qt_frame) is True
+    assert len(reports) == 1
+    report = reports[0]
+    assert isinstance(report, PreviewDisplayCost)
+    # The report names the exact frame that was measured, so it can only ever
+    # complete that frame's request sample.
+    assert report.frame_key == (
+        accepted.generation,
+        accepted.clip_id,
+        accepted.presentation_time,
+        accepted.raster_scale,
+    )
+    assert report.generation == request.generation
+    assert report.clip_id == accepted.clip_id
+    assert report.presentation_time == accepted.presentation_time
+    assert report.raster_scale == request.raster_scale
+    # One derivation owns the geometry: the report and the automatic ceiling
+    # can never disagree about the physical pixels they describe.
+    assert report.canvas_pixels == panel._physical_canvas_pixels()
+    assert report.canvas_pixels[0] > 0 and report.canvas_pixels[1] > 0
+    assert Time.zero() <= report.cost
+
+    # A geometry repaint rescales the same accepted frame, but that is not a
+    # new frame: it must not report again.
+    panel.resize(720, 400)
+    application.processEvents()
+    assert len(reports) == 1
+
+    # A genuinely new accepted frame is a new measurement, and it names that
+    # frame instead of repeating the identity of the previous one.
+    next_frame = AVPreviewFrame(
+        generation=accepted.generation,
+        clip_id=accepted.clip_id,
+        presentation_time=accepted.presentation_time + Time(1, 25),
+        label="display cost frame",
+        raster_scale=accepted.raster_scale,
+    )
+    next_request = replace(
+        request,
+        timeline_time=next_frame.presentation_time,
+    )
+    next_qt_frame = QtAVPreviewFrame(
+        request=next_request,
+        frame=next_frame,
+        image=image,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
+        media_path=Path("display-cost.mp4"),
+    )
+    panel.set_av_preview_state(
+        replace(
+            state,
+            position=next_frame.presentation_time,
+            video_time=next_frame.presentation_time,
+            video_request=next_request,
+            frame=next_frame,
+        )
+    )
+    assert panel.set_av_preview_frame(next_qt_frame) is True
+    assert len(reports) == 2
+    assert reports[1].frame_key == (
+        next_frame.generation,
+        next_frame.clip_id,
+        next_frame.presentation_time,
+        next_frame.raster_scale,
+    )
+    assert reports[1].frame_key != reports[0].frame_key
+    panel.close()

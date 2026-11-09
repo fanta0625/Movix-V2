@@ -708,13 +708,17 @@ Program Canvas、Clip 几何与时间始终是工程真相；预览档位只改�
 - **来源与身份**：`raster_scale` 进入 Preview demand/executor demand/合成帧身份（§7.1、§7.2），因此另一档位已完成或在途的结果既不能 promotion，也不能清除当前档位的在途需求；旧档位迟到帧仍可能作为**同一精确 Program 时刻**的画面保留显示（避免黑屏闪烁），但不得覆盖同一时刻已接受的新档位清晰帧，也不得冒充其他时刻的内容。
 - **无视频层画布帧**：字幕/图文 gap 的 demand 由共享 compositor + 共享 caption/graphics stage 同步产出，因此它没有解码交付可等待。派生画布帧必须按当前 demand 与已接受帧的完整身份（含 `raster_scale`）重新合成：档位变化保留旧像素继续显示，同时为新档位补交一帧；迟到低档画布帧同样不得覆盖已接受的清晰帧。
 - **自动策略**（owner `movix.app.preview_quality.AutoPreviewQualityController`，由 `AVPreviewCoordinator` 驱动，纯策略无 Qt）：
-  - **上限（ceiling）** = 覆盖监视器物理像素（canvas rect × DPR）的最小档位；无监视器尺寸时取规范栅格 `S = 1`。上限不含任何机器相关假设。
-  - **交互期证据**：①正式请求处理耗时 = 从发出 demand 到接受该 demand 帧的精确时钟差；②积压 = 显示画面落后 transport 的编辑帧数。两者任一持续成立才降一档。
+  - **上限（ceiling）** = 覆盖监视器物理像素（canvas rect × DPR）的最小档位；无监视器尺寸时取规范栅格 `S = 1`。上限不含任何机器相关假设。上限**升高**只代表允许到达更高档位，不代表当前机器已经能负担它。
+  - **交互期证据（三路，同一条精确时钟）**：①正式请求处理耗时 = 从发出 demand 到接受该 demand 帧的时钟差；②监视器自身为同一已接受帧付出的显示耗时 = 源图 `QImage`→`QPixmap`→平滑缩放到画布物理像素（`PreviewDisplayCost`，与①首尾相接、互不重叠，相加即该帧的完整 Preview 成本）；③积压 = 显示画面落后 transport 的编辑帧数。①②任一持续超预算或③持续积压才降一档。
+  - **升档资格（headroom）**：只有**当前档位**的整个样本窗口都落在 `预算 × headroom` 以内（默认 `headroom = 1/2`，30 fps 下 16.67 ms）才升一档。仅仅“没有超预算”不构成余量证据：32 ms 的 30 fps 交付占 96 % 预算，不得据此放大栅格。相邻档位的实测总成本比约 1.75–1.96 倍（交付像素减半但解码固定成本不随之减半），因此半预算是把下一步预测在预算内的最大门槛。
+  - **三态判定（滞回带）**：整个窗口超预算 `≥ over_budget_samples` → 降一档；既有样本落在“超 headroom 但未超预算”之间 → 保持；整个窗口在 headroom 以内 → 升一档。中间带就是滞回，不需要第二个计时器。
   - **默认阈值与理由**：`sample_window = 12` 个请求、其中 `≥ 9` 个超预算才降档（单帧抖动不改变画质）；积压 `≥ 2` 帧且持续 `150 ms`（30 fps 下约 4.5 帧）算持续积压；任何切换后 `250 ms` 冷却、降档后额外 `750 ms` 才允许回升（防止在阈值附近反复切换）；暂停/结束交互 `250 ms` 后回到上限（“补交清晰画面”）。所有时间都来自既有 `PlaybackClockPort`，不含 wall clock。
+  - **显示耗时的来源、隔离与有界性**：测量点只在 Program Monitor 渲染一幅**已接受**帧的那一次调用内（`_render_preview_image` 的源图建立与平滑缩放），是这一次调用的自身耗时，不是两个事件之间的墙钟间隔，也不包含随后的 `paintEvent`（独立事件）。报告携带该帧的**完整身份** `frame_key = (generation, clip_id, presentation_time, raster_scale)` 与 `canvas_pixels`（当前上报的画布物理像素）；`generation` 与档位相同不足以区分同一 generation 内的连续两帧，因此配对必须按 `frame_key` 逐值相等成立。配对判定在策略 owner 内完成：待配对槽记录“请求样本 + 该样本所属帧的 `frame_key`”，显示报告只有与它逐值相等才能完成该样本；旧帧、重复报告、已提交样本的报告一律被拒且**不消耗**当前待配对槽，被拒之后当前帧的合法报告仍能正确相加。generation 是硬边界：协调器只接受 `generation` 等于**当前** generation 的报告，且 generation 不连续（seek/scrub/retry/refresh）时旧待配对交付立即失效——它既不能被旧报告完成，也不会在下一次 `tick` 被当成“仅请求耗时”提交（该生成的 worker 已随生成一起取消）；已完成的历史样本不因此清空，因为它们描述的是档位与机器而不是已结束的 generation。协调器另有当前几何校验；策略侧只有一个“待配对交付”槽：迟到的显示报告无法改写已提交样本，下一次交付或 `tick` 会把未配对的交付按“仅请求耗时”提交，因此既不丢证据也不建队列。
   - **手动档位稳定**：手动档位完全绕过策略，监视器尺寸变化与耗时证据都不能覆盖它。
 - **有界性**：在飞请求、已接受帧缓冲、请求时间戳队列、lease、speculative 槽位与 warp 会话均沿用既有显式上限；档位切换只清理自己档位的缓存身份，暂停/切标签/关闭/错误路径按既有 `cancel`/`close` 释放，不新增无界队列或第二调度器。
-- **暂停交互与监视器几何**：暂停连续 seek/拖动是交互，自动策略必须在既有 pump 上继续评估并在交互结束后回到上限；监视器尺寸、DPR 与 monitor zoom 变化都重新上报物理像素（同值去重），因此上限跟随真实显示几何而不是只在窗口 resize 时更新。
-- **测试入口**：`tests/app/test_preview_quality.py`（纯策略与阈值）、`tests/app/test_av_preview_quality.py`（身份、迟到拒绝、暂停补交、暂停交互窗口的唤醒语义）、`tests/media/test_program_canvas_preview_scale.py` 与 native `compositor`/`executor`/`session` 单测（逐项投影）、`tests/ui/test_qt_preview_quality_semantic.py`（真实 Workspace、zh_CN、暂停连续 seek 的自动降档与稳定回清晰、真实 monitor zoom 反馈与返回 Fit、零 Project 副作用）、`tests/ui/test_qt_preview_caption_black_gap.py`（无视频层画布帧的切档与自动回升、迟到低档拒绝）。
+- **暂停交互与监视器几何**：暂停连续 seek/拖动是交互，自动策略必须在既有 pump 上继续评估并在交互结束后回到上限；监视器尺寸、DPR 与 monitor zoom 变化都重新上报物理像素（同值去重），因此上限跟随真实显示几何而不是只在窗口 resize 时更新。几何或上限变化会丢弃上一个几何的样本证据：更大的监视器不是更快的机器。
+- **显示耗时不随档位单调下降（实测）**：同一监视器几何下，把已交付栅格放大到画布物理尺寸同样要付出平滑缩放成本，且源栅格越小、放大倍数越大。同机 1485×836 物理像素实测：`完整`（1920×1080 源）源图+缩放 p50 约 2.06 ms、`1/4`（480×270 源）约 3.39 ms。因此自动策略必须按实测总成本判定，不能假设“降档一定更轻”。
+- **测试入口**：`tests/app/test_preview_quality.py`（纯策略与阈值：headroom 三态、显示耗时配对、`discard_pending_delivery` 只结束待配对交付、几何升高不绕过升档资格、有界往返）、`tests/app/test_av_preview_quality.py`（身份、迟到拒绝、暂停补交、暂停交互窗口的唤醒语义、显示耗时的完整帧身份（generation/clip/Program 时间/档位）配对、旧帧与重复报告不消耗新帧槽、未配对交付仍由 `tick` 提交、generation 不连续时旧待配对交付既不被旧报告完成也不被 `tick` 提交、几何隔离与 close）、`tests/media/test_program_canvas_preview_scale.py` 与 native `compositor`/`executor`/`session` 单测（逐项投影）、`tests/ui/test_qt_preview.py`（面板单帧显示耗时报告与身份、几何重绘不重报）、`tests/ui/test_qt_preview_quality_semantic.py`（真实 Workspace、zh_CN、暂停连续 seek 的自动降档与稳定回清晰、真实 monitor zoom 反馈与返回 Fit、真实窗口几何只抬升上限而不抬升档位、显示耗时经真实运行时到达策略、零 Project 副作用）、`tests/ui/test_qt_preview_caption_black_gap.py`（无视频层画布帧的切档与自动回升、迟到低档拒绝）。
 
 ### 7.4 会话级 monitor parameter draft（2026-10-28 交付）
 

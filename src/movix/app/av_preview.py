@@ -58,6 +58,7 @@ from .runtime_decode_source import DecodeSourceKind
 from .preview_quality import (
     AutoPreviewQualityController,
     AutoPreviewQualityTuning,
+    PreviewDisplayCost,
     PreviewQualityChoice,
     auto_base_raster_scale,
     canvas_display_raster_size,
@@ -109,6 +110,25 @@ def _preview_audio_contributions(
     ):
         return ()
     raise TypeError("Preview audio resolution has an unsupported value")
+
+
+def _quality_frame_key(frame) -> tuple[int, str, Time, Fraction]:
+    """Return the complete identity of one accepted Program Preview frame.
+
+    These are the same four fields the Preview already uses to answer "is this
+    the frame of that demand": generation, clip identity, exact Program time and
+    the raster tier it was delivered in.  Two frames of one generation at two
+    Program times are different frames, so the automatic quality evidence must
+    name the exact frame it was measured for instead of relying on generation
+    and tier alone.
+    """
+
+    return (
+        frame.generation,
+        frame.clip_id,
+        frame.presentation_time,
+        frame.raster_scale,
+    )
 
 
 def _same_layer_stack(left, right) -> bool:
@@ -393,6 +413,54 @@ class AVPreviewCoordinator:
         )
         self._settle_quality_if_idle()
         return self._apply_preview_raster_scale()
+
+    def observe_preview_display_cost(self, cost: PreviewDisplayCost) -> None:
+        """Attribute one monitor measurement to the frame it was measured for.
+
+        The Qt display adapter reports what it cost to turn one accepted frame
+        into display pixels.  Only the frame this report was measured for may
+        contribute, and only at the monitor geometry that is currently reported.
+        The report names that frame with its complete identity (generation,
+        clip, exact Program time and raster tier), and the automatic policy adds
+        it to the pending delivery of that same identity only.  Generation and
+        tier alone are not enough: two consecutive frames of one generation
+        share both, so a late report of the older one must never be added to the
+        newer one's request sample.  A report whose frame sample was already
+        committed is dropped and leaves the still-open delivery untouched.
+
+        Nothing is published: this changes no state, no tier by itself and no
+        Project value, so it must not trigger a state projection either.
+        """
+
+        if not isinstance(cost, PreviewDisplayCost):
+            raise TypeError("cost must be a PreviewDisplayCost")
+        if self._closing or self._closed:
+            return
+        if cost.generation != self._generation:
+            # A report of a superseded generation describes work this owner
+            # already cancelled, and its pending delivery ended with that
+            # generation, so it is not evidence about the current one.
+            return
+        if cost.canvas_pixels != self._monitor_display_pixels:
+            # Without a reported geometry there is nothing to prove the report
+            # belongs to the current monitor, so it cannot become evidence.
+            return
+        self._auto_quality.observe_display_cost(
+            cost.cost,
+            frame_key=cost.frame_key,
+        )
+
+    def _discard_quality_pending_delivery(self) -> None:
+        """End the open quality delivery of a generation being superseded.
+
+        The workers of the old generation are cancelled with it, so its
+        request cost is no longer evidence: it must not be completed by a late
+        monitor report of that generation and must not be committed by the
+        next ``tick``. Completed samples are untouched - they describe the
+        tier and the machine, not the generation that ended.
+        """
+
+        self._auto_quality.discard_pending_delivery()
 
     def _settle_quality_if_idle(self) -> None:
         """Restore the idle automatic tier without waiting for another wakeup.
@@ -926,6 +994,7 @@ class AVPreviewCoordinator:
 
         old_generation = self._generation
         self._generation += 1
+        self._discard_quality_pending_delivery()
         self._cancel_workers(old_generation)
 
         port_failure: PlaybackPortFailure | None = None
@@ -1177,7 +1246,10 @@ class AVPreviewCoordinator:
         if issued_at is not None:
             latency = self._clock.now - issued_at
             if latency >= Time.zero():
-                self._auto_quality.observe_delivery(latency)
+                self._auto_quality.observe_delivery(
+                    latency,
+                    frame_key=_quality_frame_key(frame),
+                )
                 self._observe_preview_decode(frame, latency)
         self._select_video_frame()
         self._video_request_merged = False
@@ -1667,6 +1739,8 @@ class AVPreviewCoordinator:
                     pass
         if bump_generation:
             self._generation += 1
+            # The quality evidence of the superseded generation ends here.
+            self._discard_quality_pending_delivery()
         self._pending_audio_request = None
         self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
