@@ -580,6 +580,77 @@ def test_reference_panel_skips_unchanged_text_during_playback_pumps(
     panel.close()
 
 
+def test_reference_panel_rebuilds_transport_icon_only_on_a_real_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unchanged play state must not re-rasterize the transport glyph.
+
+    The Program Monitor pushes one accepted transport state per audio
+    observation and per delivered frame. Re-applying the same play/pause
+    appearance rebuilds a QIcon with three rasterized pixmaps, which made a
+    transport refresh one of the most expensive per-frame GUI calls. A palette
+    or style change is the one case that must still repaint it.
+    """
+
+    application = _ensure_app()
+
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QPalette
+
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt._workspace_icons import workspace_icon
+
+    coordinator = _make_preview_coordinator()
+    panel = ReferencePreviewPanel()
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    state = replace(
+        _make_av_preview_state(),
+        requested_playing=True,
+        playback_status=PlaybackStatus.PLAYING,
+    )
+    panel.set_av_preview_state(state)
+    application.processEvents()
+
+    rebuilt: list[object] = []
+    import movix.ui.qt.preview_panel as panel_module
+
+    original = panel_module.workspace_icon
+
+    def record(kind, palette, **kwargs):
+        rebuilt.append(kind)
+        return original(kind, palette, **kwargs)
+
+    monkeypatch.setattr(panel_module, "workspace_icon", record)
+    for step in range(1, 6):
+        panel.set_av_preview_state(
+            replace(
+                state,
+                position=Time.frames(step, coordinator.edit_rate),
+            )
+        )
+    assert rebuilt == []
+    # A real transport change still repaints exactly once.
+    panel.set_av_preview_state(
+        replace(
+            state,
+            requested_playing=False,
+            playback_status=PlaybackStatus.PAUSED,
+        )
+    )
+    assert len(rebuilt) == 1
+    rebuilt.clear()
+    # A palette change invalidates the memo so a theme switch repaints.
+    panel.changeEvent(QEvent(QEvent.Type.PaletteChange))
+    assert len(rebuilt) == 1
+    assert not workspace_icon(
+        rebuilt[0], QPalette(), icon_size=18
+    ).isNull()
+    panel.close()
+
+
 def test_reference_panel_reuses_av_frame_pixmaps_across_state_updates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

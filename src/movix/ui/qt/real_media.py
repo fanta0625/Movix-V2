@@ -283,9 +283,25 @@ class _PreviewVideoDecodeThread(QThread):
 
     The executor owns source-session reuse, the latest-wins authoritative task,
     the bounded speculative slot and promotion, and cancellation.  This thread
-    only forwards demands, maps completed deliveries back to their request
-    identity, converts RGB24 to QImage, and emits the existing signals.
+    forwards demands, maps completed deliveries back to their request identity,
+    converts RGB24 to QImage, and emits the existing signals.
+
+    The costly part of a demand -- resolving the physical decode source
+    (proxy verification, metadata, stat, checksum), building the native demand
+    value and handing it to the executor -- runs on *this* thread.  The GUI
+    thread only publishes an immutable :class:`PreviewRequest` snapshot into a
+    bounded latest-wins mailbox and wakes the reader.  Speculative demands
+    (same-source lookahead and the cross-source cut prewarm) keep their encoded
+    native value here, so the exact Program demand that follows them is
+    submitted without resolving or encoding anything twice.  A demand whose
+    identity was never prepared is encoded when it is applied, never on the
+    GUI thread.
     """
+
+    # Fallback wakeup of the reader loop.  Deliveries and published snapshots
+    # wake it directly, so this only bounds a missed notification instead of
+    # pacing the pipeline.
+    _WAIT_SLICE_MS = 50.0
 
     def __init__(
         self,
@@ -322,47 +338,77 @@ class _PreviewVideoDecodeThread(QThread):
         # physical verification scan, Timeline prefetch) to defer while the
         # frame the user is watching is being produced.
         self._leases: dict[int, object] = {}
+        # Bounded latest-wins mailbox: at most one pending snapshot per kind
+        # (authoritative demand, same-source lookahead, cut prewarm).  A newer
+        # snapshot of a kind replaces the older one instead of queueing behind
+        # it, so the GUI can never build an unbounded backlog.
+        self._pending: dict[str, tuple[int, object, int | None]] = {}
+        self._pending_seq = 0
+        self._lane_versions: dict[str, int] = {}
+        self._cancelled_generation = -1
+        # Encoded native value of the speculative demands this thread already
+        # handed to the executor, keyed by its kind.  Reusing it for the exact
+        # Program demand it prepares removes the duplicate decode-source
+        # resolution of one frame and keeps the prepared-frame handoff
+        # synchronous at the agent boundary.
+        self._prepared: dict[
+            str, tuple[object, int, object, tuple[PreviewDecodeSource, ...]]
+        ] = {}
 
     def submit(
         self,
         request: PreviewRequest,
         serial: int,
     ) -> None:
+        """Submit one authoritative demand.
+
+        The request identity is registered synchronously (a delivery can only
+        be accepted for a registered serial), then either the prepared native
+        value of this exact demand is submitted immediately or the snapshot is
+        published for this thread to resolve and encode.
+        """
+
         if not self._retain_request(serial, request):
             return
         failure = _frame_layers_failure(request)
         if failure is not None:
             self._defer_failure(request, serial, failure)
             return
+        prepared = self._take_prepared(request)
+        if prepared is not None:
+            self._submit_encoded(request, serial, *prepared)
+            return
+        self._publish("demand", request, serial)
+
+    def _submit_encoded(
+        self,
+        request: PreviewRequest,
+        serial: int,
+        demand: object,
+        sources: tuple[PreviewDecodeSource, ...],
+    ) -> None:
+        """Submit an already encoded demand for this exact request identity."""
+
         try:
-            demand = self._demand(
-                request,
-                on_decode_sources=lambda sources: (
-                    self._retain_decode_sources(serial, sources)
-                ),
-            )
             executor = self._ensure_executor()
-        except MediaError as error:
-            self._defer_failure(
-                request,
-                serial,
-                _MediaDecodeError(error.code, error.message),
-            )
+        except Exception as error:  # library failures are media failures
+            self._defer_failure(request, serial, _decode_error(error))
             return
-        except Exception as error:  # decoder/library failures are media failures
-            self._defer_failure(
-                request,
-                serial,
-                _decode_error(error),
-            )
-            return
-        self._take_lease(serial)
-        self._release_superseded_leases(serial)
-        try:
-            ready = executor.submit(demand, serial)
-        except BaseException:
-            self._drop_lease(serial)
-            raise
+        with self._condition:
+            if (
+                self._closed
+                or serial != self._latest_serial
+                or request.generation <= self._cancelled_generation
+            ):
+                return
+            self._retain_decode_sources(serial, sources)
+            self._take_lease(serial)
+            self._release_superseded_leases(serial)
+            try:
+                ready = executor.submit(demand, serial)
+            except BaseException:
+                self._drop_lease(serial)
+                raise
         if ready is not None:
             # Authority is established by Rust before an exact prepared frame
             # leaves its private slot. Deliver it in this call so the owner can
@@ -375,6 +421,254 @@ class _PreviewVideoDecodeThread(QThread):
                         request=completed, serial=serial, cancelled=False,
                     )
                 )
+
+    def _submit_async(
+        self,
+        executor: object,
+        request: PreviewRequest,
+        serial: int,
+    ) -> None:
+        """Resolve, encode and submit one published demand on this thread."""
+
+        with self._condition:
+            if self._closed or serial != self._latest_serial:
+                # A newer demand (or a cancel/close) already revoked this one.
+                return
+        try:
+            demand, sources = self._encode(request)
+        except MediaError as error:
+            self._emit_failure(
+                request,
+                serial,
+                _MediaDecodeError(error.code, error.message),
+            )
+            return
+        except Exception as error:  # decoder/library failures are media ones
+            self._emit_failure(request, serial, _decode_error(error))
+            return
+        with self._condition:
+            if (
+                self._closed
+                or serial != self._latest_serial
+                or request.generation <= self._cancelled_generation
+            ):
+                return
+            self._retain_decode_sources(serial, sources)
+            self._take_lease(serial)
+            self._release_superseded_leases(serial)
+            try:
+                ready = executor.submit(demand, serial)
+            except BaseException:
+                self._drop_lease(serial)
+                raise
+        if ready is not None:
+            try:
+                self._handle_delivery(ready)
+            except Exception as error:  # image failures on the ready path
+                self._emit_failure(
+                    request, serial, _decode_error(error)
+                )
+                return
+            completed = self._take_request(serial)
+            if completed is not None:
+                self._signals.finished.emit(
+                    _FinishedVideoRequest(
+                        request=completed, serial=serial, cancelled=False,
+                    )
+                )
+
+    def _publish(
+        self,
+        kind: str,
+        request: object,
+        serial: int | None,
+    ) -> None:
+        """Publish one immutable snapshot for this thread (latest wins)."""
+
+        with self._condition:
+            if self._closed:
+                return
+            self._pending_seq += 1
+            self._lane_versions[kind] = self._pending_seq
+            self._pending[kind] = (self._pending_seq, request, serial)
+            executor = self._executor
+        self._wake(executor)
+
+    @staticmethod
+    def _wake(executor: object | None) -> None:
+        """End the reader's bounded wait so it sees the new snapshot."""
+
+        if executor is None:
+            return
+        wake = getattr(executor, "wake", None)
+        if wake is None:
+            return
+        try:
+            wake()
+        except Exception:  # pragma: no cover - a wakeup is best effort
+            return
+
+    def _drain_pending(self, executor: object) -> None:
+        """Apply every published snapshot in publish order."""
+
+        with self._condition:
+            if self._closed:
+                return
+            items = sorted(self._pending.items(), key=lambda item: item[1][0])
+            self._pending.clear()
+        for kind, (_seq, request, serial) in items:
+            try:
+                if kind == "demand":
+                    self._submit_async(executor, request, serial)
+                else:
+                    self._prepare(executor, kind, request, serial, _seq)
+            except Exception as error:  # never let one snapshot kill the reader
+                if kind == "demand":
+                    self._emit_failure(request, serial, _decode_error(error))
+                continue
+
+    def _prepare(
+        self,
+        executor: object,
+        kind: str,
+        request: object,
+        serial: int | None,
+        version: int,
+    ) -> None:
+        """Encode one speculative demand (or window) for the matching demand.
+
+        A prewarm is a single cut target; a lookahead is the bounded window of
+        future same-source demands. Both keep their encoded native value so the
+        exact Program demand that follows costs no second resolution, and both
+        are replaced as a whole on the next snapshot.
+        """
+
+        if kind == "lookahead":
+            requests = tuple(request)  # type: ignore[arg-type]
+            with self._condition:
+                if (
+                    self._closed
+                    or serial != self._latest_serial
+                    or self._lane_versions.get(kind) != version
+                ):
+                    return
+            prepared: list[
+                tuple[object, int, object, tuple[PreviewDecodeSource, ...]]
+            ] = []
+            demands: list[object] = []
+            for entry in requests:
+                if _frame_layers_failure(entry) is not None:
+                    continue
+                try:
+                    demand, sources = self._encode(entry)
+                except Exception:
+                    continue
+                prepared.append(
+                    (
+                        entry,
+                        self._decode_source_epoch_locked(),
+                        demand,
+                        sources,
+                    )
+                )
+                demands.append(demand)
+            with self._condition:
+                if (
+                    self._closed
+                    or serial != self._latest_serial
+                    or self._lane_versions.get(kind) != version
+                ):
+                    return
+                self._prepared[kind] = prepared
+                executor.prefetch(demands, serial)
+            return
+        with self._condition:
+            if (
+                self._closed
+                or self._lane_versions.get(kind) != version
+            ):
+                return
+        if _frame_layers_failure(request) is not None:
+            return
+        try:
+            demand, sources = self._encode(request)
+        except Exception:
+            return
+        with self._condition:
+            if (
+                self._closed
+                or self._lane_versions.get(kind) != version
+            ):
+                return
+            self._prepared[kind] = (
+                request,
+                self._decode_source_epoch_locked(),
+                demand,
+                sources,
+            )
+            executor.prewarm(demand)
+
+    def _encode(
+        self,
+        request: PreviewRequest,
+    ) -> tuple[object, tuple[PreviewDecodeSource, ...]]:
+        """Encode one demand and return its physical decode provenance."""
+
+        sources: list[PreviewDecodeSource] = []
+        demand = self._demand(
+            request,
+            on_decode_sources=lambda values: sources.append(values),
+        )
+        collected = sources[0] if sources else ()
+        return demand, tuple(collected)
+
+    def _take_prepared(
+        self,
+        request: PreviewRequest,
+    ) -> tuple[object, tuple[PreviewDecodeSource, ...]] | None:
+        """Take the encoded value of exactly this demand, if it is prepared."""
+
+        with self._condition:
+            if self._closed:
+                return None
+            epoch = self._decode_source_epoch_locked()
+            entry = self._prepared.get("prewarm")
+            if entry is not None:
+                prepared_request, prepared_epoch, demand, sources = entry
+                if prepared_epoch != epoch:
+                    # A decode-source decision changed: the prepared native
+                    # value may point at another file and must not be reused.
+                    del self._prepared["prewarm"]
+                elif _same_demand_identity(prepared_request, request):
+                    del self._prepared["prewarm"]
+                    return demand, sources
+            window = self._prepared.get("lookahead")
+            if not window:
+                return None
+            kept: list[
+                tuple[object, int, object, tuple[PreviewDecodeSource, ...]]
+            ] = []
+            found: tuple[object, tuple[PreviewDecodeSource, ...]] | None = None
+            for entry in window:  # type: ignore[union-attr]
+                prepared_request, prepared_epoch, demand, sources = entry
+                if prepared_epoch != epoch:
+                    continue
+                if (
+                    found is None
+                    and _same_demand_identity(prepared_request, request)
+                ):
+                    found = (demand, sources)
+                    continue
+                kept.append(entry)
+            if kept:
+                self._prepared["lookahead"] = kept
+            else:
+                self._prepared.pop("lookahead", None)
+            return found
+
+    def _decode_source_epoch_locked(self) -> int:
+        resolver = self._decode_source_resolver
+        return 0 if resolver is None else resolver.epoch
 
     def submit_prepared(
         self,
@@ -394,13 +688,20 @@ class _PreviewVideoDecodeThread(QThread):
         except Exception as error:
             self._defer_failure(request, serial, _decode_error(error))
             return
-        self._take_lease(serial)
-        self._release_superseded_leases(serial)
-        try:
-            ready = executor.submit_prepared(demand, serial)
-        except BaseException:
-            self._drop_lease(serial)
-            raise
+        with self._condition:
+            if (
+                self._closed
+                or serial != self._latest_serial
+                or request.generation <= self._cancelled_generation
+            ):
+                return
+            self._take_lease(serial)
+            self._release_superseded_leases(serial)
+            try:
+                ready = executor.submit_prepared(demand, serial)
+            except BaseException:
+                self._drop_lease(serial)
+                raise
         if ready is not None:
             self._handle_delivery(ready)
             completed = self._take_request(serial)
@@ -413,22 +714,49 @@ class _PreviewVideoDecodeThread(QThread):
 
     def prefetch(
         self,
-        request: PreviewRequest,
+        requests: tuple[PreviewRequest, ...],
         serial: int,
     ) -> None:
-        """Best-effort same-source future demand for the live serial."""
+        """Publish the bounded best-effort same-source future window.
 
+        The window is resolved and encoded by this thread, so the desktop
+        thread never pays a decode-source resolution for a speculative frame.
+        The *replacement* is still immediate in the direction that matters: the
+        slots of the targets this window replaces are invalidated before this
+        call returns, so a replaced lookahead can never be promoted. An empty
+        window clears it.
+        """
+
+        requests = tuple(requests)
         with self._condition:
             if self._closed or serial != self._latest_serial:
                 return
-        if _frame_layers_failure(request) is not None:
+            executor = self._executor
+            self._lane_versions.pop("lookahead", None)
+            self._pending.pop("lookahead", None)
+            self._prepared.pop("lookahead", None)
+            if executor is not None:
+                dropper = getattr(executor, "drop_lookahead", None)
+                if dropper is not None:
+                    dropper()
+        if any(_frame_layers_failure(request) is not None for request in requests):
+            requests = tuple(
+                request
+                for request in requests
+                if _frame_layers_failure(request) is None
+            )
+        if not requests:
+            with self._condition:
+                self._prepared.pop("lookahead", None)
+                if self._closed:
+                    return
+                if executor is not None:
+                    try:
+                        executor.prefetch([], serial)
+                    except Exception:  # pragma: no cover - best effort
+                        pass
             return
-        try:
-            demand = self._demand(request)
-            executor = self._ensure_executor()
-        except Exception:
-            return
-        executor.prefetch(demand, serial)
+        self._publish("lookahead", requests, serial)
 
     def prewarm(
         self,
@@ -439,42 +767,50 @@ class _PreviewVideoDecodeThread(QThread):
         Unlike :meth:`prefetch` this is not tied to the latest authoritative
         serial: the cut prewarm must survive the steady authoritative frames
         until its exact demand arrives, it is replaced or it is cancelled.  The
-        executor owns the bounded cache and the promotion rule.
+        executor owns the bounded cache and the promotion rule.  ``None``
+        clears the target immediately (it needs no resolved demand), including
+        a completed slot and an in-flight scan.
         """
 
         with self._condition:
             if self._closed:
                 return
+            executor = self._executor
+            self._pending.pop("prewarm", None)
+            self._prepared.pop("prewarm", None)
+            self._lane_versions.pop("prewarm", None)
+            if executor is not None:
+                try:
+                    executor.prewarm(None)
+                except Exception:  # pragma: no cover - best effort
+                    pass
         if request is None:
-            try:
-                executor = self._ensure_executor()
-            except Exception:
-                return
-            executor.prewarm(None)
             return
         if _frame_layers_failure(request) is not None:
             return
-        try:
-            demand = self._demand(request)
-            executor = self._ensure_executor()
-        except Exception:
-            return
-        executor.prewarm(demand)
+        self._publish("prewarm", request, None)
 
     def cancel(self, generation: int) -> None:
         # Cancel's contract is "this generation is over": every interactive lease
-        # handle must go, whether or not this bridge happens to hold an executor.
-        self._release_all_leases()
+        # handle, published snapshot and prepared encoding must go, whether or
+        # not this bridge happens to hold an executor.
         with self._condition:
+            self._cancelled_generation = max(
+                self._cancelled_generation, generation,
+            )
+            self._pending.clear()
+            self._prepared.clear()
+            self._lane_versions.clear()
+            self._release_all_leases()
             executor = self._executor
-            closed = self._closed
-        if closed or executor is None:
-            return
-        executor.cancel(generation)
+            if not self._closed and executor is not None:
+                executor.cancel(generation)
 
     def request_close(self) -> None:
         with self._condition:
             self._closed = True
+            self._pending.clear()
+            self._prepared.clear()
             executor = self._executor
         self._release_all_leases()
         if executor is not None:
@@ -492,10 +828,13 @@ class _PreviewVideoDecodeThread(QThread):
             return
         try:
             while True:
-                delivery = executor.run_next()
-                if delivery is None:
+                self._drain_pending(executor)
+                delivery = _next_delivery(executor, self._WAIT_SLICE_MS)
+                if delivery is not None:
+                    self._handle_delivery(delivery)
+                    continue
+                if _executor_closed(executor):
                     break
-                self._handle_delivery(delivery)
         finally:
             self._close_executor()
 
@@ -724,7 +1063,10 @@ class _PreviewVideoDecodeThread(QThread):
 
         evicted: list[int] = []
         with self._condition:
-            if self._closed:
+            if (
+                self._closed
+                or request.generation <= self._cancelled_generation
+            ):
                 return False
             self._latest_serial = serial
             self._requests[serial] = request
@@ -809,32 +1151,43 @@ class _PreviewVideoDecodeThread(QThread):
 
         The demand never reached the executor, so the bridge fails this serial
         asynchronously on the next event-loop turn instead of re-entering the
-        coordinator from inside its own request call.
+        coordinator from inside its own request call.  This is the *caller*
+        thread's path (a Qt timer needs that thread's event loop); the reader
+        thread reports through :meth:`_emit_failure` instead.
         """
 
-        def deliver() -> None:
-            self._signals.error_ready.emit(
-                _PlaybackVideoFailure(
-                    request=request,
-                    serial=serial,
-                    error=PlaybackError(
-                        generation=request.generation,
-                        device_epoch=0,
-                        kind=PlaybackErrorKind.MEDIA,
-                        code=error.code,
-                        message=error.message,
-                    ),
-                )
-            )
-            self._signals.finished.emit(
-                _FinishedVideoRequest(
-                    request=request,
-                    serial=serial,
-                    cancelled=True,
-                )
-            )
+        QTimer.singleShot(
+            0, lambda: self._emit_failure(request, serial, error)
+        )
 
-        QTimer.singleShot(0, deliver)
+    def _emit_failure(
+        self,
+        request: PreviewRequest,
+        serial: int,
+        error: _MediaDecodeError,
+    ) -> None:
+        """Publish one typed setup failure for this serial (any thread)."""
+
+        self._signals.error_ready.emit(
+            _PlaybackVideoFailure(
+                request=request,
+                serial=serial,
+                error=PlaybackError(
+                    generation=request.generation,
+                    device_epoch=0,
+                    kind=PlaybackErrorKind.MEDIA,
+                    code=error.code,
+                    message=error.message,
+                ),
+            )
+        )
+        self._signals.finished.emit(
+            _FinishedVideoRequest(
+                request=request,
+                serial=serial,
+                cancelled=True,
+            )
+        )
 
     def _prune_expired_leases(self) -> None:
         """Drop lease handles whose gating authority already expired.
@@ -1017,21 +1370,23 @@ class PyAVVideoDecoderAdapter(QObject):
 
     def prefetch(
         self,
-        request: PreviewRequest,
+        requests: tuple[PreviewRequest, ...],
     ) -> None:
-        """Best-effort decode of one same-source future Program demand.
+        """Best-effort decode of the bounded same-source future window.
 
-        Unlike :meth:`request`, a lookahead does not establish or extend the
-        authoritative request lifecycle: it is queued for the most recent
-        serial and dropped as soon as a newer authoritative request arrives.
+        Unlike :meth:`request`, a lookahead window does not establish or extend
+        the authoritative request lifecycle: it is queued for the most recent
+        serial and dropped as soon as a newer authoritative request arrives. An
+        empty tuple clears the window.
         """
 
-        if not isinstance(request, PreviewRequest):
-            raise TypeError("request must be a PreviewRequest")
+        requests = tuple(requests)
+        if any(not isinstance(request, PreviewRequest) for request in requests):
+            raise TypeError("requests must be PreviewRequest values")
         if self._closed:
             return
         self._thread.prefetch(
-            request,
+            requests,
             self._latest_serial,
         )
 
@@ -1417,6 +1772,7 @@ def encode_native_video_demand(
         program_den=program.denominator,
         preview_scale_num=scale.numerator,
         preview_scale_den=scale.denominator,
+        approximate=request.approximate_scrub,
     )
 
 
@@ -1574,6 +1930,7 @@ def _build_qt_frame(
             ),
             raster_scale=request.raster_scale,
             decode_sources=tuple(decode_sources),
+            exact=bool(getattr(delivery, "exact", True)),
         ),
         image=image,
         source_presentation_time=presentation,
@@ -1921,6 +2278,52 @@ def _decode_error(error: BaseException) -> _MediaDecodeError:
     return _MediaDecodeError("media_decode_failed", str(error))
 
 
+def _next_delivery(executor: object, timeout_ms: float) -> object | None:
+    """Read one delivery, waiting at most ``timeout_ms``.
+
+    ``None`` means "nothing ready yet" (or closed); the caller distinguishes
+    them with :func:`_executor_closed`.  An executor that only offers the
+    blocking read (a test double or an older build) keeps working unchanged.
+    """
+
+    reader = getattr(executor, "run_next_timeout", None)
+    if reader is None:
+        return executor.run_next()
+    return reader(timeout_ms)
+
+
+def _executor_closed(executor: object) -> bool:
+    return bool(getattr(executor, "closed", None))
+
+
+def _same_demand_identity(first: object, second: object) -> bool:
+    """Whether two demands are the same complete Program demand.
+
+    A cheap identity pre-filter answers the common mismatch, and the full value
+    comparison then decides: the edit frame, generation, contribution stack,
+    media revision, raster scale and every other demand field must match before
+    one encoded value may answer the other demand.  A bare frame number is
+    never enough.
+    """
+
+    if first is second:
+        return True
+    try:
+        if (
+            first.generation != second.generation
+            or first.timeline_id != second.timeline_id
+            or first.timeline_time != second.timeline_time
+            or first.raster_scale != second.raster_scale
+            or len(first.layers) != len(second.layers)
+            or tuple(layer.clip_id for layer in first.layers)
+            != tuple(layer.clip_id for layer in second.layers)
+        ):
+            return False
+    except AttributeError:  # pragma: no cover - defensive
+        return False
+    return first == second
+
+
 def _retain_detached_thread(thread: QThread) -> None:
     """Keep a timed-out worker alive until it returns, without a connect race.
 
@@ -2065,7 +2468,9 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
             presentation_time=request.timeline_time,
             label=_program_canvas_frame_label(request.timeline_time),
             raster_scale=request.raster_scale,
-            decode_sources=tuple(decode_sources),
+            # A layer-less Program frame decodes nothing, so it has no physical
+            # decode source at all: the shared compositor supplies the canvas.
+            decode_sources=(),
         ),
         image=image,
         source_presentation_time=request.timeline_time,

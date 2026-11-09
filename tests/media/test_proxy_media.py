@@ -521,3 +521,114 @@ def test_incompatible_original_facts_publish_nothing(tmp_path: Path) -> None:
     assert plan.target_path.exists() is False
     assert plan.metadata_path.exists() is False
     assert owner.record(binding).state is ProxyState.UNAVAILABLE
+
+def test_binding_key_is_derived_once_per_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A per-frame consumer must not re-resolve the path on every read."""
+
+    from movix.media import proxy as proxy_module
+
+    calls = []
+    original = proxy_module._normalized_path
+
+    def counted(path: Path) -> str:
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(proxy_module, "_normalized_path", counted)
+    binding = _binding(tmp_path)
+    constructed = len(calls)
+    for _ in range(5):
+        assert binding.key
+    assert len(calls) == constructed
+    assert binding.key == _binding(tmp_path).key
+
+
+def test_a_ready_record_is_revalidated_by_file_identity_not_reparsed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unchanged READY proxy answers from the verified record.
+
+    Program Preview asks for the same binding once per displayed frame.  The
+    metadata document may only be read and parsed again when the derived files
+    actually changed, and any such change must still force the full validation.
+    """
+
+    from movix.media import proxy as proxy_module
+
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    _publish(owner, binding)
+    assert owner.record(binding).state is ProxyState.READY
+
+    reads = []
+    original_open = Path.open
+
+    def counted_open(self, *args, **kwargs):
+        if self.name.endswith(".proxy.json") and args[:1] == ("rb",):
+            reads.append(self)
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counted_open)
+    for _ in range(5):
+        assert owner.record(binding).state is ProxyState.READY
+    assert reads == []
+
+    # A replaced metadata document is a different file identity, so the record
+    # is read and validated again instead of being trusted.
+    plan = owner.plan(binding)
+    assert plan is not None
+    plan.metadata_path.write_text(
+        plan.metadata_path.read_text(encoding="utf-8").replace(
+            '"rev-a"', '"rev-b"'
+        ),
+        encoding="utf-8",
+    )
+    assert owner.record(binding).state is ProxyState.STALE
+    assert len(reads) >= 1
+    assert owner.resolve(binding) is None
+
+
+def test_a_truncated_ready_payload_is_still_stale(
+    tmp_path: Path,
+) -> None:
+    """The cached READY record never hides a payload replaced on disk."""
+
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    _publish(owner, binding)
+    assert owner.record(binding).state is ProxyState.READY
+    plan = owner.plan(binding)
+    assert plan is not None
+    plan.target_path.write_bytes(b"proxy-payload-truncated")
+    assert owner.record(binding).state is ProxyState.STALE
+    assert owner.resolve(binding) is None
+
+
+def test_proxy_revision_is_derived_once_per_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The verified identity of a proxy is not recomputed per demand."""
+
+    from movix.media import proxy as proxy_module
+
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = _binding(tmp_path)
+    metadata = _publish(owner, binding)
+    calls = []
+    original = proxy_module._normalized_path
+
+    def counted(path: Path) -> str:
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(proxy_module, "_normalized_path", counted)
+    revision = metadata.proxy_revision
+    derived = len(calls)
+    for _ in range(5):
+        assert metadata.proxy_revision == revision
+    assert len(calls) == derived

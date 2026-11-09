@@ -30,7 +30,7 @@ runs two decoders for one preview.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from fractions import Fraction
 import hashlib
@@ -567,6 +567,7 @@ class ProxyMetadata:
     metadata_checksum: str
     frame_count: int | None = None
     presentation_start_shift: Fraction = Fraction(0)
+    _proxy_revision: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "original_path", Path(self.original_path))
@@ -590,17 +591,27 @@ class ProxyMetadata:
                 raise ValueError(f"{name} must be a sha256 hex digest")
         if not isinstance(self.presentation_start_shift, Fraction):
             raise TypeError("presentation_start_shift must be a Fraction")
-
-    @property
-    def proxy_revision(self) -> str:
-        """Stable identity of these proxy bytes plus their verified facts."""
-
         payload = (
             f"{self.metadata_checksum}|{self.payload_checksum}|"
             f"{self.spec.identity}|{_normalized_path(self.original_path)}|"
             f"{self.media_revision}"
         )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        object.__setattr__(
+            self,
+            "_proxy_revision",
+            hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        )
+
+    @property
+    def proxy_revision(self) -> str:
+        """Stable identity of these proxy bytes plus their verified facts.
+
+        Derived once at construction: a consumer that compares it per demand
+        (the decode-source verification) must not re-normalize the path and
+        re-hash the identity for every displayed frame.
+        """
+
+        return self._proxy_revision
 
     def payload(self) -> dict[str, object]:
         return {
@@ -661,11 +672,19 @@ class ProxyMetadata:
 
 @dataclass(frozen=True, slots=True)
 class ProxyBinding:
-    """One original media revision bound to one exact proxy specification."""
+    """One original media revision bound to one exact proxy specification.
+
+    ``key`` is the content identity of the binding: the normalized original
+    path, the media revision and the exact proxy spec. It is derived once at
+    construction, because resolving a path on every read made one Preview
+    frame's decode-source resolution pay the same filesystem work several
+    times. The value is never written and never enters the Project.
+    """
 
     original_path: Path
     media_revision: str
     spec: ProxySpec
+    _key: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         try:
@@ -677,14 +696,17 @@ class ProxyBinding:
             raise ValueError("media_revision must be a non-empty string")
         if not isinstance(self.spec, ProxySpec):
             raise TypeError("spec must be a ProxySpec")
+        payload = (
+            f"{_normalized_path(path)}|{self.media_revision}|"
+            f"{self.spec.identity}"
+        )
+        object.__setattr__(
+            self, "_key", hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        )
 
     @property
     def key(self) -> str:
-        payload = (
-            f"{_normalized_path(self.original_path)}|{self.media_revision}|"
-            f"{self.spec.identity}"
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return self._key
 
 
 @dataclass(frozen=True, slots=True)
@@ -885,6 +907,14 @@ class ProxyMediaOwner:
         self._directory = directory
         self._byte_quota = byte_quota
         self._records: dict[str, ProxyRecord] = {}
+        # Published file identity of a READY record: the size/mtime stamp of
+        # its derived payload *and* its metadata document.  A consumer that
+        # asks for the same binding every display frame (Program Preview asks
+        # once per demand) only pays two stats; any change to either file falls
+        # back to the full read, checksum and fact validation below.
+        self._identities: dict[
+            str, tuple[tuple[int, int], tuple[int, int]]
+        ] = {}
 
     @property
     def directory(self) -> Path | None:
@@ -911,27 +941,64 @@ class ProxyMediaOwner:
         )
 
     def record(self, binding: ProxyBinding) -> ProxyRecord:
-        """Current typed state of one binding (reads the derived metadata)."""
+        """Current typed state of one binding (revalidating a READY one)."""
 
         if not isinstance(binding, ProxyBinding):
             raise TypeError("binding must be a ProxyBinding")
         key = binding.key
         with self._lock:
             cached = self._records.get(key)
+            identity = self._identities.get(key)
         if cached is not None and cached.state in (
             ProxyState.GENERATING,
             ProxyState.FAILED,
         ):
             return cached
+        if (
+            cached is not None
+            and cached.state is ProxyState.READY
+            and cached.path is not None
+            and identity is not None
+            and self._file_identity(binding) == identity
+        ):
+            # Both derived files are unchanged since the full validation that
+            # produced this record, so the parsed metadata and payload checksum
+            # it carries are still the on-disk truth.
+            return cached
+        before = self._file_identity(binding)
         discovered = self._read_state(binding)
+        after = self._file_identity(binding)
+        stable = None if after is None or after != before else after
         with self._lock:
             self._records[key] = discovered
+            if discovered.state is ProxyState.READY and stable is not None:
+                self._identities[key] = stable
+            else:
+                self._identities.pop(key, None)
             return discovered
+
+    def _file_identity(
+        self,
+        binding: ProxyBinding,
+    ) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        """Size/mtime identity of one binding's published derived files."""
+
+        plan = self.plan(binding)
+        if plan is None:
+            return None
+        metadata_stamp = _stat_stamp(plan.metadata_path)
+        if metadata_stamp is None:
+            return None
+        payload_stamp = _stat_stamp(plan.target_path)
+        if payload_stamp is None:
+            return None
+        return (metadata_stamp, payload_stamp)
 
     def mark_generating(self, binding: ProxyBinding) -> ProxyRecord:
         record = ProxyRecord(binding, ProxyState.GENERATING)
         with self._lock:
             self._records[binding.key] = record
+            self._identities.pop(binding.key, None)
         return record
 
     def mark_ready(
@@ -959,8 +1026,13 @@ class ProxyMediaOwner:
             byte_size=size,
             metadata=metadata,
         )
+        identity = self._file_identity(binding)
         with self._lock:
             self._records[binding.key] = record
+            if identity is None:
+                self._identities.pop(binding.key, None)
+            else:
+                self._identities[binding.key] = identity
         return record
 
     def mark_failed(self, binding: ProxyBinding, failure: str) -> ProxyRecord:
@@ -969,6 +1041,7 @@ class ProxyMediaOwner:
         record = ProxyRecord(binding, ProxyState.FAILED, failure=failure)
         with self._lock:
             self._records[binding.key] = record
+            self._identities.pop(binding.key, None)
         return record
 
     def invalidate(self, original_path: Path) -> tuple[ProxyBinding, ...]:
@@ -985,6 +1058,7 @@ class ProxyMediaOwner:
                 if _normalized_path(record.binding.original_path) != normalized:
                     continue
                 del self._records[key]
+                self._identities.pop(key, None)
                 dropped.append(record.binding)
         for binding in dropped:
             self._delete_files(binding)
@@ -1600,6 +1674,16 @@ def _normalized_path(path: Path) -> str:
         return str(path.resolve(strict=False)).replace("\\", "/").lower()
     except OSError:  # pragma: no cover - defensive
         return str(path).replace("\\", "/").lower()
+
+
+def _stat_stamp(path: Path) -> tuple[int, int] | None:
+    """Size/mtime identity of one derived file, or ``None`` when unreadable."""
+
+    try:
+        result = path.stat()
+    except OSError:
+        return None
+    return (int(result.st_size), int(result.st_mtime_ns))
 
 
 __all__ = [

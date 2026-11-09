@@ -107,6 +107,8 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-026`：continuous scrub 暂时取代普通transport的位置推进，拖动期间以最新用户位置为准。Program release后恢复进入scrub前的播放意图；Source release后保持暂停。
 - `PM-REQ-027`：P0 Source与Program scrub均静音并暂停正常transport声音。P1是否提供audio jog/scrub留给未来独立增量决定；未交付前不显示虚假入口。
 - `PM-REQ-028`：scrub 期间只需要显示最新可用目标画面、gap/end/错误；允许跳过中间请求，不得排队回放用户已越过的位置。
+- `PM-REQ-028A`：连续 scrub 可以先用最近已解码缓存帧或关键帧作为临时画面，优先使用精确缓存。临时画面必须携带真实来源时间、来源身份与质量等级，且不得被标为 exact；它只能来自同一物理来源、同一媒体 revision、同一代理身份与同一预览档位，禁止借用另一构图或另一贡献栈的旧合成图。精确解码成本可接受时仍走精确路径。
+- `PM-REQ-028B`：scrub release 立即安排最终目标的精确请求并恢复进入 scrub 前的播放意图；暂停、逐帧与 release 的最终画面必须精确，精确补交失败必须如实失败，旧临时画面、旧 generation 或旧档位不得覆盖新的精确结果。
 - `PM-REQ-029`：快速连续 seek/scrub 采用 latest-wins。旧 frame、gap、error、finished 或 source result 不回跳、不闪回、不覆盖最新位置。
 - `PM-REQ-030`：seek 失败时保留最近稳定位置与画面归属，显示失败目标、稳定原因、Retry/返回路径；不得把失败目标写成已到达，也不得修改工程。
 - `PM-REQ-031`：Program seek 到 gap 显示 gap；到节目 EOS 显示 ended/EOS；到 EOS 后合法 Timeline 导航位置显示节目结束后/gap。Source seek 到 source end/out-of-range 使用独立 Source 边界状态。
@@ -158,6 +160,9 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-062`：Program只有在当前节目时刻为真正video-only或零audio contribution时才提供规范静音；audio-only、独立Audio Clip以及linked/unlinked Audio Clip均由同一Program contributions决定节目声音，link状态不得改变贡献选择。audio-only Source/Program显示明确音频状态和位置，不制造黑色视频帧错误；gap显示空节目并按节目政策静音。
 - `PM-REQ-063`：Program 尾部无可听内容但仍在节目内容时间域时使用明确静音区间；到节目 EOS 后停止节目播放。静音不是掩盖 unbound、decode、device 或 changed错误的 fallback。
 - `PM-REQ-064`：buffering 可以保留最近稳定位置和不会冒充新内容的稳定画面；不得继续旧声音、错误推进 playhead，或把尚未到达的目标显示为当前。
+- `PM-REQ-064A`：视频性能不足但仍在持续产出时，允许实际显示帧率低于节目帧率：master clock 按正常速度推进、声音连续，不冻结位置、不重建音频 epoch、不回播已被越过的节目时刻。尚未到达的目标不得超过硬同步预算被当作当前精确帧显示；短暂落后且仍在预算内的画面保留其真实节目时间并作为追赶画面呈现，其身份不得改写为当前时刻的精确帧。
+- `PM-REQ-064B`：视频持续无有效进展时先进入可解释的无画面/加载状态并继续时间推进；超过恢复窗口才允许进入既有 buffering/音频 epoch 边界。真实音频欠载、设备失败与媒体错误仍按原路径显式失败，不因视频降级被隐藏；仍须区分“视频落后”与“视频无进展”。
+- `PM-REQ-064C`：会话级质量档位、有界未来帧窗口与临时 scrub 画面属于 Preview 容量策略，不改变节目时间、贡献选择、Export 输出或 Project/history/dirty/revision。
 - `PM-REQ-065`：Pause 后保存最近稳定、可解释位置；Resume 从该位置继续，不无提示退到上一个视频帧或 source start。
 - `PM-REQ-066`：A/V drift、buffer、latency、seek反馈与realtime观察服从Performance `PPC-REQ-145`–`PPC-REQ-151`；R1d不写固定数值，也不复制音频master、queue或设备算法。任何流畅性结论必须携带实际设备、fixture、质量与竞争条件。
 

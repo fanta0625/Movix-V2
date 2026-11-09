@@ -507,6 +507,53 @@ impl VideoSourceSession {
         self.decode_impl(Some(py), target, generation, &mut || cancelled(py))
     }
 
+    /// Decode only the keyframe at or before `target`.
+    ///
+    /// This is the cheapest picture that still belongs to the physical source
+    /// at roughly the requested time. It exists for the scrub lane only: it
+    /// seeks and takes one frame, so it must never share a session with the
+    /// exact sequential walk (the executor gives it its own lane), and its
+    /// result is reported as not exact together with the real PTS it carries.
+    pub fn decode_keyframe_native(
+        &mut self,
+        target: Rational,
+    ) -> Result<DecodedFrame, DecodeError> {
+        if self.closed || self.core.is_none() {
+            return Err(DecodeError::SessionClosed);
+        }
+        if target.num < 0 {
+            return Err(DecodeError::TimeOutOfRange {
+                detail: format!(
+                    "Negative sample time is not supported: {}/{}",
+                    target.num, target.den
+                ),
+            });
+        }
+        // The lane is deliberately cursor-less: every read starts from the
+        // container index, exactly like the first frame of a decode.
+        self.cursor = None;
+        self.cursor_decoded = None;
+        self.lookahead = None;
+        self.last_target = None;
+        self.last_result = None;
+        self.seek(None, &target)?;
+        let raw = self
+            .take_raw(None)?
+            .ok_or_else(|| DecodeError::FrameUnavailable {
+                detail: format!(
+                    "No keyframe is available at sample time {}/{}",
+                    target.num, target.den
+                ),
+            })?;
+        self.set_cursor(raw);
+        self.decoded_cursor()?.ok_or_else(|| DecodeError::FrameUnavailable {
+            detail: format!(
+                "No keyframe is available at sample time {}/{}",
+                target.num, target.den
+            ),
+        })
+    }
+
     /// Project the decoded raster by one exact preview raster scale.
     ///
     /// Only the conversion target changes: the selected source frame, its PTS,

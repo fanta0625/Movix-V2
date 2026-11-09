@@ -230,9 +230,9 @@ def _submit(adapter: Any, request: PreviewRequest) -> None:
 
 
 def _prefetch(adapter: Any, request: PreviewRequest) -> None:
-    """Best-effort lookahead through the decoder port."""
+    """Best-effort one-frame lookahead window through the decoder port."""
 
-    adapter.prefetch(request)
+    adapter.prefetch((request,))
 
 
 def _wait_for(
@@ -727,7 +727,14 @@ def test_prefetch_after_close_is_ignored(qt_application: Any) -> None:
 def test_replacement_prefetch_invalidates_completed_slot(
     qt_application: Any,
 ) -> None:
-    """A newer lookahead demand invalidates the completed slot it replaced."""
+    """A newer lookahead demand invalidates the completed slot it replaced.
+
+    The lookahead snapshot is published to the bridge worker, so the executor
+    sees the replacement after one wake-driven bridge turn rather than inside
+    the publishing call.  What the test owns is the executor property: once the
+    replacement target is live, the replaced target's completed frame can never
+    be promoted again.
+    """
 
     adapter = real_media.PyAVVideoDecoderAdapter()
     recorder = _Recorder()
@@ -749,14 +756,19 @@ def test_replacement_prefetch_invalidates_completed_slot(
         )
 
         _prefetch(adapter, replacement)
-        assert adapter.retained_prefetch_frames == 0
         assert _wait_for(
             qt_application,
             lambda: adapter.retained_prefetch_frames == 1,
         )
+        # The replaced target can no longer be answered by a promotion of its
+        # completed private frame.
+        promotions = adapter.promoted_frames
+        _submit(adapter, replaced)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert adapter.promoted_frames == promotions
 
         _submit(adapter, replacement)
-        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 3)
     finally:
         adapter.close()
 
@@ -978,7 +990,7 @@ def test_missing_window_sample_on_prefetch_silently_drops_without_decoding(
             _request("preview_25fps.mp4", 1),
             window_sample=None,
         )
-        adapter.prefetch(req)
+        adapter.prefetch((req,))
         assert adapter.retained_prefetch_frames == 0
         assert len(recorder.frames) == 0
         assert len(recorder.errors) == 0
@@ -1055,7 +1067,7 @@ def test_port_has_no_separate_window_sample_argument(
         with pytest.raises(TypeError):
             adapter.request(request, window_sample=sample)
         with pytest.raises(TypeError):
-            adapter.prefetch(request, window_sample=sample)
+            adapter.prefetch((request,), window_sample=sample)
 
         assert adapter.retained_tasks == 0
         assert adapter.retained_prefetch_frames == 0
@@ -1084,7 +1096,7 @@ def test_explicit_invalid_window_sample_is_typed_rejection_not_decode(
         assert recorder.errors[0].code == "media_window_sample_missing"
         assert recorder.errors[0].kind is PlaybackErrorKind.MEDIA
 
-        adapter.prefetch(request)
+        adapter.prefetch((request,))
         assert adapter.retained_prefetch_frames == 0
         assert len(recorder.frames) == 0
         assert len(recorder.errors) == 1
@@ -1175,8 +1187,8 @@ def test_duplicate_request_validation_precedes_deduplication(
 
         # Prefetch stays best-effort: invalid or conflicting samples are
         # silently dropped without allocating speculative work.
-        adapter.prefetch(invalid)
-        adapter.prefetch(conflict)
+        adapter.prefetch((invalid,))
+        adapter.prefetch((conflict,))
         for _ in range(10):
             qt_application.processEvents()
         assert adapter.retained_prefetch_frames == 0
@@ -1276,7 +1288,12 @@ def test_clearing_the_prewarm_drops_the_retained_speculative_frame(
 
         adapter.prewarm(None)
 
-        assert adapter.retained_prefetch_frames == 0
+        # Clearing is published to the bridge worker: the executor drops the
+        # retained speculative frame on the next wake-driven turn.
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 0,
+        )
         assert len(recorder.frames) == 1
         assert not recorder.errors
     finally:
@@ -1599,3 +1616,255 @@ def test_real_anamorphic_source_par_moves_to_display_height_after_quarter_turn(
     assert image.pixelColor(540, 850).red() >= 160
     assert image.pixelColor(540, 960).green() >= 160
     assert image.pixelColor(540, 1_070).blue() >= 160
+
+# ---------------------------------------------------------------------------
+# Demand submission boundary: the desktop thread publishes an immutable
+# snapshot, the bridge thread resolves/encodes/submits it, and the encoded
+# value of a speculative demand answers the exact Program demand it prepared.
+# ---------------------------------------------------------------------------
+
+
+class _EncodeRecorder:
+    """Records every native demand encode and the thread that ran it."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.caller = threading.get_ident()
+        self.threads: list[int] = []
+        self.count = 0
+        self._original = real_media.encode_native_video_demand
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        import threading
+
+        self.count += 1
+        self.threads.append(threading.get_ident())
+        return self._original(*args, **kwargs)
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(real_media, "encode_native_video_demand", self)
+
+    @property
+    def off_caller(self) -> int:
+        return sum(1 for value in self.threads if value != self.caller)
+
+
+def test_the_caller_never_resolves_or_encodes_a_video_demand(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The publishing thread only hands over an immutable request snapshot."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    encodes = _EncodeRecorder()
+    encodes.install(monkeypatch)
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        _prefetch(
+            adapter,
+            _request(
+                "preview_25fps.mp4",
+                1,
+                sample_time=Time.seconds(Fraction(1, 25)),
+            ),
+        )
+        assert _wait_for(qt_application, lambda: encodes.count == 2)
+    finally:
+        adapter.close()
+
+    # Both demands were resolved, encoded and submitted by the bridge thread;
+    # the thread that publishes never runs an encode.
+    assert encodes.count == 2
+    assert encodes.off_caller == 2
+    assert not recorder.errors
+
+
+def test_a_prepared_lookahead_answers_its_exact_demand_without_a_new_encode(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One frame costs one encode: the lookahead's native value is reused."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    encodes = _EncodeRecorder()
+    encodes.install(monkeypatch)
+    first = _request("preview_25fps.mp4", 1)
+    second = _request(
+        "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))
+    )
+    try:
+        _submit(adapter, first)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        _prefetch(adapter, second)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        ), recorder.errors
+        encoded = encodes.count
+
+        _submit(adapter, second)
+        # The exact prepared demand is promoted inside this call: no new
+        # encode and no event-loop turn of LOADING before the frame.
+        assert len(recorder.frames) == 2
+        assert recorder.frames[1].request == second
+        assert encodes.count == encoded
+    finally:
+        adapter.close()
+
+    assert not recorder.errors
+
+
+def test_a_different_identity_never_reuses_a_prepared_encoding(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole demand identity decides reuse, not the frame number."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    encodes = _EncodeRecorder()
+    encodes.install(monkeypatch)
+    first = _request("preview_25fps.mp4", 1)
+    prepared = _request(
+        "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))
+    )
+    # Same frame and source: only the derived preview tier differs.
+    other_tier = replace(prepared, raster_scale=Fraction(1, 2))
+    try:
+        _submit(adapter, first)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        _prefetch(adapter, prepared)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        ), recorder.errors
+        encoded = encodes.count
+
+        _submit(adapter, other_tier)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+    finally:
+        adapter.close()
+
+    assert encodes.count == encoded + 1
+    assert recorder.frames[1].request.raster_scale == Fraction(1, 2)
+    assert not recorder.errors
+
+
+def test_a_changed_decode_source_epoch_drops_the_prepared_encoding(
+    qt_application: Any,
+) -> None:
+    """A proxy decision change must never hand over the old native value."""
+
+    class _Resolver:
+        def __init__(self) -> None:
+            self.epoch = 0
+
+    thread = real_media._PreviewVideoDecodeThread(
+        real_media._VideoDecodeSignals(), Time(1, 1), parent=qt_application
+    )
+    resolver = _Resolver()
+    thread._decode_source_resolver = resolver
+    request = ("snapshot", 1)
+    try:
+        thread._prepared["lookahead"] = [(request, 0, object(), ())]
+        assert thread._take_prepared(request) is not None
+        thread._prepared["lookahead"] = [(request, 0, object(), ())]
+        resolver.epoch = 3
+        assert thread._take_prepared(request) is None
+        assert thread._prepared == {}
+    finally:
+        thread._release_all_leases()
+        thread.request_close()
+
+
+def test_the_snapshot_mailbox_is_bounded_and_latest_wins(
+    qt_application: Any,
+) -> None:
+    """At most one pending snapshot per lane, and the newest one wins."""
+
+    thread = real_media._PreviewVideoDecodeThread(
+        real_media._VideoDecodeSignals(), Time(1, 1), parent=qt_application
+    )
+    try:
+        for serial in range(1, 40):
+            thread._publish("demand", ("request", serial), serial)
+            thread._publish("lookahead", ("lookahead", serial), serial)
+            thread._publish("prewarm", ("prewarm", serial), None)
+        assert len(thread._pending) == 3
+        assert thread._pending["demand"][1] == ("request", 39)
+        assert thread._pending["lookahead"][1] == ("lookahead", 39)
+        assert thread._pending["prewarm"][1] == ("prewarm", 39)
+    finally:
+        thread.request_close()
+
+
+def test_cancel_and_close_reclaim_snapshots_and_prepared_encodings(
+    qt_application: Any,
+) -> None:
+    """Cancel revokes published work; close owns nothing afterwards."""
+
+    thread = real_media._PreviewVideoDecodeThread(
+        real_media._VideoDecodeSignals(), Time(1, 1), parent=qt_application
+    )
+    thread._publish("demand", ("request", 1), 1)
+    thread._publish("lookahead", ("lookahead", 1), 1)
+    thread._publish("prewarm", ("prewarm", 1), None)
+    thread._prepared["lookahead"] = [(("lookahead", 1), 0, object(), ())]
+    thread._prepared["prewarm"] = (("prewarm", 1), 0, object(), ())
+
+    thread.cancel(generation=2)
+
+    assert thread._pending == {}
+    assert thread._prepared == {}
+
+    thread._publish("demand", ("request", 2), 2)
+    thread._prepared["lookahead"] = (("lookahead", 2), 0, object(), ())
+    thread.request_close()
+
+    assert thread._pending == {}
+    assert thread._prepared == {}
+    assert thread._closed
+
+
+def test_a_superseded_published_demand_is_never_submitted(
+    qt_application: Any,
+) -> None:
+    """A snapshot the caller already replaced must not reach the executor."""
+
+    class _Executor:
+        def __init__(self) -> None:
+            self.submitted: list[int] = []
+
+        def submit(self, demand: Any, serial: int) -> None:
+            self.submitted.append(serial)
+            return None
+
+    thread = real_media._PreviewVideoDecodeThread(
+        real_media._VideoDecodeSignals(), Time(1, 1), parent=qt_application
+    )
+    executor = _Executor()
+    first = _request("preview_25fps.mp4", 1)
+    second = _request(
+        "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))
+    )
+    try:
+        thread._retain_request(1, first)
+        thread._retain_request(2, second)
+        # Serial 1 is published while serial 2 is already authoritative: the
+        # reader drops it instead of submitting a revoked demand.
+        thread._publish("demand", first, 1)
+        thread._drain_pending(executor)
+        assert executor.submitted == []
+
+        thread._publish("demand", second, 2)
+        thread._drain_pending(executor)
+        assert executor.submitted == [2]
+    finally:
+        thread.request_close()

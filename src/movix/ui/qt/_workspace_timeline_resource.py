@@ -289,15 +289,25 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             str, TimelineWaveformChunkArtifact
         ] = {}
         self._waveform_failed: set[str] = set()
+        # Per-chunk availability epoch. A cell's aggregate is a pure function of
+        # the peak data of the chunks covering it, so a cell result may only be
+        # reused while every covering chunk has the same availability state it
+        # had when the cell was aggregated. The token already identifies the
+        # peak data itself, so one epoch per token is exact and needs no
+        # revision-wide invalidation.
+        self._waveform_chunk_epochs: dict[str, int] = {}
+        self._waveform_chunk_epoch = 0
         self._waveform_plan_signature: tuple[str, ...] | None = None
         self._waveform_ready_inputs: tuple[object, ...] | None = None
         self._waveform_ready_visuals: tuple[_TimelineWaveformVisual, ...] = ()
+        self._waveform_ready_unresolved = False
         self._waveform_cell_context: tuple[object, ...] | None = None
-        self._waveform_ready_cells: dict[
-            tuple[str, str, int],
+        self._waveform_cell_results: dict[
+            tuple[object, ...],
             tuple[
                 _TimelineWaveformCell, tuple[str, float, float],
                 dict[str, TimelineWaveformChunkRequest],
+                tuple[int, ...],
             ],
         ] = {}
         self._waveform_publish_pending = False
@@ -700,8 +710,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._waveform_plan_signature = None
         self._waveform_ready_inputs = None
         self._waveform_ready_visuals = ()
+        self._waveform_ready_unresolved = False
         self._waveform_cell_context = None
-        self._waveform_ready_cells.clear()
+        self._waveform_cell_results.clear()
+        self._waveform_chunk_epochs.clear()
         subscriptions = tuple(self._waveform_subscriptions.values())
         self._waveform_subscriptions.clear()
         self._waveform_requests.clear()
@@ -1714,8 +1726,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             expected_renderer_epoch=self._render_owner.renderer_epoch,
             expected_render_generation=self._render_owner.render_generation,
         )
-        if accepted is not None:
-            self._render_view._set_render_envelope(accepted)
+        self._apply_owner_envelope(accepted)
 
     def _plan_waveform(self) -> None:
         """Plan visible peaks, reconcile work and publish leaf visuals.
@@ -1797,7 +1808,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         stream: AudioStream,
         media: tuple[AssetObservedMedia, int],
         scope: object,
-        desired: dict[str, TimelineWaveformChunkRequest],
+        cell_requests: dict[str, TimelineWaveformChunkRequest],
         chunk_requests: dict[
             int, tuple[str, TimelineWaveformChunkRequest] | None
         ],
@@ -1809,6 +1820,12 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         re-aggregating for a new zoom can never hide a spike, a Clip boundary
         can never drag in samples from outside its own source range, and
         phase-inverted channels cannot cancel into a false silence.
+
+        ``chunk_requests`` is the lane-level lookup shared by every cell of the
+        reconcile; ``cell_requests`` collects the chunks this exact cell
+        covers, including ones another cell already resolved, because its
+        cached aggregate is only reusable while all of them keep the state it
+        observed.
         """
 
         rate = stream.sample_rate
@@ -1848,7 +1865,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 pending_missing = True
                 continue
             token, existing = entry
-            desired[token] = existing
+            cell_requests[token] = existing
             chunk_first_sample = chunk_index * WAVEFORM_CHUNK_SAMPLES
             local_start = max(start_sample, chunk_first_sample) - (
                 chunk_first_sample
@@ -1891,6 +1908,18 @@ class _WorkspaceTimelineResourceRuntime(QObject):
     def _reconcile_waveform(
         self,
     ) -> tuple[tuple[_TimelineWaveformVisual, ...], bool]:
+        """Aggregate the visible cell windows from accepted peak chunks.
+
+        The result is a pure function of the planned cells and the accepted
+        chunks, so the input tuple that decides reuse names exactly that: the
+        plans, the observation scope, the waveform generation, the accepted
+        media identities and the currently accepted/failed chunk tokens. An
+        unchanged input therefore re-publishes the previous visuals without
+        re-aggregating a single cell - including while one distant cell is
+        still pending, which previously invalidated the whole plan cache and
+        walked every visible cell again on every derived-resource pass.
+        """
+
         plans = self._current_waveform_plans()
         scope = None if self._plan is None else self._plan.scope
         ready_inputs = (
@@ -1898,14 +1927,16 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             scope,
             self._waveform_generation,
             dict(self._accepted_media),
+            tuple(sorted(self._waveform_artifacts)),
+            tuple(sorted(self._waveform_failed)),
         )
         if ready_inputs == self._waveform_ready_inputs:
-            return self._waveform_ready_visuals, False
-        cell_context = ready_inputs[1:]
+            return self._waveform_ready_visuals, self._waveform_ready_unresolved
+        cell_context = ready_inputs[1:4]
         if cell_context != self._waveform_cell_context:
-            self._waveform_ready_cells.clear()
+            self._waveform_cell_results.clear()
         self._waveform_cell_context = cell_context
-        next_ready_cells = {}
+        next_cell_results = {}
         desired: dict[str, TimelineWaveformChunkRequest] = {}
         visuals: list[_TimelineWaveformVisual] = []
         for card_visual_key in sorted(plans):
@@ -1914,6 +1945,11 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             for lane in plan.lanes:
                 media = self._accepted_media.get(lane.asset_id)
                 stream = self._waveform_stream(lane)
+                media_key = (
+                    None
+                    if media is None
+                    else _signature_revision(media[0].revision_signature)
+                )
                 # All cells in this lane share the same media identity. Resolve
                 # each chunk once per reconciliation, including ready chunks.
                 chunk_requests: dict[
@@ -1925,31 +1961,53 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                             _waveform_sample("pending", cell, lane=lane, plan=plan)
                         )
                         continue
-                    cache_key = (lane.asset_id, lane.stream_id, id(cell))
-                    cached = self._waveform_ready_cells.get(cache_key)
-                    if cached is not None and cached[0] is cell:
-                        _, result, cell_requests = cached
-                    else:
-                        cell_requests = {}
-                        result = self._waveform_cell_envelope(
-                            lane, cell, stream, media, scope,
-                            cell_requests, chunk_requests,
-                        )
+                    cache_key = _waveform_cell_identity(
+                        lane,
+                        cell,
+                        media_key,
+                        stream,
+                    )
+                    cached = self._waveform_cell_results.get(cache_key)
+                    if cached is not None:
+                        _, result, cell_requests, epochs = cached
+                        if epochs == self._waveform_cell_epochs(cell_requests):
+                            desired.update(cell_requests)
+                            state, minimum, maximum = result
+                            samples.append(
+                                _waveform_sample(
+                                    state,
+                                    cell,
+                                    minimum,
+                                    maximum,
+                                    lane=lane,
+                                    plan=plan,
+                                )
+                            )
+                            next_cell_results[cache_key] = cached
+                            continue
+                    cell_requests = {}
+                    result = self._waveform_cell_envelope(
+                        lane, cell, stream, media, scope,
+                        cell_requests, chunk_requests,
+                    )
                     desired.update(cell_requests)
                     state, minimum, maximum = result
-                    if state == "ready":
-                        next_ready_cells[cache_key] = (
-                            cell, result, cell_requests
+                    next_cell_results[cache_key] = (
+                        cell,
+                        result,
+                        cell_requests,
+                        self._waveform_cell_epochs(cell_requests),
+                    )
+                    samples.append(
+                        _waveform_sample(
+                            state,
+                            cell,
+                            minimum,
+                            maximum,
+                            lane=lane,
+                            plan=plan,
                         )
-                        samples.append(
-                            _waveform_sample(
-                                "ready", cell, minimum, maximum, lane=lane, plan=plan
-                            )
-                        )
-                    else:
-                        samples.append(
-                            _waveform_sample(state, cell, lane=lane, plan=plan)
-                        )
+                    )
             visuals.append(
                 _TimelineWaveformVisual(
                     card_visual_key=card_visual_key,
@@ -1959,7 +2017,13 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                     lane_count=plan.lane_count,
                 )
             )
-        self._waveform_ready_cells = next_ready_cells
+        self._waveform_cell_results = next_cell_results
+        live_tokens = set(desired)
+        self._waveform_chunk_epochs = {
+            token: epoch
+            for token, epoch in self._waveform_chunk_epochs.items()
+            if token in live_tokens
+        }
         signature = tuple(sorted(desired))
         if signature != self._waveform_plan_signature:
             self._waveform_plan_signature = signature
@@ -2002,16 +2066,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             for token in desired
         )
         result = tuple(visuals)
-        if all(
-            sample.state == "ready"
-            for visual in result
-            for sample in visual.samples
-        ) and not unresolved:
-            self._waveform_ready_inputs = ready_inputs
-            self._waveform_ready_visuals = result
-        else:
-            self._waveform_ready_inputs = None
-            self._waveform_ready_visuals = ()
+        self._waveform_ready_inputs = ready_inputs
+        self._waveform_ready_visuals = result
+        self._waveform_ready_unresolved = unresolved
         return result, unresolved
 
     @Slot()
@@ -2074,6 +2131,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             self._waveform_failed.add(token)
         else:
             return
+        self._bump_waveform_chunk_epoch(token)
         self._waveform_subscriptions.pop(token, None)
         self._waveform_retry_attempts = 0
         if any(
@@ -2083,6 +2141,27 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         ):
             self._schedule_waveform_retry()
         self._schedule_waveform_publish()
+
+    def _waveform_cell_epochs(
+        self,
+        cell_requests: dict[str, TimelineWaveformChunkRequest],
+    ) -> tuple[int, ...]:
+        """Availability epochs of the chunks one cell aggregate depends on.
+
+        ``cell_requests`` names every chunk the cell covers, so the tuple is
+        exactly the set of peak sources that produced (or still block) this
+        aggregate. A chunk that resolves, fails or leaves the accepted set gets
+        a new epoch, which recomputes precisely the cells that contain it.
+        """
+
+        epochs = self._waveform_chunk_epochs
+        return tuple(epochs.get(token, 0) for token in cell_requests)
+
+    def _bump_waveform_chunk_epoch(self, token: str) -> None:
+        """Mark one chunk's availability as changed for cell reuse."""
+
+        self._waveform_chunk_epoch += 1
+        self._waveform_chunk_epochs[token] = self._waveform_chunk_epoch
 
     def _schedule_waveform_publish(self) -> None:
         if self._waveform_publish_pending or self._closed:
@@ -2107,8 +2186,23 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             expected_renderer_epoch=self._render_owner.renderer_epoch,
             expected_render_generation=self._render_owner.render_generation,
         )
-        if accepted is not None:
-            self._render_view._set_render_envelope(accepted)
+        self._apply_owner_envelope(accepted)
+
+    def _apply_owner_envelope(self, envelope: object) -> None:
+        """Apply one owner-accepted envelope to the leaf unless it is current.
+
+        A derived-resource publish that changed nothing returns the envelope
+        the owner already holds. Re-applying it would re-run the whole leaf
+        projection for no visible change, so an already accepted envelope is
+        skipped; a genuinely new envelope is applied exactly once.
+        """
+
+        if envelope is None:
+            return
+        applied = getattr(self._render_view, "_accepted_render_envelope", None)
+        if envelope is applied:
+            return
+        self._render_view._set_render_envelope(envelope)
 
     def _reset_pending_visuals(self) -> None:
         envelope = getattr(self._render_owner, "envelope", None)
@@ -2145,6 +2239,38 @@ def _filmstrip_token(identity: TimelineFilmstripSampleIdentity) -> str:
 def _waveform_token(identity: TimelineWaveformChunkIdentity) -> str:
     digest = hashlib.sha1(repr(identity).encode("utf-8")).hexdigest()
     return "wf-" + digest[:24]
+
+
+def _waveform_cell_identity(
+    lane: _TimelineWaveformLane,
+    cell: _TimelineWaveformCell,
+    media_revision: int | None,
+    stream: AudioStream,
+) -> tuple[object, ...]:
+    """Reuse key of one aggregated waveform cell.
+
+    The aggregation is a monotone max/min over the exact clamped source sample
+    window of one Audio Element, so its value depends only on the source
+    identity and revision, the container stream binding, the stream's sample
+    grid and that window. It does not depend on the plan object that happens to
+    describe the same window, so the key is built from those dependencies
+    instead of the cell's identity: a re-plan that keeps a cell's zoom grid and
+    source window (a scroll, a playhead-only republish, a move that preserves
+    the mapping) reuses the accepted peaks instead of walking every covered
+    chunk again.
+    """
+
+    return (
+        lane.asset_id,
+        lane.stream_id,
+        media_revision,
+        stream.binding,
+        stream.sample_rate,
+        stream.presentation_offset,
+        cell.sample_key,
+        cell.source_start,
+        cell.source_end,
+    )
 
 
 def _waveform_sample(

@@ -640,3 +640,75 @@ def _identity_with_revision(identity, revision: str):
         media_revision=identity.media_revision + 1,
         revision_signature=changed,
     )
+
+def test_repeated_demands_reuse_one_binding_and_one_path_normalization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A steady Program demand must not re-derive its own identity.
+
+    Program Preview binds the same video stream once per displayed frame.  The
+    binding of one (path, revision, spec) and the normalized form of one path
+    spelling are pure derivations, so they are memoized; the verification
+    itself (stat, checksum identity, facts, range) still runs on every demand.
+    """
+
+    from movix.app import runtime_decode_source as module
+
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    original = _original(tmp_path)
+    _publish(owner, original)
+    resolver = RuntimeDecodeSourceResolver(owner)
+    request = _request(original)
+    resolver.bind(request)
+
+    normalizations = []
+    original_normalized = module._normalized
+
+    def counted(path: Path) -> str:
+        normalizations.append(path)
+        return original_normalized(path)
+
+    monkeypatch.setattr(module, "_normalized", counted)
+    bindings = []
+    for _ in range(5):
+        binding = resolver.bind(request)
+        assert binding.source_kind is DecodeSourceKind.PROXY
+        bindings.append(binding)
+
+    # No path re-resolution and no new binding construction per demand.
+    assert normalizations == []
+    assert len({id(binding) for binding in bindings}) == 5
+    assert len(resolver._bindings) == 1
+
+    # A changed revision is another identity: it gets its own binding (and is
+    # verified again) instead of reusing the previous one. The path spelling
+    # itself is unchanged, so its normalization stays memoized.
+    newer = _request(original, revision="rev-b")
+    assert resolver.bind(newer).source_kind is DecodeSourceKind.ORIGINAL
+    assert len(resolver._bindings) == 2
+    assert normalizations == []
+
+
+def test_a_new_revision_never_reuses_the_previous_proxy_binding(
+    tmp_path: Path,
+) -> None:
+    """Reuse is per identity; a proxy is never answered for another revision."""
+
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    original = _original(tmp_path)
+    binding = _publish(owner, original)
+    resolver = RuntimeDecodeSourceResolver(owner)
+    first = resolver.bind(_request(original))
+    assert first.source_kind is DecodeSourceKind.PROXY
+    plan = owner.plan(binding)
+    assert plan is not None and plan.target_path.exists()
+
+    # A changed revision is another verified identity: the previous proxy is
+    # invalidated (its derived files are dropped) and is never reused,
+    # relabelled or silently answered for the new revision.
+    changed = resolver.bind(_request(original, revision="rev-b"))
+    assert changed.source_kind is DecodeSourceKind.ORIGINAL
+    assert changed.decode_source_identity.startswith("original:")
+    assert not plan.target_path.exists()
+    assert owner.record(binding).state.value == "unavailable"

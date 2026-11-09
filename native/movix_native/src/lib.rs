@@ -738,6 +738,7 @@ impl NativeVideoDemand {
         program_den,
         preview_scale_num=1,
         preview_scale_den=1,
+        approximate=false,
     ))]
     fn new(
         py: Python<'_>,
@@ -748,6 +749,7 @@ impl NativeVideoDemand {
         program_den: i64,
         preview_scale_num: i64,
         preview_scale_den: i64,
+        approximate: bool,
     ) -> PyResult<Self> {
         if program_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -785,6 +787,7 @@ impl NativeVideoDemand {
                     preview_scale_num,
                     preview_scale_den,
                 ),
+                approximate,
             },
         })
     }
@@ -874,6 +877,7 @@ struct NativeVideoDelivery {
     kind: String,
     serial: i64,
     promoted: bool,
+    exact: bool,
     cancelled: bool,
     presentation_num: i64,
     presentation_den: i64,
@@ -891,6 +895,7 @@ impl From<Delivery> for NativeVideoDelivery {
             Delivery::Frame {
                 serial,
                 promoted,
+                exact,
                 presentation,
                 width,
                 height,
@@ -900,6 +905,7 @@ impl From<Delivery> for NativeVideoDelivery {
                 kind: "frame".to_string(),
                 serial,
                 promoted,
+                exact,
                 cancelled: false,
                 presentation_num: presentation.num,
                 presentation_den: presentation.den,
@@ -918,6 +924,7 @@ impl From<Delivery> for NativeVideoDelivery {
                 kind: "error".to_string(),
                 serial,
                 promoted: false,
+                exact: false,
                 cancelled: false,
                 presentation_num: 0,
                 presentation_den: 1,
@@ -932,6 +939,7 @@ impl From<Delivery> for NativeVideoDelivery {
                 kind: "finished".to_string(),
                 serial,
                 promoted: false,
+                exact: false,
                 cancelled,
                 presentation_num: 0,
                 presentation_den: 1,
@@ -961,6 +969,12 @@ impl NativeVideoDelivery {
     #[getter]
     fn promoted(&self) -> bool {
         self.promoted
+    }
+
+    /// Whether every video layer is the exact Program sample of its demand.
+    #[getter]
+    fn exact(&self) -> bool {
+        self.exact
     }
 
     #[getter]
@@ -1067,14 +1081,21 @@ impl NativeVideoExecutor {
             .map(NativeVideoDelivery::from)
     }
 
+    /// Replace the bounded same-source lookahead window (nearest first).
+    ///
+    /// An empty list clears it. The executor bounds the count and the retained
+    /// bytes; the Program decides which future demands are legal.
     fn prefetch(
         &self,
         py: Python<'_>,
-        demand: Py<NativeVideoDemand>,
+        demands: Vec<Py<NativeVideoDemand>>,
         serial: i64,
     ) {
-        let demand = demand.borrow(py).inner.clone();
-        self.inner.prefetch(demand, serial);
+        let demands = demands
+            .iter()
+            .map(|demand| demand.borrow(py).inner.clone())
+            .collect();
+        self.inner.prefetch(demands, serial);
     }
 
     /// Set or clear the cross-source cut prewarm target.  Passing `None`
@@ -1111,6 +1132,37 @@ impl NativeVideoExecutor {
 
     fn run_next(&self, py: Python<'_>) -> Option<NativeVideoDelivery> {
         self.inner.run_next(py).map(NativeVideoDelivery::from)
+    }
+
+    /// Block at most ``timeout_ms`` for the next delivery.
+    ///
+    /// ``None`` means "no delivery yet" or "closed"; the ``closed`` getter
+    /// distinguishes them.  The wait uses the executor's own condition
+    /// variable, so a delivery still wakes the reader immediately and only the
+    /// fallback wakeup is bounded.
+    #[pyo3(signature = (timeout_ms=50.0))]
+    fn run_next_timeout(
+        &self,
+        py: Python<'_>,
+        timeout_ms: f64,
+    ) -> Option<NativeVideoDelivery> {
+        let timeout = std::time::Duration::from_secs_f64(
+            (if timeout_ms.is_finite() { timeout_ms.max(0.0) } else { 0.0 })
+                / 1000.0,
+        );
+        self.inner
+            .run_next_timeout(py, timeout)
+            .map(NativeVideoDelivery::from)
+    }
+
+    /// Wake a waiting reader without changing any executor state.
+    fn wake(&self) {
+        self.inner.wake();
+    }
+
+    /// Drop the retained same-source lookahead slot, keep every other lane.
+    fn drop_lookahead(&self) {
+        self.inner.drop_lookahead();
     }
 
     #[getter]

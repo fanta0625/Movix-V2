@@ -355,3 +355,234 @@ cold（含容器 open）由 99.88/127.92/239.72/292.79 ms 变为 99.20/105.80/10
 `tests/ui/test_qt_preview_audio_seek_recovery.py`（真实 Workspace + 鼠标拖动 + 生产音频组合）。证据边界：
 offscreen 且使用 `FakeAudioDevice` 时钟的自动回归不能替代物理声音与真实设备性能门；真实素材测量仍为
 offscreen 自动测量。
+
+## Audio PCM supply 离开 GUI 事件循环（2026-11-09）
+
+**触发**：用户真实窗口复验 A/seek 修复后仍报告“seek 恢复慢、声音断续、不流畅”。纯视频同一工程
+29.4–29.5 fps / p95 33.3 ms / 0 dropped，带音轨掉到 12–15 fps 并反复 underrun。
+
+**已验证的 Qt 行为**（探针在 `tests/.tmp/audio-supply-decouple-20261109/`）：
+
+- pull 模式 `QAudioSink` 的 `readData` 在 GUI 线程回调；GUI 阻塞 400 ms 内 0 次回调 → pull 不能解耦。
+- push 模式写入端是 wait-free SPSC ring（Qt 6.11 `QIODeviceRingBufferWriter`）；独立线程写入时 GUI 被
+  C++ sleep / Python 占 GIL / 事件洪泛各阻塞 1 s，`processedUSecs` 均推进 1000 ms。
+
+**实现**：新增 `movix.app.audio_supply.PcmSupply`（线程安全、有界、epoch/generation/连续帧校验、幂等），
+decode worker 直接供给，专用 writer 线程写 sink ring；删除 GUI 线程 5 ms pump。新增
+`supplied_frames` 让时钟钳制采用设备供给游标（否则出现假的 `audio_clamp_ahead`）。缓冲默认保持
+100 ms 作对照，另测 250/400 ms。
+
+**真实素材（同一 4K/240.98 s + 原音轨，真实窗口，鼠标拖动，4 s 窗口）**：
+
+| 位置 | 修复前 推进 / buffering / underrun 事件 | 修复后（100 ms 缓冲） | 250 ms | 400 ms |
+| --- | --- | --- | --- | --- |
+| 30 s | 2.50 s / 11 / 1 | 3.73 s / 0 / 0 | 3.73 s / 0 / 0 | 3.72 s / 0 / 0 |
+| 120 s | 1.50 s / 7 / 1 | 3.57 s / 2 / 0 | 3.56 s / 1 / 0 | 3.74 s / 1 / 0 |
+| 220 s | 1.00 s / 5 / 1（epoch +5） | 3.69 s / 2 / 0（epoch +3） | 3.70 s / 0 / 0 | 3.73 s / 1 / 0 |
+
+**后续增量已定位并修复（见下节）**：分项计时（4 s，真实窗口）显示
+
+```text
+_sync_visual            23.9 ms/次
+  _issue_video_request  13.7 ms/次   (58 次)
+  _sync_video_lookahead 11.5 ms/次   (68 次)
+adapter.observation      0.04 ms/次
+coord.accept_pcm         1.4 ms/次
+```
+
+即 GUI 线程同步执行视频 demand 编码/提交在 audio master clock 下被高频触发，占满 UI turn，
+属下一增量“视频 demand 提交边界”。该增量已于同日交付：见
+[视频 demand 提交边界](#视频-demand-提交边界与代理解析去重2026-11-09)。
+
+## 视频 demand 提交边界与代理解析去重（2026-11-09）
+
+**触发**：上一节的 13.7/11.5 ms 分项。先按阶段拆开、再按结果修复，不把“换线程”当结论。
+
+**分项（同机真实 4K/240.98 s + 原音轨，真实窗口，4K 代理 READY）**
+
+```text
+encode_native_video_demand        3.1 ms
+  RuntimeDecodeSourceResolver.bind  3.0 ms
+    READY metadata 重读+JSON+2×sha256  1.16 ms   ← ProxyMediaOwner.record
+    ProxyBinding.key / proxy_revision  每次 Path.resolve+sha256
+    note_original_revision            每次 Path.resolve
+    verify（stat+checksum 身份+facts+range）0.6 ms
+  PyO3 layer 构造                     0.07 ms
+native submit / 租赁 / 记账            ≤0.02 ms
+```
+
+`bind` 的成本几乎全是同一身份的重复派生；绑定验证的实际强度项（payload/metadata checksum、facts 等价、
+范围覆盖）只占其中一小部分，所以不能靠“移线程”掩盖。
+
+**修复 1（代理 owner，`movix.media.proxy`）**
+
+- `ProxyBinding.key` 与 `ProxyMetadata.proxy_revision` 在构造时派生一次（不再每次读取重新解析路径并哈希）；
+- `ProxyMediaOwner` 为 READY 记录保存派生文件身份 `(size, mtime_ns)`（payload + metadata 两个文件），
+  身份未变时返回已验证记录，**任一身份变化仍走完整读取 + metadata checksum + payload checksum + facts/range
+  校验**，因此“文件被替换/截断/重写”仍立即 STALE；`mark_generating`/`mark_failed`/`invalidate` 丢弃身份；
+- `RuntimeDecodeSourceResolver` 记忆化“一个 (路径拼写, revision, spec) 的 binding”和“一个路径拼写的规范化”，
+  `bind` 由 3.1 ms 降到约 0.2 ms（15×），验证项与 fallback 原因集合逐值不变。
+
+**修复 2（提交边界，`movix.ui.qt.real_media` + 原生 `executor.rs`）**
+
+- GUI 线程只发布不可变 `PreviewRequest` 快照到**每 lane 至多一条**的 latest-wins 邮箱
+  （authoritative / lookahead / prewarm）；bridge 线程（既有唯一 `_PreviewVideoDecodeThread`）解析 decode
+  source、构造 native demand、提交给唯一 `NativeVideoExecutor`。应用顺序按 publish 序列，应用前重新核对
+  “该 serial 仍是权威”，`cancel`/`close` 清空邮箱与已准备编码。
+- native 新增三个最小入口：`run_next_timeout`（有界等待，交付仍由同一 condvar 立即唤醒）、`wake`
+  （不改变任何 executor 状态，只结束有界等待）、`drop_lookahead`（只丢弃同源 lookahead 目标与已完成 slot）。
+- 每帧只编码一次：bridge 保留 speculative demand 的已编码 native 值，仅当权威 demand 的完整身份
+  （编辑帧/generation/贡献栈/媒体 revision/raster scale/全部字段）逐值相等且 resolver `epoch` 未变时复用。
+  这样既去掉“同一帧编码两次”，又保留两条既有保证：已准备切点帧仍在 `submit` 调用内提升交付（不出现
+  `LOADING`），lookahead 替换与 `prewarm(None)` 仍在调用内同步失效。
+
+**受控对照（同一进程内交替三种构建状态、同一素材/代理，每块前 seek 回同一 20 s 位置，
+每变体 2 个 4 s 块）**
+
+| 变体 | GUI demand 路径 | 唯一交付帧 cadence |
+| --- | --- | --- |
+| 改动前（解析 + GUI 提交） | 304.7 ms/s | 22.99 fps（块 19.95/26.04） |
+| 仅解析修复 | 99.3 ms/s | 27.67 fps（块 25.49/29.86） |
+| 解析修复 + 提交边界 | 80.0 ms/s | 27.77 fps（块 25.80/29.73） |
+
+场景边界：同一脚本的**冷启动**窗口（新进程头 6 s）为 11.9 → 19.0–21.5 fps；上表是交替热块，
+差异来自新可见区域首次 Timeline/waveform 工作，不属于视频 demand 路径。提交边界主要降低 GUI
+占用（99.3 → 80.0 ms/s），cadence 变化在噪声内。
+
+“GUI demand 路径”是 `_issue_video_request` + `_sync_video_lookahead` + `_sync_video_cut_prewarm` 的
+每窗口累计时长；各阶段包含关系见上表（`_issue_video_request` 内含同步提升与显示链）。
+
+**仍未解决（超出本增量文件范围）**：剩余 GUI 成本不在视频 demand 路径上。逐项为每帧接受/显示的同步链
+（约 1.9 ms/次，必须留在 GUI）与 Preview 状态发布触发的 Timeline/waveform 投影重建（每 turn 约 2.5 次
+状态发布，`timeline_waveform` 峰值聚合与 render projection）。后者属 Timeline 渲染/投影 owner，
+须单独增量；本增量不以 29–30 fps 成熟块否认这点。
+
+**证据边界**：以上为 offscreen `QGuiApplication` + 真实 native/音频 backend 的自动测量，不是物理 present、
+DPI/RHI、物理声音或严格设备性能证据；任务临时脚本在 `tests/.tmp/preview-demand-offgui-20261109/`。
+
+## 实时追赶、有界未来窗口与 scrub 临时画面（2026-11-10 交付）
+
+**触发**：带音轨播放的剩余不稳来自“视频落后即失败”的旧判定，而不是缺少丢帧。真实素材实测（同机
+3840×2088 / 30 fps / 240.98 s + 原音轨、READY 1280×696 代理、真实 `WorkspaceWindow`、offscreen）：
+
+| 场景（修复前） | 推进 / 墙钟 | 可见 cadence | 帧间隔 p95 / p99 | hard rebuffer | epoch |
+| --- | --- | --- | --- | --- | --- |
+| 0 s 起播 6 s | 5.61 / 6.01 s | 18.8 fps | 145.6 / 276.7 ms | 0（1 次起播 underrun） | 1→2 |
+| 30 s 起播 6 s | 5.81 / 6.01 s | 22.0 fps | 114.6 / 143.4 ms | 0 | 1→2 |
+| 120 s 起播 6 s | 5.76 / 6.01 s | 19.5 fps | 121.6 / 183.2 ms | 0 | 1→2 |
+| 220 s 起播 6 s | 5.64 / 6.01 s | 21.2 fps | 112.9 / 171.8 ms | 0 | 1→2 |
+| 120 s 起播 20 s | 19.66 / 20.0 s | 23.3 fps | 105.1 / 141.6 ms | **2**（0.62 / 1.01 s） | 1→2→3 |
+| 0 s 纯视频 6 s | 6.00 / 6.01 s | 29.8 fps | 43.8 / 46.1 ms | 0 | — |
+
+即：抽帧（demand 被新 demand 取代、从未产出画面）本身工作正常且 `dropped_video_frames` 全程为 0，
+但每次视频短暂落后都会重建音频 epoch，冷启动时连续两次，用户看到的就是“冻结—追赶—再冻结”。
+
+**修复**（规则由 [AV Preview §31](AV_PREVIEW_COORDINATION_V0_1.md#31-accepted后继实时追赶有界未来窗口与-scrub-临时画面2026-11-10-交付) 拥有）：
+
+- 落后但仍在硬预算内的画面保留真实节目时间继续显示（`late_video_frames`），不再清空/冻结；
+- 只有“最近一次被接受画面”超过 250 ms 才算失去进展：先 `video_stall`（清旧画面、继续时间与声音），
+  再持续 1 s 才进入既有 `hard_video_rebuffer`（audio epoch 重建）边界；
+- 同一来源未来帧窗口（默认 6 帧 / 250 ms，上界 8 帧）经唯一 `NativeVideoExecutor` 有界解码；
+- 连续 scrub 允许同源同 revision/代理/档位的最近缓存帧或关键帧临时画面（`exact=false`），release 立即
+  精确补交；
+- GUI 侧同一接受位置只解析一次 tab 投影。
+
+**修复后同条件**（offscreen 真实 Workspace，同一脚本，最终代码态）：
+
+| 场景（修复后） | 推进 / 墙钟 | 可见 cadence | 帧间隔 p95 / p99 | hard rebuffer | epoch |
+| --- | --- | --- | --- | --- | --- |
+| 0 s 起播 6 s | 5.79 / 6.01 s | 21.3 fps | 94.3 / 169.4 ms | 0 | 0 |
+| 30 s 起播 6 s | 5.92 / 6.01 s | 23.7 fps | 77.9 / 97.6 ms | 0 | 0 |
+| 120 s 起播 6 s | 5.90 / 6.01 s | 21.8 fps | 90.9 / 145.2 ms | 0 | 0 |
+| 220 s 起播 6 s | 5.87 / 6.01 s | 23.0 fps | 82.7 / 130.2 ms | 0 | 0 |
+| 120 s 起播 20 s | 19.77 / 20.0 s | 25.2 fps | 76.0 / 97.3 ms | **0**（0 次 `video_stall`） | 0 |
+| 0 s 纯视频 6 s | 5.98 / 6.01 s | 29.8 fps | 44.8 / 49.2 ms | 0 | — |
+
+位置推进、帧间隔尾部与 epoch 稳定性同时改善，且修复前的两次 `hard_video_rebuffer` 消失；`late_dropped`
+在两组对照中均为 0，说明改善来自“不再把落后当失败 + 有界未来窗口”，而不是靠丢帧数字。
+
+**连续 scrub（同一真实素材，Timeline 标尺语义手势，`probe_scrub.py`）**：
+
+- 启用临时画面后，0.2 s 步进扫描（120 → 121.4 s）的 9 次 scrub seek 中 8 次为近似 demand，其中
+  多步交付 `exact=false` 的借用画面，首画面延迟 19.5–21.5 ms，release 后 45.5 ms 得到精确最终画面；
+- 同一素材的远距离跳转（60→120→180→220→140→80）每步都在 20–27 ms 内直接给出**精确**画面，
+  原因是 READY 代理本身很快（1280×696、GOP 较短）。因此本机代理路径上临时画面**没有可观测的
+  延迟收益**，它只在长 GOP/原始媒体或更慢机器上起作用；不宣称用户工程一定因此变快。
+- 拖动仍按既有 50 ms 窗口合并：临时画面在 `seek` 内同步到达时不会把每个指针样本变成新 generation
+  （真实控件回归 `test_qt_preview_scrub_coalescing_semantic.py` 的 seek 计数保持上界）。
+- 确定性的边界证据在 `tests/ui/test_qt_preview_scrub_approximate.py`（真实解码器：借用相邻缓存帧
+  并报告 `exact=false`、release 精确补交、同一 Program 时刻精确帧胜出）与
+  `tests/app/test_av_preview_coordinator.py`（精确 demand 永不接受临时画面）。
+
+**GUI**：`transport_position` 由 190.5（修复前基线）降到 160.8–178.1 ms/s、`publish_timeline_render`
+114.5 → 78.4–85.9 ms/s（去重后同一次接受位置只解析一次 tab 投影）。剩余 GUI 成本：
+`timeline_set_envelope` 约 38–55 ms/s 与每次 playhead 变化的 QML envelope 发布（Timeline 投影
+owner，未在本次批量重构）；`accept_audio_observation` 约 84–95 ms/s 内含 `_sync_visual` 的 demand 解析。
+
+**证据边界**：offscreen + 真实 native/音频 backend 的自动测量，没有物理 present/DPI/RHI、物理声音或
+严格设备性能门；cadence 仍受软件 H.264 解码约 19–23 fps 与 GUI 事件循环共同限制，**不宣称**已达到
+30 fps 物理流畅，也没有把这批优化写成整体性能验收通过。
+
+## Timeline/waveform 投影与状态发布的 GUI 成本（2026-11-10 交付）
+
+上一节的残留 GUI 成本落在每帧播放头链与派生资源投影上。本轮在**不改播放语义**（时钟、水位、
+丢帧阈值、代理尺寸与 `hard_video_sync` 策略全部不变）的前提下，把“同一状态被重复计算/重复发布”的部分收口。
+
+**已核实根因（同一真实素材，120 s 起播 6 s，带音轨，独占时间归属）**
+
+| 调用链 | 修复前 | 根因 |
+| --- | --- | --- |
+| 播放头 → 命令投影 | `transport_position` 151 ms/s，其中 `tab_projection`/`snapshot_for` 约 101 ms/s | 一次接受位置读 **5 次** coherent workspace（两次 `_target_for_tab` + 两次 `tab_projection` + `update_interaction` 内一次），每次都重算全部 118 个 `CommandState`（74458 次/6 s），结果全部丢弃 |
+| 波形重聚合 | `_reconcile_waveform` 114 ms/s（`waveform_cell_envelope` 20232 次/6 s） | 计划级短路要求“整张计划已 ready”，任一 chunk 未到即失效；per-cell 缓存以 `id(cell)` 为键，计划对象重建即全 miss |
+| Preview 面板 | `set_av_preview_state` 68 ms/s（其中按钮 44.6 ms/s） | 每次状态推送都重建 QIcon（3 次 pixmap 光栅化），而播放/暂停外观每场只变几次 |
+| 派生资源发布 | 36–39 次/6 s 完全相同的 envelope 被重新应用到 leaf | `publish_waveform`/`publish_filmstrip` 视觉未变时返回 owner 当前 envelope，调用方仍无条件下发 |
+
+**修复**
+
+- `_WorkspaceCommandProjectionOwner.tab_target_and_projection`：一次 coherent 读同时给出该标签的精确
+  command target 与其投影，播放头路径由 5 次读降为 2 次（gate + 发布各一次）；`_publish_timeline_render`
+  接受调用方已读到的 target/projection，不再自行派生。
+- `update_interaction` 的“先做一次完整投影读再丢弃结果”改为只刷新被更新标签的 live-tab 不变量
+  （drop retired、ensure interaction、session coherence），命令矩阵仍由投影读发布。
+- waveform cell 复用键改为真实依赖（源身份、媒体 revision、采样网格、精确源窗口、sample key）+
+  覆盖该 cell 的每个 chunk 的可用 epoch；计划级短路键加入 accepted/failed token 集合，不再要求整张计划
+  ready。任何 chunk 交付只让覆盖它的 cell 失效。
+- `_apply_owner_envelope`：owner 返回“已接受的同一 envelope”时不再重新投影 leaf。
+- `_workspace_icons._raster` 有界记忆化（kind/颜色/尺寸）；Preview 传输按钮外观按需重配，palette/style
+  变化才整组重绘。
+
+**同条件 before/after**（同一探针、同素材、3840×2088 → READY 1280×696 代理、同 Preview 档位、offscreen）
+
+| 指标（120 s 起播 6 s，带音轨） | before | after |
+| --- | --- | --- |
+| 可见 cadence | 21.8 fps（多次 21.8–22.7） | 23.1–24.8 fps（末次 23.5） |
+| 帧间隔 p50 / p95 / p99 | 37.7 / 90.9 / 145.2 ms | 35.6–37.2 / 81.0–88.9 / 119.8–158.8 ms |
+| `transport_position` | 151.4 ms/s | 119.2–122.8 ms/s |
+| `publish_timeline_render` | 73.0 ms/s | 37.1–39.3 ms/s |
+| `target_for_tab` / `command_tab_projection` | 52.1 / 49.2 ms/s（244 次） | 2.4–2.7 / 2.6–2.9 ms/s（12 次） |
+| `controller_display_state` | 74.8 ms/s（541 次） | 32.8–35.4 ms/s（625 次，帧数更多） |
+| 波形重聚合 | 20456 cell/6 s | 306 cell/6 s（缓存命中 25278/25358） |
+| 纯视频 120 s 起播 | 29.8 fps / p95 44.8 ms | 29.8 fps / p95 43.3 ms（未受影响） |
+
+起播点覆盖 0/30/120/220 s：带音轨 23.1/25.1/23.1–24.8/23.2 fps；纯视频 29.8 fps 不变。
+`late_dropped` 0、`audio_underrun` 0、`audio epoch` 变化 0、`hard_video_rebuffer` 0 在两组对照中一致，
+Project/history/dirty/revision 全程不变。
+
+**decoder 归属（同一探针，解码线程）**：`_next_delivery` 87% 的墙钟时间在“没有交付可读”上，
+读到交付时的等待总计 0.15 ms/6 s；issue→accepted 中位 **0.33 ms**（p95 0.55，p99 23.4 ms 仅出现在
+冷 seek）。也就是说本轮 cadence 不受解码吞吐限制，也不受“任务提交不足”限制：带音轨时 GUI 只发出
+约 25 demand/s（`hard_video_sync` 合并内的 latest-wins 属既有策略），纯视频为 30/s。
+
+**剩余成本（未达标）**：命令投影仍为每次接受位置 2 次 coherent 读（约 76 ms/s）；音频 observation
+pump 链 `accept_audio_device_observation`→`_sync_visual`（demand 解析 + 提交）约 100 ms/s；Playhead
+follow pan 的 viewport proposal 每次 3 次 coherent 读；`set_av_preview_state` 仍按约 90 次/s 推送状态。
+带音轨与纯视频的差距（约 24 vs 30 fps）来自音频时钟驱动的 pump 频率与 GUI 串行链，不是解码能力。
+offscreen 证据不冒充物理 present、DPI/RHI 或物理声音；GPU 呈现是否值得作为下一步见交付结论。
+
+**提交前代码复审补修**：编码完成后重新核对关闭状态、最新 serial 与取消的 generation，
+并把接受权检查和原生提交置于同一临界区；lookahead/prewarm 的清空同时使排队及正在编码的
+快照失效，避免旧请求在取消后提交或已撤销的预取重新出现。新增回归先复现 6 项失败，
+修复后覆盖普通提交、已准备帧提交及排队/编码中的预取撤销。音频写线程的停止事件改名，
+避免覆盖 Python 3.11/3.12 `Thread._stop()`。本次复审运行的播放、字幕、波形及命令投影
+组合 418 项通过，最终请求邮箱/交付/近似取帧组合 65 项通过，Rust release 测试 259 项通过。
+这些是正确性回归，不新增 cadence 或物理呈现性能结论。

@@ -4173,6 +4173,45 @@ class _WorkspaceCommandProjectionOwner:
                 return None
             return projection
 
+    def tab_target_and_projection(
+        self,
+        *,
+        tab_id: EntityId,
+        session_id: EntityId,
+        runtime_id: EntityId,
+        runtime_generation: int,
+    ) -> tuple[WorkspaceCommandTarget, _TabProjection] | None:
+        """Return one live tab's exact command target and projection.
+
+        The target is a field of the projected snapshot, so a caller that
+        needs both must otherwise read the coherent workspace twice: once to
+        build the target and once to fetch the projection it names. A display
+        rate path (the Program playhead) pays that twice per frame and throws
+        the first read away. This entry point derives both from a single
+        coherent read, so an advancing playhead publishes one projection
+        state per accepted frame instead of three identical ones.
+
+        Returns ``None`` for a tab that is no longer live or that does not
+        match the requested identity; no partial target is ever returned.
+        """
+
+        with self._lock:
+            state, projections = self._coherent_workspace()
+            tab = next(
+                (item for item in state.tabs if item.tab_id == tab_id), None
+            )
+            if (
+                tab is None
+                or tab.session_id != session_id
+                or tab.runtime_id != runtime_id
+                or tab.runtime_generation != runtime_generation
+            ):
+                return None
+            projection = projections.get(tab_id)
+            if projection is None:
+                return None
+            return _target_from_snapshot(projection.snapshot), projection
+
     def capture_timeline_drag(
         self,
         *,
@@ -4302,8 +4341,7 @@ class _WorkspaceCommandProjectionOwner:
         if not isinstance(target, WorkspaceCommandTarget):
             raise TypeError("target must be a WorkspaceCommandTarget")
         with self._lock:
-            self._coherent_workspace()
-            record = self._interactions.get(target.tab_id)
+            record = self._refresh_tab_interaction(target)
             if record is None or not _context_matches_target(record.context, target):
                 raise ValueError("interaction target is stale")
             old = record.context
@@ -4667,6 +4705,45 @@ class _WorkspaceCommandProjectionOwner:
             projection,
         )
         return projection
+
+    def _refresh_tab_interaction(
+        self,
+        target: WorkspaceCommandTarget,
+    ) -> _InteractionRecord | None:
+        """Refresh the live-tab bookkeeping one interaction update depends on.
+
+        An interaction update needs the exact interaction record of one tab, a
+        dropped record for a retired tab and no stale session identity. It
+        does not need every tab's command states, which is what a full
+        coherent read publishes. Recomputing those for a playhead-only
+        update would evaluate the whole command matrix once per pointer or
+        frame step and throw the result away. This keeps the same live-tab
+        invariants for the one tab being updated; a projection read still
+        publishes and validates the full coherent state on its own path.
+        """
+
+        state = self._workspace.observe()
+        self._drop_retired({tab.tab_id for tab in state.tabs})
+        tab = next(
+            (item for item in state.tabs if item.tab_id == target.tab_id), None
+        )
+        if (
+            tab is None
+            or tab.session_id != target.session_id
+            or tab.runtime_id != target.runtime_id
+            or tab.runtime_generation != target.runtime_generation
+        ):
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+            ).observe()
+        except WorkspaceOperationError:
+            return None
+        if not _session_matches_tab(session, tab):
+            return None
+        return self._ensure_interaction(state, tab)
 
     def _drop_retired(self, live_ids: set[EntityId]) -> None:
         for mapping in (

@@ -6433,6 +6433,8 @@ class WorkspaceWindow(QMainWindow):
         self,
         runtime: _TabRuntime,
         tab: ProjectTabState,
+        *,
+        tab_projection: object | None = None,
     ) -> None:
         """Project the canvas's hittable video objects and the selection.
 
@@ -6442,18 +6444,23 @@ class WorkspaceWindow(QMainWindow):
         owning a second selection. A new projection also ends an in-flight
         gesture, which is how a playhead move or a Project revision change
         reclaims the session-only draft.
+
+        A caller that already derived this exact tab projection (the Timeline
+        envelope publish that follows a Program position) passes it in instead
+        of rebuilding the same accepted projection a second time per frame.
         """
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
-        try:
-            target = self._target_for_tab(tab)
-            tab_projection = self._command_router._projection.tab_projection(
-                target
-            )
-        except (RuntimeError, ValueError):
-            runtime.preview_panel.set_canvas_selection_projection(None)
-            return
+        if tab_projection is None:
+            try:
+                target = self._target_for_tab(tab)
+                tab_projection = self._command_router._projection.tab_projection(
+                    target
+                )
+            except (RuntimeError, ValueError):
+                runtime.preview_panel.set_canvas_selection_projection(None)
+                return
         if tab_projection is None:
             runtime.preview_panel.set_canvas_selection_projection(None)
             return
@@ -10798,15 +10805,11 @@ class WorkspaceWindow(QMainWindow):
         ):
             runtime.pending_program_playhead = None
             return False
-        try:
-            target = self._target_for_tab(tab)
-            projection = self._command_router._projection.tab_projection(target)
-        except (RuntimeError, ValueError):
+        read = self._target_and_projection_for_tab(tab)
+        if read is None:
             runtime.pending_program_playhead = None
             return False
-        if projection is None:
-            runtime.pending_program_playhead = None
-            return False
+        target, projection = read
         if observation.playback_status is PlaybackStatus.ERROR:
             if not runtime.preview_runtime.is_pending_admission:
                 # A genuine failed/blocked seek keeps the last stable Program
@@ -10849,11 +10852,23 @@ class WorkspaceWindow(QMainWindow):
                 )
             except (RuntimeError, ValueError):
                 return False
+            # The interaction update advanced the runtime revision, so the
+            # exact target and projection that publish this instant are re-read
+            # together once: the pre-update pair no longer names it.
+            refreshed = self._target_and_projection_for_tab(tab)
+            if refreshed is None:
+                return False
+            target, projection = refreshed
             # The canvas object view is instant scoped (Clip activity, Crop and
             # animated Transform), so publishing the envelope for the new
             # Program position also republishes it and reclaims any gesture that
             # belonged to the previous instant.
-            if not self._publish_timeline_render(runtime, tab):
+            if not self._publish_timeline_render(
+                runtime,
+                tab,
+                target=target,
+                projection=projection,
+            ):
                 return False
         runtime.pending_program_playhead = None
         if (
@@ -11494,6 +11509,28 @@ class WorkspaceWindow(QMainWindow):
             snapshot.selection_correlation,
         )
 
+    def _target_and_projection_for_tab(
+        self,
+        tab: ProjectTabState,
+    ) -> tuple[WorkspaceCommandTarget, object] | None:
+        """Read one tab's exact command target and projection in one pass.
+
+        The command target is a field of the projected snapshot, so deriving
+        both through separate entry points reads (and republishes) the whole
+        coherent command workspace twice for the same instant. The Timeline
+        playhead path only needs this one tab, once per accepted frame.
+        """
+
+        try:
+            return self._command_router._projection.tab_target_and_projection(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+                runtime_id=tab.runtime_id,
+                runtime_generation=tab.runtime_generation,
+            )
+        except (RuntimeError, ValueError):
+            return None
+
     def _publish_qt_interaction(self) -> None:
         if not hasattr(self, "_interaction_observer"):
             return
@@ -11635,7 +11672,18 @@ class WorkspaceWindow(QMainWindow):
         view_model: object | None = None,
         expected_renderer_epoch: int | None = None,
         expected_render_generation: int | None = None,
+        target: object | None = None,
+        projection: object | None = None,
     ) -> bool:
+        """Publish one accepted Timeline envelope for this tab.
+
+        A caller that already holds the exact target and projection of this
+        instant - the Program playhead path, which must re-read them after the
+        interaction update that advances its runtime revision - passes them in
+        rather than making the publisher derive the same coherent command state
+        again.
+        """
+
         if (
             tab.tab_id != runtime.tab_id
             or tab.session_id != runtime.session_id
@@ -11643,11 +11691,15 @@ class WorkspaceWindow(QMainWindow):
             or tab.runtime_generation != runtime.runtime_generation
         ):
             return False
-        try:
-            target = self._target_for_tab(tab)
-            projection = self._command_router._projection.tab_projection(target)
-        except (RuntimeError, ValueError):
-            return False
+        if projection is None:
+            try:
+                if target is None:
+                    target = self._target_for_tab(tab)
+                projection = self._command_router._projection.tab_projection(
+                    target
+                )
+            except (RuntimeError, ValueError):
+                return False
         if projection is None:
             return False
 
@@ -11720,7 +11772,9 @@ class WorkspaceWindow(QMainWindow):
         # so it is republished with the same envelope: selection, Project
         # revision and Program position changes all reach the canvas together,
         # and a gesture that belonged to the previous instant is reclaimed.
-        self._refresh_canvas_selection_editor(runtime, tab)
+        self._refresh_canvas_selection_editor(
+            runtime, tab, tab_projection=projection
+        )
         # The single-Clip Transform overlay resolves its Crop-aware geometry at
         # one Clip-local instant, so the accepted Program position reaches it
         # with the same envelope. Only the instant is republished: the numeric,

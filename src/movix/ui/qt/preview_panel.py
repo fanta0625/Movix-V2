@@ -5406,6 +5406,9 @@ class ReferencePreviewPanel(QWidget):
         self._preview_scaled_pixmap: QPixmap | None = None
         self._preview_scaled_key: tuple[int, int, float] | None = None
         self._semantic_theme_tokens: _SemanticThemeTokens | None = None
+        self._transport_button_appearance: dict[
+            QPushButton, tuple[_WorkspaceIcon, str, int]
+        ] = {}
         # Exact Sequence edit rate resolved by the caller for the selected Clip;
         # it only informs the animation preset frame budget.
         self._keyframe_edit_rate: FrameRate | None = None
@@ -6858,6 +6861,20 @@ class ReferencePreviewPanel(QWidget):
         icon_kind: _WorkspaceIcon,
         tooltip: str,
     ) -> None:
+        """Apply one transport button appearance, once per distinct one.
+
+        The Program Monitor pushes a new accepted transport state for every
+        audio observation and every delivered frame, so this runs tens of
+        times per second while the icon, tooltip and enabled state change a
+        handful of times per session. Re-applying an identical appearance is
+        skipped; a palette or style change clears the memo so a theme switch
+        still repaints every glyph.
+        """
+
+        desired = (icon_kind, tooltip, 18)
+        if self._transport_button_appearance.get(button) == desired:
+            return
+        self._transport_button_appearance[button] = desired
         button.setText("")
         button.setIcon(workspace_icon(icon_kind, self.palette(), icon_size=18))
         button.setIconSize(QSize(18, 18))
@@ -6991,6 +7008,16 @@ class ReferencePreviewPanel(QWidget):
             self._playhead_label.setMinimumWidth(
                 self._playhead_label.sizeHint().width()
             )
+        if event.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            # A transport glyph is rasterized in palette colours, so a theme
+            # or style change must repaint the buttons the memo skipped.
+            appearance = getattr(self, "_transport_button_appearance", None)
+            if appearance is not None:
+                appearance.clear()
+                self._set_play_pause_button(self._is_playing())
         if event.type() == QEvent.Type.DevicePixelRatioChange:
             self._render_current_preview_image()
 

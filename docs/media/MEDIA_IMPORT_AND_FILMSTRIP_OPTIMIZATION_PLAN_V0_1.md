@@ -1526,6 +1526,12 @@ STALE/取消/旧 generation 的帧在进入该 owner 前就被拒绝。
   共享状态也不会被这个离开的标签报告成 cancelled；最后一个 interest 消失才取消；`cancel_scope`（关标签）
   同样只撤自己的 interest；
 - 代理 READY 只表示“已验证可用”，不等于“当前正在使用”；实际来源由 resolver 的 typed 决策给出；
+- READY 记录按派生文件身份复用（2026-11-09）：`ProxyMediaOwner` 为每条 READY 记录保存 payload 与 metadata
+  的 `(size, mtime_ns)` 身份，身份未变时不再逐 demand 重读/重解析 metadata，任一变化仍回落到完整读取 +
+  metadata checksum + payload checksum + facts/range 校验；`ProxyBinding.key` 与
+  `ProxyMetadata.proxy_revision` 在构造时派生一次，`RuntimeDecodeSourceResolver` 记忆化
+  “(路径拼写, revision, spec) → binding”与“路径拼写的规范化”。Program Preview 每帧一次的解析因此从
+  约 3.1 ms 降到约 0.2 ms，验证项与 fallback 原因集合不变（[AV Preview §30](../app/AV_PREVIEW_COORDINATION_V0_1.md#30-accepted后继视频-demand-提交边界与代理解析去重2026-11-09-交付)）；
 - 失败保留原始媒体路径并给 typed 失败（例如 `proxy_generation_not_equivalent`、`proxy_generation_encode_failed`），
   不自动无限重试；revision 变化即失效（`invalidate_original`）。
 

@@ -37,6 +37,16 @@ _ICON_SIZE = 18
 _ICON_RASTER_SCALE = 4
 _ICON_STROKE_WIDTH = 1.7
 
+# One glyph raster is a pure function of (kind, colour, logical size), so the
+# same raster is reused for every button, menu entry and header cell asking
+# for it. Without this memo a transport button rebuilt its icon - three
+# pixmaps, three painters - on every accepted Preview state, which made a
+# play/pause refresh one of the most expensive single GUI calls during
+# playback. The cache is bounded by the glyph set times the palette colours
+# actually in use.
+_ICON_RASTER_CACHE: dict[tuple[_WorkspaceIcon, int, int], QPixmap] = {}
+_ICON_RASTER_CACHE_LIMIT = 256
+
 
 class _WorkspaceIcon(Enum):
     UNDO = "undo"
@@ -135,6 +145,16 @@ def workspace_icon_pixmap(
 
 
 def _raster(kind: _WorkspaceIcon, color: QColor, icon_size: int) -> QPixmap:
+    """Return the shared raster of one glyph, colour and logical size.
+
+    Callers treat the result as immutable: the pixmap is shared, so it may be
+    copied into an icon, a label or an image but never painted over.
+    """
+
+    cache_key = (kind, int(color.rgba()), icon_size)
+    cached = _ICON_RASTER_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     raster_size = icon_size * _ICON_RASTER_SCALE
     pixmap = QPixmap(raster_size, raster_size)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -151,6 +171,9 @@ def _raster(kind: _WorkspaceIcon, color: QColor, icon_size: int) -> QPixmap:
     _draw(painter, kind)
     painter.end()
     pixmap.setDevicePixelRatio(_ICON_RASTER_SCALE)
+    while len(_ICON_RASTER_CACHE) >= _ICON_RASTER_CACHE_LIMIT:
+        _ICON_RASTER_CACHE.pop(next(iter(_ICON_RASTER_CACHE)))
+    _ICON_RASTER_CACHE[cache_key] = pixmap
     return pixmap
 
 

@@ -111,8 +111,8 @@ def _wrap_seek(coordinator) -> list[int]:
     original = coordinator.seek
     generations: list[int] = []
 
-    def counting_seek(at: Time, *, scrub: bool = False):
-        state = original(at, scrub=scrub)
+    def counting_seek(at: Time, *, scrub: bool = False, approximate=None):
+        state = original(at, scrub=scrub, approximate=approximate)
         generations.append(state.generation)
         return state
 
@@ -689,7 +689,8 @@ def test_repeated_direction_changes_only_commit_the_latest_target(
         timeline.release_ruler_pointer()
 
         # Coalescing bounds the work: one in-flight demand plus merged targets,
-        # never one generation per direction change.
+        # never one generation per direction change (the release adds at most
+        # one final exact demand inside that same bound).
         assert len(seeks) <= len(targets)
 
         preview = driver.preview()
@@ -704,5 +705,62 @@ def test_repeated_direction_changes_only_commit_the_latest_target(
             observe=preview.position,
         )
         assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_scrub_asks_for_a_temporary_picture_and_release_for_the_exact_frame(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """The drag may be answered by a near picture; the release must not be.
+
+    This asserts the demand identity the real product path issues, not the
+    pixels: a continuous scrub demand carries ``approximate_scrub`` so the
+    decoder may answer with a nearby decoded source frame, and the release
+    issues the exact final frame on the same scrub path (no audio-device reset,
+    no second clock).
+    """
+
+    window, driver, timeline = _open_window(qt_application, tmp_path)
+    try:
+        preview_runtime = window._current_runtime().preview_runtime
+        coordinator = preview_runtime.coordinator
+        requests: list[object] = []
+        original_seek = coordinator.seek
+
+        def recording_seek(at: Time, *, scrub: bool = False, approximate=None):
+            state = original_seek(at, scrub=scrub, approximate=approximate)
+            if state.video_request is not None:
+                requests.append(state.video_request)
+            return state
+
+        coordinator.seek = recording_seek
+        driver.wait_for(
+            lambda: preview_runtime.panel.has_preview_image,
+            description="initial frame at the origin",
+            observe=lambda: preview_runtime.panel.has_preview_image,
+        )
+        epoch_before = coordinator.state.device_epoch
+        # Keep the drag's own decode out of the picture so the release must ask
+        # for the exact frame instead of reusing an already-exact displayed one.
+        _defer_first_video_request(
+            preview_runtime.controller._video_decoder, 10_000
+        )
+
+        timeline.press_ruler(Time.seconds(0))
+        timeline.move_ruler_pointer_to(Time.seconds(Fraction(1, 5)))
+        driver.process_events()
+        timeline.move_ruler_pointer_to(Time.seconds(Fraction(2, 5)))
+        driver.process_events()
+        timeline.release_ruler_pointer()
+        driver.process_events()
+
+        assert requests, "the scrub must issue a Program demand"
+        # Every drag demand may be answered approximately; the release demand
+        # must be exact and is always the last one issued.
+        assert requests[-1].approximate_scrub is False
+        assert any(item.approximate_scrub for item in requests[:-1])
+        assert coordinator.state.device_epoch == epoch_before
     finally:
         _dispose(window, qt_application)

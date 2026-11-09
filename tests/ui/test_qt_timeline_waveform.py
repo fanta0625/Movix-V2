@@ -1192,3 +1192,145 @@ def test_linked_card_waveform_geometry_pixel_prominence_and_overlays(
             audio_adapter._close_renderer()
     finally:
         adapter._close_renderer()
+
+
+def test_chunk_availability_only_recomputes_cells_that_cover_it(
+    qt_application: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A peak chunk changes exactly the cells whose window contains it.
+
+    Aggregation is keyed by the exact source window and the availability of
+    every chunk that covers it, so dropping one accepted chunk must invalidate
+    only its own cells; every other cell keeps its accepted aggregate object and
+    is neither re-walked nor re-published. That is what keeps a playing or
+    scrubbing playhead from re-aggregating the whole visible waveform for one
+    delivered chunk.
+    """
+
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+            description="accepted media evidence",
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: bool(runtime.waveform_visuals)
+            and all(
+                sample.state == "ready"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            ),
+            description="ready waveform cells",
+        )
+        ready = {
+            key: entry
+            for key, entry in runtime._waveform_cell_results.items()
+            if entry[1][0] == "ready"
+        }
+        assert len(ready) > 8
+        token, artifact = next(iter(runtime._waveform_artifacts.items()))
+        covering = {
+            key
+            for key, entry in ready.items()
+            if token in entry[2]
+        }
+        unaffected = set(ready) - covering
+        assert covering
+        assert unaffected
+
+        recomputed: list[str] = []
+        reduction = runtime._waveform_cell_envelope
+
+        def record(lane, cell, *args, **kwargs):
+            recomputed.append(cell.sample_key)
+            return reduction(lane, cell, *args, **kwargs)
+
+        monkeypatch.setattr(runtime, "_waveform_cell_envelope", record)
+        runtime._waveform_artifacts.pop(token)
+        runtime._bump_waveform_chunk_epoch(token)
+        visuals, _unresolved = runtime._reconcile_waveform()
+        assert 0 < len(recomputed) <= len(covering)
+        assert all(
+            runtime._waveform_cell_results[key][1][0] != "ready"
+            for key in covering
+        )
+        assert any(
+            sample.state != "ready"
+            for visual in visuals
+            for sample in visual.samples
+        )
+        # Every unaffected cell kept its exact accepted aggregate object.
+        for key in unaffected:
+            assert runtime._waveform_cell_results[key][0] is (
+                ready[key][0]
+            )
+            assert runtime._waveform_cell_results[key][1] == ready[key][1]
+
+        # Re-accepting the same chunk restores exactly the previous aggregate.
+        recomputed.clear()
+        runtime._waveform_artifacts[token] = artifact
+        runtime._bump_waveform_chunk_epoch(token)
+        runtime._reconcile_waveform()
+        assert len(recomputed) <= len(covering)
+        for key, entry in runtime._waveform_cell_results.items():
+            assert key in ready
+            assert entry[1] == ready[key][1]
+    finally:
+        runtime.close()
+
+
+def test_unchanged_waveform_visuals_are_not_republished_to_the_leaf(
+    qt_application: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-planning an unchanged waveform must not re-apply an envelope.
+
+    The derived-resource pass runs on a coalesced viewport timer and after every
+    accepted chunk. When neither the plans nor the accepted peaks changed, the
+    leaf already holds the envelope, so re-applying it would re-run the whole
+    Quick projection for an identical picture.
+    """
+
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    applied: list[object] = []
+    original_set = adapter._set_render_envelope
+
+    def counted(envelope):
+        applied.append(envelope)
+        return original_set(envelope)
+
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+            description="accepted media evidence",
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: bool(runtime.waveform_visuals)
+            and all(
+                sample.state == "ready"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            ),
+            description="ready waveform cells",
+        )
+        monkeypatch.setattr(adapter, "_set_render_envelope", counted)
+        before = adapter._accepted_render_envelope
+        runtime._plan_waveform()
+        assert adapter._accepted_render_envelope is before
+        assert applied == []
+        # A real change still reaches the leaf exactly once.
+        runtime._cancel_waveform(stale=False, keep_data=False)
+        runtime._plan_waveform()
+        assert applied
+        assert adapter._accepted_render_envelope is not before
+    finally:
+        runtime.close()

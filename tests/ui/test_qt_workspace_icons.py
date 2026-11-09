@@ -103,3 +103,42 @@ def test_qml_track_header_delivers_shared_glyphs(
         assert f'"{token}"' in qml_source, token
     for legacy_glyph in ("\\uD83E\\uDDF2", "\\u21BB", "\\uD83D\\uDD12", "\\u22ee"):
         assert legacy_glyph not in qml_source, legacy_glyph
+
+
+def test_identical_glyph_requests_share_one_raster(
+    qt_application: object,
+) -> None:
+    """The same glyph, colour and size is rasterized once.
+
+    The Program transport re-applies its play/pause appearance for every
+    accepted Preview state, so re-rasterizing the mark there would make the
+    refresh one of the most expensive per-frame GUI calls. The raster is a
+    pure function of (kind, colour, size) and is shared between callers.
+    """
+
+    color = QColor("#ff8800")
+    first = workspace_icon_pixmap(_WorkspaceIcon.PLAY, color, icon_size=18)
+    second = workspace_icon_pixmap(_WorkspaceIcon.PLAY, color, icon_size=18)
+    assert first is second
+    other_color = workspace_icon_pixmap(
+        _WorkspaceIcon.PLAY, QColor("#0088ff"), icon_size=18
+    )
+    assert other_color is not first
+    other_size = workspace_icon_pixmap(
+        _WorkspaceIcon.PLAY, color, icon_size=24
+    )
+    assert other_size is not first
+    other_kind = workspace_icon_pixmap(
+        _WorkspaceIcon.PAUSE, color, icon_size=18
+    )
+    assert other_kind is not first
+    # Two palettes resolving to the same glyph colours share the raster too.
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.ButtonText, color)
+    palette.setColor(
+        QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, color
+    )
+    palette.setColor(QPalette.ColorRole.Accent, color)
+    icon = workspace_icon(_WorkspaceIcon.PLAY, palette, icon_size=18)
+    assert not icon.isNull()
+    assert icon.pixmap(QSize(18, 18)).toImage() is not None

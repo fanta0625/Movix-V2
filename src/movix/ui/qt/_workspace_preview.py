@@ -956,6 +956,9 @@ class _WorkspacePreviewRuntime(QObject):
         self._scrub_submitted_target = None
         self._scrub_seek_in_flight = False
         self._scrub_in_flight_generation = None
+        # A new gesture starts its own bounded window; a timer left over from
+        # the previous gesture must not make its first sample look coalesced.
+        self._scrub_flush_scheduled = False
         if self._scrub_callback is not None:
             self._scrub_callback(True)
         if self._scrub_was_playing:
@@ -987,7 +990,10 @@ class _WorkspacePreviewRuntime(QObject):
             self._coordinator.pause()
         self._scrub_coalescing_active = True
         self._scrub_target = target
-        if self._scrub_seek_in_flight:
+        if self._scrub_seek_in_flight or self._scrub_flush_scheduled:
+            # One in-flight demand, or one bounded window already elapsed since
+            # the last submit: the newest target waits for that window instead
+            # of turning every pointer sample into a fresh generation.
             self._scrub_pending_target = target
             self._sync_background_pauses()
             return
@@ -1009,15 +1015,19 @@ class _WorkspacePreviewRuntime(QObject):
         self._scrub_coalescing_active = False
         self._scrub_target = None
         self._scrub_pending_target = None
-        if final_target is not None and final_target != self._scrub_submitted_target:
-            self._submit_scrub_seek(final_target)
+        if final_target is not None:
+            # Release always asks for the exact final frame, even when the
+            # target equals the one already submitted: that demand may have been
+            # answered by a temporary near picture, which must be replaced
+            # before playback intent is restored.
+            self._submit_scrub_seek(final_target, exact=True)
         if self._scrub_callback is not None:
             self._scrub_callback(False)
         self._sync_background_pauses()
         if was_playing and is_fg:
             self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
 
-    def _submit_scrub_seek(self, target: Time) -> None:
+    def _submit_scrub_seek(self, target: Time, *, exact: bool = False) -> None:
         """Issue one authoritative seek for the current scrub target.
 
         An ERROR state is terminal until an explicit Retry or a discrete
@@ -1043,10 +1053,18 @@ class _WorkspacePreviewRuntime(QObject):
             self._scrub_seek_in_flight = False
             self._scrub_in_flight_generation = None
             return
-        state = self._coordinator.seek(target, scrub=True)
+        state = self._coordinator.seek(
+            target,
+            scrub=True,
+            approximate=not exact,
+        )
         self._scrub_submitted_target = target
         self._scrub_seek_in_flight = True
         self._scrub_in_flight_generation = state.generation
+        if self._scrub_coalescing_active:
+            # Rate-limit the drag to one scrub demand per bounded window, even
+            # when an approximate picture arrives inside this very call.
+            self._schedule_scrub_flush()
         if self._controller is not None:
             self._controller.display_state(state)
         self._forward_observation()
@@ -1071,6 +1089,9 @@ class _WorkspacePreviewRuntime(QObject):
         if frame is None:
             return False
         if getattr(state, "visual_status", None) is not VisualStatus.FRAME:
+            return False
+        if not getattr(frame, "exact", True):
+            # A temporary scrub picture is never the target's exact frame.
             return False
         if getattr(state, "position", None) != frame.presentation_time:
             return False
@@ -1134,6 +1155,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._scrub_submitted_target = None
         self._scrub_seek_in_flight = False
         self._scrub_in_flight_generation = None
+        self._scrub_flush_scheduled = False
         self._sync_background_pauses()
 
     def _sync_background_pauses(self) -> None:
@@ -2097,6 +2119,12 @@ class _WorkspacePreviewRuntime(QObject):
             audio_device = QtAudioDeviceAdapter(self._owner)
         except PlaybackPortFailure as error:
             return audio_decoder, None, error
+        # A device port that accepts worker PCM is supplied by the decode
+        # worker from its own thread, so no PCM byte travels through the GUI
+        # event loop.  A deterministic port that does not says so, and keeps
+        # the coordinator as its single writer.
+        if getattr(audio_device, "accepts_worker_pcm", False):
+            audio_decoder.bind_device(audio_device)
         return audio_decoder, audio_device, None
 
     def _attach_audio_ports_for_program(

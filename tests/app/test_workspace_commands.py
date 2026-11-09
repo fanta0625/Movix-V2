@@ -3916,3 +3916,131 @@ def test_observation_payload_still_requires_canonical_path(
     assert non_canonical.canonical_path != str(target.resolve())
     with pytest.raises(ValueError):
         ExportStartCommandPayload(non_canonical)
+
+
+def test_tab_target_and_projection_shares_one_coherent_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One live tab's target and projection come from a single read.
+
+    The command target is a field of the projected snapshot, so a caller that
+    needs both used to read the coherent workspace twice for the same instant.
+    The Program playhead path needs it once per accepted frame, where that
+    duplicate read is the largest GUI cost; the paired entry point must return
+    exactly the target the projection names and read it only once.
+    """
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "paired.movix")
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    projection_owner = router._projection
+    reads: list[int] = []
+    original = type(projection_owner)._coherent_workspace
+
+    def counted(self):
+        result = original(self)
+        reads.append(1)
+        return result
+
+    monkeypatch.setattr(
+        type(projection_owner), "_coherent_workspace", counted
+    )
+    paired = projection_owner.tab_target_and_projection(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+    assert len(reads) == 1
+    assert paired is not None
+    paired_target, paired_projection = paired
+    assert paired_projection.snapshot.tab_id == paired_target.tab_id
+    assert (
+        paired_projection.snapshot.tab_revision
+        == paired_target.expected_tab_revision
+    )
+    assert (
+        paired_projection.snapshot.command_revision
+        == paired_target.expected_command_revision
+    )
+    assert paired_projection.playhead == Time.zero()
+    # A tab that is not the requested identity returns nothing at all instead
+    # of a target the caller could act on.
+    assert (
+        projection_owner.tab_target_and_projection(
+            tab_id=target.tab_id,
+            session_id="session-not-live",
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        is None
+    )
+    assert len(reads) == 2
+
+
+def test_playhead_update_refreshes_only_the_updated_tab_before_mutating(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A playhead-only interaction update keeps the live-tab invariants.
+
+    It must still drop retired tabs, create a missing interaction record and
+    reject a stale session identity, but it must not evaluate the whole
+    command matrix for every tab: that work belongs to a projection read,
+    which still happens on its own path and still sees the updated playhead.
+    """
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "playhead.movix")
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    projection_owner = router._projection
+    published: list[int] = []
+    original_publish = type(projection_owner)._publish_tab
+
+    def counted_publish(self, *args, **kwargs):
+        published.append(1)
+        return original_publish(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        type(projection_owner), "_publish_tab", counted_publish
+    )
+    router.update_interaction(target=target, playhead=Time.seconds(3))
+    assert published == []
+    fresh = router.snapshot()
+    assert fresh.current_target.expected_runtime_revision > (
+        target.expected_runtime_revision
+    )
+    assert fresh.current_target.tab_id == target.tab_id
+    # The projection path still publishes and still names the new playhead.
+    projection = router._projection.tab_projection(fresh.current_target)
+    assert projection is not None
+    assert projection.playhead == Time.seconds(3)
+    assert published
+    # A stale identity is still rejected before any mutation happens.
+    with pytest.raises(ValueError):
+        router.update_interaction(
+            target=_stale_target(fresh.current_target),
+            playhead=Time.seconds(4),
+        )
+
+
+def _stale_target(target) -> WorkspaceCommandTarget:
+    return WorkspaceCommandTarget(
+        target.tab_id,
+        target.session_id,
+        target.runtime_id,
+        target.runtime_generation,
+        target.expected_tab_revision,
+        target.expected_session_revision,
+        target.expected_project_revision,
+        target.expected_runtime_revision,
+        target.expected_command_revision,
+        target.focus_scope,
+        target.focus_epoch,
+        target.selection_correlation + "-stale",
+    )

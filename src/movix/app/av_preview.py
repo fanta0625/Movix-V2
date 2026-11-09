@@ -210,11 +210,12 @@ class AVPreviewCoordinator:
         self._last_processed_duration = Time.zero()
         self._buffer_cursor = Time.zero()
         self._pending_audio_request: AudioDecodeRequest | None = None
+        self._device_supplied_frame: int = 0
         self._meter_blocks: list[PCMBlock] = []
         self._video_frames: list[AVPreviewFrame] = []
         self._video_request_pending = None
         self._video_request_merged = False
-        self._video_lookahead_request = None
+        self._video_lookahead_request = ()
         self._video_cut_prewarm_request = None
         self._playback_failure_observer = None
         self._pending_playback_failure = None
@@ -245,7 +246,16 @@ class AVPreviewCoordinator:
         self._monotonic_anchor = clock.now
         self._monotonic_position_anchor = Time.zero()
         self._visual_lag_anchor: Time | None = None
-        self._hard_exceeded_since: Time | None = None
+        # Whether this generation is a continuous scrub whose monitor may show
+        # a nearby decoded picture until the exact one is asked for on release.
+        self._approximate_scrub = False
+        # When the video pipeline last produced an accepted picture, on this
+        # session's exact clock. It separates "behind but still producing"
+        # (display rate decimation) from "no progress at all" (a real stall),
+        # and it is the only evidence the catch-up policy uses.
+        self._last_video_progress_at: Time | None = None
+        self._video_stall_since: Time | None = None
+        self._video_stall_reported = False
         self._ensure_window()
         aligned = _align_to_edit_rate(initial_position, self.edit_rate)
         if aligned >= self.duration:
@@ -641,6 +651,7 @@ class AVPreviewCoordinator:
             monitor_color_bypass=self._monitor_color_bypass,
             monitor_draft=self._monitor_draft,
             lut_library=self._lut_library,
+            approximate_scrub=self._approximate_scrub,
         )
 
     @staticmethod
@@ -769,12 +780,31 @@ class AVPreviewCoordinator:
         )
         return self._state
 
-    def seek(self, at: Time, *, scrub: bool = False) -> AVPreviewState:
+    def seek(
+        self,
+        at: Time,
+        *,
+        scrub: bool = False,
+        approximate: bool | None = None,
+    ) -> AVPreviewState:
+        """Seek to one Program time.
+
+        ``scrub`` keeps the audio device and uses the prepared demand path of a
+        continuous drag. ``approximate`` defaults to ``scrub``: while the drag
+        is in progress the monitor may show the nearest decoded picture, and the
+        release asks for the exact final frame with ``approximate=False`` on the
+        same scrub path (no device reset, no second clock).
+        """
+
         self._ensure_open()
         if not isinstance(at, Time):
             raise TypeError("at must be a Time")
         if at < Time.zero():
             return self._invalid_seek(at)
+        if approximate is None:
+            approximate = scrub
+        if not isinstance(approximate, bool):
+            raise TypeError("approximate must be a bool or None")
         self._capture_current_position()
         self._last_interaction_at = self._clock.now
         requested = self._state.requested_playing
@@ -787,6 +817,7 @@ class AVPreviewCoordinator:
             requested_playing=requested,
             reset_device=self._device_epoch > 0 and not scrub,
             prepare_video=scrub,
+            approximate_video=approximate,
         )
 
     def set_monitor_effect_bypass(
@@ -906,11 +937,12 @@ class AVPreviewCoordinator:
                     port_exception = error
 
         self._pending_audio_request = None
+        self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
         self._video_frames.clear()
         self._video_request_pending = None
         self._video_request_merged = False
-        self._video_lookahead_request = None
+        self._video_lookahead_request = ()
         self._video_cut_prewarm_request = None
         self._epoch_prepared = False
         self._refresh_pending = True
@@ -1102,6 +1134,15 @@ class AVPreviewCoordinator:
             raise TypeError("frame must be an AVPreviewFrame")
         if self._closing or self._closed or frame.generation != self._generation:
             return self._state
+        if (
+            not frame.exact
+            and self._state.video_request is not None
+            and not self._state.video_request.approximate_scrub
+        ):
+            # A temporary scrub picture can only ever answer a scrub demand; it
+            # must not enter the buffer of an exact demand (release, pause,
+            # step, discrete seek or playback).
+            return self._state
         if frame not in self._video_frames:
             self._video_frames.append(frame)
         self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
@@ -1112,6 +1153,7 @@ class AVPreviewCoordinator:
             and frame.clip_id == pending.clip_id
             and frame.presentation_time == pending.timeline_time
             and frame.raster_scale == pending.raster_scale
+            and (frame.exact or pending.approximate_scrub)
         ):
             self._video_request_pending = None
         issued_at = self._issued_at_for(frame)
@@ -1518,6 +1560,7 @@ class AVPreviewCoordinator:
 
     def _complete_close(self) -> AVPreviewState:
         self._pending_audio_request = None
+        self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
         self._video_frames.clear()
         self._video_request_pending = None
@@ -1559,8 +1602,12 @@ class AVPreviewCoordinator:
         clear_error: bool = False,
         bump_generation: bool = True,
         prepare_video: bool = False,
+        approximate_video: bool = False,
     ) -> AVPreviewState:
         self._window_position = position
+        if not isinstance(approximate_video, bool):
+            raise TypeError("approximate_video must be a bool")
+        self._approximate_scrub = approximate_video
         # A generation discontinuity (seek/scrub/retry/refresh) never reuses
         # the previous window; it is recompiled from the current Program.
         self._program_projection = None
@@ -1604,15 +1651,18 @@ class AVPreviewCoordinator:
         if bump_generation:
             self._generation += 1
         self._pending_audio_request = None
+        self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
         self._video_frames.clear()
         self._video_request_pending = None
         self._video_request_merged = False
-        self._video_lookahead_request = None
+        self._video_lookahead_request = ()
         self._video_cut_prewarm_request = None
         self._issued_requests.clear()
         self._visual_lag_anchor = None
-        self._hard_exceeded_since = None
+        self._last_video_progress_at = None
+        self._video_stall_since = None
+        self._video_stall_reported = False
         self._buffer_cursor = position
         self._epoch_timeline_anchor = position
         self._last_processed_duration = Time.zero()
@@ -1788,6 +1838,7 @@ class AVPreviewCoordinator:
             self._audio_device.output_spec.sample_rate,
         )
         self._submitted_end_frame = self._epoch_output_start
+        self._device_supplied_frame = self._epoch_output_start
         self._last_processed_duration = Time.zero()
         self._buffer_cursor = self._state.position
         try:
@@ -2046,6 +2097,7 @@ class AVPreviewCoordinator:
             playback_status=PlaybackStatus.PLAYING,
             device_state=AudioDeviceRunState.ACTIVE,
         )
+        self._mark_video_run_started()
 
     def _maybe_start_monotonic(self) -> None:
         if (
@@ -2057,6 +2109,20 @@ class AVPreviewCoordinator:
         self._monotonic_anchor = self._clock.now
         self._monotonic_position_anchor = self._state.position
         self._state = replace(self._state, playback_status=PlaybackStatus.PLAYING)
+        self._mark_video_run_started()
+
+    def _mark_video_run_started(self) -> None:
+        """Start the video-progress window at the moment a run starts.
+
+        A run that just started (play, resume, seek recovery) cannot be judged
+        as stalled before the progress window has passed, so the baseline is
+        the run start time. Everything after that comes from accepted pictures
+        only.
+        """
+
+        self._last_video_progress_at = self._clock.now
+        self._video_stall_since = None
+        self._video_stall_reported = False
 
     def _capture_current_position(self) -> None:
         if self._state.playback_status is not PlaybackStatus.PLAYING:
@@ -2131,11 +2197,51 @@ class AVPreviewCoordinator:
         self._sync_segment()
         self._sync_visual()
 
+    def _sync_supplied_frames(self) -> None:
+        """Adopt the device queue's own cursor as ``submitted``.
+
+        With the decode worker supplying the device port, PCM reaches the
+        queue before the GUI consumes the accounting signal.  Clamping the
+        master clock against the older GUI cursor would misreport a clock
+        discontinuity and rebuild the epoch for no reason.
+        """
+
+        device = self._audio_device
+        if device is None or self._device_epoch <= 0:
+            return
+        reader = getattr(device, "supplied_frames", None)
+        if reader is None:
+            return
+        try:
+            supplied = reader(device_epoch=self._device_epoch)
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+            return
+        except Exception:
+            return
+        if supplied is None or supplied <= self._device_supplied_frame:
+            return
+        self._device_supplied_frame = supplied
+        rate = device.output_spec.sample_rate
+        supplied_time = Time(supplied - self._epoch_output_start, rate)
+        buffered = self._state.buffered_until
+        self._state = replace(
+            self._state,
+            submitted_until=supplied_time,
+            buffered_until=(
+                supplied_time
+                if buffered is None or buffered < supplied_time
+                else buffered
+            ),
+        )
+
     def _clamp_processed_duration(self, raw: Time) -> Time:
         if self._audio_device is None:
             return Time.zero()
+        self._sync_supplied_frames()
         submitted = Time(
-            self._submitted_end_frame - self._epoch_output_start,
+            max(self._submitted_end_frame, self._device_supplied_frame)
+            - self._epoch_output_start,
             self._audio_device.output_spec.sample_rate,
         )
         value = raw
@@ -2151,7 +2257,8 @@ class AVPreviewCoordinator:
         if self._audio_device is None:
             return False
         submitted = Time(
-            self._submitted_end_frame - self._epoch_output_start,
+            max(self._submitted_end_frame, self._device_supplied_frame)
+            - self._epoch_output_start,
             self._audio_device.output_spec.sample_rate,
         )
         return (
@@ -2205,6 +2312,10 @@ class AVPreviewCoordinator:
         if self._audio_decoder is not None:
             self._audio_decoder.cancel(generation=self._generation)
         self._pending_audio_request = None
+        self._device_supplied_frame = audio_sample_index_at_or_after(
+            self._state.position,
+            self._audio_device.output_spec.sample_rate,
+        )
         previous_epoch = self._device_epoch
         self._device_epoch += 1
         self._epoch_timeline_anchor = self._state.position
@@ -2230,7 +2341,8 @@ class AVPreviewCoordinator:
             return self._set_caught_error(error, "port")
         self._epoch_prepared = True
         self._visual_lag_anchor = None
-        self._hard_exceeded_since = None
+        self._video_stall_since = None
+        self._video_stall_reported = False
         self._state = replace(
             self._state,
             device_epoch=self._device_epoch,
@@ -2314,10 +2426,10 @@ class AVPreviewCoordinator:
             frame=None if request is None else self._state.frame,
         )
         if request is None:
-            self._video_lookahead_request = None
+            self._video_lookahead_request = ()
             self._clear_video_cut_prewarm()
             self._visual_lag_anchor = None
-            self._hard_exceeded_since = None
+            self._video_stall_since = None
             return
         if (
             previous_request is None
@@ -2353,6 +2465,17 @@ class AVPreviewCoordinator:
                 request.timeline_time > pending.timeline_time
             )
             return
+        if (
+            pending is not None
+            and pending.timeline_time < request.timeline_time
+        ):
+            # The superseded demand will never produce a picture: the newest
+            # Program instant won. This is the decimation counter, not a drop
+            # of a decoded frame.
+            self._state = replace(
+                self._state,
+                skipped_video_demands=self._state.skipped_video_demands + 1,
+            )
         # A decoder may immediately deliver an exact, already prepared frame.
         # Register before calling the port so acceptance can clear this request
         # without an outer assignment restoring a phantom in-flight task.
@@ -2418,25 +2541,27 @@ class AVPreviewCoordinator:
     def _sync_video_lookahead(self) -> None:
         """Issue at most one canonical same-source future video demand.
 
-        The lookahead is a Program demand, not a decoder guess.  It is issued
-        only while playing and only for the next edit frame when it resolves to
-        the same physical source as the current demand; hard cuts, gaps and EOS
-        produce no lookahead.  The decoder owns the bounded completion and
-        invalidation of that future request.
+        The window is a list of Program demands, not decoder guesses. It is
+        issued only while playing and only for the next edit frames that still
+        belong to the same physical source as the current demand; a hard cut, a
+        gap and EOS end the window. The count and the time span bound it here,
+        and the decoder bounds the bytes and tasks it actually holds.
         """
 
         request = self._state.video_request
         if request is None or not self._state.requested_playing:
-            self._video_lookahead_request = None
+            self._video_lookahead_request = ()
             return
-        lookahead = self._program_projection.resolve_video_lookahead(
+        lookahead = self._program_projection.resolve_video_lookaheads(
             request,
             generation=self._generation,
+            max_frames=self._tuning.video_lookahead_frames,
+            max_span=self._tuning.video_lookahead_span,
         )
         if lookahead == self._video_lookahead_request:
             return
         self._video_lookahead_request = lookahead
-        if lookahead is None or self._video_decoder is None:
+        if self._video_decoder is None:
             return
         try:
             self._video_decoder.prefetch(lookahead)
@@ -2510,6 +2635,9 @@ class AVPreviewCoordinator:
             if frame.generation == self._generation
             and frame.clip_id == request.clip_id
             and frame.presentation_time <= self._state.position
+            # A temporary scrub picture only answers a scrub demand: an exact
+            # demand is never satisfied by a nearby decoded frame.
+            and (frame.exact or request.approximate_scrub)
         ]
         if not eligible:
             self._state = replace(
@@ -2530,6 +2658,8 @@ class AVPreviewCoordinator:
             key=lambda value: (
                 value.presentation_time.to_fraction(),
                 value.raster_scale == current_scale,
+                # At one Program time and tier the exact frame always wins.
+                value.exact,
             ),
         )
         # Frames strictly older than the selected one can never be selected
@@ -2545,18 +2675,13 @@ class AVPreviewCoordinator:
         # flight is not a late delivery: retaining it is the Product's
         # "stable frame that does not impersonate new content"
         # (PM-REQ-064).  Only a frame that is not yet on screen can be rejected
-        # as late, so a genuinely late decode still drops and rebuffers.
+        # as late, and only once it is outside the hard sync budget: a picture
+        # that is merely behind keeps its real Program time, keeps the sound
+        # running and lets the next demand catch up instead of blanking the
+        # monitor and rebuilding the audio clock (PM-REQ-064A).
         retained = self._state.frame is not None and frame == self._state.frame
         lag = self._state.position - frame.presentation_time
-        merged_late = (
-            self._video_request_merged
-            and lag <= self._hard_sync_threshold
-        )
-        if (
-            lag > self._soft_sync_tolerance
-            and not retained
-            and not merged_late
-        ):
+        if lag > self._hard_sync_threshold and not retained:
             self._video_frames.remove(frame)
             self._state = replace(
                 self._state,
@@ -2567,53 +2692,95 @@ class AVPreviewCoordinator:
             if self._visual_lag_anchor is None:
                 self._visual_lag_anchor = frame.presentation_time
             return
+        behind = lag > self._soft_sync_tolerance
         self._state = replace(
             self._state,
             visual_status=VisualStatus.FRAME,
             frame=frame,
+            late_video_frames=(
+                self._state.late_video_frames if retained or not behind
+                else self._state.late_video_frames + 1
+            ),
         )
         self._visual_lag_anchor = frame.presentation_time
         if not retained:
-            # A fresh accepted frame proves the stream is caught up; a
-            # retained stable frame must keep accumulating the hard-lag hold
-            # so a genuinely stalled stream still reaches explicit rebuffering.
-            self._hard_exceeded_since = None
+            # A fresh accepted frame is the only evidence of video progress:
+            # a retained stable frame keeps the old timestamp, so a genuinely
+            # stalled stream still reaches the explicit boundary.
+            self._last_video_progress_at = self._clock.now
+            self._video_stall_since = None
+            self._video_stall_reported = False
 
     def _check_hard_video_lag(self) -> None:
+        """Separate a display-rate deficit from a real loss of video progress.
+
+        Being behind the master clock is not by itself a failure: when the
+        decoder keeps producing accepted pictures, the picture cadence drops
+        below the edit rate while time and sound advance normally, and the
+        coordinator must not freeze the run or rebuild the audio epoch for
+        that. Only a stream that stopped producing pictures for longer than
+        the progress window, and then stays silent for the recovery window,
+        reaches the explicit waiting boundary handled by
+        ``_enter_hard_video_wait``.
+        """
+
         if (
             self._state.playback_status is not PlaybackStatus.PLAYING
             or not self._state.requested_playing
             or self._state.visual_status is VisualStatus.GAP
             or self._state.video_request is None
         ):
-            self._hard_exceeded_since = None
+            self._video_stall_since = None
+            self._video_stall_reported = False
             return
-        anchor = (
-            self._state.frame.presentation_time
-            if self._state.frame is not None
-            else self._visual_lag_anchor
+        now = self._clock.now
+        progress_at = self._last_video_progress_at
+        silent_for = Time.zero() if progress_at is None else now - progress_at
+        if silent_for <= self._tuning.video_progress_window:
+            # The pipeline produced an accepted picture inside the progress
+            # window. Whatever the current lag is, this is a transient deficit
+            # that the next demand catches up with; the audio epoch and the
+            # master clock are never rebuilt for it.
+            self._video_stall_since = None
+            self._video_stall_reported = False
+            return
+        if self._video_stall_since is None:
+            # No accepted picture for longer than the progress window: the
+            # stream stopped making progress. Say so once, drop the stale
+            # picture and keep time and sound running.
+            self._video_stall_since = now
+            self._report_video_stall_hint()
+            return
+        if now - self._video_stall_since < self._tuning.video_stall_recovery:
+            return
+        # The deficit outlived the recovery window. This is the bounded,
+        # explicit boundary: audio-master runs rebuild their device epoch
+        # through the existing path, silent runs freeze the explainable
+        # position.
+        self._enter_hard_video_wait()
+
+    def _report_video_stall_hint(self) -> None:
+        """Publish the bounded "no video progress" state without freezing.
+
+        The stale picture is dropped so it is never presented as current
+        content, the clock and the audio epoch keep running, and the newest
+        demand stays in flight. This is the explicit boundary for a stream that
+        stopped producing pictures; the heavier recovery only follows if the
+        deficit persists past the recovery window.
+        """
+
+        if self._video_stall_reported:
+            return
+        self._video_stall_reported = True
+        self._video_frames = []
+        self._visual_lag_anchor = None
+        self._state = replace(
+            self._state,
+            visual_status=VisualStatus.LOADING,
+            frame=None,
+            diagnostics=self._state.diagnostics + ("video_stall",),
         )
-        if anchor is None:
-            anchor = self._state.video_request.timeline_time
-            self._visual_lag_anchor = anchor
-        lag = self._state.position - anchor
-        if lag <= self._hard_sync_threshold:
-            self._hard_exceeded_since = None
-            return
-        if self._hard_exceeded_since is None:
-            self._hard_exceeded_since = self._state.position
-            return
-        hold = self._tuning.hard_sync_hold
-        if (
-            self._video_request_merged
-            and self._video_request_pending is not None
-        ):
-            # A merged adjacent-source request is already the decoder's
-            # recovery path. Give it one hard-sync interval to complete before
-            # rebuilding the audio epoch and visibly interrupting playback.
-            hold += self._hard_sync_threshold
-        if self._state.position - self._hard_exceeded_since >= hold:
-            self._enter_hard_video_wait()
+        self._request_frozen_video_if_idle()
 
     def _enter_hard_video_wait(self) -> AVPreviewState:
         """Freeze a sustained video stall into an explicit waiting state.
@@ -2631,10 +2798,13 @@ class AVPreviewCoordinator:
         """
 
         if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+            self._video_stall_since = None
+            self._video_stall_reported = False
             return self._rebuffer_from_current("hard_video_rebuffer")
         self._video_frames.clear()
         self._visual_lag_anchor = None
-        self._hard_exceeded_since = None
+        self._video_stall_since = None
+        self._video_stall_reported = False
         self._state = replace(
             self._state,
             playback_status=(
@@ -2750,6 +2920,13 @@ class AVPreviewCoordinator:
                 return False
             expected = block.output_end_frame
 
+        if getattr(self._audio_device, "accepts_worker_pcm", False):
+            # The decode worker already appended this window from its own
+            # thread; this path is accounting only.  Re-writing here would be
+            # an idempotent no-op at best and a second producer at worst, so
+            # the coordinator never touches the device queue.
+            self._submitted_end_frame = expected
+            return True
         for block in blocks:
             try:
                 self._audio_device.write(block)

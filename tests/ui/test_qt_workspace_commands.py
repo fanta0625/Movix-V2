@@ -570,11 +570,14 @@ def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def _fake_video_prefetch(
         _decoder: object,
-        request: PreviewRequest,
+        requests: tuple[PreviewRequest, ...],
     ) -> None:
-        top = request.top_layer
-        assert isinstance(top.window_sample, ProgramExecutionWindowVideoSample)
-        assert top.window_sample.video.clip_id == top.clip_id
+        for request in requests:
+            top = request.top_layer
+            assert isinstance(
+                top.window_sample, ProgramExecutionWindowVideoSample
+            )
+            assert top.window_sample.video.clip_id == top.clip_id
 
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,
@@ -1883,18 +1886,21 @@ def test_product_preview_slider_seek_uses_latest_release_and_exact_current_tab(
     slider.setValue(50)
     slider.sliderMoved.emit(50)
     second_scrub = preview_a.coordinator.state
+    pending_after_second = preview_a._scrub_pending_target
     slider.sliderReleased.emit()
 
     paused_sought = preview_a.coordinator.state
-    # A slider drag is continuous silent scrub: every drag update requests the
-    # latest user position with latest-wins (PM-REQ-026, PM-REQ-028) and the
-    # release commits that latest value as the newest request.
+    # A slider drag is continuous silent scrub with latest-wins (PM-REQ-026,
+    # PM-REQ-028): the newest target replaces the older one, intermediate
+    # samples are coalesced behind the bounded window instead of each becoming
+    # a fresh generation, and the release commits that latest value as the
+    # newest exact request.
     assert first_scrub.generation > paused_generation
     assert first_scrub.position == Time.seconds(1)
     assert not first_scrub.requested_playing
-    assert second_scrub.generation > first_scrub.generation
-    assert second_scrub.position == Time.seconds(2)
-    assert paused_sought.generation > second_scrub.generation
+    assert second_scrub.generation == first_scrub.generation
+    assert pending_after_second == Time.seconds(2)
+    assert paused_sought.generation > first_scrub.generation
     assert paused_sought.position == Time.seconds(2)
     assert paused_sought.playback_status is PlaybackStatus.PAUSED
     assert not paused_sought.requested_playing

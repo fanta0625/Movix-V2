@@ -81,6 +81,24 @@ class AVPlaybackTuning:
     soft_sync_floor: Time = Time(1, 25)
     hard_sync_floor: Time = Time(1, 10)
     hard_sync_hold: Time = Time(1, 10)
+    # How long the video stream may keep producing accepted pictures while it
+    # is behind the master clock before that deficit counts as "no progress".
+    # Measured 4K/30 fps playback with its audio track had frame intervals of
+    # p95 105-146 ms and p99 128-183 ms, and a cold first frame of 216-224 ms,
+    # so a quarter second of silence from the pipeline is jitter, not a stall.
+    video_progress_window: Time = Time(1, 4)
+    # How long a stream that stopped making progress keeps the clock running
+    # before the coordinator takes the heavier recovery boundary. Four progress
+    # windows cover a cold long-GOP seek (measured p50 225-243 ms, worst about
+    # 600 ms) with margin instead of rebuilding the audio clock on jitter.
+    video_stall_recovery: Time = Time(1, 1)
+    # Bounded future-frame window of same-source lookahead demands. Eight
+    # frames is a quarter second at thirty and about a third of the measured
+    # frame interval tail (p99 128-183 ms) of one 4K proxy frame; the span and
+    # the native byte/task caps, not this count, are what keep a slow source
+    # from queueing seconds of stale work.
+    video_lookahead_frames: int = 6
+    video_lookahead_span: Time = Time(1, 4)
 
     def __post_init__(self) -> None:
         values = (
@@ -92,6 +110,8 @@ class AVPlaybackTuning:
             self.soft_sync_floor,
             self.hard_sync_floor,
             self.hard_sync_hold,
+            self.video_progress_window,
+            self.video_stall_recovery,
         )
         if any(not isinstance(value, Time) or value <= Time.zero() for value in values):
             raise ValueError("AV playback tuning values must be positive Time values")
@@ -103,6 +123,14 @@ class AVPlaybackTuning:
         ):
             raise ValueError(
                 "AV playback watermarks must satisfy low <= preroll <= high <= cap"
+            )
+        if (
+            isinstance(self.video_lookahead_frames, bool)
+            or not isinstance(self.video_lookahead_frames, int)
+            or not 0 <= self.video_lookahead_frames <= 8
+        ):
+            raise ValueError(
+                "video_lookahead_frames must be an integer inside [0, 8]"
             )
 
 
@@ -342,6 +370,12 @@ class AVPreviewFrame:
     # composited canvas frame without a media layer). It is a runtime fact of the
     # delivery, never Project data.
     decode_sources: tuple[PreviewDecodeSource, ...] = ()
+    # Whether every video layer of this composite is the exact Program sample of
+    # its own demand. A continuous scrub may show a nearby decoded source frame
+    # as a temporary picture: it keeps its real Program time and its real source
+    # PTS, and it is never labelled exact, so the final picture after release is
+    # always the exact one.
+    exact: bool = True
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")
@@ -349,6 +383,8 @@ class AVPreviewFrame:
             raise TypeError("presentation_time must be a Time")
         if not isinstance(self.label, str):
             raise TypeError("label must be a string")
+        if not isinstance(self.exact, bool):
+            raise TypeError("exact must be a bool")
         if any(
             not isinstance(item, PreviewDecodeSource)
             for item in self.decode_sources
@@ -398,6 +434,15 @@ class AVPreviewState:
     pending_audio_work: bool
     all_output_submitted: bool
     dropped_video_frames: int = 0
+    # Pictures whose real Program time is inside the hard sync budget but
+    # older than the soft tolerance: they are still shown so time and sound
+    # keep running, and they are never called the exact frame of the current
+    # instant.
+    late_video_frames: int = 0
+    # Program video demands superseded before they produced a picture. This is
+    # the decimation counter: a demand that a newer one replaced was skipped,
+    # not decoded and thrown away.
+    skipped_video_demands: int = 0
     diagnostics: tuple[str, ...] = ()
     audio_meter_peaks: tuple[tuple[str, tuple[float, ...]], ...] = ()
     # The session-only preview raster quality of this Preview: the user's
@@ -409,6 +454,10 @@ class AVPreviewState:
         _validate_counter(self.generation, field="generation")
         _validate_counter(self.device_epoch, field="device_epoch")
         _validate_counter(self.dropped_video_frames, field="dropped_video_frames")
+        _validate_counter(self.late_video_frames, field="late_video_frames")
+        _validate_counter(
+            self.skipped_video_demands, field="skipped_video_demands"
+        )
         if not isinstance(self.position, Time) or not isinstance(self.video_time, Time):
             raise TypeError("AV preview positions must be Time values")
         if not isinstance(self.requested_playing, bool):
@@ -463,6 +512,29 @@ class AudioDevicePort(Protocol):
     @property
     def output_spec(self) -> AudioOutputSpec: ...
 
+    @property
+    def accepts_worker_pcm(self) -> bool:
+        """Whether the decode worker appends PCM itself.
+
+        A real device port whose queue is thread-safe answers ``True``: the
+        decode worker supplies it from its own thread, so the coordinator's
+        accounting path must validate but not write again.  ``False`` keeps
+        the coordinator as the single writer (deterministic fakes).
+        """
+        ...
+
+    def supplied_frames(self, *, device_epoch: int) -> int | None:
+        """Absolute frame the device queue has accepted for this epoch.
+
+        This is the authoritative "submitted" cursor when the decode worker
+        feeds the queue from its own thread: the device may already have
+        consumed bytes the GUI has not accounted for yet, so clamping the
+        master clock against a GUI-signal cursor would report a false clock
+        discontinuity.  ``None`` means the port keeps no such cursor and the
+        caller's own accounting applies.
+        """
+        ...
+
     def reset(self, *, device_epoch: int, output_start_frame: int) -> None: ...
 
     def write(self, block: PCMBlock) -> None: ...
@@ -491,7 +563,15 @@ class AudioDecoderPort(Protocol):
 class VideoDecoderPort(Protocol):
     def request(self, request: PreviewRequest) -> None: ...
 
-    def prefetch(self, request: PreviewRequest) -> None: ...
+    def prefetch(self, requests: tuple[PreviewRequest, ...]) -> None:
+        """Set (or clear with an empty tuple) the bounded lookahead window.
+
+        Every entry is a complete Program demand for a future edit frame of the
+        same physical source as the current one, ordered nearest first. The
+        decoder owns completion, bounds and invalidation; it never invents a
+        neighbour of its own.
+        """
+        ...
 
     def prewarm(self, request: PreviewRequest | None) -> None:
         """Set (or clear with ``None``) the cross-source cut prewarm target."""

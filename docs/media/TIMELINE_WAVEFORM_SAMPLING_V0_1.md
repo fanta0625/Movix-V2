@@ -118,7 +118,11 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
   move 不改变源窗口；zoom 改变 step，因此重新聚合但不重新解码已缓存 base bucket。
 - 同 zoom 的 viewport 更新可保留有界预取范围：建立范围时两侧各至多四分之一视口，且每 lane 总计不超过既有 1024-cell 预算，优先覆盖可见区域。视口仍落在该范围内时复用 cells、已接受样本和 leaf 行；超出范围时更新边缘样本。缩放或源映射变化不得复用不匹配窗口；垂直不可见轨不规划。
 - 同长度的连续平移可移动并重新赋值离开范围的 leaf 行，复用其 delegate；重叠样本的行身份与峰值必须保持。其他插入按连续范围通知，不改变真实重排语义。
-- scope、generation 和媒体 evidence 未变时，同一精确 cell 可复用已接受 ready 聚合及 chunk 请求；复用集合只保留当前计划中的 cells，取消时清空。完整 ready 计划未变时可直接复用结果；pending/failed 不得阻止重试。
+- cell 聚合结果按真实依赖复用：源身份（Asset/Stream）、媒体 revision、采样网格（`sample_rate`/`presentation_offset`）、cell 的精确源窗口与 sample key，以及**覆盖该窗口的每个 chunk 的可用状态**共同构成复用键；计划对象本身（`id(cell)`）不是依赖。因此同一窗口在新计划里重建后仍可命中，滚动、播放头刷新或 move 不会重走全部可见 cell。
+- 规约结果不要求计划处于完整 ready：任意一个 chunk 交付只让覆盖它的 cell 失效并重聚合，其余 cell 保留原结果对象；`pending`/`failed` 结果同样可复用，但 chunk 可用状态变化（交付、失败、移出接受集合）必然产生新 epoch，所以不会把旧 pending 结果固化为永久的 pending/failed，重试语义不变。
+- 计划级短路按完整输入元组判定：plans、scope、generation、已接受媒体身份与当前 accepted/failed chunk token 集合。四者逐值未变时直接复用上次 plan 结果，不再要求整张计划已 ready。
+- 复用集合只保留当前计划中的 cells，取消时清空；chunk epoch 也只保留仍被需要的 token。
+- 未变化时不得重新向 leaf 发布：derived 发布若返回 owner 已接受的同一 envelope（视觉未变），不得再次应用到 leaf。
 - 边界部分 cell 只覆盖其与 Clip source range 相交的部分；cell 窗口内任一采样未被真实数据覆盖时不返回 ready，
   已解码 chunk 上出现真实覆盖缺口时该 cell 诚实标记 `failed`，不会无限 pending 或伪装为 ready 静音。
 - chunk 可跨越 Clip 边界与缩放边界；跨 Clip/标签复用只依赖 identity，不依赖 card/zoom 几何。

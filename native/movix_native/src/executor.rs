@@ -53,7 +53,23 @@ pub const MAX_SPECULATIVE_BYTES: usize = 96 * 1024 * 1024;
 /// Total byte ceiling across all retained speculative frames.
 pub const MAX_SPECULATIVE_TOTAL_BYTES: usize = 192 * 1024 * 1024;
 /// Maximum number of retained speculative frames (one lookahead, one prewarm).
-pub const MAX_SPECULATIVE_SLOTS: usize = 2;
+/// Completed speculative frames retained for promotion: the same-source
+/// lookahead window plus the cross-source cut prewarm lanes.
+pub const MAX_SPECULATIVE_SLOTS: usize = 10;
+
+/// How far a temporary scrub picture may be from the exact demanded sample.
+///
+/// Half a second is well inside what a viewer reads as "the picture under the
+/// pointer" during a drag, and it is small enough that a borrowed frame never
+/// depicts a different shot of the same source.
+pub fn approximate_sample_span() -> Rational {
+    Rational::new(1, 2)
+}
+
+/// Bounded future-frame window the Program may ask the executor to decode
+/// ahead. The count is one of three independent bounds; the byte caps below and
+/// the Program demand's own time span limit the window in practice.
+pub const MAX_LOOKAHEAD_FRAMES: usize = 8;
 /// Bound on queued deliveries so a slow bridge cannot grow memory.
 pub const MAX_DELIVERIES: usize = 8;
 /// Upper bound on either Program canvas raster dimension.
@@ -305,6 +321,65 @@ impl GopFrameCache {
         self.entries.contains_key(&key)
     }
 
+    /// The nearest cached frame of one source within `span`, and its sample.
+    ///
+    /// Only the same physical source, preview scale, decoder implementation and
+    /// colour interpretation qualify, so a temporary picture can never mix a
+    /// revision, a proxy identity or another raster tier. Ties prefer the frame
+    /// before the target, which is the direction a scrub came from.
+    pub fn lookup_nearest(
+        &mut self,
+        source: &SourceIdentity,
+        preview_scale: Rational,
+        target: Rational,
+        span: Rational,
+    ) -> Option<(FrameData, Rational)> {
+        let mut best: Option<(GopFrameKey, Rational)> = None;
+        for key in self.entries.keys() {
+            if &key.source != source || key.preview_scale != preview_scale {
+                continue;
+            }
+            let distance = if key.source_sample_time.cmp_to(&target)
+                == std::cmp::Ordering::Less
+            {
+                target.sub(&key.source_sample_time)
+            } else {
+                key.source_sample_time.sub(&target)
+            };
+            if distance.cmp_to(&span) == std::cmp::Ordering::Greater {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((best_key, best_distance)) => {
+                    let best_before = best_key
+                        .source_sample_time
+                        .cmp_to(&target)
+                        != std::cmp::Ordering::Greater;
+                    let candidate_before = key.source_sample_time.cmp_to(&target)
+                        != std::cmp::Ordering::Greater;
+                    match distance.cmp_to(best_distance) {
+                        std::cmp::Ordering::Less => true,
+                        std::cmp::Ordering::Equal => {
+                            candidate_before && !best_before
+                        }
+                        std::cmp::Ordering::Greater => false,
+                    }
+                }
+            };
+            if better {
+                best = Some((key.clone(), distance));
+            }
+        }
+        let (key, _) = best?;
+        let frame = self.entries.get(&key)?.frame.clone();
+        self.order.retain(|existing| existing != &key);
+        self.order.push_back(key.clone());
+        self.hits += 1;
+        let sample = key.source_sample_time;
+        Some((frame, sample))
+    }
+
     /// Drop every frame of one source (a revision or decode-source change).
     pub fn discard_source(&mut self, source: &SourceIdentity) {
         let stale: Vec<GopFrameKey> = self
@@ -382,6 +457,9 @@ struct DecodeContextIdentity {
     offset_num: i64,
     offset_den: i64,
     prewarm: bool,
+    /// A scrub's temporary-picture lane. A keyframe-only read disturbs its
+    /// cursor, so it must never share one with the exact sequential walk.
+    approximate: bool,
 }
 
 fn decode_context(
@@ -389,12 +467,22 @@ fn decode_context(
     program_time: Rational,
     prewarm: bool,
 ) -> DecodeContextIdentity {
+    decode_context_lane(layer, program_time, prewarm, false)
+}
+
+fn decode_context_lane(
+    layer: &VideoLayerDemand,
+    program_time: Rational,
+    prewarm: bool,
+    approximate: bool,
+) -> DecodeContextIdentity {
     let offset = layer.source_time.sub(&program_time);
     DecodeContextIdentity {
         source: layer.source_identity(),
         offset_num: offset.num,
         offset_den: offset.den,
         prewarm,
+        approximate,
     }
 }
 
@@ -433,6 +521,14 @@ pub struct VideoDemand {
     /// to the demand identity so a completed frame composed at another tier
     /// can never be promoted into this demand.
     pub preview_scale: Rational,
+    /// Whether a layer whose exact sample is not already decoded may answer
+    /// with the nearest cached source frame (or the keyframe lane) instead.
+    ///
+    /// Only a continuous scrub sets this. The delivered frame then reports
+    /// `exact = false`, keeps the real Program time of the demand and the real
+    /// source PTS of the frame it used, and can never promote into an exact
+    /// demand.
+    pub approximate: bool,
 }
 
 impl VideoDemand {
@@ -1153,6 +1249,8 @@ pub enum Delivery {
     Frame {
         serial: i64,
         promoted: bool,
+        /// Whether every video layer is the exact Program sample of this demand.
+        exact: bool,
         presentation: Rational,
         width: u32,
         height: u32,
@@ -1212,11 +1310,15 @@ struct SpeculativeSlot {
     demand: VideoDemand,
     frame: FrameData,
     kind: TaskKind,
+    /// Whether the completed picture is the exact sample of its own demand. A
+    /// temporary scrub picture can never be promoted as an exact frame.
+    exact: bool,
 }
 
 struct State {
     authoritative: Option<Task>,
-    lookahead: Option<Task>,
+    /// Queued same-source future frames, nearest first.
+    lookahead: VecDeque<Task>,
     prewarm: Option<Task>,
     prewarm_following: Option<Task>,
     slots: Vec<SpeculativeSlot>,
@@ -1225,9 +1327,9 @@ struct State {
     latest_serial: i64,
     lookahead_token: u64,
     prewarm_token: u64,
-    /// Last issued lookahead target; keeps a completed slot promotable after
+    /// Last issued lookahead window; keeps a completed slot promotable after
     /// the worker has taken (and finished) the queued task.
-    lookahead_demand: Option<VideoDemand>,
+    lookahead_demands: Vec<VideoDemand>,
     /// Last issued prewarm target; survives steady authoritative submits and
     /// the worker taking the task.
     prewarm_demand: Option<VideoDemand>,
@@ -1245,7 +1347,7 @@ impl State {
     fn new() -> Self {
         State {
             authoritative: None,
-            lookahead: None,
+            lookahead: VecDeque::new(),
             prewarm: None,
             prewarm_following: None,
             slots: Vec::new(),
@@ -1254,7 +1356,7 @@ impl State {
             latest_serial: 0,
             lookahead_token: 0,
             prewarm_token: 0,
-            lookahead_demand: None,
+            lookahead_demands: Vec::new(),
             prewarm_demand: None,
             prewarm_following_demand: None,
             prewarm_authority: false,
@@ -1280,7 +1382,7 @@ impl State {
         // bounded best-effort future decode that must survive the steady
         // authoritative frames until its exact demand arrives, it is replaced
         // or it is cancelled.
-        self.lookahead = None;
+        self.lookahead.clear();
         self.lookahead_token += 1;
         self.authoritative = Some(Task {
             demand,
@@ -1298,11 +1400,12 @@ impl State {
         if self.closed || demand.generation <= self.cancel_below {
             return None;
         }
-        let frame = self.take_promotable(&demand)?;
+        let (frame, exact) = self.take_promotable(&demand)?;
         self.inline_promotion = Some(serial);
         Some(Delivery::Frame {
             serial,
             promoted: true,
+            exact,
             presentation: frame.presentation,
             width: frame.width,
             height: frame.height,
@@ -1324,20 +1427,35 @@ impl State {
         self.submit_ready(demand, serial)
     }
 
-    fn prefetch(&mut self, demand: VideoDemand, serial: i64) {
+    /// Replace the bounded same-source lookahead window.
+    ///
+    /// The Program owns which future demands are legal and in what order; this
+    /// owner only bounds the count, drops duplicates and never invents a
+    /// neighbour. An empty window clears the queued frames and their slots.
+    fn prefetch(&mut self, demands: Vec<VideoDemand>, serial: i64) {
         if self.closed || serial != self.latest_serial {
             return;
         }
         self.lookahead_token += 1;
-        self.lookahead_demand = Some(demand.clone());
-        self.lookahead = Some(Task {
-            demand,
-            serial,
-            token: self.lookahead_token,
-            kind: TaskKind::Lookahead,
-            must_finish: false,
-        });
-        // A replaced lookahead invalidates a completed slot for the old target
+        self.lookahead.clear();
+        self.lookahead_demands.clear();
+        for demand in demands {
+            if self.lookahead_demands.len() >= MAX_LOOKAHEAD_FRAMES {
+                break;
+            }
+            if self.lookahead_demands.contains(&demand) {
+                continue;
+            }
+            self.lookahead_demands.push(demand.clone());
+            self.lookahead.push_back(Task {
+                demand,
+                serial,
+                token: self.lookahead_token,
+                kind: TaskKind::Lookahead,
+                must_finish: false,
+            });
+        }
+        // A replaced window invalidates a completed slot for an old target
         // before it could ever be promoted; a prewarm slot is untouched.
         self.prune_slots();
     }
@@ -1380,15 +1498,26 @@ impl State {
         self.prune_slots();
     }
 
+    /// Invalidate the same-source lookahead target and its completed slot.
+    fn drop_lookahead(&mut self) {
+        self.lookahead.clear();
+        self.lookahead_demands.clear();
+        self.lookahead_token += 1;
+        self.prune_slots();
+    }
+
     fn cancel(&mut self, generation: i64) {
         if generation > self.cancel_below {
             self.cancel_below = generation;
         }
-        if let Some(task) = &self.lookahead {
-            if task.demand.generation <= self.cancel_below {
-                self.lookahead = None;
-                self.lookahead_token += 1;
-            }
+        if self
+            .lookahead
+            .iter()
+            .any(|task| task.demand.generation <= self.cancel_below)
+        {
+            self.lookahead
+                .retain(|task| task.demand.generation > self.cancel_below);
+            self.lookahead_token += 1;
         }
         if let Some(task) = &self.prewarm {
             if task.demand.generation <= self.cancel_below {
@@ -1396,13 +1525,8 @@ impl State {
                 self.prewarm_token += 1;
             }
         }
-        if self
-            .lookahead_demand
-            .as_ref()
-            .is_some_and(|demand| demand.generation <= self.cancel_below)
-        {
-            self.lookahead_demand = None;
-        }
+        self.lookahead_demands
+            .retain(|demand| demand.generation > self.cancel_below);
         if self
             .prewarm_demand
             .as_ref()
@@ -1430,10 +1554,10 @@ impl State {
         self.closed = true;
         self.inline_promotion = None;
         self.authoritative = None;
-        self.lookahead = None;
+        self.lookahead.clear();
         self.prewarm = None;
         self.prewarm_following = None;
-        self.lookahead_demand = None;
+        self.lookahead_demands.clear();
         self.prewarm_demand = None;
         self.prewarm_following_demand = None;
         self.slots.clear();
@@ -1465,13 +1589,15 @@ impl State {
         self.deliveries.push_back(delivery);
     }
 
-    fn take_promotable(&mut self, demand: &VideoDemand) -> Option<FrameData> {
+    fn take_promotable(&mut self, demand: &VideoDemand) -> Option<(FrameData, bool)> {
         let index = self.slots.iter().position(|slot| &slot.demand == demand)?;
         let slot = self.slots.remove(index);
-        if slot.kind == TaskKind::Prewarm {
+        // Only an exact cut prewarm counts as a promoted prewarm: a temporary
+        // scrub picture is not the frame the cut was prepared for.
+        if slot.kind == TaskKind::Prewarm && slot.exact {
             self.promoted_prewarms += 1;
         }
-        Some(slot.frame)
+        Some((slot.frame, slot.exact))
     }
 
     #[cfg(test)]
@@ -1483,14 +1609,14 @@ impl State {
         } else {
             TaskKind::Lookahead
         };
-        self.insert_slot(demand, frame, kind);
+        self.insert_slot(demand, frame, kind, true);
     }
 
     /// Validate a completed speculative task and insert its frame under the
     /// same state lock.  Once `prewarm(None)`, a replacement, `cancel` or
     /// `close` has completed, a previously in-flight result can no longer be
     /// inserted or later promoted.
-    fn store_speculative_if_current(&mut self, task: &Task, frame: FrameData) {
+    fn store_speculative_if_current(&mut self, task: &Task, frame: FrameData, exact: bool) {
         if self.closed || task.demand.generation <= self.cancel_below {
             return;
         }
@@ -1504,10 +1630,16 @@ impl State {
         if !valid {
             return;
         }
-        self.insert_slot(task.demand.clone(), frame, task.kind);
+        self.insert_slot(task.demand.clone(), frame, task.kind, exact);
     }
 
-    fn insert_slot(&mut self, demand: VideoDemand, frame: FrameData, kind: TaskKind) {
+    fn insert_slot(
+        &mut self,
+        demand: VideoDemand,
+        frame: FrameData,
+        kind: TaskKind,
+        exact: bool,
+    ) {
         if self.closed || frame.byte_len() > MAX_SPECULATIVE_BYTES {
             return;
         }
@@ -1516,7 +1648,12 @@ impl State {
         } else if self.slots.len() >= MAX_SPECULATIVE_SLOTS {
             self.slots.remove(0);
         }
-        self.slots.push(SpeculativeSlot { demand, frame, kind });
+        self.slots.push(SpeculativeSlot {
+            demand,
+            frame,
+            kind,
+            exact,
+        });
         let mut total: usize = self.slots.iter().map(|slot| slot.frame.byte_len()).sum();
         while total > MAX_SPECULATIVE_TOTAL_BYTES && self.slots.len() > 1 {
             let dropped = self.slots.remove(0);
@@ -1533,7 +1670,7 @@ impl State {
     /// cut target must not discard that frame before the worker can promote
     /// it.  A superseded generation (<= cancel floor) never keeps a slot.
     fn prune_slots(&mut self) {
-        let lookahead = self.lookahead_demand.clone();
+        let lookahead = self.lookahead_demands.clone();
         let prewarm_following = self.prewarm_following_demand.clone();
         let prewarm = self.prewarm_demand.clone();
         let authoritative = self
@@ -1542,7 +1679,7 @@ impl State {
             .filter(|task| task.demand.generation > self.cancel_below)
             .map(|task| task.demand.clone());
         self.slots.retain(|slot| {
-            lookahead.as_ref() == Some(&slot.demand)
+            lookahead.contains(&slot.demand)
                 || prewarm.as_ref() == Some(&slot.demand)
                 || prewarm_following.as_ref() == Some(&slot.demand)
                 || authoritative.as_ref() == Some(&slot.demand)
@@ -1551,8 +1688,12 @@ impl State {
 
     fn speculative_source_identities(&self) -> Vec<DecodeContextIdentity> {
         let mut identities = Vec::new();
+        for demand in &self.lookahead_demands {
+            identities.extend(demand.layers.iter().map(|layer| {
+                decode_context(layer, demand.program_time, false)
+            }));
+        }
         for (demand, prewarm) in [
-            (&self.lookahead_demand, false),
             (&self.prewarm_demand, true),
             (&self.prewarm_following_demand, true),
         ] {
@@ -1657,10 +1798,10 @@ impl VideoExecutor {
         ready
     }
 
-    pub fn prefetch(&self, demand: VideoDemand, serial: i64) {
+    pub fn prefetch(&self, demands: Vec<VideoDemand>, serial: i64) {
         {
             let mut state = self.shared.state.lock().unwrap();
-            state.prefetch(demand, serial);
+            state.prefetch(demands, serial);
         }
         self.shared.condvar.notify_all();
     }
@@ -1709,18 +1850,75 @@ impl VideoExecutor {
     /// Block until the next delivery is ready, releasing the Python GIL while
     /// waiting.  Returns `None` only after `close`.
     pub fn run_next(&self, py: Python<'_>) -> Option<Delivery> {
-        py.detach(|| {
+        py.detach(|| self.next_delivery(None))
+    }
+
+    /// Block at most `timeout` for the next delivery, releasing the GIL.
+    ///
+    /// ``None`` means "no delivery yet" *or* "closed"; the caller
+    /// distinguishes them with :meth:`is_closed`.  The wait ends on the same
+    /// condition variable the executor already notifies, so a delivery still
+    /// wakes the reader immediately; the timeout only bounds how long a host
+    /// that has its own pending work can sleep before it looks at it again.
+    pub fn run_next_timeout(
+        &self,
+        py: Python<'_>,
+        timeout: std::time::Duration,
+    ) -> Option<Delivery> {
+        py.detach(|| self.next_delivery(Some(timeout)))
+    }
+
+    /// Wake a waiting reader without changing any executor state.
+    ///
+    /// The host publishes its own work on its side of the boundary; this only
+    /// ends the bounded wait so that work is picked up promptly.  It never
+    /// cancels, replaces or reorders a decode task.
+    pub fn wake(&self) {
+        let _guard = self.shared.state.lock().unwrap();
+        self.shared.condvar.notify_all();
+    }
+
+    /// Drop the retained same-source lookahead target and its completed slot.
+    ///
+    /// A replacement lookahead is resolved and encoded on the host side, so the
+    /// slot of the target it replaces must be invalidated now rather than when
+    /// the replacement reaches the executor.  The authoritative demand, the cut
+    /// prewarm and the queued task of either lane are untouched.
+    pub fn drop_lookahead(&self) {
+        {
             let mut state = self.shared.state.lock().unwrap();
-            loop {
-                if let Some(delivery) = state.deliveries.pop_front() {
-                    return Some(delivery);
-                }
-                if state.closed {
-                    return None;
-                }
-                state = self.shared.condvar.wait(state).unwrap();
+            state.drop_lookahead();
+        }
+        self.shared.condvar.notify_all();
+    }
+
+    fn next_delivery(&self, timeout: Option<std::time::Duration>) -> Option<Delivery> {
+        let mut state = self.shared.state.lock().unwrap();
+        let mut remaining = timeout;
+        loop {
+            if let Some(delivery) = state.deliveries.pop_front() {
+                return Some(delivery);
             }
-        })
+            if state.closed {
+                return None;
+            }
+            match remaining {
+                None => {
+                    state = self.shared.condvar.wait(state).unwrap();
+                }
+                Some(budget) => {
+                    let waited = self.shared.condvar.wait_timeout(state, budget).unwrap();
+                    state = waited.0;
+                    if waited.1.timed_out() {
+                        return state.deliveries.pop_front();
+                    }
+                    // A notify without a delivery (a submission, a cancel or a
+                    // host wake) ends the bounded wait too: the caller then
+                    // looks at its own pending work before waiting again.
+                    return state.deliveries.pop_front();
+                }
+            }
+        }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -1886,8 +2084,11 @@ fn requeue_speculative(shared: &Shared, task: Task) {
     }
     match task.kind {
         TaskKind::Lookahead => {
-            if task.token == state.lookahead_token && task.serial == state.latest_serial {
-                state.lookahead = Some(task);
+            if task.token == state.lookahead_token
+                && task.serial == state.latest_serial
+                && state.lookahead_demands.contains(&task.demand)
+            {
+                state.lookahead.push_front(task);
             }
         }
         TaskKind::Prewarm => {
@@ -1910,7 +2111,7 @@ enum Work {
     /// clear cannot discard the matching slot between selection and promotion.
     Authoritative {
         task: Task,
-        promoted: Option<FrameData>,
+        promoted: Option<(FrameData, bool)>,
     },
     /// Its exact frame was delivered by submit; only cursor adoption remains.
     InlinePromoted(Task),
@@ -1957,7 +2158,8 @@ fn next_work(shared: &Shared) -> Option<Work> {
         if let Some(task) = state.prewarm_following.take() {
             return Some(Work::Speculative(task));
         }
-        if let Some(task) = state.lookahead.take() {
+        if !state.lookahead.is_empty() {
+            let task = state.lookahead.remove(0).expect("checked non-empty");
             return Some(Work::Speculative(task));
         }
         state = shared.condvar.wait(state).unwrap();
@@ -2049,13 +2251,17 @@ fn worker_loop(shared: Arc<Shared>) {
                 continue;
             }
             Work::Authoritative { task, promoted } => {
-                if let Some(frame) = promoted {
+                if let Some((frame, exact)) = promoted {
                     adopt_prewarm_sessions(&mut sessions, &mut order, &task.demand);
                     push_delivery(
                         &shared,
                         Delivery::Frame {
                             serial: task.serial,
                             promoted: true,
+                            // A prepared speculative frame carries its own
+                            // exactness: a temporary scrub picture stays
+                            // temporary even when it was prepared in advance.
+                            exact,
                             presentation: frame.presentation,
                             width: frame.width,
                             height: frame.height,
@@ -2093,13 +2299,14 @@ fn worker_loop(shared: Arc<Shared>) {
             &task,
             &mut accumulator,
         ) {
-            Ok(frame) => {
+            Ok((frame, exact)) => {
                 if task.kind.is_authoritative() {
                     push_delivery(
                         &shared,
                         Delivery::Frame {
                             serial: task.serial,
                             promoted: false,
+                            exact,
                             presentation: frame.presentation,
                             width: frame.width,
                             height: frame.height,
@@ -2119,7 +2326,7 @@ fn worker_loop(shared: Arc<Shared>) {
                         .state
                         .lock()
                         .unwrap()
-                        .store_speculative_if_current(&task, frame);
+                        .store_speculative_if_current(&task, frame, exact);
                 }
             }
             Err(DecodeError::Cancelled) => {
@@ -2278,7 +2485,7 @@ fn decode_task(
     frame_cache: &mut GopFrameCache,
     task: &Task,
     accumulator: &mut Vec<f64>,
-) -> Result<FrameData, DecodeError> {
+) -> Result<(FrameData, bool), DecodeError> {
     // Composition and every layer decode poll the same supersede/close
     // predicate so a large frame cannot monopolise the worker.
     let composition_cancel = || {
@@ -2287,16 +2494,30 @@ fn decode_task(
     let mut compositor_layers: Vec<CompositorLayer> =
         Vec::with_capacity(task.demand.layers.len());
     let mut presentation: Option<Rational> = None;
+    let mut all_exact = true;
+    // The prepared path (a scrub's first demand) runs on the prewarm lane to
+    // keep its completed frame promotable, but it is still an authoritative
+    // scrub demand: it may answer with a temporary picture.
+    let approximate = task.demand.approximate
+        && (task.kind.is_authoritative() || task.must_finish);
     let task_contexts: Vec<_> = task.demand.layers.iter().map(|layer| {
-        decode_context(layer, task.demand.program_time, task.kind == TaskKind::Prewarm)
+        decode_context_lane(
+            layer,
+            task.demand.program_time,
+            task.kind == TaskKind::Prewarm,
+            approximate,
+        )
     }).collect();
     for layer in &task.demand.layers {
         let contribution = &layer.contribution;
         if contribution.binding_kind.is_empty() {
             return Err(DecodeError::BindingMissing);
         }
-        let identity = decode_context(
-            layer, task.demand.program_time, task.kind == TaskKind::Prewarm,
+        let identity = decode_context_lane(
+            layer,
+            task.demand.program_time,
+            task.kind == TaskKind::Prewarm,
+            approximate,
         );
         // The key names the exact demanded source sample time: the session's
         // selection rule (largest PTS <= target, first frame when the target is
@@ -2316,50 +2537,113 @@ fn decode_task(
             return Err(DecodeError::Cancelled);
         }
         let cached = frame_cache.lookup(&cache_key);
+        // Only the two temporary-picture branches below may mark a layer as
+        // not exact; a cache hit and the ordinary decode are the demanded
+        // sample by construction.
+        let mut layer_exact = true;
         let decode_result = match cached {
             Some(frame) => frame,
             None => {
-                ensure_session(
-                    shared, sessions, order, contribution, &identity, &task_contexts,
-                )?;
-                shared.cancel_flag.store(false, Ordering::SeqCst);
-                // Reset the previous interrupt before a new decode: only a
-                // cancel that arrives after this point may abort it.
-                let session = sessions
-                    .get_mut(&identity)
-                    .expect("session inserted above");
-                session.set_output_scale(task.demand.preview_scale)?;
-                let stage_before = session.stage_nanos();
-                let seek_before = session.seek_count();
-                let decoded = session.decode_native(
-                    layer.sample_time,
-                    task.demand.generation,
-                    &mut || composition_cancel(),
-                )?;
-                let decoded = FrameData {
-                    presentation: decoded.presentation,
-                    width: decoded.width,
-                    height: decoded.height,
-                    line_size: decoded.line_size,
-                    payload: decoded.payload,
+                // A continuous scrub may answer with the nearest cached source
+                // frame of the same physical source and raster tier. The frame
+                // keeps its own real PTS; it is reported as not exact so the
+                // exact demand after the release always replaces it.
+                let borrowed = if approximate {
+                    frame_cache.lookup_nearest(
+                        &cache_key.source,
+                        task.demand.preview_scale,
+                        layer.sample_time,
+                        approximate_sample_span(),
+                    )
+                } else {
+                    None
                 };
-                let stage_after = session.stage_nanos();
-                accumulate_stage(&shared, &stage_before, &stage_after);
-                let seeks = session.seek_count().saturating_sub(seek_before);
-                if seeks > 0 {
-                    shared
-                        .seek_count
-                        .fetch_add(seeks as u64, Ordering::SeqCst);
+                let borrowed = borrowed.filter(|_| !composition_cancel());
+                if let Some((frame, sample)) = borrowed {
+                    // Exact only when the borrowed sample really is the
+                    // demanded one (the exact lookup above already missed, but
+                    // a nearby keyframe may still be the exact frame).
+                    layer_exact = sample == layer.sample_time;
+                    frame
+                } else {
+                    ensure_session(
+                        shared,
+                        sessions,
+                        order,
+                        contribution,
+                        &identity,
+                        &task_contexts,
+                    )?;
+                    shared.cancel_flag.store(false, Ordering::SeqCst);
+                    // Reset the previous interrupt before a new decode: only a
+                    // cancel that arrives after this point may abort it.
+                    let session = sessions
+                        .get_mut(&identity)
+                        .expect("session inserted above");
+                    session.set_output_scale(task.demand.preview_scale)?;
+                    let stage_before = session.stage_nanos();
+                    let seek_before = session.seek_count();
+                    if approximate {
+                        // One keyframe read: the cheapest picture that still
+                        // belongs to this source at roughly this time. It runs
+                        // on its own lane so the exact sequential walk of the
+                        // same file keeps its cursor.
+                        let decoded = session.decode_keyframe_native(layer.sample_time)?;
+                        // The keyframe read is only reported as exact when the
+                        // keyframe is the demanded sample itself.
+                        layer_exact = decoded.presentation == layer.sample_time;
+                        let decoded = FrameData {
+                            presentation: decoded.presentation,
+                            width: decoded.width,
+                            height: decoded.height,
+                            line_size: decoded.line_size,
+                            payload: decoded.payload,
+                        };
+                        let stage_after = session.stage_nanos();
+                        accumulate_stage(&shared, &stage_before, &stage_after);
+                        let seeks = session.seek_count().saturating_sub(seek_before);
+                        if seeks > 0 {
+                            shared
+                                .seek_count
+                                .fetch_add(seeks as u64, Ordering::SeqCst);
+                        }
+                        decoded
+                    } else {
+                        let decoded = session.decode_native(
+                            layer.sample_time,
+                            task.demand.generation,
+                            &mut || composition_cancel(),
+                        )?;
+                        let decoded = FrameData {
+                            presentation: decoded.presentation,
+                            width: decoded.width,
+                            height: decoded.height,
+                            line_size: decoded.line_size,
+                            payload: decoded.payload,
+                        };
+                        let stage_after = session.stage_nanos();
+                        accumulate_stage(&shared, &stage_before, &stage_after);
+                        let seeks = session.seek_count().saturating_sub(seek_before);
+                        if seeks > 0 {
+                            shared
+                                .seek_count
+                                .fetch_add(seeks as u64, Ordering::SeqCst);
+                        }
+                        if !composition_cancel() {
+                            // Only a result that still belongs to a live demand
+                            // may enter the cache: a superseded or cancelled
+                            // decode must never publish pixels for a demand
+                            // nobody asked for.
+                            frame_cache.store(cache_key, &decoded);
+                        }
+                        decoded
+                    }
                 }
-                if !composition_cancel() {
-                    // Only a result that still belongs to a live demand may
-                    // enter the cache: a superseded or cancelled decode must
-                    // never publish pixels for a demand nobody asked for.
-                    frame_cache.store(cache_key, &decoded);
-                }
-                decoded
             }
         };
+        if !layer_exact {
+            all_exact = false;
+        }
         if presentation.is_none() {
             presentation = Some(decode_result.presentation);
         }
@@ -2429,13 +2713,16 @@ fn decode_task(
         task.demand.preview_scale,
     )?;
     let line_size = output_width as usize * 3;
-    Ok(FrameData {
-        presentation: presentation.unwrap_or(task.demand.program_time),
-        width: output_width,
-        height: output_height,
-        line_size,
-        payload,
-    })
+    Ok((
+        FrameData {
+            presentation: presentation.unwrap_or(task.demand.program_time),
+            width: output_width,
+            height: output_height,
+            line_size,
+            payload,
+        },
+        all_exact,
+    ))
 }
 
 #[cfg(test)]
@@ -2491,6 +2778,7 @@ mod tests {
             timeline_id: "timeline".to_string(),
             program_time: Rational::new(timeline_num, 25),
             preview_scale: Rational::new(1, 1),
+            approximate: false,
         }
     }
 
@@ -2669,6 +2957,128 @@ mod tests {
     }
 
     #[test]
+    fn nearest_cached_frame_stays_inside_one_source_and_one_tier() {
+        let mut cache = GopFrameCache::new(DEFAULT_GOP_FRAME_CACHE_BYTES, 8);
+        let target = Rational::new(10, 25);
+        for sample in [8, 9, 12] {
+            let key = cache_key("a", 1, "proxy", sample);
+            assert!(cache.store(key, &frame(sample as u8)));
+        }
+        let hit = cache
+            .lookup_nearest(
+                &source("a", 1, "proxy"),
+                Rational::new(1, 1),
+                target.clone(),
+                approximate_sample_span(),
+            )
+            .expect("a nearby frame of the same source and tier");
+        assert_eq!(hit.1, Rational::new(9, 25));
+        assert_eq!(hit.0.payload, vec![9, 9, 9]);
+        // Another revision, decode source or raster tier never qualifies.
+        assert!(cache
+            .lookup_nearest(
+                &source("a", 2, "proxy"),
+                Rational::new(1, 1),
+                target.clone(),
+                approximate_sample_span(),
+            )
+            .is_none());
+        assert!(cache
+            .lookup_nearest(
+                &source("a", 1, "original"),
+                Rational::new(1, 1),
+                target.clone(),
+                approximate_sample_span(),
+            )
+            .is_none());
+        assert!(cache
+            .lookup_nearest(
+                &source("a", 1, "proxy"),
+                Rational::new(1, 2),
+                target.clone(),
+                approximate_sample_span(),
+            )
+            .is_none());
+        // Outside the span nothing may be borrowed either.
+        assert!(cache
+            .lookup_nearest(
+                &source("a", 1, "proxy"),
+                Rational::new(1, 1),
+                Rational::new(10, 1),
+                approximate_sample_span(),
+            )
+            .is_none());
+    }
+
+    #[test]
+    fn an_approximate_demand_borrows_a_nearby_frame_and_reports_not_exact() {
+        let shared = shared_state();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/media/preview_25fps.mp4");
+        let mut video = (*contribution("a", 1)).clone();
+        video.media_path = path.to_str().unwrap().to_string();
+        video.format_stream_id = None;
+        let video = Arc::new(video);
+        let mut sessions = HashMap::new();
+        let mut order = VecDeque::new();
+        let mut scratch = Vec::new();
+        let mut cache = GopFrameCache::new(DEFAULT_GOP_FRAME_CACHE_BYTES, 8);
+
+        // Decode one exact source frame and cache it under its own key.
+        let mut exact = demand(1, "a", 5);
+        exact.layers[0].contribution = Arc::clone(&video);
+        let task = {
+            let mut state = shared.state.lock().unwrap();
+            state.submit(exact.clone(), 1);
+            state.authoritative.take().unwrap()
+        };
+        let (decoded, exact_flag) = decode_task(
+            &shared, &mut sessions, &mut order, &mut cache, &task, &mut scratch,
+        )
+        .expect("exact frame");
+        assert!(exact_flag);
+        let key = GopFrameKey::new(
+            exact.layers[0].source_identity(),
+            exact.layers[0].sample_time.clone(),
+            exact.preview_scale.clone(),
+        );
+        assert!(cache.store(key, &decoded));
+
+        // A scrub demand two frames later borrows it instead of decoding and
+        // reports the frame as not exact, keeping its own Program time.
+        let mut scrub = demand(2, "a", 7);
+        scrub.layers[0].contribution = Arc::clone(&video);
+        scrub.approximate = true;
+        let task = {
+            let mut state = shared.state.lock().unwrap();
+            state.submit(scrub.clone(), 2);
+            state.authoritative.take().unwrap()
+        };
+        let (borrowed, borrowed_exact) = decode_task(
+            &shared, &mut sessions, &mut order, &mut cache, &task, &mut scratch,
+        )
+        .expect("temporary scrub picture");
+        assert!(!borrowed_exact);
+        assert_eq!(borrowed.presentation, exact.layers[0].sample_time);
+        assert_eq!(borrowed.payload, decoded.payload);
+        assert_eq!(task.demand.program_time, Rational::new(7, 25));
+
+        // An exact demand for the same Program time never reports inexact.
+        let mut strict = demand(3, "a", 7);
+        strict.layers[0].contribution = Arc::clone(&video);
+        let task = {
+            let mut state = shared.state.lock().unwrap();
+            state.submit(strict, 3);
+            state.authoritative.take().unwrap()
+        };
+        let (_, strict_exact) = decode_task(
+            &shared, &mut sessions, &mut order, &mut cache, &task, &mut scratch,
+        )
+        .expect("exact frame at the same time");
+        assert!(strict_exact);
+    }
+
+    #[test]
     fn cursor_identity_shares_equal_offsets_but_isolates_prewarm() {
         let first = layer("a", 0);
         let mut second = layer("a", 1);
@@ -2721,9 +3131,10 @@ mod tests {
                 state.authoritative.take().unwrap()
             };
             let mut cache = GopFrameCache::new(DEFAULT_GOP_FRAME_CACHE_BYTES, 8);
-            let output = decode_task(
+            let (output, exact) = decode_task(
                 &shared, &mut sessions, &mut order, &mut cache, &task, &mut scratch,
             ).expect("multi-layer frame");
+            assert!(exact);
             assert_eq!(output.payload.len(), 100 * 40 * 3);
             assert_eq!(sessions.len(), 2);
             for sample in &task.demand.layers {
@@ -2800,24 +3211,50 @@ mod tests {
     fn submit_invalidates_a_queued_lookahead_but_keeps_prewarm() {
         let mut state = State::new();
         state.submit(demand(1, "a", 0), 1);
-        state.prefetch(demand(1, "a", 1), 1);
+        state.prefetch(vec![demand(1, "a", 1)], 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
-        assert!(state.lookahead.is_some());
+        assert!(!state.lookahead.is_empty());
         assert!(state.prewarm.is_some());
         state.submit(demand(1, "a", 0), 2);
-        assert!(state.lookahead.is_none());
+        assert!(state.lookahead.is_empty());
         assert!(state.prewarm.is_some());
         assert_eq!(state.latest_serial, 2);
+    }
+
+    #[test]
+    fn lookahead_window_is_ordered_bounded_and_deduplicated() {
+        let mut state = State::new();
+        state.submit(demand(1, "a", 0), 1);
+        let window: Vec<VideoDemand> = (1..=(MAX_LOOKAHEAD_FRAMES as i64 + 3))
+            .map(|offset| demand(1, "a", offset))
+            .collect();
+        state.prefetch(window.clone(), 1);
+        assert_eq!(state.lookahead.len(), MAX_LOOKAHEAD_FRAMES);
+        assert_eq!(state.lookahead_demands.len(), MAX_LOOKAHEAD_FRAMES);
+        // Nearest first: the Program order is preserved, not re-sorted.
+        assert_eq!(state.lookahead.front().unwrap().demand.program_time,
+                   window[0].program_time);
+        // A duplicate in the window is not queued twice.
+        state.prefetch(
+            vec![window[0].clone(), window[0].clone(), window[1].clone()],
+            1,
+        );
+        assert_eq!(state.lookahead.len(), 2);
+        assert_eq!(state.lookahead_demands.len(), 2);
+        // An empty window clears both the queue and the promotable demands.
+        state.prefetch(Vec::new(), 1);
+        assert!(state.lookahead.is_empty());
+        assert!(state.lookahead_demands.is_empty());
     }
 
     #[test]
     fn prefetch_requires_the_live_serial() {
         let mut state = State::new();
         state.submit(demand(1, "a", 0), 1);
-        state.prefetch(demand(1, "a", 1), 0);
-        assert!(state.lookahead.is_none());
-        state.prefetch(demand(1, "a", 1), 1);
-        assert!(state.lookahead.is_some());
+        state.prefetch(vec![demand(1, "a", 1)], 0);
+        assert!(state.lookahead.is_empty());
+        state.prefetch(vec![demand(1, "a", 1)], 1);
+        assert!(!state.lookahead.is_empty());
     }
 
     #[test]
@@ -2850,12 +3287,12 @@ mod tests {
     fn cancel_drops_speculation_at_or_below_the_floor() {
         let mut state = State::new();
         state.submit(demand(3, "a", 0), 1);
-        state.prefetch(demand(3, "a", 1), 1);
+        state.prefetch(vec![demand(3, "a", 1)], 1);
         state.set_prewarm(Some(demand(3, "b", 50)));
         state.store_speculative(demand(3, "a", 1), frame(1));
         state.store_speculative(demand(3, "b", 50), frame(2));
         state.cancel(3);
-        assert!(state.lookahead.is_none());
+        assert!(state.lookahead.is_empty());
         assert!(state.prewarm.is_none());
         assert!(state.slots.is_empty());
         assert_eq!(state.cancel_below, 3);
@@ -2865,7 +3302,7 @@ mod tests {
     fn close_clears_all_pending_work() {
         let mut state = State::new();
         state.submit(demand(1, "a", 0), 1);
-        state.prefetch(demand(1, "a", 1), 1);
+        state.prefetch(vec![demand(1, "a", 1)], 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
         state.store_speculative(demand(1, "a", 1), frame(1));
         state.push(Delivery::Finished {
@@ -2875,7 +3312,7 @@ mod tests {
         state.close();
         assert!(state.closed);
         assert!(state.authoritative.is_none());
-        assert!(state.lookahead.is_none());
+        assert!(state.lookahead.is_empty());
         assert!(state.prewarm.is_none());
         assert!(state.slots.is_empty());
         assert!(state.deliveries.is_empty());
@@ -2909,6 +3346,7 @@ mod tests {
             state.push(Delivery::Frame {
                 serial,
                 promoted: false,
+                exact: true,
                 presentation: Rational::new(0, 1),
                 width: 2,
                 height: 2,
@@ -2973,12 +3411,32 @@ mod tests {
     }
 
     #[test]
+    fn a_temporary_scrub_slot_is_promoted_as_not_exact() {
+        let mut state = State::new();
+        let mut scrub = demand(1, "a", 1);
+        scrub.approximate = true;
+        let mut other = demand(1, "a", 1);
+        other.approximate = true;
+        state.insert_slot(other.clone(), frame(3), TaskKind::Lookahead, false);
+        // Promotion finds the frame, but the delivery must say it is not exact.
+        let delivery = state
+            .submit_ready(other.clone(), 1)
+            .expect("prepared temporary picture");
+        match delivery {
+            Delivery::Frame { exact, .. } => assert!(!exact),
+            _ => panic!("expected a frame delivery"),
+        }
+        assert!(state.slots.is_empty());
+    }
+
+    #[test]
     fn promotion_takes_only_an_exact_match() {
         let mut state = State::new();
         state.store_speculative(demand(1, "a", 1), frame(9));
         assert!(state.take_promotable(&demand(1, "a", 2)).is_none());
         assert_eq!(state.slots.len(), 1);
-        let promoted = state.take_promotable(&demand(1, "a", 1)).expect("promote");
+        let (promoted, exact) = state.take_promotable(&demand(1, "a", 1)).expect("promote");
+        assert!(exact);
         assert_eq!(promoted.payload, vec![9, 9, 9]);
         assert!(state.slots.is_empty());
     }
@@ -2997,7 +3455,8 @@ mod tests {
         diff_rev.layers[0].contribution = contribution("a", 2);
         assert!(state.take_promotable(&diff_rev).is_none());
 
-        let promoted = state.take_promotable(&target).expect("promoted");
+        let (promoted, exact) = state.take_promotable(&target).expect("promoted");
+        assert!(exact);
         assert_eq!(promoted.payload, vec![42, 42, 42]);
         assert!(state.slots.is_empty());
     }
@@ -3018,7 +3477,8 @@ mod tests {
         changed_par.layers[0].source_pixel_aspect = Rational::new(2, 1);
         assert!(state.take_promotable(&changed_par).is_none());
 
-        let promoted = state.take_promotable(&target).expect("promoted");
+        let (promoted, exact) = state.take_promotable(&target).expect("promoted");
+        assert!(exact);
         assert_eq!(promoted.payload, vec![7, 7, 7]);
     }
 
@@ -3058,7 +3518,7 @@ mod tests {
         state.set_prewarm(Some(demand(1, "b", 50)));
         state.store_speculative(demand(1, "b", 50), frame(1));
         state.store_speculative(demand(1, "c", 60), frame(2));
-        assert_eq!(state.slots.len(), MAX_SPECULATIVE_SLOTS);
+        assert!(state.slots.len() <= MAX_SPECULATIVE_SLOTS);
         // Replacing the prewarm target drops the slot that can no longer be
         // promoted, keeping the cache bounded across repeated hard cuts.
         state.set_prewarm(Some(demand(1, "d", 70)));
@@ -3079,11 +3539,11 @@ mod tests {
         let mut state = State::new();
         state.submit(demand(1, "a", 0), 1);
         state.store_speculative(demand(1, "a", 1), frame(1));
-        state.prefetch(demand(1, "a", 2), 1);
+        state.prefetch(vec![demand(1, "a", 2)], 1);
         assert!(state.slots.is_empty());
         // A repeated identical lookahead keeps the completed slot.
         state.store_speculative(demand(1, "a", 2), frame(2));
-        state.prefetch(demand(1, "a", 2), 1);
+        state.prefetch(vec![demand(1, "a", 2)], 1);
         assert_eq!(state.slots.len(), 1);
     }
 
@@ -3096,9 +3556,10 @@ mod tests {
         let task = state.prewarm.take().expect("prewarm");
         state.store_speculative(task.demand, frame(9));
         // A steady same-source lookahead must not prune the prewarm slot.
-        state.prefetch(demand(1, "a", 1), 1);
+        state.prefetch(vec![demand(1, "a", 1)], 1);
         assert_eq!(state.slots.len(), 1);
-        let promoted = state.take_promotable(&demand(1, "b", 50)).expect("promote");
+        let (promoted, exact) = state.take_promotable(&demand(1, "b", 50)).expect("promote");
+        assert!(exact);
         assert_eq!(promoted.payload, vec![9, 9, 9]);
         assert_eq!(state.promoted_prewarms, 1);
     }
@@ -3107,8 +3568,8 @@ mod tests {
     fn lookahead_promotion_does_not_count_as_a_cut_prewarm() {
         let mut state = State::new();
         state.submit(demand(1, "a", 0), 1);
-        state.prefetch(demand(1, "a", 1), 1);
-        let task = state.lookahead.take().expect("lookahead");
+        state.prefetch(vec![demand(1, "a", 1)], 1);
+        let task = state.lookahead.pop_front().expect("lookahead");
         state.store_speculative(task.demand, frame(4));
         assert!(state.take_promotable(&demand(1, "a", 1)).is_some());
         assert_eq!(state.promoted_prewarms, 0);
@@ -3210,7 +3671,7 @@ mod tests {
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
         state.set_prewarm(None);
-        state.store_speculative_if_current(&task, frame(9));
+        state.store_speculative_if_current(&task, frame(9), true);
         assert!(state.slots.is_empty());
         assert!(state.take_promotable(&demand(1, "b", 50)).is_none());
     }
@@ -3222,7 +3683,7 @@ mod tests {
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
         state.set_prewarm(Some(demand(1, "c", 60)));
-        state.store_speculative_if_current(&task, frame(9));
+        state.store_speculative_if_current(&task, frame(9), true);
         assert!(state.slots.is_empty());
         assert!(state.take_promotable(&demand(1, "b", 50)).is_none());
     }
@@ -3234,7 +3695,7 @@ mod tests {
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
         state.cancel(1);
-        state.store_speculative_if_current(&task, frame(9));
+        state.store_speculative_if_current(&task, frame(9), true);
         assert!(state.slots.is_empty());
 
         let mut state = State::new();
@@ -3242,7 +3703,7 @@ mod tests {
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
         state.close();
-        state.store_speculative_if_current(&task, frame(9));
+        state.store_speculative_if_current(&task, frame(9), true);
         assert!(state.slots.is_empty());
     }
 
@@ -3252,9 +3713,10 @@ mod tests {
         state.submit(demand(1, "a", 0), 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
-        state.store_speculative_if_current(&task, frame(7));
+        state.store_speculative_if_current(&task, frame(7), true);
         assert_eq!(state.slots.len(), 1);
-        let promoted = state.take_promotable(&demand(1, "b", 50)).expect("promote");
+        let (promoted, exact) = state.take_promotable(&demand(1, "b", 50)).expect("promote");
+        assert!(exact);
         assert_eq!(promoted.payload, vec![7, 7, 7]);
         assert_eq!(state.promoted_prewarms, 1);
     }
@@ -3263,11 +3725,11 @@ mod tests {
     fn replaced_lookahead_result_never_enters_the_slot() {
         let mut state = State::new();
         state.submit(demand(1, "a", 0), 1);
-        state.prefetch(demand(1, "a", 1), 1);
-        let task = state.lookahead.take().expect("lookahead");
+        state.prefetch(vec![demand(1, "a", 1)], 1);
+        let task = state.lookahead.pop_front().expect("lookahead");
         // A newer authoritative serial invalidates the in-flight lookahead.
         state.submit(demand(1, "a", 2), 2);
-        state.store_speculative_if_current(&task, frame(9));
+        state.store_speculative_if_current(&task, frame(9), true);
         assert!(state.slots.is_empty());
     }
 
@@ -3386,7 +3848,7 @@ mod tests {
         {
             let mut state = shared.state.lock().unwrap();
             state.submit(demand(1, "a", 0), 1);
-            state.prefetch(demand(1, "a", 1), 1);
+            state.prefetch(vec![demand(1, "a", 1)], 1);
             state.set_prewarm(Some(demand(1, "b", 50)));
         }
         assert!(matches!(
@@ -3425,7 +3887,7 @@ mod tests {
         state.submit(demand(1, "a", 0), 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
-        state.store_speculative_if_current(&task, frame(7));
+        state.store_speculative_if_current(&task, frame(7), true);
         assert_eq!(state.slots.len(), 1);
 
         // The matching V2 authoritative demand arrives, then the old cut
@@ -3436,7 +3898,8 @@ mod tests {
         // The frame is now owned by the pending authoritative demand and must
         // still promote.
         assert_eq!(state.slots.len(), 1);
-        let promoted = state.take_promotable(&demand(1, "b", 50)).expect("promote");
+        let (promoted, exact) = state.take_promotable(&demand(1, "b", 50)).expect("promote");
+        assert!(exact);
         assert_eq!(promoted.payload, vec![7, 7, 7]);
         assert_eq!(state.promoted_prewarms, 1);
     }
@@ -3531,14 +3994,16 @@ mod tests {
             state.submit(demand(1, "a", 0), 1);
             state.set_prewarm(Some(demand(1, "b", 50)));
             let task = state.prewarm.take().expect("prewarm");
-            state.store_speculative_if_current(&task, frame(7));
+            state.store_speculative_if_current(&task, frame(7), true);
             state.submit(demand(1, "b", 50), 2);
             state.set_prewarm(None);
         }
         match next_work(&shared).unwrap() {
             Work::Authoritative { task, promoted } => {
                 assert_eq!(task.serial, 2);
-                assert_eq!(promoted.expect("promoted").payload, vec![7, 7, 7]);
+                let (frame, exact) = promoted.expect("promoted");
+                assert!(exact);
+                assert_eq!(frame.payload, vec![7, 7, 7]);
             }
             _ => panic!("expected authoritative work"),
         }
@@ -3551,7 +4016,7 @@ mod tests {
         state.submit(demand(1, "a", 0), 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
-        state.store_speculative_if_current(&task, frame(7));
+        state.store_speculative_if_current(&task, frame(7), true);
         // The pending authoritative is a different contribution, so the b
         // slot is not owned by it and must be dropped when the target clears.
         state.submit(demand(1, "c", 60), 2);
@@ -3565,7 +4030,7 @@ mod tests {
         state.submit(demand(1, "a", 0), 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
-        state.store_speculative_if_current(&task, frame(7));
+        state.store_speculative_if_current(&task, frame(7), true);
         state.submit(demand(1, "b", 50), 2);
         state.cancel(1);
         assert!(state.slots.is_empty());
@@ -3577,7 +4042,7 @@ mod tests {
         state.submit(demand(1, "a", 0), 1);
         state.set_prewarm(Some(demand(1, "b", 50)));
         let task = state.prewarm.take().expect("prewarm");
-        state.store_speculative_if_current(&task, frame(7));
+        state.store_speculative_if_current(&task, frame(7), true);
         // A -> B -> A: the authoritative returns to the old contribution, which
         // must not consume the B slot or promote it.
         state.submit(demand(1, "a", 0), 3);
@@ -4034,5 +4499,96 @@ mod tests {
         assert!(state.take_promotable(&reduced).is_none());
         // The full-tier slot is still exactly promotable by its own demand.
         assert!(state.take_promotable(&full).is_some());
+    }
+
+    #[test]
+    fn dropping_the_lookahead_keeps_the_prewarm_and_authoritative_task() {
+        // A replacing lookahead is resolved and encoded on the host side, so
+        // its own slot is dropped explicitly instead of waiting for the
+        // replacement demand to arrive.  It must never take the cut prewarm
+        // slot or the pending authoritative demand with it.
+        let mut state = State::new();
+        let current = demand(1, "a", 0);
+        let next = demand(1, "a", 1);
+        let cut = demand(1, "b", 2);
+        state.submit(current.clone(), 1);
+        state.prefetch(vec![next.clone()], 1);
+        state.set_prewarm(Some(cut.clone()));
+        state.store_speculative(next.clone(), frame(1));
+        state.store_speculative(cut.clone(), frame(2));
+
+        state.drop_lookahead();
+
+        assert!(state.lookahead_demands.is_empty());
+        assert!(state.lookahead.is_empty());
+        assert!(state.authoritative.is_some());
+        // The replaced lookahead's completed frame can no longer be promoted.
+        assert!(state.take_promotable(&next).is_none());
+        // The cut prewarm still promotes for its own exact demand.
+        assert!(state.take_promotable(&cut).is_some());
+        assert_eq!(state.promoted_prewarms, 1);
+    }
+
+    #[test]
+    fn bounded_wait_returns_without_a_delivery_instead_of_blocking_forever() {
+        // The bridge owns a bounded mailbox of its own work, so its reader wait
+        // must end on a timeout *and* on a bare wake, without ever seeing a
+        // delivery and without closing the executor.
+        let executor = VideoExecutor::new(Rational::new(1, 1));
+        let began = Instant::now();
+        assert!(executor
+            .next_delivery(Some(std::time::Duration::from_millis(30)))
+            .is_none());
+        assert!(began.elapsed() >= std::time::Duration::from_millis(25));
+        assert!(!executor.is_closed());
+
+        // A pure wake ends the bounded wait early and still delivers nothing.
+        let shared = executor.shared.clone();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _guard = shared.state.lock().unwrap();
+            shared.condvar.notify_all();
+        });
+        let began = Instant::now();
+        assert!(executor
+            .next_delivery(Some(std::time::Duration::from_millis(5_000)))
+            .is_none());
+        assert!(began.elapsed() < std::time::Duration::from_millis(2_000));
+        waker.join().unwrap();
+        executor.signal_close();
+        executor.join();
+    }
+
+    #[test]
+    fn bounded_wait_still_delivers_a_ready_delivery_immediately() {
+        // A delivery the executor already queued must be returned by the
+        // bounded wait without waiting for the timeout, so the bridge never
+        // adds latency to a frame the decoder already produced.
+        let executor = VideoExecutor::new(Rational::new(1, 1));
+        executor.shared.state.lock().unwrap().deliveries.push_back(
+            Delivery::Frame {
+                serial: 7,
+                promoted: false,
+                exact: true,
+                presentation: Rational::new(0, 1),
+                width: 1,
+                height: 1,
+                line_size: 3,
+                payload: vec![0, 0, 0],
+            },
+        );
+        let began = Instant::now();
+        let delivery = executor
+            .next_delivery(Some(std::time::Duration::from_millis(5_000)))
+            .expect("a queued delivery must be returned");
+        assert!(began.elapsed() < std::time::Duration::from_millis(1_000));
+        assert!(matches!(delivery, Delivery::Frame { serial: 7, .. }));
+        // A closed executor ends the bounded wait too.
+        executor.signal_close();
+        executor.join();
+        assert!(executor
+            .next_delivery(Some(std::time::Duration::from_millis(50)))
+            .is_none());
+        assert!(executor.is_closed());
     }
 }

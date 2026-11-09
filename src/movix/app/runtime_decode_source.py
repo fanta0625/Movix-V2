@@ -63,6 +63,12 @@ ORIGINAL_DECODE_SOURCE_KIND = "original"
 MAX_CACHED_SOURCE_VERIFICATIONS = 64
 """Byte/entry bound of the per-process proxy verification memo."""
 
+MAX_CACHED_BINDINGS = 64
+"""Entry bound of the memoized proxy bindings of one resolver."""
+
+MAX_CACHED_NORMALIZED_PATHS = 256
+"""Entry bound of the memoized path normalizations of one resolver."""
+
 
 class DecodeSourceKind(str, Enum):
     """Which physical file a demand is decoded from."""
@@ -551,9 +557,17 @@ class RuntimeDecodeSourceResolver:
         self._proxy_owner = proxy_owner
         self._supported_generator_version = supported_generator_version
         self._max_verifications = max_verifications
+        self._max_bindings = MAX_CACHED_BINDINGS
+        self._max_normalized = MAX_CACHED_NORMALIZED_PATHS
         self._verifications: dict[str, _Verification] = {}
         self._revisions: dict[str, str] = {}
         self._decisions: dict[str, str] = {}
+        # Bindings of one exact (path spelling, revision, proxy spec) and the
+        # normalized path of one spelling.  Both are pure derivations of their
+        # inputs; caching them keeps a steady Program Preview demand from
+        # resolving the same filesystem path again for every displayed frame.
+        self._bindings: dict[tuple[str, str, str], ProxyBinding] = {}
+        self._normalized: dict[str, str] = {}
         self._epoch = 0
         self._proxy_uses = 0
         self._fallbacks = 0
@@ -599,12 +613,54 @@ class RuntimeDecodeSourceResolver:
         if not isinstance(media_revision, str) or not media_revision:
             raise ValueError("media_revision must be a non-empty string")
         path = Path(original_path)
-        key = _normalized(path)
+        key = self._normalized_path_of(path)
         with self._lock:
             previous = self._revisions.get(key)
             self._revisions[key] = media_revision
         if previous is not None and previous != media_revision:
             self._invalidate_path(path, key)
+
+    def _normalized_path_of(self, path: Path) -> str:
+        """Normalized identity of one path spelling (bounded memo)."""
+
+        raw = str(path)
+        with self._lock:
+            cached = self._normalized.get(raw)
+        if cached is not None:
+            return cached
+        key = _normalized(path)
+        with self._lock:
+            while len(self._normalized) >= self._max_normalized:
+                self._normalized.pop(next(iter(self._normalized)))
+            self._normalized[raw] = key
+        return key
+
+    def _binding_for(
+        self,
+        request: DecodeStreamRequest,
+        spec: ProxySpec,
+    ) -> ProxyBinding:
+        """The binding of one request and spec, derived once per identity."""
+
+        cache_key = (
+            str(request.original_path),
+            request.media_revision,
+            spec.identity,
+        )
+        with self._lock:
+            cached = self._bindings.get(cache_key)
+        if cached is not None and cached.spec == spec:
+            return cached
+        binding = ProxyBinding(
+            request.original_path,
+            request.media_revision,
+            spec,
+        )
+        with self._lock:
+            while len(self._bindings) >= self._max_bindings:
+                self._bindings.pop(next(iter(self._bindings)))
+            self._bindings[cache_key] = binding
+        return binding
 
     def bind(self, request: DecodeStreamRequest) -> RuntimeDecodeBinding:
         """Resolve the decode source of one video demand."""
@@ -620,11 +676,7 @@ class RuntimeDecodeSourceResolver:
                 DecodeFallbackReason.PROXY_SPEC_UNSUPPORTED,
                 record_state=None,
             )
-        binding = ProxyBinding(
-            request.original_path,
-            request.media_revision,
-            plan.spec,
-        )
+        binding = self._binding_for(request, plan.spec)
         decision_key = self._decision_key(request, binding)
         if request.proxy_mode is ProxyMode.OFF:
             # The consumer switched the proxy policy off: its demands never use
@@ -710,11 +762,7 @@ class RuntimeDecodeSourceResolver:
         plan = request.proxy_spec_plan()
         if plan.spec is None:
             return None
-        binding = ProxyBinding(
-            request.original_path,
-            request.media_revision,
-            plan.spec,
-        )
+        binding = self._binding_for(request, plan.spec)
         return self._proxy_owner.record(binding)
 
     def close(self) -> None:
@@ -722,6 +770,8 @@ class RuntimeDecodeSourceResolver:
             self._verifications.clear()
             self._revisions.clear()
             self._decisions.clear()
+            self._bindings.clear()
+            self._normalized.clear()
 
     def _decision_key(
         self,

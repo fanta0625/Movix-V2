@@ -94,6 +94,7 @@ class _ProgramPreviewProjection:
         monitor_draft: object | None = None,
         lut_library: LutLibrary | None = None,
         animation_resolver: AnimationResourceResolver | None = None,
+        approximate_scrub: bool = False,
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -122,6 +123,11 @@ class _ProgramPreviewProjection:
             )
         else:
             self._animation_resolver = animation_resolver
+        if not isinstance(approximate_scrub, bool):
+            raise TypeError("approximate_scrub must be a bool")
+        # Only a continuous scrub generation may ask for a nearby decoded
+        # source frame; every other demand of this projection stays exact.
+        self._approximate_scrub = approximate_scrub
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -176,6 +182,7 @@ class _ProgramPreviewProjection:
             raise TypeError("raster_scale must be an exact Fraction")
         if not Fraction(0) < raster_scale <= Fraction(1):
             raise ValueError("raster_scale must stay inside (0, 1]")
+        approximate = self._approximate_scrub
         samples = self._window.video_samples_at(at)
         canvas = self._window.canvas_intent.canvas
         if not samples:
@@ -198,6 +205,7 @@ class _ProgramPreviewProjection:
                 caption=caption,
                 graphics=graphics,
                 raster_scale=raster_scale,
+                approximate_scrub=approximate,
             )
         frame_time = samples[0].program_time
         return PreviewRequest(
@@ -209,6 +217,7 @@ class _ProgramPreviewProjection:
             caption=self._caption_request(frame_time),
             graphics=self._graphics_request(frame_time),
             raster_scale=raster_scale,
+            approximate_scrub=approximate,
         )
 
     def _frame_time(self, at: Time) -> Time:
@@ -501,40 +510,55 @@ class _ProgramPreviewProjection:
             lut=self._resolved_creative_lut(video),
         )
 
-    def resolve_video_lookahead(
+    def resolve_video_lookaheads(
         self,
         current: PreviewRequest,
         *,
         generation: int,
-    ) -> PreviewRequest | None:
-        """Resolve at most one same-source future frame from the window.
+        max_frames: int,
+        max_span: Time,
+    ) -> tuple[PreviewRequest, ...]:
+        """Resolve the bounded same-source future window from the window.
 
-        The lookahead is the next edit-frame Program demand.  It is returned
-        only when it belongs to the same physical source (clip, asset, stream,
-        media target, binding and source revision) as the current demand, so a
-        hard cut, gap, EOS or unsupported neighbour never becomes a decoder
-        guess.  A neighbour outside the compiled window is simply not
-        prefetched.
+        The window is a run of successive edit-frame Program demands of the
+        current contribution. It stops at the first frame that would belong to
+        another physical source (clip, asset, stream, media target, binding or
+        source revision), at a gap, at EOS, at the compiled window's edge, at
+        ``max_frames`` entries or when the next frame is farther than
+        ``max_span`` from the current demand. A hard cut therefore never
+        becomes a decoder guess, and a slow source never queues a long run of
+        frames nobody will reach.
         """
 
         if not isinstance(current, PreviewRequest):
             raise TypeError("current must be a PreviewRequest")
-        next_time = current.timeline_time + self.edit_rate.frame_duration
-        if next_time >= self.duration:
-            return None
-        try:
-            candidate = self.resolve_video_request(
-                next_time,
-                generation=generation,
-                raster_scale=current.raster_scale,
-            )
-        except CoreError:
-            return None
-        if candidate is None or candidate == current:
-            return None
-        if not _same_layer_stack(current, candidate):
-            return None
-        return candidate
+        if isinstance(max_frames, bool) or max_frames < 0:
+            raise ValueError("max_frames must be a non-negative integer")
+        if not isinstance(max_span, Time) or max_span <= Time.zero():
+            raise ValueError("max_span must be a positive Time")
+        window: list[PreviewRequest] = []
+        frame = self.edit_rate.frame_duration
+        for index in range(1, max_frames + 1):
+            offset = Time.seconds(frame.to_fraction() * index)
+            if offset > max_span:
+                break
+            next_time = current.timeline_time + offset
+            if next_time >= self.duration:
+                break
+            try:
+                candidate = self.resolve_video_request(
+                    next_time,
+                    generation=generation,
+                    raster_scale=current.raster_scale,
+                )
+            except CoreError:
+                break
+            if candidate is None or candidate == current:
+                break
+            if not _same_layer_stack(current, candidate):
+                break
+            window.append(candidate)
+        return tuple(window)
 
     def resolve_video_cut_prewarm(
         self,

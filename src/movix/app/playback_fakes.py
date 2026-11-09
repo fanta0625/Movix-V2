@@ -75,6 +75,17 @@ class FakeAudioDevice:
         return self._current_epoch
 
     @property
+    def accepts_worker_pcm(self) -> bool:
+        """This deterministic device is written by the caller, not a worker."""
+
+        return False
+
+    def supplied_frames(self, *, device_epoch: int) -> int | None:
+        """The deterministic device is fed by the caller; no worker cursor."""
+
+        return None
+
+    @property
     def queued_blocks(self) -> tuple[PCMBlock, ...]:
         return tuple(self._queued_blocks)
 
@@ -385,10 +396,15 @@ class FakeVideoDecoder:
         self._requests: list[PreviewRequest] = []
         self._pending: PreviewRequest | None = None
         self._prefetched: list[PreviewRequest] = []
-        self._pending_prefetch: PreviewRequest | None = None
+        self._pending_prefetch: tuple[PreviewRequest, ...] = ()
         self._prewarmed: list[PreviewRequest] = []
         self._pending_prewarm: PreviewRequest | None = None
         self._cancelled: list[PreviewRequest] = []
+        # Speculative cancellation is tracked apart from authoritative
+        # replacement: a replaced lookahead window is not a user-visible
+        # request being taken away, and a later authoritative demand for the
+        # same Program frame must not look like a cancelled one.
+        self._cancelled_speculative: list[PreviewRequest] = []
         self._failure: PlaybackPortFailure | None = None
         self._closed = False
 
@@ -405,7 +421,7 @@ class FakeVideoDecoder:
         return tuple(self._prefetched)
 
     @property
-    def pending_prefetch(self) -> PreviewRequest | None:
+    def pending_prefetch(self) -> tuple[PreviewRequest, ...]:
         return self._pending_prefetch
 
     @property
@@ -419,6 +435,10 @@ class FakeVideoDecoder:
     @property
     def cancelled_requests(self) -> tuple[PreviewRequest, ...]:
         return tuple(self._cancelled)
+
+    @property
+    def cancelled_speculative_requests(self) -> tuple[PreviewRequest, ...]:
+        return tuple(self._cancelled_speculative)
 
     @property
     def retained_tasks(self) -> int:
@@ -453,13 +473,17 @@ class FakeVideoDecoder:
 
     def prefetch(
         self,
-        request: PreviewRequest,
+        requests: tuple[PreviewRequest, ...],
     ) -> None:
+        requests = tuple(requests)
+        if any(not isinstance(request, PreviewRequest) for request in requests):
+            raise TypeError("prefetch requests must be PreviewRequest values")
         self._ensure_open()
-        if self._pending_prefetch is not None:
-            self._cancelled.append(self._pending_prefetch)
-        self._pending_prefetch = request
-        self._prefetched.append(request)
+        # A replaced window is invalidated as a whole: the decoder may not keep
+        # a speculative target the Program no longer asks for.
+        self._cancelled_speculative.extend(self._pending_prefetch)
+        self._pending_prefetch = requests
+        self._prefetched.extend(requests)
 
     def prewarm(
         self,
@@ -467,7 +491,7 @@ class FakeVideoDecoder:
     ) -> None:
         self._ensure_open()
         if self._pending_prewarm is not None:
-            self._cancelled.append(self._pending_prewarm)
+            self._cancelled_speculative.append(self._pending_prewarm)
         self._pending_prewarm = request
         if request is not None:
             self._prewarmed.append(request)
@@ -505,17 +529,23 @@ class FakeVideoDecoder:
         if self._pending is not None and self._pending.generation == generation:
             self._cancelled.append(self._pending)
             self._pending = None
-        if (
-            self._pending_prefetch is not None
-            and self._pending_prefetch.generation == generation
-        ):
-            self._cancelled.append(self._pending_prefetch)
-            self._pending_prefetch = None
+        stale = tuple(
+            request
+            for request in self._pending_prefetch
+            if request.generation == generation
+        )
+        if stale:
+            self._cancelled_speculative.extend(stale)
+            self._pending_prefetch = tuple(
+                request
+                for request in self._pending_prefetch
+                if request.generation != generation
+            )
         if (
             self._pending_prewarm is not None
             and self._pending_prewarm.generation == generation
         ):
-            self._cancelled.append(self._pending_prewarm)
+            self._cancelled_speculative.append(self._pending_prewarm)
             self._pending_prewarm = None
 
     def close(self) -> None:
@@ -525,11 +555,10 @@ class FakeVideoDecoder:
         if self._pending is not None:
             self._cancelled.append(self._pending)
             self._pending = None
-        if self._pending_prefetch is not None:
-            self._cancelled.append(self._pending_prefetch)
-            self._pending_prefetch = None
+        self._cancelled_speculative.extend(self._pending_prefetch)
+        self._pending_prefetch = ()
         if self._pending_prewarm is not None:
-            self._cancelled.append(self._pending_prewarm)
+            self._cancelled_speculative.append(self._pending_prewarm)
             self._pending_prewarm = None
 
     def _ensure_open(self) -> None:

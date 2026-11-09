@@ -390,6 +390,11 @@ class PreviewRequest:
     caption: PreviewCaptionRequest | None = None
     graphics: tuple[PreviewGraphicsObject, ...] = ()
     raster_scale: Fraction = Fraction(1)
+    # A continuous scrub may accept a nearby decoded source frame as a temporary
+    # picture when the exact sample is not available inside the interaction
+    # budget. The flag is part of the demand identity and never set on a paused,
+    # stepped, released or playing demand, whose final picture must be exact.
+    approximate_scrub: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -427,6 +432,8 @@ class PreviewRequest:
             raise TypeError("raster_scale must be an exact Fraction")
         if not Fraction(0) < self.raster_scale <= Fraction(1):
             raise ValueError("raster_scale must stay inside (0, 1]")
+        if not isinstance(self.approximate_scrub, bool):
+            raise TypeError("approximate_scrub must be a bool")
         if not self.layers and self.caption is None and not self.graphics:
             raise ValueError(
                 "a frame request must carry at least one layer, a caption or "

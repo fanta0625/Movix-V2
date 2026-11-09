@@ -80,8 +80,8 @@ def test_workspace_bounded_lookahead_is_project_read_only(
 
     coordinator = window._current_runtime().preview_runtime.coordinator
     assert coordinator.state.requested_playing is True
-    # The lookahead exists only when the next edit frame keeps the very same
-    # layer stack, so this fixture has none for the frame right before its
+    # The lookahead window exists only while the next edit frames keep the very
+    # same layer stack, so this fixture has none for the frames right before its
     # overlay Clip starts. Playback may already be anywhere in the first clip by
     # the time this wait runs, so the pair is captured in one observation
     # instead of comparing two later samples.
@@ -89,26 +89,34 @@ def test_workspace_bounded_lookahead_is_project_read_only(
 
     def _lookahead_ready() -> bool:
         current = coordinator.state.video_request
-        lookahead = coordinator._video_lookahead_request
-        if current is None or lookahead is None:
+        window = coordinator._video_lookahead_request
+        if current is None or not window:
             return False
         observed["current"] = current
-        observed["lookahead"] = lookahead
+        observed["window"] = window
         return True
 
     driver.wait_for(
         _lookahead_ready,
-        description="bounded same-source lookahead demand",
+        description="bounded same-source lookahead window",
         timeout_ms=10_000,
     )
     current_request = observed["current"]
-    lookahead = observed["lookahead"]
-    assert lookahead.clip_id == current_request.clip_id
-    assert lookahead.timeline_time > current_request.timeline_time
-    assert (
-        lookahead.timeline_time - current_request.timeline_time
-        == coordinator.edit_rate.frame_duration
+    lookahead = observed["window"]
+    assert 1 <= len(lookahead) <= coordinator.tuning.video_lookahead_frames
+    assert all(
+        item.clip_id == current_request.clip_id for item in lookahead
     )
+    assert all(
+        item.timeline_time > current_request.timeline_time for item in lookahead
+    )
+    assert lookahead[0].timeline_time == (
+        current_request.timeline_time + coordinator.edit_rate.frame_duration
+    )
+    # The window is ordered nearest first and never repeats a Program instant.
+    times = [item.timeline_time for item in lookahead]
+    assert times == sorted(times)
+    assert len(set(times)) == len(times)
 
     driver.wait_for(
         lambda: coordinator.state.position > Time.zero(),

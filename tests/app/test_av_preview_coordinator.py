@@ -864,7 +864,7 @@ def test_displayed_frame_is_retained_while_successor_demand_is_pending() -> None
     assert replacement.dropped_video_frames == 0
 
 
-def test_genuinely_late_frame_beyond_soft_tolerance_is_dropped() -> None:
+def test_late_frame_inside_the_hard_budget_is_shown_with_its_real_time() -> None:
     scenario = make_composite_scenario(source_rate=None)
     scenario.editor.insert_media_clip(
         track_id=scenario.video_track.id,
@@ -886,18 +886,60 @@ def test_genuinely_late_frame_beyond_soft_tolerance_is_dropped() -> None:
     assert stable.frame is not None and stable.frame.label == "zero"
     assert stable.dropped_video_frames == 0
 
-    # A frame that is newer than the displayed one but already two frame
-    # intervals behind the clock is a genuine late delivery and is not shown.
+    # Two edit frames (80 ms) behind the clock is inside the hard sync budget.
+    # The picture has a real Program time and the sound keeps running, so it is
+    # displayed as a catch-up picture instead of blanking the monitor and
+    # rebuilding the audio clock.
     late = AVPreviewFrame(
         generation=coordinator.state.generation,
         clip_id=current_request.clip_id,
         presentation_time=Time(3, 25),
         label="late",
     )
-    dropped = coordinator.accept_video_frame(late)
+    caught_up = coordinator.accept_video_frame(late)
+    assert caught_up.playback_status is PlaybackStatus.PLAYING
+    assert caught_up.visual_status is VisualStatus.FRAME
+    assert caught_up.frame is not None and caught_up.frame.label == "late"
+    assert caught_up.frame.presentation_time == Time(3, 25)
+    assert caught_up.dropped_video_frames == 0
+    assert caught_up.late_video_frames == 1
+
+
+def test_frame_outside_the_hard_budget_is_dropped_without_freezing_time() -> None:
+    scenario = make_composite_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    current_request = coordinator.state.video_request
+    assert current_request is not None
+    coordinator.accept_video_frame(harness.video_decoder.complete_next(label="zero"))
+    coordinator.play()
+
+    harness.clock.advance(Time(8, 25))
+    coordinator.pump()
+
+    # Five edit frames (200 ms) behind is outside the hard budget: the picture
+    # is not presented as current content. It is dropped, but the run keeps
+    # playing and the master clock is untouched.
+    stale = AVPreviewFrame(
+        generation=coordinator.state.generation,
+        clip_id=current_request.clip_id,
+        presentation_time=Time(3, 25),
+        label="stale",
+    )
+    dropped = coordinator.accept_video_frame(stale)
+    assert dropped.playback_status is PlaybackStatus.PLAYING
     assert dropped.visual_status is VisualStatus.LOADING
     assert dropped.frame is None
     assert dropped.dropped_video_frames == 1
+    assert dropped.late_video_frames == 0
 
 
 def test_adjacent_video_hard_cut_never_shows_the_previous_clip_frame() -> None:
@@ -950,12 +992,30 @@ def test_silent_video_stall_enters_waiting_and_freezes_position() -> None:
     assert brief.frame is not None and brief.frame.label == "n"
     assert brief.dropped_video_frames == 0
 
-    # The successor demand never returns.  Keep advancing the silent master
-    # clock past the hard threshold plus hold; a video-only run has no audio
-    # device epoch and must not manufacture one.
+    # The successor demand never returns. A video-only run has no audio device
+    # epoch and must not manufacture one: while the pipeline is merely silent
+    # the clock keeps running and the stale picture is dropped with an explicit
+    # ``video_stall`` diagnostic instead of freezing time.
     stalled = brief
     steps = 0
     while stalled.playback_status is PlaybackStatus.PLAYING and steps < 60:
+        harness.clock.advance(frame)
+        stalled = coordinator.pump()
+        steps += 1
+        if "video_stall" in stalled.diagnostics:
+            break
+
+    assert stalled.playback_status is PlaybackStatus.PLAYING
+    assert stalled.visual_status is VisualStatus.LOADING
+    assert stalled.frame is None
+    assert stalled.requested_playing is True
+    assert "video_stall" in stalled.diagnostics
+    # The clock was never frozen by the video deficit.
+    assert stalled.position > brief.position
+
+    # Only a deficit that persists past the recovery window reaches the heavier
+    # waiting boundary.
+    while stalled.playback_status is PlaybackStatus.PLAYING and steps < 120:
         harness.clock.advance(frame)
         stalled = coordinator.pump()
         steps += 1
@@ -972,7 +1032,6 @@ def test_silent_video_stall_enters_waiting_and_freezes_position() -> None:
 
     frozen = stalled.position
     assert frozen > Time(1, 5)
-
     # The explainable confirmation position does not advance while waiting.
     harness.clock.advance(Time.seconds(1))
     waiting = coordinator.pump()
@@ -1022,6 +1081,18 @@ def test_hard_video_lag_rebuffers_audio_without_changing_rate() -> None:
     harness.coordinator.accept_audio_device_observation(
         harness.device.set_processed_frames(6_240)
     )
+    # A silent video pipeline first only loses its picture: time and sound keep
+    # running with the same audio epoch.
+    harness.clock.advance(Time.seconds(1))
+    hinted = harness.coordinator.accept_audio_device_observation(
+        harness.device.set_processed_frames(9_600)
+    )
+    assert hinted.device_epoch == old_epoch
+    assert hinted.playback_status is PlaybackStatus.PLAYING
+    assert "video_stall" in hinted.diagnostics
+    # Only after the full recovery window does the heavier boundary rebuild the
+    # audio epoch.
+    harness.clock.advance(Time.seconds(2))
     state = harness.coordinator.accept_audio_device_observation(
         harness.device.set_processed_frames(11_520)
     )
@@ -1030,6 +1101,45 @@ def test_hard_video_lag_rebuffers_audio_without_changing_rate() -> None:
     assert state.playback_status is PlaybackStatus.BUFFERING
     assert "hard_video_rebuffer" in state.diagnostics
     assert harness.device.output_spec.sample_rate == old_rate
+
+
+def test_transient_video_deficit_never_rebuilds_the_audio_epoch() -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    coordinator = harness.coordinator
+    old_epoch = coordinator.state.device_epoch
+    request = coordinator.state.video_request
+    assert request is not None
+
+    # The video pipeline keeps delivering, but each picture is one to three
+    # edit frames behind. Time and sound must keep running with the same
+    # audio epoch for the whole deficit.
+    frames = 0
+    for index in range(1, 7):
+        harness.clock.advance(Time(1, 25))
+        state = coordinator.accept_audio_device_observation(
+            harness.device.set_processed_frames(index * 2_000)
+        )
+        if "hard_video_rebuffer" in state.diagnostics:
+            break
+        pending = harness.video_decoder.pending_request
+        if pending is None:
+            continue
+        delivered = AVPreviewFrame(
+            generation=state.generation,
+            clip_id=pending.clip_id,
+            presentation_time=pending.timeline_time,
+            label=f"late-{index}",
+        )
+        state = coordinator.accept_video_frame(delivered)
+        frames += 1
+        assert state.device_epoch == old_epoch
+        assert state.playback_status is PlaybackStatus.PLAYING
+
+    assert frames >= 4
+    assert coordinator.state.device_epoch == old_epoch
+    assert "hard_video_rebuffer" not in coordinator.state.diagnostics
+    assert "audio_output_underrun" not in coordinator.state.diagnostics
 
 
 def test_low_high_watermarks_refill_without_exceeding_queue_cap() -> None:
@@ -2077,22 +2187,28 @@ def test_play_start_prefills_one_same_source_lookahead() -> None:
     assert current is not None
     assert harness.video_decoder.pending_request == current
     # A paused demand never prefetches.
-    assert harness.video_decoder.pending_prefetch is None
+    assert harness.video_decoder.pending_prefetch == ()
 
     coordinator.play()
 
-    lookahead = harness.video_decoder.pending_prefetch
-    assert lookahead is not None
-    assert lookahead == harness.video_decoder.prefetched_requests[-1]
-    assert lookahead.clip_id == current.clip_id
-    assert lookahead.top_layer.asset_id == current.top_layer.asset_id
-    assert lookahead.top_layer.stream_id == current.top_layer.stream_id
-    assert lookahead.top_layer.binding == current.top_layer.binding
-    assert lookahead.top_layer.source_revision == current.top_layer.source_revision
-    assert lookahead.timeline_time == (
-        current.timeline_time + coordinator.edit_rate.frame_duration
-    )
-    assert len(harness.video_decoder.prefetched_requests) == 1
+    window = harness.video_decoder.pending_prefetch
+    assert window
+    assert window == harness.video_decoder.prefetched_requests[-len(window):]
+    assert len(window) == coordinator.tuning.video_lookahead_frames
+    frame = coordinator.edit_rate.frame_duration
+    for index, lookahead in enumerate(window, start=1):
+        assert lookahead.clip_id == current.clip_id
+        assert lookahead.top_layer.asset_id == current.top_layer.asset_id
+        assert lookahead.top_layer.stream_id == current.top_layer.stream_id
+        assert lookahead.top_layer.binding == current.top_layer.binding
+        assert (
+            lookahead.top_layer.source_revision
+            == current.top_layer.source_revision
+        )
+        assert lookahead.timeline_time == Time.seconds(
+            current.timeline_time.to_fraction() + frame.to_fraction() * index
+        )
+    assert len(harness.video_decoder.prefetched_requests) == len(window)
 
 
 def test_pause_issues_no_further_lookahead() -> None:
@@ -2119,7 +2235,8 @@ def test_lookahead_stops_at_program_end() -> None:
 
     coordinator.play()
 
-    assert harness.video_decoder.pending_prefetch is None
+    # One edit frame of material leaves no future frame to decode ahead.
+    assert harness.video_decoder.pending_prefetch == ()
     assert harness.video_decoder.prefetched_requests == ()
 
 
@@ -2149,8 +2266,9 @@ def test_lookahead_never_crosses_into_an_adjacent_clip() -> None:
 
     assert coordinator.state.video_request is not None
     assert coordinator.state.video_request.clip_id == "clip-video-left"
-    # The next edit frame belongs to a different Clip: no cut prewarm.
-    assert harness.video_decoder.pending_prefetch is None
+    # The next edit frame belongs to a different Clip: the lookahead window
+    # ends there instead of guessing the neighbour.
+    assert harness.video_decoder.pending_prefetch == ()
 
 
 def test_lookahead_frame_does_not_replace_the_current_frame_until_due() -> None:
@@ -2160,8 +2278,9 @@ def test_lookahead_frame_does_not_replace_the_current_frame_until_due() -> None:
     assert current is not None
     coordinator.accept_video_frame(harness.video_decoder.complete_next(label="current"))
     coordinator.play()
-    lookahead = harness.video_decoder.pending_prefetch
-    assert lookahead is not None
+    window = harness.video_decoder.pending_prefetch
+    assert window
+    lookahead = window[0]
 
     prefetched = harness.video_decoder.frame_for(
         lookahead,
@@ -2185,16 +2304,24 @@ def test_generation_change_clears_lookahead_and_cancels_prefetch() -> None:
     harness = _single_video_clip_harness()
     coordinator = harness.coordinator
     coordinator.play()
-    old_lookahead = harness.video_decoder.pending_prefetch
-    assert old_lookahead is not None
+    old_window = harness.video_decoder.pending_prefetch
+    assert old_window
 
     coordinator.seek(Time(1, 5))
 
-    assert old_lookahead in harness.video_decoder.cancelled_requests
-    new_lookahead = harness.video_decoder.pending_prefetch
-    assert new_lookahead is not None
-    assert new_lookahead.generation != old_lookahead.generation
-    assert new_lookahead.timeline_time == Time(1, 5) + coordinator.edit_rate.frame_duration
+    # The whole replaced window is cancelled, not just its first frame.
+    for request in old_window:
+        assert (
+            request in harness.video_decoder.cancelled_speculative_requests
+        )
+    new_window = harness.video_decoder.pending_prefetch
+    assert new_window
+    assert all(
+        request.generation != old_window[0].generation for request in new_window
+    )
+    assert new_window[0].timeline_time == (
+        Time(1, 5) + coordinator.edit_rate.frame_duration
+    )
 
 
 def test_execution_window_is_bounded_and_recompiles_across_playback() -> None:
@@ -2624,8 +2751,8 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
         def request(self, request: Any) -> None:
             recorded_requests.append(request)
 
-        def prefetch(self, request: Any) -> None:
-            recorded_prefetches.append(request)
+        def prefetch(self, requests: Any) -> None:
+            recorded_prefetches.append(tuple(requests))
 
         def prewarm(self, request: Any) -> None:
             recorded_prewarms.append(request)
@@ -2650,7 +2777,9 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
     # Now play to trigger lookahead prefetch
     harness.coordinator.play()
     assert len(recorded_prefetches) >= 1
-    pre_req = recorded_prefetches[-1]
+    window = recorded_prefetches[-1]
+    assert window
+    pre_req = window[0]
     pre_sample = pre_req.top_layer.window_sample
     assert isinstance(pre_sample, ProgramExecutionWindowVideoSample)
     assert pre_sample.program_time == harness.coordinator.edit_rate.frame_duration
@@ -2730,7 +2859,10 @@ def test_cut_prewarm_is_cleared_on_seek_and_generation_change() -> None:
     coordinator.seek(Time.zero())
 
     assert coordinator._generation != previous_generation
-    assert previous_prewarm in harness.video_decoder.cancelled_requests
+    assert (
+        previous_prewarm
+        in harness.video_decoder.cancelled_speculative_requests
+    )
     current = harness.video_decoder.pending_prewarm
     if current is not None:
         assert current.generation == coordinator._generation
@@ -2755,3 +2887,84 @@ def test_cut_prewarm_is_cleared_when_the_playhead_reaches_the_next_clip() -> Non
     request = harness.video_decoder.pending_request
     assert request is not None and request.clip_id == "clip-b"
     assert harness.video_decoder.pending_prewarm is None
+
+
+def test_scrub_demand_allows_a_temporary_picture_and_release_asks_for_exact() -> None:
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    coordinator = harness.coordinator
+
+    scrubbing = coordinator.seek(Time(2, 5), scrub=True)
+    assert scrubbing.video_request is not None
+    assert scrubbing.video_request.approximate_scrub is True
+
+    # The temporary picture keeps its real Program time and is never called
+    # exact.
+    temporary = replace(
+        harness.video_decoder.complete_next(label="near"),
+        exact=False,
+    )
+    shown = coordinator.accept_video_frame(temporary)
+    assert shown.visual_status is VisualStatus.FRAME
+    assert shown.frame is not None and shown.frame.label == "near"
+    assert shown.frame.exact is False
+    assert shown.frame.presentation_time == Time(2, 5)
+
+    # Release asks for the exact final frame on the same scrub path: no device
+    # reset, no second clock, and the demand is not approximate.
+    released = coordinator.seek(Time(2, 5), scrub=True, approximate=False)
+    assert released.device_epoch == scrubbing.device_epoch
+    assert released.generation == scrubbing.generation + 1
+    assert released.video_request is not None
+    assert released.video_request.approximate_scrub is False
+
+    exact = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="exact")
+    )
+    assert exact.visual_status is VisualStatus.FRAME
+    assert exact.frame is not None and exact.frame.label == "exact"
+    assert exact.frame.exact is True
+
+
+def test_a_temporary_picture_never_answers_an_exact_demand() -> None:
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    coordinator = harness.coordinator
+    paused = coordinator.state
+    assert paused.video_request is not None
+    assert paused.video_request.approximate_scrub is False
+
+    temporary = replace(
+        harness.video_decoder.complete_next(label="near"),
+        exact=False,
+    )
+    ignored = coordinator.accept_video_frame(temporary)
+    assert ignored.frame is None
+    assert ignored.visual_status is VisualStatus.LOADING
+    assert coordinator._video_request_pending is not None
+
+    # A temporary picture that arrives after the interaction ended is dropped
+    # even when a demand with the same identity is still outstanding.
+    assert coordinator.state.frame is None
+
+
+def test_exact_frame_wins_over_a_temporary_picture_at_the_same_time() -> None:
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    coordinator = harness.coordinator
+    coordinator.seek(Time(1, 5), scrub=True)
+    exact_request = coordinator.state.video_request
+    assert exact_request is not None
+    near = replace(
+        harness.video_decoder.complete_next(label="near"),
+        exact=False,
+    )
+    first = coordinator.accept_video_frame(near)
+    assert first.frame is not None and first.frame.exact is False
+
+    exact = harness.video_decoder.frame_for(
+        exact_request,
+        presentation_time=exact_request.timeline_time,
+        label="exact",
+    )
+    replaced = coordinator.accept_video_frame(exact)
+    assert replaced.frame is not None
+    assert replaced.frame.label == "exact"
+    assert replaced.frame.exact is True

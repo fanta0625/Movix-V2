@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from threading import Condition
+from threading import Condition, Event, Lock, Thread
 from typing import Callable
 
 try:
@@ -57,6 +57,8 @@ from movix.media import (
     encode_audio_limiter,
 )
 from movix.media._native import load_native_module
+
+from movix.app.audio_supply import PcmSupply, PcmSupplyLimits
 
 from .real_media import _MediaDecodeError, local_media_path_from_target
 
@@ -173,6 +175,7 @@ class _PreviewAudioDecodeThread(QThread):
         self._executor = None
         self._module = None
         self._mixer = None
+        self._device: object | None = None
         self._executor_error: Exception | None = None
         self._closed = False
         # Request-serial bookkeeping for the delivery boundary.  The native
@@ -184,6 +187,17 @@ class _PreviewAudioDecodeThread(QThread):
         self._latest_serial = 0
         self._latest_generation: int | None = None
         self._cancelled_serial: int | None = None
+
+    def bind_device(self, device: object | None) -> None:
+        """Let the decode worker supply the device from its own thread.
+
+        The supply append is the only device call the worker makes; device I/O
+        stays with the device port's writer thread and the GUI event loop is
+        not involved anywhere between decode completion and consumption.
+        """
+
+        with self._condition:
+            self._device = device
 
     @property
     def retained_tasks(self) -> int:
@@ -339,6 +353,7 @@ class _PreviewAudioDecodeThread(QThread):
             return
         if not executor.finish(serial):
             return
+        self._supply_device(demand, mixed.blocks)
         blocks = tuple(
             PCMBlock(
                 generation=demand.generation,
@@ -364,6 +379,37 @@ class _PreviewAudioDecodeThread(QThread):
             )
         )
         self._emit_finished(demand, serial)
+
+    def _supply_device(self, demand: object, mixed_blocks: object) -> None:
+        with self._condition:
+            device = self._device
+        if device is None:
+            return
+        for block in mixed_blocks:
+            try:
+                device.write(
+                    PCMBlock(
+                        generation=demand.generation,
+                        device_epoch=demand.device_epoch,
+                        output_start_frame=block.output_start_frame,
+                        output_end_frame=block.output_end_frame,
+                        payload=block.payload,
+                        meter_peaks=block.meter_peaks,
+                    )
+                )
+            except PlaybackPortFailure as error:
+                # A seek/reset that landed while this window was decoding makes
+                # the write stale, not failed: the new epoch already dropped the
+                # queue and the result is discarded without sound.
+                if error.code in (
+                    "playback_device_epoch_mismatch",
+                    "playback_buffer_identity_mismatch",
+                    "playback_buffer_supply_closed",
+                ):
+                    return
+                raise
+            except Exception:
+                raise
 
     def _emit_finished(self, demand, serial: int) -> None:
         self._signals.worker_finished.emit(
@@ -502,6 +548,13 @@ class PyAVAudioDecoderAdapter(QObject):
     def pending_work(self) -> int:
         return self._thread.pending_work
 
+    def bind_device(self, device: object | None) -> None:
+        """Let this worker supply the audio device from its own thread."""
+
+        self._thread.bind_device(device)
+        if not self._closed:
+            self._thread.start()
+
     def request(self, request: AudioDecodeRequest) -> None:
         if not isinstance(request, AudioDecodeRequest):
             raise TypeError("request must be an AudioDecodeRequest")
@@ -577,8 +630,85 @@ def _retain_detached_thread(thread: QThread) -> None:
     thread.finished.connect(lambda: _DETACHED_AUDIO_THREADS.discard(thread))
 
 
+class _PcmWriterThread(Thread):
+    """Pushes supplied PCM into the platform ring buffer off the GUI thread.
+
+    The Qt push-mode device returned by ``QAudioSink.start()`` is a wait-free
+    single-producer ring buffer (Qt 6.11 ``QIODeviceRingBufferWriter``): the
+    audio thread consumes it and the producer only appends bytes, so the feed
+    is safe from a dedicated thread and no longer depends on the GUI event
+    loop.  The writer stops being the only owner the moment ``stop``/``reset``
+    is requested; the adapter joins it before it touches the sink again.
+    """
+
+    def __init__(
+        self,
+        *,
+        supply: PcmSupply,
+        sink: QAudioSink,
+        io_device: object,
+        on_failure: Callable[[PlaybackPortFailure], None],
+    ) -> None:
+        super().__init__(name="movix-preview-pcm-writer", daemon=True)
+        self._supply = supply
+        self._sink = sink
+        self._io_device = io_device
+        self._on_failure = on_failure
+        self._stop_event = Event()
+        self.written_bytes = 0
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self.is_alive():
+            self.join(timeout=1.0)
+
+    def run(self) -> None:
+        while not self._stop_event.is_set():
+            if not self._supply.wait_for_data(0.005):
+                continue
+            if self._stop_event.is_set():
+                return
+            try:
+                free = int(self._sink.bytesFree())
+            except Exception as error:  # noqa: BLE001 - typed below
+                self._fail(
+                    f"Unable to query audio device free space: {error}"
+                )
+                return
+            if free <= 0:
+                self._stop_event.wait(0.002)
+                continue
+            try:
+                written = self._supply.write_into(
+                    lambda view: int(self._io_device.write(bytes(view)))
+                )
+            except PlaybackPortFailure as error:
+                self._on_failure(error)
+                return
+            except Exception as error:  # noqa: BLE001 - typed below
+                self._fail(f"QAudioSink PCM pump failed: {error}")
+                return
+            self.written_bytes += written
+
+    def _fail(self, message: str) -> None:
+        self._on_failure(
+            PlaybackPortFailure(
+                PlaybackErrorKind.AUDIO_DEVICE,
+                "audio_output_io_failed",
+                message,
+            )
+        )
+
+
 class QtAudioDeviceAdapter(QObject):
-    """QAudioSink writable-QIODevice adapter exposing duration observations."""
+    """QAudioSink adapter fed by a dedicated writer thread.
+
+    ``write`` only appends to a bounded, thread-safe :class:`PcmSupply`; the
+    actual device I/O happens in ``_PcmWriterThread``, so a blocked GUI event
+    loop (frame present, modal work) cannot starve the audio device.  Epoch,
+    continuity and stale-block rules are enforced by the supply before a byte
+    reaches the sink.
+    """
 
     state_changed = Signal(object)
 
@@ -609,17 +739,41 @@ class QtAudioDeviceAdapter(QObject):
         self._sink: QAudioSink | None = None
         self._io_device = None
         self._current_epoch = 0
-        self._next_output_frame = 0
-        self._pending: list[tuple[PCMBlock, int]] = []
+        self._supply: PcmSupply | None = None
+        self._writer: _PcmWriterThread | None = None
+        # Bounded queue: the one high-watermark window plus the device ring,
+        # with headroom so a larger sink buffer can be measured without the
+        # producer tripping the bound.  Still a fixed byte cap per epoch.
+        self._supply_bytes = max(
+            _duration_bytes(Time(3, 4), self._selection.output_spec),
+            6 * self._requested_buffer_bytes,
+        )
+        self._failure_lock = Lock()
         self._fatal_failure: PlaybackPortFailure | None = None
         self._closed = False
-        self._pump_timer = QTimer(self)
-        self._pump_timer.setInterval(5)
-        self._pump_timer.timeout.connect(self._pump_pending)
 
     @property
     def output_spec(self) -> AudioOutputSpec:
         return self._selection.output_spec
+
+    @property
+    def accepts_worker_pcm(self) -> bool:
+        """The decode worker supplies this port from its own thread."""
+
+        return True
+
+    def supplied_frames(self, *, device_epoch: int) -> int | None:
+        """Absolute frame the worker has appended for this device epoch.
+
+        A query, not a device operation: a stale epoch simply has no cursor.
+        """
+
+        if device_epoch != self._current_epoch:
+            return None
+        supply = self._supply
+        if supply is None:
+            return None
+        return supply.next_frame
 
     @property
     def format_attempts(self) -> tuple[QtAudioFormatAttempt, ...]:
@@ -635,18 +789,26 @@ class QtAudioDeviceAdapter(QObject):
 
     @property
     def pending_bytes(self) -> int:
-        return sum(len(block.payload) - offset for block, offset in self._pending)
+        supply = self._supply
+        return 0 if supply is None else supply.queued_bytes
 
     def reset(self, *, device_epoch: int, output_start_frame: int) -> None:
         self._ensure_open()
         _validate_epoch(device_epoch)
         _validate_frame_index(output_start_frame, field="output_start_frame")
+        self._stop_writer()
         self._discard_sink()
         self._current_epoch = device_epoch
-        self._next_output_frame = output_start_frame
-        self._pending.clear()
         self._fatal_failure = None
         self._actual_buffer_bytes = None
+        self._supply = PcmSupply(
+            output_spec=self.output_spec,
+            limits=PcmSupplyLimits(self._supply_bytes),
+        )
+        self._supply.reset(
+            device_epoch=device_epoch,
+            output_start_frame=output_start_frame,
+        )
         try:
             sink = self._sink_factory(
                 self._device,
@@ -664,30 +826,21 @@ class QtAudioDeviceAdapter(QObject):
         self._sink = sink
 
     def write(self, block: PCMBlock) -> None:
+        """Append one decoded block; safe to call from the decode worker."""
+
         self._ensure_open()
         self._raise_fatal()
         if not isinstance(block, PCMBlock):
             raise TypeError("block must be a PCMBlock")
         self._require_epoch(block.device_epoch)
-        if block.output_start_frame != self._next_output_frame:
+        supply = self._supply
+        if supply is None:
             raise PlaybackPortFailure(
                 PlaybackErrorKind.PLAYBACK,
-                "playback_buffer_discontinuity",
-                "QAudioSink adapter requires continuous absolute PCM indexes",
+                "playback_buffer_supply_missing",
+                "PCM supply is not prepared for the current device epoch",
             )
-        expected_bytes = block.output_frame_count * _bytes_per_output_frame(
-            self.output_spec
-        )
-        if len(block.payload) != expected_bytes:
-            raise PlaybackPortFailure(
-                PlaybackErrorKind.PLAYBACK,
-                "playback_buffer_payload_invalid",
-                "PCM payload length does not match its absolute frame range",
-            )
-        self._pending.append((block, 0))
-        self._next_output_frame = block.output_end_frame
-        if self._io_device is not None:
-            self._pump_pending()
+        supply.enqueue((block,))
 
     def start(self, *, device_epoch: int) -> None:
         self._ensure_open()
@@ -715,24 +868,28 @@ class QtAudioDeviceAdapter(QObject):
                     "QAudioSink did not return a writable QIODevice",
                 )
             self._actual_buffer_bytes = int(self._sink.bufferSize())
-        self._pump_pending()
-        self._pump_timer.start()
+        # Prime the ring before the transport observes the device: starting a
+        # push-mode sink with an empty ring reports Idle, which the master
+        # clock would read as an underrun before the writer thread's first
+        # wakeup.  One synchronous fill removes that window.
+        self._prime_ring()
+        self._start_writer()
         self._raise_sink_error(allow_underrun=True)
 
     def suspend(self, *, device_epoch: int) -> None:
         self._require_device_operation(device_epoch)
-        self._pump_timer.stop()
+        self._stop_writer()
         self._sink.suspend()  # type: ignore[union-attr]
 
     def resume(self, *, device_epoch: int) -> None:
         self._require_device_operation(device_epoch)
         self._sink.resume()  # type: ignore[union-attr]
-        self._pump_pending()
-        self._pump_timer.start()
+        self._prime_ring()
+        self._start_writer()
 
     def stop(self, *, device_epoch: int) -> None:
         self._require_device_operation(device_epoch)
-        self._pump_timer.stop()
+        self._stop_writer()
         self._sink.stop()  # type: ignore[union-attr]
         self._io_device = None
 
@@ -764,49 +921,60 @@ class QtAudioDeviceAdapter(QObject):
         if self._closed:
             return
         self._closed = True
-        self._pump_timer.stop()
+        self._stop_writer()
         self._discard_sink()
-        self._pending.clear()
+        supply = self._supply
+        if supply is not None:
+            supply.close()
+        self._supply = None
 
-    @Slot()
-    def _pump_pending(self) -> None:
-        if self._closed or self._sink is None or self._io_device is None:
+    def _prime_ring(self) -> None:
+        supply = self._supply
+        sink = self._sink
+        io_device = self._io_device
+        if supply is None or sink is None or io_device is None:
             return
         try:
-            while self._pending:
-                available = int(self._sink.bytesFree())
-                if available <= 0:
-                    return
-                block, offset = self._pending[0]
-                chunk = block.payload[offset : offset + available]
-                if not chunk:
-                    self._pending.pop(0)
-                    continue
-                written = int(self._io_device.write(chunk))
-                if written < 0:
-                    raise PlaybackPortFailure(
-                        PlaybackErrorKind.AUDIO_DEVICE,
-                        "audio_output_io_failed",
-                        "QAudioSink QIODevice rejected PCM data",
-                    )
-                if written == 0:
-                    return
-                offset += written
-                if offset == len(block.payload):
-                    self._pending.pop(0)
-                else:
-                    self._pending[0] = (block, offset)
-                    return
+            if int(sink.bytesFree()) <= 0:
+                return
+            supply.write_into(lambda view: int(io_device.write(bytes(view))))
         except PlaybackPortFailure as error:
-            self._fatal_failure = error
-            self._pump_timer.stop()
-        except Exception as error:
-            self._fatal_failure = PlaybackPortFailure(
-                PlaybackErrorKind.AUDIO_DEVICE,
-                "audio_output_io_failed",
-                f"QAudioSink PCM pump failed: {error}",
+            self._record_failure(error)
+        except Exception as error:  # noqa: BLE001 - typed below
+            self._record_failure(
+                PlaybackPortFailure(
+                    PlaybackErrorKind.AUDIO_DEVICE,
+                    "audio_output_io_failed",
+                    f"QAudioSink priming failed: {error}",
+                )
             )
-            self._pump_timer.stop()
+
+    def _start_writer(self) -> None:
+        if self._writer is not None:
+            return
+        supply = self._supply
+        sink = self._sink
+        if supply is None or sink is None or self._io_device is None:
+            return
+        writer = _PcmWriterThread(
+            supply=supply,
+            sink=sink,
+            io_device=self._io_device,
+            on_failure=self._record_failure,
+        )
+        self._writer = writer
+        writer.start()
+
+    def _stop_writer(self) -> None:
+        writer = self._writer
+        self._writer = None
+        if writer is not None:
+            writer.stop()
+
+    def _record_failure(self, failure: PlaybackPortFailure) -> None:
+        with self._failure_lock:
+            if self._fatal_failure is None:
+                self._fatal_failure = failure
 
     def _on_sink_state_changed(self) -> None:
         if self._sink is not None:
@@ -849,11 +1017,13 @@ class QtAudioDeviceAdapter(QObject):
         )
 
     def _raise_fatal(self) -> None:
-        if self._fatal_failure is not None:
-            raise self._fatal_failure
+        with self._failure_lock:
+            failure = self._fatal_failure
+        if failure is not None:
+            raise failure
 
     def _discard_sink(self) -> None:
-        self._pump_timer.stop()
+        self._stop_writer()
         if self._sink is not None:
             try:
                 self._sink.reset()

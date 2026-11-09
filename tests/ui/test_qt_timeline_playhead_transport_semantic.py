@@ -746,6 +746,112 @@ def test_scrub_feedback_clears_on_tab_switch(
         _dispose(window, qt_application)
 
 
+def test_advancing_playhead_classifies_each_position_once(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Program playback publishes each position from one paired read.
+
+    The command target is a field of the projected snapshot, so deriving both
+    through separate entry points read (and republished) the whole coherent
+    command workspace twice for the same instant, four times per accepted
+    position on the playhead path. The playhead must still advance
+    continuously, must still end on the last accepted Program position, and
+    every published instant must carry the target and projection it was read
+    from instead of re-deriving them inside the publisher.
+    """
+
+    from movix.ui.qt.product_shell import WorkspaceWindow
+
+    positions: list[int] = []
+    paired: list[tuple[int, int]] = []
+    publishes: list[tuple[bool, bool]] = []
+    original_transport = WorkspaceWindow._accept_preview_transport_position
+    original_pair = WorkspaceWindow._target_and_projection_for_tab
+    original_publish = WorkspaceWindow._publish_timeline_render
+
+    def counted_transport(self, observation):
+        positions.append(1)
+        return original_transport(self, observation)
+
+    def counted_pair(self, tab):
+        result = original_pair(self, tab)
+        paired.append((1, 0 if result is None else 1))
+        return result
+
+    def counted_publish(self, runtime, tab, **kwargs):
+        publishes.append(
+            (
+                kwargs.get("target") is not None,
+                kwargs.get("projection") is not None,
+            )
+        )
+        return original_publish(self, runtime, tab, **kwargs)
+
+    # The Preview runtime binds the transport callback when it attaches its
+    # ports, so the counter must be in place before the tab opens.
+    monkeypatch.setattr(
+        WorkspaceWindow, "_accept_preview_transport_position", counted_transport
+    )
+    monkeypatch.setattr(
+        WorkspaceWindow, "_target_and_projection_for_tab", counted_pair
+    )
+    monkeypatch.setattr(
+        WorkspaceWindow, "_publish_timeline_render", counted_publish
+    )
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        before = _project_fingerprint(session)
+        preview = driver.preview()
+        driver.wait_for(
+            lambda: preview.root.play_enabled,
+            description="Preview Play control to become enabled",
+            timeout_ms=15_000,
+        )
+        start = timeline.playhead()
+        positions.clear()
+        paired.clear()
+        publishes.clear()
+        preview.click_play()
+        driver.wait_for(
+            lambda: len(positions) >= 20,
+            description="Program playback to publish advancing positions",
+            timeout_ms=20_000,
+        )
+        preview.click_pause()
+        driver.wait_for(
+            lambda: preview.is_playing() is False,
+            description="Program playback to pause",
+        )
+        accepted = len(positions)
+        assert accepted >= 20
+        # One paired read gates the position and one publishes it. A follow
+        # pan may re-route the same accepted position once more after the
+        # Timeline scrolls, so the bound is three per accepted position rather
+        # than two; deriving the target and the projection separately would
+        # take this path away entirely (no paired read at all).
+        assert len(paired) <= 3 * accepted
+        assert all(found for _calls, found in paired)
+        assert len(paired) >= accepted
+        # Every published instant carried both values it was read from.
+        assert publishes
+        routed = [entry for entry in publishes if entry[1]]
+        assert routed
+        assert all(with_target for with_target, _ in routed)
+        advanced = timeline.playhead()
+        assert advanced > start
+        final_position = preview.position()
+        assert final_position is not None
+        frame = session.observe().project.sequence.program_settings.edit_rate
+        assert abs((advanced - final_position).to_fraction()) <= (
+            2 * frame.frame_duration.to_fraction()
+        )
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
 def _dispose(window, application) -> None:
     window.close()
     application.processEvents()
