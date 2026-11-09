@@ -1343,3 +1343,82 @@ buffer 水位、generation/epoch、Program 语义、Project/history/dirty/revisi
   窗口有界/去重/清除）。
 - 以上均为 offscreen `QGuiApplication` + 真实 native/音频 backend 的自动测量：不是物理 present、
   DPI/RHI、物理声音或严格设备性能证据；`late_video_frames` 只证明“被接受并显示”，不证明物理 present。
+
+## 32. 同一节目帧的重复时钟观察去重与面板按职责发布（2026-11-11 交付）
+
+音频主时钟下每次调度唤醒都会重新读取设备进度，但节目帧只在编辑帧边界变化。协调器因此区分
+"必要的供给与记账" 和 "昂贵的解析、投影与发布"：前者每次唤醒都做，后者只在完整身份变化时做。
+
+### 32.1 视觉解析身份
+
+`_sync_visual` 只在下列完整身份变化时重新解析 Program demand：
+
+```text
+generation
+已编译的有界执行窗口对象（_program_projection 本身，重新编译即视为变化）
+floor(position) 得到的 video_time
+resolved preview raster_scale
+```
+
+同一身份下仍执行与**当前接受位置**有关的廉价检查（显示帧选择、hard video lag/进展判定），
+因此解码交付仍在 position 抵达该帧时立刻晋升画面，真正的停滞仍按 §9/§31 触发。以下边界通过
+清空记忆、改变身份或强制解析保持新鲜度，不存在"同节目帧"单一键：
+
+- seek/scrub/retry/refresh/edit 的新 generation（`_new_generation`）与 refresh waiting 阶段；
+- monitor draft / effect bypass / color bypass（重建投影对象即身份变化）；
+- 预览栅格档位变化（`set_preview_quality`、自动策略降/升档）与监视器尺寸引起的档位变化；
+- `refresh_decode_source()`（代理就绪或策略切换：demand 值不变，但必须重新经过解析与提交）；
+- 停滞路径清空画面（`video_stall` / `hard_video_rebuild`）时清空显示帧选择记忆，
+  进展判定仍在每次唤醒执行。
+
+有界未来窗口（lookahead）与切点预热（cut prewarm）在同一身份下同样不重复解析：它们是
+`(demand, generation, projection)` 的纯函数，值变化时才向 decoder 端口提交。generation 与
+refresh waiting 边界清空这两个记忆；`refresh_decode_source` 强制重新解析视觉 demand，
+未改变的 Program lookahead/prewarm 值仍可复用，物理解码源变化由 adapter 的 resolver epoch 隔离。
+
+### 32.2 显示帧选择
+
+`_select_video_frame` 只在下列输入变化时重新选择：
+
+```text
+当前完整 demand（含 raster_scale 与近似 scrub 标记）
+floor(position) 的 video_time
+已接受交付的单调计数（每次新的 AVPreviewFrame 交付 +1）
+```
+
+任何在 `_select_video_frame` 之外写入 `visual_status`/`frame` 的路径（新的解析结果、`video_stall`、
+`hard_video_rebuild`）都显式清空该记忆，因此"接受交付后仍停在 LOADING"不可能发生。
+
+### 32.3 面板按职责发布
+
+`ReferencePreviewPanel.set_av_preview_state` 始终采纳最新 `AVPreviewState`（画面接受、scope 失效与
+后续最佳帧判定读取它），但每个部件按自己的输入发布：
+
+| 部件 | 触发输入 |
+| --- | --- |
+| 画布几何 | `video_request.canvas` |
+| 示波器失效 | generation 与 visual 状态；FRAME 也更新比较身份，再次离开 FRAME 必须重新失效 |
+| 画面/占位文字 | generation、transport、visual、error、稳定帧标志、已接受 Qt 帧、demand、面板已接受帧 |
+| 阶段徽标 | 计算后的 stage 键、transport、visual、error |
+| 诊断文本 | generation/epoch/position/video_time/transport/visual/clock/device/error/demand/丢帧计数/buffer/诊断尾 |
+| 时间码与播放头 | `position`、`duration`、`edit_rate` |
+| 按钮与 enablement | `requested_playing`、closed/error/retryable |
+| 质量档位镜像 | `preview_quality` 与 `preview_raster_scale` |
+
+不降级任何部件的刷新频率，也不引入第二个新鲜度 oracle：每个键就是该部件真实读取的输入。
+
+### 32.4 证据
+
+- 真实素材（3840×2088 / 30 fps / 240.98 s + 原音轨、READY 1280×696 代理、真实
+  `WorkspaceWindow`、固定 `完整` 档位）配对测量：`resolve_visual` 调用 245.7 → 159.3 /6 s
+  （同身份重复解析 86 → 0.7），`_sync_visual` −21 %~−45 %、`pump` −25 %~−34 %、
+  `set_av_preview_state` −29 %、主轴 CPU 占用 −4 %~−13 %；cadence 与帧间隔尾部在噪声内不变。
+- 采集工具 `tools/perf/preview_av_cadence/`（有界、opt-in、不在 pytest 内、不扩张公共 API）。
+- 回归：`tests/app/test_av_preview_coordinator.py` 的
+  `test_clock_observations_inside_one_program_frame_do_not_re_resolve`、
+  `test_crossing_a_program_frame_resolves_the_newest_demand_once`、
+  `test_a_delivery_after_a_skipped_resolution_promotes_the_frame`、
+  `test_decode_source_refresh_keeps_the_demand_and_the_picture`、
+  `test_scrub_release_reissues_the_exact_demand_after_dedupe`；前二者在移除去重后失败。
+- 证据边界：offscreen 与 `--native` QPA 都只是应用级接受节奏，不是物理 present、DPI/RHI、
+  物理声音或严格设备性能证据。

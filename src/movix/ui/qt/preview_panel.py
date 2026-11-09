@@ -5394,6 +5394,11 @@ class ReferencePreviewPanel(QWidget):
         self._record_out_time: Time | None = None
         self._state: PreviewState | None = None
         self._av_state: AVPreviewState | None = None
+        # Per-part gates of the A/V projection: each entry is the exact input
+        # tuple the corresponding widget projection was last built from, so a
+        # repeated owner state never re-renders a part whose inputs did not
+        # change.
+        self._av_state_projections: dict[str, object] = {}
         self._provisional_media_verification = False
         self._provisional_verification_paused = False
         self._qt_frame: QtPreviewFrame | None = None
@@ -6657,6 +6662,7 @@ class ReferencePreviewPanel(QWidget):
             raise TypeError("state must be a PreviewState")
         self._state = state
         self._av_state = None
+        self._av_state_projections.clear()
         self._qt_av_frame = None
         self._set_caption_warning(None)
         if state.request is not None and state.request.canvas is not None:
@@ -6681,7 +6687,14 @@ class ReferencePreviewPanel(QWidget):
         self._set_retry_visible(False)
 
     def set_av_preview_state(self, state: AVPreviewState) -> None:
-        """Render the sole formal A/V transport state without deriving media time."""
+        """Render the formal A/V transport state without deriving media time.
+
+        Each published part is gated on the inputs it actually reads, so a
+        repeated owner state does not re-render the stage badge, the diagnostics
+        text, the transport clock or the button appearance.  The accepted state
+        itself is always adopted: frame acceptance, scope invalidation and the
+        next best-frame decision read ``self._av_state``, not the Qt widgets.
+        """
         if not isinstance(state, AVPreviewState):
             raise TypeError("state must be an AVPreviewState")
         previous_state = self._av_state
@@ -6707,17 +6720,37 @@ class ReferencePreviewPanel(QWidget):
         self._av_state = state
         self._state = None
         self._qt_frame = None
-        if state.visual_status is not VisualStatus.FRAME:
-            self._scopes_panel.invalidate(
-                self.tr("No fresh Program frame.")
-            )
-        if (
-            state.video_request is not None
-            and state.video_request.canvas is not None
-        ):
-            self.configure_canvas(state.video_request.canvas)
+        request = state.video_request
+        canvas = None if request is None else request.canvas
+        projections = self._av_state_projections
+        if projections.get("canvas") != canvas:
+            projections["canvas"] = canvas
+            if canvas is not None:
+                self.configure_canvas(canvas)
+        scopes_key = (state.generation, state.visual_status)
+        if projections.get("scopes") != scopes_key:
+            projections["scopes"] = scopes_key
+            if state.visual_status is not VisualStatus.FRAME:
+                self._scopes_panel.invalidate(
+                    self.tr("No fresh Program frame.")
+                )
         self._preview_label.set_gap(state.visual_status is VisualStatus.GAP)
-        if not self._qt_av_frame_matches_state(state) and not keep_stable_frame:
+        frame_key = (
+            state.generation,
+            state.playback_status,
+            state.visual_status,
+            state.error,
+            keep_stable_frame,
+            self._qt_av_frame,
+            state.video_request,
+            state.frame,
+        )
+        if (
+            not self._qt_av_frame_matches_state(state)
+            and not keep_stable_frame
+            and projections.get("frame") != frame_key
+        ):
+            projections["frame"] = frame_key
             self._clear_preview_image()
             self._set_preview_text(
                 _av_preview_text(state),
@@ -6732,22 +6765,69 @@ class ReferencePreviewPanel(QWidget):
         )
         if keep_stable_frame:
             stage_state = ("frame", _PREVIEW_STAGE_LABELS["frame"])
-        self._set_stage_status(*stage_state)
-        diagnostics = _av_diagnostics_text(state)
-        self._set_diagnostics_text(diagnostics, _av_diagnostics_projection(state))
-        self._project_transport_position(state.position)
+        stage_key = (
+            stage_state,
+            state.playback_status,
+            state.visual_status,
+            state.error,
+        )
+        if projections.get("stage") != stage_key:
+            projections["stage"] = stage_key
+            self._set_stage_status(*stage_state)
+        diagnostics_key = (
+            state.generation,
+            state.device_epoch,
+            state.position,
+            state.video_time,
+            state.playback_status,
+            state.requested_playing,
+            state.visual_status,
+            state.clock_kind,
+            state.device_state,
+            state.error,
+            state.video_request,
+            state.dropped_video_frames,
+            state.late_video_frames,
+            state.skipped_video_demands,
+            state.buffered_until,
+            state.submitted_until,
+            state.pending_audio_work,
+            state.all_output_submitted,
+            state.diagnostics,
+        )
+        if projections.get("diagnostics") != diagnostics_key:
+            projections["diagnostics"] = diagnostics_key
+            self._set_diagnostics_text(
+                _av_diagnostics_text(state),
+                _av_diagnostics_projection(state),
+            )
+        transport_key = (state.position, self._duration, self._edit_rate)
+        if projections.get("transport") != transport_key:
+            projections["transport"] = transport_key
+            self._project_transport_position(state.position)
         is_closed = state.playback_status is PlaybackStatus.CLOSED
         is_error = state.playback_status is PlaybackStatus.ERROR
-        self._set_play_pause_button(state.requested_playing)
-        self._play_pause_button.setEnabled(not is_closed and not is_error)
-        self._prev_frame_button.setEnabled(not is_closed)
-        self._next_frame_button.setEnabled(not is_closed)
-        self._set_retry_visible(_is_retryable_av_state(state))
-        self._playhead_slider.setEnabled(not is_closed)
-        self.set_preview_quality_state(
-            state.preview_quality,
-            state.preview_raster_scale,
+        buttons_key = (
+            state.requested_playing,
+            is_closed,
+            is_error,
+            _is_retryable_av_state(state),
         )
+        if projections.get("buttons") != buttons_key:
+            projections["buttons"] = buttons_key
+            self._set_play_pause_button(state.requested_playing)
+            self._prev_frame_button.setEnabled(not is_closed)
+            self._next_frame_button.setEnabled(not is_closed)
+            self._set_retry_visible(_is_retryable_av_state(state))
+            self._playhead_slider.setEnabled(not is_closed)
+        self._play_pause_button.setEnabled(not is_closed and not is_error)
+        quality_key = (state.preview_quality, state.preview_raster_scale)
+        if projections.get("quality") != quality_key:
+            projections["quality"] = quality_key
+            self.set_preview_quality_state(
+                state.preview_quality,
+                state.preview_raster_scale,
+            )
 
     def set_scrub_active(self, active: bool) -> None:
         """Retain the last accepted pixels while a Program scrub seeks."""

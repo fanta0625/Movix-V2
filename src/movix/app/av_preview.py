@@ -213,12 +213,27 @@ class AVPreviewCoordinator:
         self._device_supplied_frame: int = 0
         self._meter_blocks: list[PCMBlock] = []
         self._video_frames: list[AVPreviewFrame] = []
+        # Monotonic count of accepted deliveries. Selecting the displayed frame
+        # is only required when a delivery arrived, the Program frame advanced
+        # or the demand changed; the counter is the arrival half of that key.
+        self._video_arrival_serial = 0
+        self._video_selection_key: tuple[object, ...] | None = None
         self._video_request_pending = None
         self._video_request_merged = False
         self._video_lookahead_request = ()
         self._video_cut_prewarm_request = None
         self._playback_failure_observer = None
         self._pending_playback_failure = None
+        # What the last visual resolution depended on.  A repeated audio-clock
+        # observation inside the same Program frame, with the same compiled
+        # projection, generation and raster tier, cannot produce a different
+        # demand, lookahead or cut prewarm, so it must not resolve the Program
+        # again.  Every input that can change the answer changes this key or
+        # calls ``_invalidate_visual_resolution`` first (generation bump,
+        # recompiled window, monitor draft/bypass, decode-source policy).
+        self._visual_resolution_key: tuple[object, ...] | None = None
+        self._video_lookahead_key: tuple[object, ...] | None = None
+        self._video_cut_prewarm_key: tuple[object, ...] | None = None
         # Runtime feedback of the one proxy policy: this owner only reports what
         # it already measures (issue -> accepted demand), so no second timer,
         # decoding benchmark or attribution model is created here.
@@ -428,7 +443,7 @@ class AVPreviewCoordinator:
         # The tier is part of the demand identity, so the old in-flight demand
         # can no longer satisfy this Preview. Reissuing keeps the accepted
         # picture on screen: no frame is cleared and no stale time is promoted.
-        self._sync_visual()
+        self._sync_visual(force=True)
         return self._state
 
     def _publish_preview_quality(self) -> None:
@@ -541,7 +556,7 @@ class AVPreviewCoordinator:
             PlaybackStatus.CLOSED,
         ):
             return self._state
-        self._sync_visual()
+        self._sync_visual(force=True)
         return self._state
 
     def _attach_audio_ports(
@@ -944,6 +959,7 @@ class AVPreviewCoordinator:
         self._video_request_merged = False
         self._video_lookahead_request = ()
         self._video_cut_prewarm_request = None
+        self._invalidate_visual_resolution()
         self._epoch_prepared = False
         self._refresh_pending = True
         self._retry_pending = False
@@ -1145,6 +1161,7 @@ class AVPreviewCoordinator:
             return self._state
         if frame not in self._video_frames:
             self._video_frames.append(frame)
+            self._video_arrival_serial += 1
         self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
         self._video_frames = self._video_frames[-self._MAX_BUFFERED_VIDEO_FRAMES:]
         pending = self._video_request_pending
@@ -1658,6 +1675,7 @@ class AVPreviewCoordinator:
         self._video_request_merged = False
         self._video_lookahead_request = ()
         self._video_cut_prewarm_request = None
+        self._invalidate_visual_resolution()
         self._issued_requests.clear()
         self._visual_lag_anchor = None
         self._last_video_progress_at = None
@@ -2400,15 +2418,36 @@ class AVPreviewCoordinator:
             request,
         )
 
-    def _sync_visual(self) -> None:
+    def _sync_visual(self, *, force: bool = False) -> None:
+        """Resolve the accepted position into the Program demand it needs.
+
+        ``force`` re-runs the full resolution even though the cached identity
+        is unchanged.  It is used where the demand value may be identical but
+        the resolution itself is the point: a raster-tier change and a
+        decode-source switch (a proxy becoming ready must be re-planned under
+        the new policy).  Whether a *new* demand is issued still follows the
+        existing demand comparison below, exactly as before.
+        """
+
         if self._state.playback_status in (
             PlaybackStatus.ERROR,
             PlaybackStatus.CLOSED,
         ):
             return
+        position = self._state.position
+        if not force and self._visual_resolution_is_current(position):
+            # The same Program frame under the same projection: the accepted
+            # demand, its bounded lookahead and the cut prewarm would be the
+            # values already in state.  Only the checks that depend on the
+            # accepted position itself still run, so a decoded frame is
+            # promoted the moment the position reaches it and a real stall is
+            # still detected.
+            self._select_video_frame()
+            self._check_hard_video_lag()
+            return
         try:
             video_time, visual_status, request = self._resolve_visual(
-                self._state.position
+                position
             )
         except CoreError as error:
             self._set_error(
@@ -2417,6 +2456,12 @@ class AVPreviewCoordinator:
                 error.message,
             )
             return
+        self._visual_resolution_key = (
+            self._generation,
+            self._program_projection,
+            video_time,
+            self._preview_raster_scale,
+        )
         previous_request = self._state.video_request
         self._state = replace(
             self._state,
@@ -2425,6 +2470,10 @@ class AVPreviewCoordinator:
             video_request=request,
             frame=None if request is None else self._state.frame,
         )
+        # The projection above states the demand's own provisional answer; the
+        # displayed frame must be re-derived even when the demand identity is
+        # unchanged, otherwise an accepted picture would stay LOADING.
+        self._video_selection_key = None
         if request is None:
             self._video_lookahead_request = ()
             self._clear_video_cut_prewarm()
@@ -2442,6 +2491,39 @@ class AVPreviewCoordinator:
         self._sync_video_cut_prewarm()
         self._select_video_frame()
         self._check_hard_video_lag()
+
+    def _visual_resolution_is_current(self, position: Time) -> bool:
+        """Report whether this position resolves to the accepted demand.
+
+        The key is the complete identity of the answer: generation, the exact
+        compiled projection object (a recompiled window is a different
+        object), the Program frame the position floors to, and the raster
+        tier.  ``position >= duration`` is never cached because it resolves to
+        ``OUTSIDE``.
+        """
+
+        key = self._visual_resolution_key
+        if key is None or position >= self.duration:
+            return False
+        if key[0] != self._generation:
+            return False
+        if key[1] is not self._program_projection:
+            return False
+        if key[3] != self._preview_raster_scale:
+            return False
+        return key[2] == _floor_to_edit_rate(position, self.edit_rate)
+
+    def _invalidate_visual_resolution(self) -> None:
+        """Forget the cached resolution so the next sync re-resolves.
+
+        Used by the generation and refresh-waiting boundaries, which rebuild
+        the projection and must not inherit an answer from the previous run.
+        """
+
+        self._visual_resolution_key = None
+        self._video_lookahead_key = None
+        self._video_cut_prewarm_key = None
+        self._video_selection_key = None
 
     def _issue_video_request(self, request, *, prepare: bool = False) -> None:
         if request is None or self._video_decoder is None:
@@ -2551,6 +2633,13 @@ class AVPreviewCoordinator:
         request = self._state.video_request
         if request is None or not self._state.requested_playing:
             self._video_lookahead_request = ()
+            self._video_lookahead_key = None
+            return
+        key = (request, self._generation, self._program_projection)
+        if key == self._video_lookahead_key:
+            # The window, the demand and the tuning are unchanged, so the
+            # bounded future demands are unchanged too: resolving them again
+            # would only reproduce the value already issued to the decoder.
             return
         lookahead = self._program_projection.resolve_video_lookaheads(
             request,
@@ -2559,9 +2648,11 @@ class AVPreviewCoordinator:
             max_span=self._tuning.video_lookahead_span,
         )
         if lookahead == self._video_lookahead_request:
+            self._video_lookahead_key = key
             return
         self._video_lookahead_request = lookahead
         if self._video_decoder is None:
+            self._video_lookahead_key = key
             return
         try:
             self._video_decoder.prefetch(lookahead)
@@ -2569,13 +2660,17 @@ class AVPreviewCoordinator:
             self._set_port_error(error)
         except Exception as error:
             self._set_caught_error(error, "port")
+            return
+        self._video_lookahead_key = key
 
     def _clear_video_cut_prewarm(self) -> None:
         """Drop the current cross-source cut prewarm without a generation bump."""
 
         if self._video_cut_prewarm_request is None:
+            self._video_cut_prewarm_key = None
             return
         self._video_cut_prewarm_request = None
+        self._video_cut_prewarm_key = None
         if self._video_decoder is None:
             return
         try:
@@ -2600,6 +2695,9 @@ class AVPreviewCoordinator:
         if request is None or not self._state.requested_playing:
             self._clear_video_cut_prewarm()
             return
+        key = (request, self._generation, self._program_projection)
+        if key == self._video_cut_prewarm_key:
+            return
         try:
             prewarm = self._program_projection.resolve_video_cut_prewarm(
                 request,
@@ -2607,6 +2705,7 @@ class AVPreviewCoordinator:
             )
         except CoreError as error:
             self._video_cut_prewarm_request = None
+            self._video_cut_prewarm_key = None
             self._set_error(
                 PlaybackErrorKind.CORE,
                 error.code.value,
@@ -2614,9 +2713,11 @@ class AVPreviewCoordinator:
             )
             return
         if prewarm == self._video_cut_prewarm_request:
+            self._video_cut_prewarm_key = key
             return
         self._video_cut_prewarm_request = prewarm
         if self._video_decoder is None:
+            self._video_cut_prewarm_key = key
             return
         try:
             self._video_decoder.prewarm(prewarm)
@@ -2624,11 +2725,21 @@ class AVPreviewCoordinator:
             self._set_port_error(error)
         except Exception as error:
             self._set_caught_error(error, "port")
+            return
+        self._video_cut_prewarm_key = key
 
     def _select_video_frame(self) -> None:
         request = self._state.video_request
         if request is None:
             return
+        video_time = _floor_to_edit_rate(self._state.position, self.edit_rate)
+        key = (request, video_time, self._video_arrival_serial)
+        if key == self._video_selection_key:
+            # Same demand, same Program frame and no delivery since the last
+            # selection: the displayed frame and the late/dropped accounting
+            # would be reproduced value for value.
+            return
+        self._video_selection_key = key
         eligible = [
             frame
             for frame in self._video_frames
@@ -2773,6 +2884,7 @@ class AVPreviewCoordinator:
             return
         self._video_stall_reported = True
         self._video_frames = []
+        self._video_selection_key = None
         self._visual_lag_anchor = None
         self._state = replace(
             self._state,
@@ -2802,6 +2914,7 @@ class AVPreviewCoordinator:
             self._video_stall_reported = False
             return self._rebuffer_from_current("hard_video_rebuffer")
         self._video_frames.clear()
+        self._video_selection_key = None
         self._visual_lag_anchor = None
         self._video_stall_since = None
         self._video_stall_reported = False

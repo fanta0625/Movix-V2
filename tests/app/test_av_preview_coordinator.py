@@ -2968,3 +2968,208 @@ def test_exact_frame_wins_over_a_temporary_picture_at_the_same_time() -> None:
     assert replaced.frame is not None
     assert replaced.frame.label == "exact"
     assert replaced.frame.exact is True
+
+
+# ── repeated-clock-work dedupe (2026-11-11) ─────────────────────────────────
+#
+# The audio master clock is observed on every scheduler wakeup, but a Program
+# frame can only change at the edit-rate boundary. The coordinator must not
+# resolve the Program, its bounded lookahead or the cut prewarm again while the
+# accepted position stays inside the same Program frame, and it must still
+# issue the newest demand once the frame advances.
+
+
+def _play_linked_audio_run(harness: "_Harness") -> AVPreviewCoordinator:
+    coordinator = harness.coordinator
+    coordinator.play()
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=7)
+    )
+    assert coordinator.state.playback_status is PlaybackStatus.PLAYING
+    return coordinator
+
+
+def _complete_all_audio(harness: "_Harness") -> None:
+    coordinator = harness.coordinator
+    while harness.audio_decoder.pending_requests:
+        coordinator.accept_pcm_buffered(
+            harness.audio_decoder.complete_next(marker_byte=7)
+        )
+
+
+def _advance_playing_clock(
+    harness: "_Harness",
+    frames: int,
+) -> AVPreviewState:
+    """Advance the fake device by ``frames`` while keeping PCM submitted."""
+
+    _complete_all_audio(harness)
+    return harness.coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(frames)
+    )
+
+
+def _count_projection_resolutions(monkeypatch) -> dict[str, int]:
+    """Count the expensive Program projection work of the preview owner."""
+
+    from movix.app import _program_preview as projection_module
+
+    counts = {"resolve": 0, "request": 0, "lookahead": 0, "prewarm": 0}
+    original_resolve = AVPreviewCoordinator._resolve_visual
+    original_request = (
+        projection_module._ProgramPreviewProjection.resolve_video_request
+    )
+    original_lookaheads = (
+        projection_module._ProgramPreviewProjection.resolve_video_lookaheads
+    )
+    original_prewarm = (
+        projection_module._ProgramPreviewProjection.resolve_video_cut_prewarm
+    )
+
+    def resolve_visual(self, *args, **kwargs):
+        counts["resolve"] += 1
+        return original_resolve(self, *args, **kwargs)
+
+    def resolve_video_request(self, *args, **kwargs):
+        counts["request"] += 1
+        return original_request(self, *args, **kwargs)
+
+    def resolve_video_lookaheads(self, *args, **kwargs):
+        counts["lookahead"] += 1
+        return original_lookaheads(self, *args, **kwargs)
+
+    def resolve_video_cut_prewarm(self, *args, **kwargs):
+        counts["prewarm"] += 1
+        return original_prewarm(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        AVPreviewCoordinator, "_resolve_visual", resolve_visual
+    )
+    monkeypatch.setattr(
+        projection_module._ProgramPreviewProjection,
+        "resolve_video_request",
+        resolve_video_request,
+    )
+    monkeypatch.setattr(
+        projection_module._ProgramPreviewProjection,
+        "resolve_video_lookaheads",
+        resolve_video_lookaheads,
+    )
+    monkeypatch.setattr(
+        projection_module._ProgramPreviewProjection,
+        "resolve_video_cut_prewarm",
+        resolve_video_cut_prewarm,
+    )
+    return counts
+
+
+def test_clock_observations_inside_one_program_frame_do_not_re_resolve(
+    monkeypatch,
+) -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    requests_before = len(harness.video_decoder.requests)
+    prefetch_before = len(harness.video_decoder.prefetched_requests)
+    prewarm_before = len(harness.video_decoder.prewarmed_requests)
+    frame_time = coordinator.state.video_time
+    # One warm-up observation may still recompile the bounded execution window
+    # the first time the playhead moves; everything after it is the repeated
+    # work this contract is about.
+    _advance_playing_clock(harness, 480)
+    counts = _count_projection_resolutions(monkeypatch)
+
+    # 25 fps edit rate on a 48 kHz device: one Program frame is 1920 frames.
+    # Two more 10 ms observations end at 30 ms, inside that frame.
+    for _ in range(2):
+        state = _advance_playing_clock(harness, 480)
+        assert state.video_time == frame_time
+        assert state.playback_status is PlaybackStatus.PLAYING
+
+    assert coordinator.state.position == Time(3, 100)
+    # The demand, its bounded lookahead and the cut prewarm cannot change while
+    # the accepted position stays inside one Program frame, so the Program is
+    # not projected again.
+    assert counts == {"resolve": 0, "request": 0, "lookahead": 0, "prewarm": 0}
+    assert len(harness.video_decoder.requests) == requests_before
+    assert len(harness.video_decoder.prefetched_requests) == prefetch_before
+    assert len(harness.video_decoder.prewarmed_requests) == prewarm_before
+
+
+def test_crossing_a_program_frame_resolves_the_newest_demand_once(
+    monkeypatch,
+) -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    counts = _count_projection_resolutions(monkeypatch)
+
+    # Several Program frames pass in one observation: the Program is resolved
+    # exactly once, and that resolution is the newest Program instant.
+    state = _advance_playing_clock(harness, 8_160)
+
+    assert state.video_time == Time(4, 25)
+    assert counts["resolve"] == 1
+    assert counts["lookahead"] == 1
+    assert counts["prewarm"] == 1
+    assert len(harness.video_decoder.requests) == 2
+    assert harness.video_decoder.requests[-1].timeline_time == state.video_time
+
+
+def test_a_delivery_after_a_skipped_resolution_promotes_the_frame() -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    _advance_playing_clock(harness, 480)
+    _advance_playing_clock(harness, 480)
+    _advance_playing_clock(harness, 8_160)
+
+    # The dedupe must not leave an accepted delivery stuck in LOADING: the
+    # selection key carries the delivery serial, not only the demand value.
+    accepted = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="advanced")
+    )
+    assert accepted.visual_status is VisualStatus.FRAME
+    assert accepted.frame is not None
+    assert accepted.frame.label == "advanced"
+    assert accepted.frame.presentation_time == accepted.video_time
+
+
+def test_decode_source_refresh_keeps_the_demand_and_the_picture() -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    _advance_playing_clock(harness, 480)
+    demand = coordinator.state.video_request
+    frame = coordinator.state.frame
+    assert demand is not None and frame is not None
+
+    # A proxy becoming ready keeps the demand value identical: the refresh must
+    # not clear the accepted picture, cancel the run or replace the demand with
+    # a different Program instant (the adapter owns re-submission).
+    refreshed = coordinator.refresh_decode_source()
+
+    assert refreshed.playback_status is PlaybackStatus.PLAYING
+    assert refreshed.video_request == demand
+    assert refreshed.frame == frame
+    assert refreshed.visual_status is VisualStatus.FRAME
+
+
+def test_scrub_release_reissues_the_exact_demand_after_dedupe() -> None:
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=7)
+    )
+    _advance_playing_clock(harness, 480)
+
+    # A continuous scrub is a new generation whose demand is approximate; the
+    # release must still reach the decoder with an exact demand for the same
+    # Program instant.
+    coordinator.seek(coordinator.state.position, scrub=True)
+    approximate = harness.video_decoder.requests[-1]
+    assert approximate.approximate_scrub is True
+    coordinator.seek(coordinator.state.position)
+    exact = harness.video_decoder.requests[-1]
+    assert exact.approximate_scrub is False
+    assert exact.timeline_time == approximate.timeline_time
+    assert exact.generation != approximate.generation

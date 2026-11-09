@@ -586,3 +586,115 @@ offscreen 证据不冒充物理 present、DPI/RHI 或物理声音；GPU 呈现�
 避免覆盖 Python 3.11/3.12 `Thread._stop()`。本次复审运行的播放、字幕、波形及命令投影
 组合 418 项通过，最终请求邮箱/交付/近似取帧组合 65 项通过，Rust release 测试 259 项通过。
 这些是正确性回归，不新增 cadence 或物理呈现性能结论。
+
+## 音频主时钟下的视频调度与 UI 发布（2026-11-11 交付）
+
+**触发**：上一节收口后带音轨仍约 23–25 fps、纯视频约 30 fps。本轮先按证据归因，再只改
+可归因部分；行为规则由 [AV Preview §32](AV_PREVIEW_COORDINATION_V0_1.md#32-同一节目帧的重复时钟观察去重与面板按职责发布2026-11-11-交付)拥有。
+
+### 测量方法与可控性
+
+- 真实素材 `C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`（3840×2088 / 30 fps / 240.98 s）+
+  已 READY 的 1280×696 代理、同一 Project 画布、固定手动档位 `完整`、同一窗口尺寸；正式
+  `WorkspaceWindow` + 语义 `WorkspaceDriver`，真实 native/音频 backend。
+- 每个样本记录：设备原始 `processed_duration` 序列、coordinator 接受位置、每次 pump 的时刻/耗时/
+  节目帧、demand 与交付、显示帧与帧间隔、GUI 各 owner 的独占耗时与调用数、1 ms 心跳（事件循环
+  可服务性）与主线程 CPU share、buffering/epoch/underrun。
+- 工具：`tools/perf/preview_av_cadence/`（新增，opt-in、有界、无阈值、不在 pytest 内）。
+  配对前后用同一探针内的分析开关复现"改动前"路径（每 pump 强制重新解析 / 每帧强制重投影，
+  仅测试侧，不进 `src/`）。
+
+### 首要瓶颈（按证据）
+
+1. **同一节目帧被反复解析**：音频主时钟 6 s 内唤醒约 250–570 次，但只有约 170 次真正的节目帧
+   变化；`resolve_visual` 中 35 %（off 平台 86/251）返回与上一次完全相同的 demand，
+   连同必然为空的 `lookahead`/`cut prewarm` 解析一起占 GUI 时间。这是可去重的重复工作。
+2. **面板按整份状态重投影**：`set_av_preview_state` 每次调用都重建诊断文本、阶段徽标、按钮外观、
+   画质镜像与播放头；6 s 内 623 次调用中约 380 次连位置都没有变化。
+3. **调度尾部而非平均成本**决定抽帧：帧间隔只能由"位置跨越节目帧时是否存在一次唤醒"决定。
+   设备读数粒度是 **10 ms**（`processed_step` p50 = 10 ms，最小非零步长 10 ms），远小于一帧
+   33.3 ms，**不会**造成跳帧；跳帧发生在单次 turn 超过约两帧时（`pump_interval` p95 23–27 ms、
+   p99 43–60 ms）。因此"减少重复工作"只能省 CPU，不能直接把 cadence 抬到 30 fps。
+
+### 实施（仅第 1、2 项）
+
+- **视觉解析身份去重**（`AVPreviewCoordinator`）：缓存键为
+  `(generation, 已编译投影对象, floor(position) 的 video_time, raster_scale)`；同一键下仍执行
+  显示帧选择与 hard lag/进展判定。generation/refresh waiting 清空记忆；monitor draft/bypass 与
+  档位变化改变身份；`refresh_decode_source` 强制重新解析；停滞清画面清空显示帧选择记忆。
+  `lookahead`/`cut prewarm` 以 `(demand, generation, 投影)` 记忆。
+- **显示帧选择去重**：键为 `(demand, video_time, 交付计数)`；任何在 `_select_video_frame` 之外写
+  `visual_status`/`frame` 的路径都清空记忆。
+- **面板按职责发布**：画布、画面/占位文字、阶段徽标、诊断文本、时间码/播放头、按钮、画质镜像
+  各自按输入变化发布；状态本身始终采纳。未降低任何部件的刷新频率，未新增定时器、第二新鲜度
+  oracle 或公共 API。
+
+### 配对结果（同机、同一进程内交替两种路径、固定 `完整` 档位，Windows QPA，6 s 窗口）
+
+| 指标（120 s 起播，带音轨） | 改动前 legacy | 改动后 |
+| --- | --- | --- |
+| `resolve_visual` 每 6 s / 同身份重复 | 551 / 351 | 200 / 0.7 |
+| `_sync_visual` | 139.9 ms/s | 82.6 ms/s |
+| `controller_pump` | 186.1 ms/s | 122.5 ms/s |
+| `set_av_preview_state` | 40.5 ms/s | 27.6 ms/s |
+| 主线程 CPU share | 0.546 | 0.455 |
+| 可见 cadence | 28.80 fps | 28.57 fps（噪声内） |
+| 帧间隔 p95 / p99 | 48.8 / 62.3 ms | 49.2 / 92.8 ms |
+
+20 s 稳态窗口（120 s 起播）另一组：cadence 29.35 → 29.37，`pump` 240.1 → 162.5 ms/s，
+`_sync_visual` 188.5 → 117.1 ms/s，main CPU 0.614 → 0.536，被抽掉的节目帧 9 → 7
+（差异在噪声内，不宣称改善）。纯视频窗口两者均为 29.88 fps，未受影响。
+
+### 关于"23–25 fps vs 30 fps"
+
+同一代码态、同一素材、同一档位，`QT_QPA_PLATFORM=offscreen` 得 23.1–23.5 fps、`pump_interval`
+p50 ≈ 20 ms；换成 Windows 平台插件（`--native`）得 27.2–29.1 fps、`pump_interval` p50 ≈ 7.7–10.9 ms。
+即：**此前记录的 23–25 fps 主要是 offscreen 软件 Qt Quick/paint 的 turn 成本**，不是音频计算或
+解码能力。真实窗口下的剩余差距是 29.1 vs 29.8–29.9 fps（20 s 稳态 / 6 s 纯视频），且帧间隔 p95
+47.5 ms vs 37.3 ms。
+
+`--no-transport` / `--no-panel` 归因（offscreen，仅说明归属）：去掉 Timeline 播放头消费者
+24.8 fps、去掉面板发布 28.2 fps、两者都去掉 29.2 fps（pump p50 17.3 → 5.3 ms）。因此
+**offscreen 下的 cadence 上限由"面板发布 + QML playhead 投影"的 turn 成本决定**；真实插件下这两项
+已不再是主因，剩余尾部与单次 turn > 2 帧的抖动、以及 latest-wins 合并在途请求有关。
+
+### 明确未实施
+
+- **设备时钟插值**：不实施。证据——设备读数粒度 10 ms、观测间隔 p50 9.6–10.9 ms，均远小于
+  一帧 33.3 ms；`video_time_step` 直方图只有 0/1（偶发 2），跳帧与 60 ms 以上的 turn 一一对应。
+  在既有 `PlaybackClockPort`/主时钟 owner 内引入锚定推算既不能减少跳帧，又会引入第二个时间来源、
+  掩盖真实 underrun 的风险，因此不引入，也不改时钟语义。
+- 放宽同步阈值、加大水位、降低预览质量、隐藏 loading、换 GPU/Skia/共享纹理、重写解码器或代理规格
+  均未使用。
+
+### 回归与边界
+
+- 新增确定性回归（`tests/app/test_av_preview_coordinator.py`）：同一身份内多次时钟观察不重新解析
+  （`resolve`/`lookahead`/`prewarm` 计数为 0）、跨帧只解析一次并提交最新目标、交付后不残留
+  LOADING、`refresh_decode_source` 保留 demand/画面、scrub release 仍提交精确 demand。
+  前两条在移除去重后失败（负向对照）。
+- 既有覆盖：音频供给/epoch/stale/资源释放、gap/EOS、切点预热、scrub 临时画面、暂停补清晰帧、
+  Project/history/dirty/revision 不变。
+- 证据边界：Windows QPA 运行仍是应用级接受节奏，不是物理 present/swap interval、DPI/RHI、GPU、
+  物理声音或严格设备性能门；offscreen 结果不得与 `--native` 结果混比。真实素材与代理缓存不是仓库
+  fixture。
+
+### 提交前复审与补修
+
+复审发现面板示波器的去重身份只在非 FRAME 状态更新；同一 generation 中
+LOADING → FRAME → LOADING 时可能漏掉第二次失效。现对所有视觉状态更新身份，
+仅离开新鲜画面时执行失效；新增组件回归在修复前失败、修复后通过。
+租约测试原有元组 fake 缺少生产边界已要求的 generation 属性，已改为具名请求值，
+恢复其八项取消、过期与释放回归覆盖，未改变租约生产实现。
+
+复审验证：全部 app 测试 1732 项通过；预览、租约、真实媒体、画质、字幕 gap、
+预取、scrub、请求邮箱及音频恢复组合 140 项通过；探针命令行与编译检查通过。
+本次未改 Rust，未新增性能采样；这些结果不扩大物理呈现或声音的证据范围。
+
+### 仍存在的下一瓶颈
+
+1. **单次 turn 的尾部**：`pump_interval` p99 43–60 ms（`timeline_set_envelope` 最坏一次 72 ms、
+   QML playhead/follow 与 Qt paint 合计未细分）。只在这类 turn 里才发生跳帧，属 Timeline 投影/
+   呈现 owner，本轮未改。
+2. **latest-wins 合并**：在途 demand 与当前 demand 时间差 ≤ hard 时合并（§9），GUI 交付延迟会让
+   合并跨过一帧。硬件呈现、`QML` 同步渲染与 GPU 后端仍未测量，不作为本轮结论。

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import time
+from typing import NamedTuple
 
 import pytest
 
@@ -36,10 +37,14 @@ def _thread(qt_application: object):
     )
 
 
-def _request(generation: int = 1):
-    """A minimal request identity: the lease map only needs identity."""
+class _LeaseRequest(NamedTuple):
+    """The request identity and cancellation epoch used by the lease bridge."""
 
-    return ("request", generation)
+    generation: int
+
+
+def _request(generation: int = 1) -> _LeaseRequest:
+    return _LeaseRequest(generation)
 
 
 def test_lease_map_stays_bounded_by_the_request_map(

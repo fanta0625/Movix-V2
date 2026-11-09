@@ -1719,6 +1719,33 @@ def _program(scenario):
     return result
 
 
+def test_scopes_are_invalidated_again_after_a_fresh_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A repeated loading state must invalidate scopes refreshed in between."""
+    _ensure_app()
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    invalidations: list[str] = []
+    monkeypatch.setattr(
+        panel._scopes_panel, "invalidate", invalidations.append
+    )
+    frame_state = _make_av_preview_state()
+    loading = replace(
+        frame_state, visual_status=VisualStatus.LOADING, frame=None
+    )
+    try:
+        panel.set_av_preview_state(loading)
+        panel.set_av_preview_state(loading)
+        assert len(invalidations) == 1
+        panel.set_av_preview_state(frame_state)
+        panel.set_av_preview_state(loading)
+        assert len(invalidations) == 2
+    finally:
+        panel.close()
+
+
 def test_provisional_media_notice_replaces_the_frame_stage_badge() -> None:
     """A provisional Preview says so instead of claiming a verified frame."""
 
