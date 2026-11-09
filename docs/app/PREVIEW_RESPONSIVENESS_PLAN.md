@@ -698,3 +698,140 @@ LOADING → FRAME → LOADING 时可能漏掉第二次失效。现对所有视�
    呈现 owner，本轮未改。
 2. **latest-wins 合并**：在途 demand 与当前 demand 时间差 ≤ hard 时合并（§9），GUI 交付延迟会让
    合并跨过一帧。硬件呈现、`QML` 同步渲染与 GPU 后端仍未测量，不作为本轮结论。
+
+## Timeline/QML 与面板发布的 GUI 长 turn 归因（2026-11-11 交付）
+
+**触发**：上一节（音频主时钟下的视频调度与 UI 发布）收口后，同机带音轨仍 21.5–22.3 fps，
+纯视频 29.3 fps；`pump_interval` p50 约 25–27 ms，92/707 次唤醒跨两帧。当时把剩余成本归给
+"Timeline 投影/呈现 owner"，本轮先按证据区分 Python 投影、模型通知、follow 布局、QML 同步、
+widget 绘制与呈现边界，再只改可归因部分。
+
+### 方法与可控性
+
+- 真实素材 `C:\Users\xin\Videos\屏幕录制 2026-11-01 135759.mp4`（3840×2088 / 30 fps / 240.98 s）+
+  已 READY 的 1280×696 代理、同一 Project 画布、固定手动档位 `完整`、同一窗口 1600×900；
+  正式 `WorkspaceWindow` + 语义 `WorkspaceDriver`，真实 native/音频 backend，Windows QPA。
+- 探针 `tools/perf/preview_av_cadence/`（本轮扩展）：`--turns` 记录 GUI 事件循环 turn 间隔与
+  "上一事件=某部件某事件类型"的**包含式**占用归因；`--cut` 在预热后移除单个 GUI consumer；
+  `--zoom-in/--zoom-out` 用真实 `Ctrl`+滚轮缩放以构造 follow 场景；`--follow` 记录 follow 平移次数、
+  已接受视口提案数与播放头在可见画布内的位置；报告新增 `frame_gap_over_*`、
+  `no_frame_delivery`（窗口起点→首帧、相邻帧、末帧→窗口终点与三者最大值）、
+  `resources.window_start/end`（资源视觉、filmstrip/waveform 就绪度、代理档位）与
+  `gui_nesting`（避免把包含式耗时相加）。纯度量抽到 `cadence_metrics.py`，由
+  `tests/tools/test_preview_av_cadence_metrics.py` 确定性验证；探针仍在 pytest 之外，
+  不新增生产公共 API。
+- **归因读法（复审后收紧）**：`turns.turn_owner_ms_per_s` 是"某事件交付后到下一事件交付前"的
+  墙钟间隔，含等待、重入、布局刷新与渲染边界；它只说明**这段时间归谁占用**，
+  **不是**该处理函数自身的计算耗时（旧字段名 `event_handler_*` 正是这种误读，已改名）。
+- **交付间隔读法**：`no_frame_delivery.*` 是应用级"新帧进入监看状态"的间隔，
+  不是物理 present/swap interval、也不代表合成器是否显示；窗口内没有新帧时它报告整个窗口。
+
+### 已核实根因（修复前，8–20 s 窗口）
+
+1. **每次状态推送触发整窗重绘**：`QEvent::UpdateRequest` 落在 `WorkspaceWindow` 本身（约 16 次/s），
+   随后一次 burst 内重绘约 108 个 widget（窗口内几乎每个部件各一次），`Paint` 合计 3.5–3.8 s/8 s。
+   起因是 `QLabel.setText`/`setPixmap` 把内容变化报成尺寸提示变化，Qt 据此重新激活 layout 链一直到窗口。
+2. **两条独立的逐帧来源**，各自都足以压住 cadence：
+   - 画布舞台：每个已接受帧一次 `setPixmap` + 占位文本 `setText`（该标签实际由自身 `paintEvent` 绘制，
+     `QLabel` 的 pixmap/文本存储并不是显示内容）；
+   - 跟随播放头变化的**两条读出**：transport 时间码与 diagnostics 行每次状态推送都会变文本。
+   单独去掉任一项都没有收益（另一项仍在触发），这也是上一轮单项 cut 看似"无效"的原因。
+3. **不是**瓶颈：Timeline envelope 发布与 QML playhead 同步。`--cut envelope` 22.34 fps、
+   `--cut qml` 22.09 fps、`--cut transport` 21.11 fps（同条件 20.5–23.4 fps 噪声内）；
+   隐藏整个 Timeline 也仍是 20.25 fps。Python 投影本身很小：`publish_timeline_render` 52 ms/s，
+   `timeline_set_envelope` 52 ms/s（均值 1.6 ms，**最坏一次 75.8 ms**，见"剩余瓶颈"）。
+
+对照（同一代码态、8 s 窗口、`--cut` 在预热后生效）：
+
+| 条件 | cadence | `Paint` 合计 | 每次窗口更新的重绘部件数 |
+| --- | --- | --- | --- |
+| 原状（HEAD） | 19.5–21.6 fps | 3.7–3.8 s | ~108 |
+| 只去面板状态发布 | 28.5–28.6 fps | 1.43–1.47 s | ~16 |
+| 只去画布+读出内容发布 | 19.8–22.6 fps | 3.7–3.8 s | ~108 |
+
+### 实施
+
+- Program Monitor 的两条跟随播放头的读出（transport 时间码、diagnostics 行）各自住进**无 layout 的
+  slot**（`_ReadoutSlot`）：仍是 `QLabel`，文本/绘制/QSS padding/鼠标选中/可访问文本不变，
+  尺寸提示变化止于 slot；只有"放不下的增长"（时间码跨小时多一位）转发给行，时间码永不被裁。
+- 画布舞台（`_PreviewCanvasLabel`）不再把像素与占位文本交给 `QLabel` 的存储：由自身状态 + `update()`
+  发布，`pixmap()`/`text()` 仍返回当前绘制内容。
+- **复审补修**：读出还把"不经过 `setText` 的尺寸变化"上报给 slot —— `QEvent.FontChange`/
+  `StyleChange`/`ApplicationFontChange` 会重新度量同一段文本（例如 `font-size:14pt` 加左右
+  `8px` padding 后时间码需要 434 逻辑像素），此前 slot 只在文本增长时补宽，样式变化会被裁切。
+  样式变化允许缩回读出自身的显式最小宽度，逐帧文本变化仍不允许改变行宽；
+  新增 `test_reference_panel_readout_metrics_change_reaches_the_layout`
+  （复审复现用例：修复前 `252` vs 所需 `434`，修复后 `434`）。
+- 行为规则由 [AV Preview §33](AV_PREVIEW_COORDINATION_V0_1.md#33-accepted后继面板读出的按槽发布与画布内容发布边界2026-11-11-交付) 拥有。
+- 未改：刷新频率、文本内容、可见文本/像素、音频主时钟、水位、丢帧与同步阈值、代理规格、
+  Project/history/dirty/revision、Export、Timeline envelope 结构。
+
+### 样本、独立负载条件与结论边界（2026-11-11 复审后重写）
+
+上一版用 `pump_interval` 把样本筛成"健康"再报 cadence，而 `pump_interval` 正是本次优化影响的
+结果，构成循环论证；同时把"事件交付之间的墙钟"写成处理函数耗时。本节按复审要求重写：
+**先定义与本改动无关的负载条件，保留全部样本，不用任何探针指标做筛选**。
+
+采样条件（提前固定）：同一素材/代理/档位/窗口/起播点、20 s 窗口、`--native`、带音轨、
+`before`=HEAD 的 `preview_panel.py`、`after`=当前实现，交替 A/B 各 3 轮。
+**负载条件只取独立信号**：每轮运行前后各由一个独立进程读取 OS 总 CPU
+（`Win32_PerfFormattedData_PerfOS_Processor` `_Total`，与探针无关）；两次都 ≤25% 才算一次
+合格样本。判定规则在运行前固定，全部 6 个样本（含不合格）如实保留：
+
+| 轮次 | 相 | OS CPU 前/后 | cadence | 帧间隔 p95 | >66.7 ms | 内部最大无帧间隔 | `Paint` 归属 | underrun |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | before | 13 / 8 | 21.68 fps | 80.3 ms | 61 | 223.3 ms | 285.6 ms/s | 否 |
+| 1 | after | 27 / 7 | 28.87 fps | 48.5 ms | 15 | 168.1 ms | 177.8 ms/s | 是 |
+| 2 | before | 0 / 24 | 21.35 fps | 86.8 ms | 75 | 194.8 ms | 297.2 ms/s | 否 |
+| 2 | after | 13 / 44 | 21.10 fps | 121.2 ms | 43 | 934.6 ms | 129.1 ms/s | 是 |
+| 3 | before | 63 / 84 | 17.00 fps | 116.3 ms | 110 | 322.9 ms | 282.1 ms/s | 是 |
+| 3 | after | 88 / 86 | 8.47 fps | 268.4 ms | 99 | 764.4 ms | 141.0 ms/s | 是 |
+
+（"内部最大无帧间隔"在该批运行时仍取相邻帧最大值；窗口首尾两段此后才进入
+`no_frame_delivery`，见下节。）
+
+**结论（不夸大）**：
+
+- 按提前固定的条件，只有 2 个 `before` 样本合格，**没有任何合格的 `after` 样本**，
+  因此本轮**不宣称 cadence 稳定提升**。上表 `after` 中出现 28.87 fps 与 8.47 fps 两种极端，
+  与 OS CPU 前后值、underrun 和 0.17–0.93 s 的单次最大无帧间隔一致，说明这些差值由外部负载决定，
+  不能归因于代码。
+- 可重复的是**机制指标**：3 轮交替里 `after` 的 `Paint` 归属都低于 `before`
+  （177.8/129.1/141.0 vs 285.6/297.2/282.1 ms/s），且同一代码态内的 `--cut` 对照
+  （上节表格：去掉面板发布后 `Paint` 3.7–3.8 s → 1.43–1.47 s、cadence 19.5–21.6 → 28.5–28.6 fps）
+  复现了"面板内容发布会整窗重绘"这一根因。这些是**机制证据**，不是受控 cadence 收益。
+- 上一版的"21.5–22.3 → 28.4 fps、70 → 15 次"对比没有独立负载记录，现降级为
+  **未受控观察**，不再作为结论或验收依据。
+- 仍可用的直接证据：两条读出改动前后像素逐字节相同（0 差异像素）；`--cut`/`turn_owner` 是
+  同一 run 内的相对比较；`timeline_set_envelope` 最坏 75.8 ms 等单次长 turn 的计数。
+- 复测协议（下一次补测必须照此执行）：保持上表采样条件；负载阈值与合格判定**在运行前固定**；
+  交替 A/B ≥3 轮；报告全部样本与 OS CPU 前后值；只用合格样本讨论 cadence，其余只讨论机制指标。
+
+### 剩余瓶颈（未达标，未在本轮修改）
+
+1. **音频主时钟 pump 链**：`controller_pump` 158 ms/s（1928 次/20 s）、
+   `accept_audio_device_observation` 133 ms/s、`_sync_visual` 109 ms/s、`_issue_video_request` 79 ms/s。
+2. **播放头 → 命令投影 → envelope 链**：`_route_preview_playhead` 157 ms/s，其中两次
+   `tab_target_and_projection` 77.5 ms/s（每次 1.35 ms，仍是每次位置变化 2 次 coherent 读）、
+   `publish_timeline_render` 52 ms/s（含 `_set_render_envelope`，均值 1.6 ms）。
+3. **单次长 turn**：`timeline_set_envelope` 最坏一次 **75.8 ms**（20 s 内 1 次，冷启动后首个完整
+   envelope，QML 卡片/样本模型建立），与上一轮记录的 72 ms 同类；它会在那一刻丢约 2 帧。
+4. **诊断 tooltip**：`setToolTip` 随每次状态推送（85/s）触发；事件循环中归属于
+   `ToolTipChange` 交付后的墙钟约 100 ms/s。该数值是 turn 占用，不是 `setToolTip` 自身耗时；
+   内容含当前位置，属诊断细节而非产品状态，本轮不改。
+5. **未测**：QML scene graph / RHI / GPU 呈现、物理 present 与 swap interval、DPI、物理声音；
+   `_PreviewCanvasLabel.paintEvent` 的实际光栅化耗时（C++ 绘制边界，仅能间接归因）。
+
+### 回归与边界
+
+- 新增：`tests/ui/test_qt_preview.py` 的三条回归（layout 稳定性 2 条 + 字体/QSS 尺寸传播 1 条），
+  均在修复前失败；`tests/tools/test_preview_av_cadence_metrics.py` 9 项确定性验证
+  交付间隔的窗口首尾、零帧、单帧、越界裁剪与单调性。
+- 复用：`tests/ui/test_qt_preview.py`、`tests/ui/test_program_monitor_p0.py`、
+  `tests/ui/test_qt_preview_quality_semantic.py`、`tests/ui/test_qt_preview_caption_black_gap.py`、
+  `tests/ui/test_qt_preview_audio_seek_recovery.py`、`tests/ui/test_qt_preview_first_audio.py`、
+  `tests/ui/test_qt_workspace_window.py`、`tests/ui/test_qt_translation.py`、
+  `tests/ui/test_qt_semantic_theme.py` 与 `tests/tools` 全部通过。
+- 两条读出在改动前后的像素比对逐字节相同（同字体/主题/尺寸，0 个差异像素）。
+- 证据边界：应用级接受节奏与 widget 绘制成本，不是物理 present、DPI/RHI、GPU 或声音证据；
+  offscreen 与 `--native` 不可混比；真实素材与代理缓存不是仓库 fixture。

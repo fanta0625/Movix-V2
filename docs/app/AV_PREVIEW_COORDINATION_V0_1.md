@@ -1422,3 +1422,49 @@ floor(position) 的 video_time
   `test_scrub_release_reissues_the_exact_demand_after_dedupe`；前二者在移除去重后失败。
 - 证据边界：offscreen 与 `--native` QPA 都只是应用级接受节奏，不是物理 present、DPI/RHI、
   物理声音或严格设备性能证据。
+
+## 33. Accepted后继：面板读出的按槽发布与画布内容发布边界（2026-11-11 交付）
+
+§32 把"同一节目帧的重复解析/重复发布"去重后，带音轨播放仍约 22 fps，而纯视频约 29 fps。
+分项归因（[响应性计划](PREVIEW_RESPONSIVENESS_PLAN.md#timelineqml-与面板发布的-gui-长-turn-归因2026-11-11-交付)）
+确认剩余成本不在视频 demand、Timeline envelope 或 QML playhead，而在 Program Monitor 自身的
+widget 内容发布：一次 `QLabel.setText`/`setPixmap` 会把该标签的尺寸提示变化沿 layout 链上推到
+整窗重绘，而播放头时间码与诊断行每次状态推送都会变。
+
+### 33.1 读出按槽发布
+
+- 跟随已接受节目位置变化的两条读出（transport 时间码、diagnostics 行）仍是 `QLabel`：
+  文本、绘制、QSS padding、鼠标选中与可访问文本逐像素不变。
+- 它们各自住在一个**无 layout 的 slot**（`_ReadoutSlot`）内，slot 是 layout item 并沿用读出的
+  size policy 与固定高度；读出的尺寸提示变化因此止于 slot，不再重新激活 Workspace layout 链。
+- slot 只转交**放不下**的尺寸变化，此时行与面板正常重新布局，因此时间码永不被裁掉：
+  - 文本增长（时间码跨小时多一位）只允许**补宽**，不允许逐帧收缩，所以一个状态推送不会改变行宽；
+  - 不经过 `setText` 的度量变化——`QEvent.FontChange`、`StyleChange`、`ApplicationFontChange`
+    （字体、QSS `font-size`/padding、应用字体）——重新度量同一段文本，允许补宽也允许缩回读出自身
+    的显式最小宽度。该类事件在稳态播放中不出现（同一文本推送不产生它们），因此不削弱布局隔离。
+  - `Ignored` 宽度的诊断行按设计裁剪，其文本长度永不改变行宽。
+- 每个部件的新鲜度规则不变：时间码按 `position`/`duration`/`edit_rate`、诊断行按 §32.3 的
+  输入键发布；不降频、不延后正确状态、不引入第二新鲜度 oracle。
+
+### 33.2 画布内容发布
+
+`_PreviewCanvasLabel` 的舞台像素与占位文本由它自己的 `paintEvent` 绘制（宽高比黑框 → 像素 →
+选择/吸附/构图/Crop/Mask overlay）。因此该标签不再把内容交给 `QLabel` 的 pixmap/text 存储：
+`set_canvas_pixmap`/`setText`/`clear` 只更新自身状态并重绘自己，`pixmap()`/`text()` 仍返回当前
+实际绘制的内容（`has_preview_image` 与既有读取方语义不变）。像素、占位文本、可访问描述与
+选中/手势 overlay 均与之前一致。
+
+### 33.3 证据
+
+- 真实素材（3840×2088 / 30 fps / 240.98 s + 原音轨、READY 1280×696 代理、真实 `WorkspaceWindow`、
+  固定 `完整` 档位、Windows QPA、20 s 窗口）的样本、独立负载条件与结论边界见响应性计划同节；
+  该节保留全部样本，且只把同一 run 内的机制比较（`--cut`、turn 占用、`Paint` 归属）当作证据，
+  不宣称受控 cadence 收益。
+- 回归：`tests/ui/test_qt_preview.py`
+  `test_reference_panel_readout_text_updates_keep_the_layout_stable`（一条放得下的读出文本变化
+  只把 `QEvent::LayoutRequest` 交给无 layout 的 slot，不得到达面板；真正放不下的增长仍转发给行）、
+  `test_reference_panel_readout_metrics_change_reaches_the_layout`（字体/QSS 变化后时间码必须拿到
+  所需宽度；修复前 `252` vs 所需 `434`）、
+  `test_reference_panel_canvas_publish_keeps_the_layout_stable`（像素/占位文本发布不产生 layout
+  请求，`pixmap()`/`text()` 仍返回当前内容）；三者均在修复前失败。
+- 证据边界：仍是应用级接受节奏与 widget 绘制成本，不是物理 present、DPI/RHI、GPU 或物理声音证据。

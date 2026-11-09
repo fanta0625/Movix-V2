@@ -281,6 +281,133 @@ def _visible_window(
     )
 
 
+# Events that re-measure a monitor readout's text without publishing a new
+# state: a font/QSS change resizes the text the readout already shows.
+_READOUT_METRIC_EVENTS = frozenset(
+    {
+        QEvent.Type.FontChange,
+        QEvent.Type.StyleChange,
+        QEvent.Type.ApplicationFontChange,
+    }
+)
+
+
+class _PreviewReadout(QLabel):
+    """A monitor readout hosted by a layout-free slot (see ``_ReadoutSlot``).
+
+    ``QLabel`` reports every text change as a size-hint change. Qt propagates
+    that to the enclosing layout, and in the Workspace composition it ends in a
+    whole-window repaint, so a readout that follows the accepted Program
+    position - one text change per pushed state and per delivered frame - would
+    decide how often the Preview can present a frame.
+
+    The text is a real projection of the monitor and must not be deferred,
+    throttled or repainted by a second implementation, so this readout keeps
+    QLabel's own text (painting, QSS padding, text selection and the accessible
+    text stay exactly as before) and reports only the two size changes the
+    owning slot has to honour: a text that grew past the width it already
+    covered, and a font/style change that re-measures the same text without any
+    ``setText`` call. Neither is emitted per pushed state.
+    """
+
+    text_grew = Signal()
+    metrics_changed = Signal()
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt API compatibility
+        resolved = "" if text is None else str(text)
+        if resolved == super().text():
+            return
+        previous_width = self.sizeHint().width()
+        super().setText(resolved)
+        if self.sizeHint().width() > previous_width:
+            self.text_grew.emit()
+
+    def event(self, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        handled = super().event(event)
+        if event.type() in _READOUT_METRIC_EVENTS:
+            # A font, QSS or application-font change re-measures this text
+            # without touching it, so the width the slot must cover changed even
+            # though no state was published.
+            self.metrics_changed.emit()
+        return handled
+
+
+class _ReadoutSlot(QWidget):
+    """The layout item that hosts one monitor readout.
+
+    A layout-free parent is what stops Qt from turning a label's text change into
+    a layout re-activation: the size-hint change is only propagated to a parent
+    that owns a layout. The slot therefore takes the layout item and the
+    readout's size policy, keeps the label at its own size, and forwards the size
+    changes that do not fit any more (an hour digit in the transport clock, a
+    larger readout font or its QSS padding).
+    """
+
+    def __init__(
+        self,
+        readout: _PreviewReadout,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        if not isinstance(readout, _PreviewReadout):
+            raise TypeError("readout must be a _PreviewReadout")
+        self._readout = readout
+        readout.setParent(self)
+        self.setSizePolicy(readout.sizePolicy())
+        self.setMinimumWidth(readout.minimumWidth())
+        if readout.minimumHeight() == readout.maximumHeight():
+            self.setFixedHeight(readout.minimumHeight())
+        readout.text_grew.connect(self._on_text_grew)
+        readout.metrics_changed.connect(self._on_metrics_changed)
+
+    @property
+    def readout(self) -> _PreviewReadout:
+        return self._readout
+
+    def resizeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._readout.setGeometry(self.rect())
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return self._readout.sizeHint()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return self._readout.minimumSizeHint()
+
+    def _on_text_grew(self) -> None:
+        self._cover_readout_width(allow_shrink=False)
+
+    def _on_metrics_changed(self) -> None:
+        self._cover_readout_width(allow_shrink=True)
+
+    def _cover_readout_width(self, *, allow_shrink: bool) -> None:
+        """Reserve the width this readout needs, and ask the row for it.
+
+        The readout's own explicit minimum width is the floor: it is what the
+        panel chose when it built the readout, so a font or style change may
+        release room again. A text that only grew keeps the width it already
+        won, so a per-frame text change never resizes the row.
+        """
+
+        if (
+            self.sizePolicy().horizontalPolicy()
+            is QSizePolicy.Policy.Ignored
+        ):
+            # A readout that takes the leftover row width is clipped by design;
+            # its text length must never resize the row.
+            return
+        hint = self._readout.sizeHint().width()
+        needed = max(self._readout.minimumWidth(), hint)
+        current = self.minimumWidth()
+        if allow_shrink:
+            if needed != current:
+                self.setMinimumWidth(needed)
+        elif needed > current:
+            self.setMinimumWidth(needed)
+        if needed > self.width():
+            self.updateGeometry()
+
+
 class _PreviewCanvasLabel(QLabel):
     """Aspect-ratio-constrained canvas box rendering a pure black (#000000) frame."""
 
@@ -335,6 +462,7 @@ class _PreviewCanvasLabel(QLabel):
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self._aspect_ratio: Fraction = Fraction(16, 9)
+        self._placeholder_text: str = text
         self._current_pixmap: QPixmap | None = None
         self._is_gap: bool = False
         self._compositing_projection: ClipCompositingEditorProjection | None = None
@@ -397,14 +525,58 @@ class _PreviewCanvasLabel(QLabel):
             self._is_gap = is_gap
             self.update()
 
-    def set_canvas_pixmap(self, pixmap: QPixmap | None) -> None:
-        self._current_pixmap = pixmap
-        super().setPixmap(pixmap if pixmap is not None else QPixmap())
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt API compatibility
+        """Publish the canvas placeholder without a QLabel content relayout.
+
+        See :meth:`set_canvas_pixmap`: the stage paints this text itself, so
+        the inherited text storage would only add an ``updateGeometry()`` that
+        re-activates the whole Stage/Monitor/Workspace layout chain. The
+        accessible description keeps the same text available to assistive
+        technology, because that is what ``QLabel`` derives it from.
+        """
+
+        resolved = "" if text is None else str(text)
+        if resolved == self._placeholder_text:
+            return
+        self._placeholder_text = resolved
+        self.setAccessibleDescription(resolved)
         self.update()
 
+    def text(self) -> str:  # noqa: N802 - Qt API compatibility
+        """Return the placeholder text this label currently draws."""
+
+        return self._placeholder_text
+
+    def set_canvas_pixmap(self, pixmap: QPixmap | None) -> None:
+        """Publish the canvas pixels without a per-frame QLabel relayout.
+
+        The stage is painted by :meth:`paintEvent` itself (aspect-fitted black
+        box, then this pixmap, then the overlay layers), so the inherited
+        ``QLabel`` pixmap storage is never what is displayed. Keeping it in
+        sync through the parent setter would still run
+        ``QLabelPrivate::updateLabel`` on every Program frame, whose
+        ``updateGeometry()`` re-activates the whole Stage/Monitor/Workspace
+        layout chain and repaints the entire window. Storing the pixmap here
+        and repainting this label publishes exactly the same pixels.
+        """
+
+        if self._current_pixmap is pixmap:
+            return
+        self._current_pixmap = pixmap
+        self.update()
+
+    def pixmap(self) -> QPixmap:  # noqa: N802 - Qt API compatibility
+        """Return the canvas pixels this label currently draws."""
+
+        if self._current_pixmap is None:
+            return QPixmap()
+        return self._current_pixmap
+
     def clear(self) -> None:
+        if self._current_pixmap is None and not self._placeholder_text:
+            return
         self._current_pixmap = None
-        super().clear()
+        self.setText("")
         self.update()
 
     def canvas_rect(self) -> QRect:
@@ -5476,7 +5648,7 @@ class ReferencePreviewPanel(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
         )
 
-        self._diagnostics_label = QLabel("", self)
+        self._diagnostics_label = _PreviewReadout("", self)
         self._diagnostics_label.setObjectName("movix-preview-diagnostics")
         self._diagnostics_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -5487,6 +5659,7 @@ class ReferencePreviewPanel(QWidget):
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Fixed,
         )
+        self._diagnostics_slot = _ReadoutSlot(self._diagnostics_label, self)
 
         # A restricted caption burn-in must stay visibly distinguishable from a
         # reliable Program frame until the accepted Program frame no longer
@@ -5601,7 +5774,9 @@ class ReferencePreviewPanel(QWidget):
         self._playhead_slider.setAccessibleName(self.tr("Program playhead"))
         self._playhead_slider.setToolTip(self.tr("Program playhead"))
         self._playhead_slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._playhead_label = QLabel("00:00.000 / 00:00.000", self)
+        self._playhead_label = _PreviewReadout(
+            "00:00.000 / 00:00.000", self
+        )
         self._playhead_label.setObjectName("movix-preview-timecode")
         self._playhead_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -5615,6 +5790,7 @@ class ReferencePreviewPanel(QWidget):
         self._playhead_label.setMinimumWidth(
             self._playhead_label.sizeHint().width()
         )
+        self._playhead_slot = _ReadoutSlot(self._playhead_label, self)
 
         self._transport = QWidget(self)
         self._transport.setObjectName("movix-preview-transport")
@@ -5704,7 +5880,7 @@ class ReferencePreviewPanel(QWidget):
         tools_layout = QHBoxLayout(self._monitor_tools)
         tools_layout.setContentsMargins(0, 0, 0, 0)
         tools_layout.setSpacing(_PREVIEW_TRANSPORT_GAP)
-        tools_layout.addWidget(self._diagnostics_label, 1)
+        tools_layout.addWidget(self._diagnostics_slot, 1)
         tools_layout.addWidget(self._quality_combo, 0)
         tools_layout.addWidget(self._quality_status_label, 0)
         self._monitor_tools.setFixedHeight(
@@ -7120,7 +7296,7 @@ class ReferencePreviewPanel(QWidget):
             for widget in (
                 self._prev_frame_button, self._next_frame_button,
                 self._play_pause_button, self._retry_slot,
-                self._playhead_slider, self._playhead_label,
+                self._playhead_slider, self._playhead_slot,
             )
         )
         required = sum(widths) + 5 * _PREVIEW_TRANSPORT_GAP
@@ -7128,14 +7304,14 @@ class ReferencePreviewPanel(QWidget):
         if compact == self._transport_compact:
             return
         self._transport_compact = compact
-        self._transport_grid.removeWidget(self._playhead_label)
+        self._transport_grid.removeWidget(self._playhead_slot)
         if compact:
             self._transport_grid.addWidget(
-                self._playhead_label, 1, 0, 1, 6,
+                self._playhead_slot, 1, 0, 1, 6,
                 Qt.AlignmentFlag.AlignRight,
             )
         else:
-            self._transport_grid.addWidget(self._playhead_label, 0, 5)
+            self._transport_grid.addWidget(self._playhead_slot, 0, 5)
         self._transport.setFixedHeight(
             2 * _PREVIEW_TRANSPORT_HEIGHT + _PREVIEW_TRANSPORT_GAP
             if compact else _PREVIEW_TRANSPORT_HEIGHT

@@ -211,17 +211,20 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
     assert panel._playhead_label.minimumHeight() == 28
     assert panel._playhead_label.maximumHeight() == 28
     # The diagnostics text lives in the one monitor tools strip below the stage,
-    # next to the session-only preview quality controls.
+    # next to the session-only preview quality controls. Both volatile readouts
+    # sit in a layout-free slot so a per-state text change cannot re-activate
+    # the workspace layout chain (see ``_ReadoutSlot``).
     assert panel._monitor_tools.objectName() == "movix-preview-monitor-tools"
     assert panel._monitor_tools.parentWidget() is panel
-    assert panel._diagnostics_label.parentWidget() is panel._monitor_tools
+    assert panel._diagnostics_slot.parentWidget() is panel._monitor_tools
+    assert panel._diagnostics_label.parentWidget() is panel._diagnostics_slot
     assert panel._quality_combo.objectName() == "movix-preview-quality"
     assert panel._quality_combo.parentWidget() is panel._monitor_tools
     assert not panel._preview_label.geometry().intersects(
         panel._monitor_tools.geometry()
     )
     assert not panel._monitor_tools.geometry().intersects(
-        panel._playhead_label.parentWidget().geometry()
+        panel._playhead_slot.parentWidget().geometry()
     )
     assert panel._diagnostics_label.objectName() == "movix-preview-diagnostics"
     assert panel._play_pause_button.objectName() == "movix-preview-play-pause"
@@ -482,11 +485,12 @@ def test_reference_panel_transport_geometry_is_stable_across_states(
         panel._play_pause_button,
         panel._retry_slot,
         panel._playhead_slider,
-        panel._playhead_label,
+        panel._playhead_slot,
     )
     assert all(
         widget.parentWidget() is panel._transport for widget in transport_widgets
     )
+    assert panel._playhead_label.parentWidget() is panel._playhead_slot
     for index, widget in enumerate(transport_widgets):
         for next_widget in transport_widgets[index + 1 :]:
             assert not widget.geometry().intersects(next_widget.geometry())
@@ -578,6 +582,221 @@ def test_reference_panel_skips_unchanged_text_during_playback_pumps(
     assert panel._playhead_label.text() in text_updates
     assert panel.playhead_slider.value() == 1
     panel.close()
+
+
+def test_reference_panel_readout_text_updates_keep_the_layout_stable() -> None:
+    """A volatile monitor readout must not re-activate the panel layout.
+
+    The Program Monitor pushes one accepted transport state per audio
+    observation and per delivered frame. ``QLabel`` reports every text change
+    as a size-hint change, which re-activates the enclosing layout chain, and in
+    the Workspace composition that ends in a whole-window repaint - which made
+    the monitor readouts, not the picture itself, decide the Preview cadence.
+    Both readouts therefore sit in a layout-free slot and a per-state text change
+    must not reach the panel or the row that hosts them.
+    """
+
+    application = _ensure_app()
+
+    from PySide6.QtCore import QEvent, QObject
+
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt.preview_panel import _PreviewReadout
+
+    coordinator = _make_preview_coordinator()
+    panel = ReferencePreviewPanel()
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.resize(760, 520)
+    panel.show()
+    state = replace(
+        _make_av_preview_state(),
+        requested_playing=True,
+        playback_status=PlaybackStatus.PLAYING,
+    )
+    panel.set_av_preview_state(state)
+    application.processEvents()
+    readouts = (panel._diagnostics_label, panel._playhead_label)
+    for label in readouts:
+        assert isinstance(label, _PreviewReadout)
+
+    requests: list[str] = []
+
+    class _LayoutRequests(QObject):
+        def eventFilter(self, watched, event):  # noqa: N802 - Qt override
+            if event.type() is QEvent.Type.LayoutRequest:
+                requests.append(type(watched).__name__)
+            return False
+
+    # The isolation also means the readout reports nothing per pushed state: a
+    # repeated state must not even ask the slot to reconsider the width.
+    size_reports: list[str] = []
+    for label in readouts:
+        label.text_grew.connect(lambda name="text_grew": size_reports.append(name))
+        label.metrics_changed.connect(
+            lambda name="metrics_changed": size_reports.append(name)
+        )
+
+    watcher = _LayoutRequests()
+    application.installEventFilter(watcher)
+    try:
+        panel._set_diagnostics_text("diagnostics", "position")
+        panel._playhead_label.setText("00:00:00")
+        application.processEvents()
+        requests.clear()
+        size_reports.clear()
+        for _repeat in range(6):
+            panel.set_av_preview_state(state)
+            application.processEvents()
+        assert size_reports == []
+        for index in range(6):
+            panel._set_diagnostics_text(
+                f"diagnostics {index}", f"position {index}"
+            )
+            # A text that already fits this readout's slot must stay local. Qt
+            # delivers the label's own LayoutRequest to the slot, which owns no
+            # layout; nothing above it may be re-activated.
+            panel._playhead_label.setText(f"00:00:0{index}")
+            application.processEvents()
+        assert set(requests) <= {"_ReadoutSlot"}
+        assert "ReferencePreviewPanel" not in requests
+        # A text that genuinely needs more room still reaches the row: the
+        # slot forwards growth instead of clipping the transport clock.
+        requests.clear()
+        panel._playhead_label.setText("99:59:59.999 / 99:59:59.999")
+        application.processEvents()
+        assert "_ReadoutSlot" in requests
+        assert any(name != "_ReadoutSlot" for name in requests)
+    finally:
+        application.removeEventFilter(watcher)
+        panel.close()
+    # The accepted text is still the observable projection of the monitor.
+    assert panel._diagnostics_label.text() == "position 5"
+    assert panel._diagnostics_label.toolTip() == "diagnostics 5"
+    assert panel._playhead_label.text() == "99:59:59.999 / 99:59:59.999"
+
+
+def test_reference_panel_readout_metrics_change_reaches_the_layout() -> None:
+    """A readout font/style change must still resize the row.
+
+    The slot keeps per-state text changes local, so a size change that arrives
+    without a ``setText`` call - a larger readout font or its QSS padding - has
+    to be reported by the readout itself. Otherwise the transport clock keeps a
+    width computed for the old style and clips its own text.
+    """
+
+    application = _ensure_app()
+
+    from PySide6.QtCore import QEvent, QObject
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.resize(1000, 560)
+    panel.show()
+    application.processEvents()
+    label = panel._playhead_label
+    slot = panel._playhead_slot
+    before_hint = label.sizeHint().width()
+    assert label.width() >= before_hint
+
+    requests: list[str] = []
+
+    class _LayoutWatcher(QObject):
+        def eventFilter(self, watched, event):  # noqa: N802 - Qt override
+            if event.type() is QEvent.Type.LayoutRequest:
+                requests.append(type(watched).__name__)
+            return False
+
+    watcher = _LayoutWatcher()
+    application.installEventFilter(watcher)
+    try:
+        # The reported review case: 14pt glyphs plus 8px QSS padding on each
+        # side, applied to the readout itself.
+        label.setStyleSheet(
+            "font-size: 14pt; padding-left: 8px; padding-right: 8px;"
+        )
+        application.processEvents()
+    finally:
+        application.removeEventFilter(watcher)
+    grown_hint = label.sizeHint().width()
+    assert grown_hint > before_hint
+    # The row must have been asked for the new width, and the readout must own
+    # enough space for its own text instead of clipping it.
+    assert any(name != "_ReadoutSlot" for name in requests)
+    assert label.width() >= grown_hint
+    assert slot.minimumWidth() >= grown_hint
+    assert slot.width() >= grown_hint
+
+    # Removing the style gives the room back down to the readout's own floor.
+    label.setStyleSheet("")
+    application.processEvents()
+    assert slot.minimumWidth() == max(
+        label.minimumWidth(), label.sizeHint().width()
+    )
+    assert label.width() >= label.sizeHint().width()
+    panel.close()
+
+
+def test_reference_panel_canvas_publish_keeps_the_layout_stable() -> None:
+    """Publishing canvas pixels must not re-activate the panel layout.
+
+    The stage paints the accepted frame itself, so ``QLabel``'s pixmap storage
+    is never what is displayed. Keeping it in sync through the parent setter
+    ran ``updateGeometry()`` on every accepted frame, which re-activated the
+    same layout chain. The label owns the pixels and the placeholder, and the
+    public readers the monitor contract needs still answer with them.
+    """
+
+    application = _ensure_app()
+
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtGui import QColor, QPixmap
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    panel = ReferencePreviewPanel()
+    panel.resize(760, 520)
+    panel.show()
+    application.processEvents()
+    canvas = panel._preview_label
+
+    requests: list[str] = []
+
+    class _LayoutRequests(QObject):
+        def eventFilter(self, watched, event):  # noqa: N802 - Qt override
+            if event.type() is QEvent.Type.LayoutRequest:
+                requests.append(type(watched).__name__)
+            return False
+
+    watcher = _LayoutRequests()
+    application.installEventFilter(watcher)
+    try:
+        # The first content publish after the panel is shown establishes the
+        # layout item's size cache; every later one must stay local.
+        priming = QPixmap(160, 90)
+        priming.fill(QColor(0, 0, 0))
+        canvas.set_canvas_pixmap(priming)
+        canvas.setText("Preview not initialized")
+        application.processEvents()
+        requests.clear()
+        published = []
+        for index in range(6):
+            pixmap = QPixmap(160, 90)
+            pixmap.fill(QColor(index * 10, 40, 60))
+            published.append(pixmap)
+            canvas.set_canvas_pixmap(pixmap)
+            application.processEvents()
+        assert canvas.pixmap() is published[-1]
+        canvas.setText("Preview not initialized")
+        assert canvas.text() == "Preview not initialized"
+        application.processEvents()
+    finally:
+        application.removeEventFilter(watcher)
+        panel.close()
+    assert requests == []
 
 
 def test_reference_panel_rebuilds_transport_icon_only_on_a_real_change(
