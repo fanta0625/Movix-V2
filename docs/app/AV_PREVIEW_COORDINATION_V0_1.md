@@ -1825,3 +1825,128 @@ owner 为 `panel_source_pixmap`、`panel_scaled_pixmap`；释放像素缓存的�
   `_release_video_frames` 改成不清空后，close/新代次/硬同步共 4 条用例失败。
 - 证据边界：以上为 offscreen 正式 Workspace 组合与真实算子/解码；物理 present、DPI/RHI、
   GPU 与声音仍按本文既有规则处理，账本不提供这些证据。
+
+## 38. Accepted后继：seek 等待期的保留画面与临时画面区分（2026-11-10 交付）
+
+产品锚点：`PM-REQ-019`、`PM-REQ-024`、`PM-REQ-028A`/`028B`、新 `PM-REQ-028C`。本节只改
+Program Monitor 在“精确帧尚未返回”这一区间内的显示与文案；不新增解码路线、临时帧来源、
+缓存、载荷、计时器或状态 owner，不改变精确 seek 的解码成本、音频时钟、generation/epoch、
+Program 语义、Project/history/dirty/revision，也不改 Export。
+
+### 38.1 实测缺口（修复前）
+
+真实素材与工程同 §36（3840×2088 / 30 fps / 约 241 s、只有 0 秒一个关键帧；
+`C:/Users/xin/Videos/测试.movix`），offscreen 1920×1080 正式 `WorkspaceWindow`、真实
+native/audio backend、代理目录为空（`auto` 正在生成）：
+
+| 用户意图 | 修复前首个反馈 | 修复前 | 精确帧 |
+| --- | --- | --- | --- |
+| 离散 paused seek 到 120 s | 146 ms 时**清空画面**，占位文字 `LOADING / Media request in flight` | 12 209 ms 全黑 | 12 209 ms |
+| 拖动并在 120 s 松手 | 拖动期间临时画面正常（~200 ms），但**松手瞬间清空**该临时画面 | 12 215 ms 全黑 | 12 215 ms |
+
+即：`seek` 建立新 generation 会释放全部已接受帧（`cancelled_generation`），而面板的
+“保留稳定画面”规则只覆盖连续拖动与 `PLAYING` 同代次追赶，于是每次 paused seek / 松手都
+把画面清掉，用户只能看到一句通用的 `LOADING`。这与 `PM-REQ-019`（旧画面若保留必须说明是
+最近稳定画面而非目标已到达）方向相反：产品允许保留，实现却选择清空且不说明原因。
+
+### 38.2 决定：保留同一构图的画面，并显式区分三种状态
+
+- **保留的合法性判据是完整像素依赖**（`_same_composed_picture`）：同一 Timeline、同一
+  Canvas、同一有序层栈（Program 贡献身份、物理来源/binding/revision、display transform、
+  source PAR、Transform、opacity、blend，以及**调色、效果栈、创作 LUT、转场权重与 Fade 颜色**），
+  以及叠加在其上的 Title/Graphics 对象与主字幕 cue 全部相同，只允许精确 sample 不同。
+  栅格档位不属于构图（它是同一画面被渲染的尺度，由 `_qt_av_frame_matches_state` 拥有），
+  因此换档仍可保留像素。
+- **保留**：`LOADING` 期间，凡画面满足上述判据且传输未请求播放，面板保留已显示的像素；
+  该规则合并原有两条（连续拖动、`PLAYING` 同代次）并新增**无播放意图的 paused seek /
+  构图不变的刷新 / scrub release**。`GAP`、`OUTSIDE`/EOS、`ERROR`、`CLOSED`、不同构图
+  （调色、效果、LUT、转场、字幕/图文、Transform/blend 等编辑）、不同素材/Stream/binding/
+  revision、代理失效或 relink 一律立即清空——编辑后的旧构图**绝不**以“目标精确画面”的身份
+  留在画布上，这正是本次复审修正的缺陷。
+- **同一 Program 时间的取样边界**：构图判据不含“选到哪个源取样”。当 demand 的节目时间不变、构图也完全相同时，任一视频层的精确源取样（`PreviewLayerRequest.sample_time`，即执行器帧缓存所用的同一身份）改变，旧帧就是“同一时刻的另一源取样”，不可能获得诚实标签——因此**清除旧像素、走既有 `Loading`**，直到新取样自己的精确帧到达；跨节目时间的 seek 仍按构图判据保留并显示 `Seeking exact frame`。判据只读既有 demand 的取样身份（`_same_exact_sample`），不新增状态、缓存或解码路线。
+- **区分**：阶段徽标（原本 `frame` 状态为透明不可见）有三种可见含义：`Seeking exact frame`
+  （画面是同一构图的另一节目时刻）、`Temporary picture`（画面就是该目标的临时画面，
+  `exact=false`）、以及画面恰为目标同一节目时刻、构图与精确源取样都相同时继续不显示文字
+  （`Frame` 透明）。徽标只由已接受状态与已显示帧派生，不读 scheduler、不声称“正在使用代理”。
+- **唯一的徽标投影入口**：`set_av_preview_state` 与两个 provisional 校验 setter 都经
+  `_publish_stage_status()` 发布，后者读取同一组实际显示证据（已显示帧、当前 demand、
+  保留/临时性质）。校验提示是正交的第二段文本（`<画面性质> / <校验提示>`），
+  **不替换**画面性质；校验结束也不会把“临时画面/定位中”退化成通用 `Loading`。
+  两段文案都来自同一 Qt catalogue，不新增 translator owner。
+
+### 38.3 显示规则（唯一 owner：`ReferencePreviewPanel`）
+
+1. `_retain_previous_picture(state)` 只回答“已显示的像素能否继续代表这一状态”，判据是
+   `_same_composed_picture`（完整构图）；它不回答“能否满足 demand”，coordinator 仍是唯一
+   决定哪一帧被接受、哪个 demand 是当前目标的 owner。
+2. `_retained_picture_stage(frame, state)` 只回答“屏幕上这些像素是什么”：非 `exact`
+   → `temporary`；正在播放、或该画面恰为目标节目时刻**且构图与精确源取样（`_same_exact_sample`）
+   都相同** → `frame`；否则 → `seeking`。`visual_status is FRAME` 且 `frame.exact is False`
+   的实时临时画面同样归 `temporary`。Program 时间相同但构图或取样不同时永远不会回 `frame`。
+3. `_same_layer_stack` 只拥有“有序层栈的合成输入身份”（含调色/效果/LUT/转场）；
+   `_same_video_contribution` 在同一 generation 上复用它判断已接受帧是否仍描述当前状态；
+   `_same_composed_picture` 在其之上再加入 Timeline/Canvas/字幕/图文（仍只允许 sample 不同）；
+   `_same_exact_sample` 只比较每层的精确源取样身份（`sample_time`）。后两者组合用于“复用屏幕像素”
+   的两处（保留与“同刻是否就是目标画面”）。
+4. 精确帧被接受后 `_qt_av_frame` 被替换，徽标随即回到不可见的 `frame`；临时提示不会
+   残留，也不存在第二条新鲜度 oracle（沿用 §32.3 的按输入发布键）。
+5. 诊断全文新增 `frame_exact=`（`true`/`false`/`none`），可见诊断投影不变，不改变行宽
+   行为（§33）；不新增轮询，不写入 Project/history/dirty/revision。
+
+### 38.4 证据
+
+真实素材、正式 Workspace、offscreen 1920×1080（同一代码态）：
+
+| 场景 | 首个反馈 | 反馈内容 | 精确帧 | 徽标 |
+| --- | --- | --- | --- | --- |
+| 代理生成中，离散 seek 到 120 s | 218 ms | 保留 0 s 画面 | 12 416 ms | `Seeking exact frame` |
+| 代理生成中，拖动 100→110→120 s | 238 / 248 / 26 ms | 临时画面 / 临时画面 / 精确缓存命中 | 松手 ~10 ms（目标已精确） | `Temporary picture` → `Frame` |
+| 代理 READY，离散 seek 到 120 s | 10 ms | 保留 120 s 画面 | 113 ms（`proxy`） | `Frame` |
+| 代理 READY，拖动 60→90 s | 12 / 15 ms | 保留上一画面 | 34 / 24 ms（`proxy`） | `Seeking exact frame` → `Frame` |
+| 合法回退 ORIGINAL（`off`）拖动至 105 s 后松手 | 220 ms（临时画面） | 借用关键帧（真实来源 PTS 0 s，`exact=false`） | 10 402 ms | 松手后 10.4 s 一直显示 `Temporary picture`，随后 `Frame` |
+| 同一次 105 s 松手，修复前对照 | — | **清空画面** | 12 215 ms | 无（`LOADING`） |
+| READY 接管（`off`→`auto`，200 s 原始解码在飞） | — | 切换后 56.6 ms 得到 200 s 精确 `proxy` 帧，pending 清空 | 56.6 ms | `Frame` |
+
+- 确定性回归：新增 `tests/ui/test_qt_preview_seek_feedback_semantic.py`（真实控件与真实
+  面板：paused seek 保留画面 + `Seeking exact frame` + 目标时间/精确帧替换；
+  拖动得临时画面（真实来源 PTS、`exact=false`）+ `Temporary picture`，松手后精确 demand
+  仍在飞（`_video_request_pending.approximate_scrub is False`）、临时画面不得结束它，
+  精确帧替换并清提示；Project/history/dirty/revision 逐次不变）、
+  `tests/ui/test_qt_preview.py`（`test_reference_panel_keeps_the_last_picture_for_a_paused_seek`、
+  `test_reference_panel_names_a_retained_temporary_picture`；并在
+  `test_reference_panel_non_frame_state_clears_cache_and_rejects_stale_frame` 中删去
+  `paused+loading` 一项——该形态现在按契约保留，GAP/OUTSIDE/ERROR/CLOSED 仍清空）、
+  `tests/ui/test_qt_translation.py`（两条新文案的 zh_CN 与英文回退）。
+- 复审修正（2026-11-10，同一任务内返修）：§38.2/§38.3 的保留判据由“同一 layer stack
+  （缺调色/效果/LUT/转场）”收紧为 `_same_composed_picture`，并统一徽标投影入口。新增回归：
+  `tests/ui/test_qt_preview.py`
+  （`test_reference_panel_clears_an_edited_composition_instead_of_the_target` 参数化覆盖
+  调色/效果栈/转场权重/字幕 cue：同 Program 时间改动后旧像素被清空、徽标不为 `frame`/
+  `seeking`，改动后构图自己的精确帧再接管；同一用例先用“构图不变、仅 sample 变化”对照，
+  证明没有过度收紧；
+  `test_provisional_verification_keeps_the_picture_nature`：`Temporary picture / Verifying
+  media`、暂停提示组合、校验结束后仍为 `Temporary picture` 而非 `Loading`、精确帧到达后
+  回到不可见的 `Frame`）、
+  `tests/ui/test_qt_preview_seek_feedback_semantic.py::test_a_same_time_colour_edit_never_keeps_the_old_picture`
+  （真实 Color Inspector 字段 + 真实面板 + 端口注入延迟：同 Program 时间的调色编辑后
+  `has_preview_image is False`、徽标不是 `frame`/`seeking`，随后该构图自己的精确帧接管）、
+  `tests/ui/test_qt_translation.py::test_composed_stage_badge_keeps_the_picture_nature_in_zh`
+  （`临时画面 / 正在完整校验素材`、`正在定位精确画面`）。
+- 取样边界修正（2026-11-10，同一任务内第二次返修）：`_retain_previous_picture` 增加“同一 Program
+  时间 + 不同精确源取样 → 不保留”，`_retained_picture_stage` 的 `frame` 判定同时要求
+  `_same_exact_sample`。回归：`tests/ui/test_qt_preview.py`
+  （`test_reference_panel_clears_a_new_exact_sample_at_the_same_program_time`：用真实
+  `make_composite_scenario` + `TimelineEditor.slip_clip` 产生“同一节目时间、同素材/同构图、不同
+  `sample_time`”的两份真实 demand，先断言只改了取样（其余合成输入逐值相同），再断言面板清空
+  旧像素、徽标为 `loading`，新精确帧接管后回到 `frame`；同一用例末尾保留“跨时间 seek 仍保留并
+  显示 `Seeking exact frame`”的对照）。
+- 负向验证（同一代码态）：把 `_retain_previous_picture` 的 paused 分支改为 `return False`
+  后，上述 4 条新用例全部失败（`has_preview_image is False`）；仅重复运行通过不算证据。
+- 已有承重证据不变：`tests/ui/test_qt_preview_scrub_approximate.py`（借用帧与精确补交）、
+  `tests/ui/test_qt_preview_scrub_coalescing_semantic.py`（合并与 release 落地）、
+  `tests/app/test_av_preview_coordinator.py`（临时画面拒绝、新代次释放、有界缓冲）、
+  `tests/ui/test_qt_proxy_policy_semantic.py`（代理 READY 无用户动作接管）。
+- 证据边界：全部为 offscreen 接受节奏，不是物理 present、DPI/RHI、GPU 或声音证据。
+  “显示旧画面更快”不是 seek 提速：同一目标在代理未可用时仍要付长 GOP 补解（120 s 约
+  12.4 s、105 s 约 10.4 s），本批只消除这段等待里的闪黑与误导文案；用户报告的“代理已
+  READY 但大窗口 1/2 档仍频繁加载”仍未被本批关闭。

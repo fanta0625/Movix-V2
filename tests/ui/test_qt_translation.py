@@ -172,6 +172,12 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
             "重试预览"
         )
         assert QCoreApplication.translate(context, "Frame") == "画面"
+        assert QCoreApplication.translate(
+            context, "Seeking exact frame"
+        ) == "正在定位精确画面"
+        assert QCoreApplication.translate(
+            context, "Temporary picture"
+        ) == "临时画面"
         assert QCoreApplication.translate(context, "Outside timeline") == (
             "超出时间线"
         )
@@ -203,6 +209,14 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
             "Play program"
         )
         assert QCoreApplication.translate(context, "Frame") == "Frame"
+        assert (
+            QCoreApplication.translate(context, "Seeking exact frame")
+            == "Seeking exact frame"
+        )
+        assert (
+            QCoreApplication.translate(context, "Temporary picture")
+            == "Temporary picture"
+        )
         assert QCoreApplication.translate(context, "Record In") == "Record In"
         assert QCoreApplication.translate(context, "Record Out") == "Record Out"
         assert (
@@ -1780,4 +1794,43 @@ def test_zh_cn_track_add_entries_use_runtime_catalogue(
         window.hide()
         window.deleteLater()
         qt_application.processEvents()
+        owner.close()
+
+
+def test_composed_stage_badge_keeps_the_picture_nature_in_zh(
+    qt_application: object,
+) -> None:
+    """The one badge composition translates each part from the same catalogue.
+
+    A picture nature (temporary picture / seeking exact frame) and an orthogonal
+    provisional-verification notice are published as one text by
+    ``ReferencePreviewPanel._set_stage_status``; both parts come from the shared
+    zh_CN catalogue and neither is invented at the call site.
+    """
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        panel = ReferencePreviewPanel()
+        panel._set_stage_status(
+            "temporary",
+            "Temporary picture",
+            "Verifying media",
+        )
+        assert panel._preview_status_label.text() == (
+            "临时画面 / 正在完整校验素材"
+        )
+        assert (
+            panel._preview_status_label.property("movixPreviewState")
+            == "temporary"
+        )
+        panel._set_stage_status("seeking", "Seeking exact frame")
+        assert panel._preview_status_label.text() == "正在定位精确画面"
+        assert (
+            panel._preview_status_label.property("movixPreviewState")
+            == "seeking"
+        )
+        panel.close()
+    finally:
         owner.close()

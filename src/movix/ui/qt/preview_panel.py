@@ -219,6 +219,17 @@ _EFFECT_KIND_TEXT = {
 _PREVIEW_STAGE_LABELS = {
     "frame": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Frame"),
     "loading": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Loading"),
+    # The canvas may keep the last accepted picture while the current demand has
+    # no accepted frame yet. The badge names which picture that is, so a picture
+    # of another Program time is never read as "this target has arrived".
+    "seeking": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Seeking exact frame",
+    ),
+    "temporary": QT_TRANSLATE_NOOP(
+        "ReferencePreviewPanel",
+        "Temporary picture",
+    ),
     "gap": QT_TRANSLATE_NOOP("ReferencePreviewPanel", "Gap"),
     "outside": QT_TRANSLATE_NOOP(
         "ReferencePreviewPanel", "Outside timeline"
@@ -239,6 +250,11 @@ _PREVIEW_PROVISIONAL_PAUSED_STAGE = QT_TRANSLATE_NOOP(
     "ReferencePreviewPanel",
     "Preview available \u00b7 background verification paused",
 )
+# Joins the nature of the pixels on screen with an orthogonal notice (for
+# example a temporary picture while the media is still being verified). Both
+# parts come from the same translated catalogue; the separator is punctuation,
+# not a second translator owner.
+_PREVIEW_STAGE_NOTICE_SEPARATOR = " / "
 
 _PREVIEW_TRANSPORT_BUTTON_SIZE = 28
 _PREVIEW_TRANSPORT_GAP = 2
@@ -6918,26 +6934,7 @@ class ReferencePreviewPanel(QWidget):
         """
         if not isinstance(state, AVPreviewState):
             raise TypeError("state must be an AVPreviewState")
-        previous_state = self._av_state
-        keep_stable_frame = (
-            (
-                self._retain_stable_frame_during_scrub
-                or (
-                    state.playback_status is PlaybackStatus.PLAYING
-                    and previous_state is not None
-                    and previous_state.generation == state.generation
-                )
-            )
-            and state.visual_status is VisualStatus.LOADING
-            and previous_state is not None
-            and self._qt_av_frame is not None
-            and previous_state.video_request is not None
-            and state.video_request is not None
-            and _same_video_source(
-                self._qt_av_frame.request,
-                state.video_request,
-            )
-        )
+        keep_stable_frame = self._retain_previous_picture(state)
         self._av_state = state
         self._state = None
         self._qt_frame = None
@@ -6977,24 +6974,7 @@ class ReferencePreviewPanel(QWidget):
                 _av_preview_text(state),
                 dynamic=state.visual_status is VisualStatus.FRAME,
             )
-        stage_state = _preview_stage_status(
-            state,
-            provisional_media_verification=self._provisional_media_verification,
-            provisional_verification_paused=(
-                self._provisional_verification_paused
-            ),
-        )
-        if keep_stable_frame:
-            stage_state = ("frame", _PREVIEW_STAGE_LABELS["frame"])
-        stage_key = (
-            stage_state,
-            state.playback_status,
-            state.visual_status,
-            state.error,
-        )
-        if projections.get("stage") != stage_key:
-            projections["stage"] = stage_key
-            self._set_stage_status(*stage_state)
+        self._publish_stage_status()
         diagnostics_key = (
             state.generation,
             state.device_epoch,
@@ -7049,6 +7029,61 @@ class ReferencePreviewPanel(QWidget):
                 state.preview_quality,
                 state.preview_raster_scale,
             )
+
+    def _retain_previous_picture(self, state: AVPreviewState) -> bool:
+        """Whether the pixels already on screen may stand in for this state.
+
+        The coordinator owns which frame is accepted and which demand is
+        current; this is only the display rule for the interval in which that
+        demand has no accepted frame yet. Pixels may keep the canvas only while
+        they compose the *same picture* as the current demand
+        (:func:`_same_composed_picture`: Timeline, Canvas, ordered layer stack
+        with colour/effects/LUT/transition inputs, Titles/Graphics and the
+        caption cue; only the exact samples may differ) and the transport is not
+        asking to play:
+
+        * a continuous drag, where every pointer sample is the target,
+        * the current playback generation, whose successor demand is in flight,
+        * a transport that is not playing: a paused seek, a paused refresh or a
+          scrub release waiting for its exact frame.
+
+        A composition edit (colour grade, effect, LUT, transition, caption,
+        graphics, transform, blend, media revision…) is therefore never covered:
+        those pixels no longer depict the current demand and are cleared exactly
+        like before this rule existed.  The same holds when the composition is
+        unchanged but this Program time now selects another *exact source
+        sample* (a slip/speed/time-map edit): the old picture would be this very
+        target's frame on the canvas, so only the existing loading state is
+        honest. The retained picture is never presented as the target's exact
+        frame either: the stage badge names what it is
+        (:func:`_retained_picture_stage`).
+        """
+        if state.visual_status is not VisualStatus.LOADING:
+            return False
+        if self._qt_av_frame is None or state.video_request is None:
+            return False
+        shown = self._qt_av_frame.request
+        if not _same_composed_picture(shown, state.video_request):
+            return False
+        if (
+            shown.timeline_time == state.video_request.timeline_time
+            and not _same_exact_sample(shown, state.video_request)
+        ):
+            # A different exact sample at the *same* Program time is not the
+            # "another Program time" case: keeping it would badge a stale
+            # source sample as this target's own picture.
+            return False
+        if self._retain_stable_frame_during_scrub:
+            return True
+        previous_state = self._av_state
+        if state.playback_status is PlaybackStatus.PLAYING:
+            return (
+                previous_state is not None
+                and previous_state.generation == state.generation
+            )
+        # No playback intent (paused seek/refresh/release): the last accepted
+        # picture of this composition stays until the exact frame replaces it.
+        return not state.requested_playing
 
     def set_scrub_active(self, active: bool) -> None:
         """Retain the last accepted pixels while a Program scrub seeks."""
@@ -7204,16 +7239,7 @@ class ReferencePreviewPanel(QWidget):
         self._provisional_media_verification = active
         if not active:
             self._provisional_verification_paused = False
-        if self._av_state is not None:
-            self._set_stage_status(
-                *_preview_stage_status(
-                    self._av_state,
-                    provisional_media_verification=active,
-                    provisional_verification_paused=(
-                        self._provisional_verification_paused
-                    ),
-                )
-            )
+        self._publish_stage_status()
 
     def set_provisional_verification_paused(self, active: bool) -> None:
         """Show or clear the non-blocking "verification paused" stage notice.
@@ -7227,22 +7253,69 @@ class ReferencePreviewPanel(QWidget):
         if self._provisional_verification_paused == active:
             return
         self._provisional_verification_paused = active
-        if self._av_state is not None:
-            self._set_stage_status(
-                *_preview_stage_status(
-                    self._av_state,
-                    provisional_media_verification=(
-                        self._provisional_media_verification
-                    ),
-                    provisional_verification_paused=active,
-                )
-            )
+        self._publish_stage_status()
 
-    def _set_stage_status(self, state_key: str, source_text: str) -> None:
+    def _publish_stage_status(self) -> None:
+        """Publish the one stage badge of the picture the panel really shows.
+
+        ``set_av_preview_state`` and both provisional-verification setters go
+        through this entry, so a notice flip reads the same evidence as a state
+        publication: the displayed frame, the current video demand and the
+        retained/temporary nature they imply. A verification notice therefore
+        never drops the "seeking"/"temporary" nature of the pixels on screen,
+        and a finished verification never degrades into a generic loading
+        badge while no exact frame has arrived yet.
+        """
+
+        if self._av_state is not None:
+            state = self._av_state
+            retained = (
+                _retained_picture_stage(self._qt_av_frame, state)
+                if self._retain_previous_picture(state)
+                else None
+            )
+            stage_state = _preview_stage_status(
+                state,
+                provisional_media_verification=(
+                    self._provisional_media_verification
+                ),
+                provisional_verification_paused=(
+                    self._provisional_verification_paused
+                ),
+                retained_picture=retained,
+            )
+            stage_key = (
+                stage_state,
+                state.playback_status,
+                state.visual_status,
+                state.error,
+            )
+        elif self._state is not None:
+            stage_state = _preview_stage_status(self._state)
+            stage_key = (stage_state,)
+        else:
+            return
+        if self._av_state_projections.get("stage") == stage_key:
+            return
+        self._av_state_projections["stage"] = stage_key
+        self._set_stage_status(*stage_state)
+
+    def _set_stage_status(
+        self,
+        state_key: str,
+        source_text: str,
+        notice: str | None = None,
+    ) -> None:
         translated_text = QCoreApplication.translate(
             _PREVIEW_CONTEXT,
             source_text,
         )
+        if notice is not None:
+            translated_text = (
+                translated_text
+                + _PREVIEW_STAGE_NOTICE_SEPARATOR
+                + QCoreApplication.translate(_PREVIEW_CONTEXT, notice)
+            )
         state_changed = (
             self._preview_status_label.property("movixPreviewState")
             != state_key
@@ -7935,12 +8008,15 @@ def _preview_text(state: PreviewState) -> str:
 
 
 def _same_layer_stack(left: PreviewRequest, right: PreviewRequest) -> bool:
-    """True when two demands carry the same ordered physical layer stack.
+    """True when two demands carry the same ordered composited layer stack.
 
     Only the exact sample time / frame number may differ; every Program
     contribution identity, physical source identity, binding, revision,
-    display transform, pixel aspect and Clip-owned compositing parameter must
-    match exactly, in the same bottom-to-top order.
+    display transform, pixel aspect and every Clip-owned compositing input that
+    decides the composited pixels must match exactly, in the same bottom-to-top
+    order.  Colour grade, effect stack, creative LUT and transition weights are
+    compositing inputs exactly like transform/opacity: a demand that differs in
+    any of them composes a different picture at the same Program time.
     """
 
     left_layers = left.layers
@@ -7962,9 +8038,65 @@ def _same_layer_stack(left: PreviewRequest, right: PreviewRequest) -> bool:
             or a.opacity != b.opacity
             or a.blend_mode != b.blend_mode
             or a.source_pixel_aspect_ratio != b.source_pixel_aspect_ratio
+            or a.transition_group != b.transition_group
+            or a.mix_weight != b.mix_weight
+            or a.fade_color != b.fade_color
+            or a.effects != b.effects
+            or a.color != b.color
+            or a.lut != b.lut
         ):
             return False
     return True
+
+
+def _same_composed_picture(
+    left: PreviewRequest,
+    right: PreviewRequest,
+) -> bool:
+    """True when two demands would compose the same complete picture.
+
+    This is the identity of the *pixels* of one Program composition: the
+    Timeline, the Canvas, the ordered layer stack with all its compositing
+    inputs, and the Title/Graphics objects and main Caption cue painted over it.
+    Only the exact samples may differ, so a composition edit (colour, effect,
+    LUT, transition, caption or graphics) never matches, while a sample-only
+    seek of an unchanged composition always does.
+
+    The sampled source is *not* part of this identity: which exact sample a
+    Program time selects is a separate fact (:func:`_same_exact_sample`), because
+    a slip/speed/time-map edit changes it without touching any compositing input.
+
+    The raster tier is deliberately not part of it either: it is the scale the
+    same picture is rendered at, which ``_qt_av_frame_matches_state`` already
+    owns.
+    """
+
+    return (
+        left.timeline_id == right.timeline_id
+        and left.canvas == right.canvas
+        and left.caption == right.caption
+        and left.graphics == right.graphics
+        and _same_layer_stack(left, right)
+    )
+
+
+def _same_exact_sample(
+    left: PreviewRequest,
+    right: PreviewRequest,
+) -> bool:
+    """True when every video layer demands the same exact source sample.
+
+    ``sample_time`` is the exact source sample the executor decodes for a layer
+    (the same identity its frame cache is keyed by), so this asks "is this
+    picture the very sample this demand selects", not "is it near in time".
+    """
+
+    if len(left.layers) != len(right.layers):
+        return False
+    return all(
+        a.sample_time == b.sample_time
+        for a, b in zip(left.layers, right.layers)
+    )
 
 
 def _same_video_contribution(
@@ -7983,16 +8115,6 @@ def _same_video_contribution(
     return (
         left.generation == right.generation
         and left.timeline_id == right.timeline_id
-        and left.canvas == right.canvas
-        and _same_layer_stack(left, right)
-    )
-
-
-def _same_video_source(left: PreviewRequest, right: PreviewRequest) -> bool:
-    """Match a stable source while a newer sample is being decoded."""
-
-    return (
-        left.timeline_id == right.timeline_id
         and left.canvas == right.canvas
         and _same_layer_stack(left, right)
     )
@@ -8124,6 +8246,9 @@ def _av_preview_text(state: AVPreviewState) -> str:
 
 
 def _av_diagnostics_text(state: AVPreviewState) -> str:
+    frame_exact = (
+        "none" if state.frame is None else str(state.frame.exact).lower()
+    )
     lines = [
         f"generation={state.generation}",
         f"device_epoch={state.device_epoch}",
@@ -8132,6 +8257,7 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
         f"transport={state.playback_status.value}",
         f"requested_playing={str(state.requested_playing).lower()}",
         f"visual={state.visual_status.value}",
+        f"frame_exact={frame_exact}",
         f"clock={state.clock_kind.value}",
         f"device={state.device_state.value}",
     ]
@@ -8206,12 +8332,59 @@ def _diagnostics_text(state: PreviewState) -> str:
     return "  |  ".join(lines)
 
 
+def _retained_picture_stage(
+    frame: QtAVPreviewFrame | None,
+    state: AVPreviewState,
+) -> str:
+    """Name what the retained pixels really are.
+
+    A temporary scrub picture stays temporary even after the exact re-request,
+    because its own ``exact`` fact does not change when the demand does. A
+    picture only counts as the target's own picture when it composes exactly the
+    current demand *and* shows that demand's own exact source sample at the same
+    Program time; a picture of another Program time, another composition or
+    another source sample says so instead of claiming the target.
+    """
+    if frame is not None and not frame.frame.exact:
+        return "temporary"
+    if state.requested_playing:
+        return "frame"
+    request = state.video_request
+    if (
+        frame is not None
+        and request is not None
+        and frame.frame.presentation_time == request.timeline_time
+        and _same_composed_picture(frame.request, request)
+        and _same_exact_sample(frame.request, request)
+    ):
+        return "frame"
+    return "seeking"
+
+
 def _preview_stage_status(
     state: PreviewState | AVPreviewState,
     *,
     provisional_media_verification: bool = False,
     provisional_verification_paused: bool = False,
-) -> tuple[str, str]:
+    retained_picture: str | None = None,
+) -> tuple[str, str, str | None]:
+    """Project the stage badge as (state key, label source, notice source).
+
+    The state key selects the badge style; the label names the nature of the
+    pixels that are really on screen (exact frame, temporary picture, or a
+    retained picture of another Program time); the notice is the orthogonal,
+    non-blocking provisional-verification statement. The two are composed into
+    one text by ``_set_stage_status`` so a notice flip can never replace the
+    picture's own nature.
+    """
+
+    notice = None
+    if provisional_media_verification:
+        notice = (
+            _PREVIEW_PROVISIONAL_PAUSED_STAGE
+            if provisional_verification_paused
+            else _PREVIEW_PROVISIONAL_STAGE
+        )
     if isinstance(state, PreviewState):
         status_map = {
             PreviewStatus.FRAME: "frame",
@@ -8229,7 +8402,9 @@ def _preview_stage_status(
         ):
             # A pending-admission wait is a loading stage, not a failure stage.
             state_key = "loading"
-        return state_key, _PREVIEW_STAGE_LABELS[state_key]
+        if notice is not None and state_key in ("frame", "loading"):
+            return "loading", notice, None
+        return state_key, _PREVIEW_STAGE_LABELS[state_key], None
 
     if state.playback_status is PlaybackStatus.CLOSED:
         state_key = "closed"
@@ -8258,15 +8433,33 @@ def _preview_stage_status(
             VisualStatus.OUTSIDE: "outside",
             VisualStatus.ERROR: "error",
         }[state.visual_status]
-    if provisional_media_verification and state_key in ("frame", "loading"):
+        if (
+            state_key == "frame"
+            and state.frame is not None
+            and not state.frame.exact
+        ):
+            # A temporary picture is a real Program composition of a borrowed
+            # source frame; it is not this target's exact frame.
+            state_key = "temporary"
+    if retained_picture is not None and state_key in ("frame", "loading"):
+        state_key = retained_picture
+    if notice is not None and state_key in (
+        "frame",
+        "loading",
+        "seeking",
+        "temporary",
+    ):
         # Provisional media keeps showing its real frames under an explicit
-        # verification badge instead of a "Frame" badge that implies verified
+        # verification notice instead of a "Frame" badge that implies verified
         # evidence. A parked verification is stated instead of the plain
-        # running notice; only the label changes and the styling stays neutral.
-        if provisional_verification_paused:
-            return "loading", _PREVIEW_PROVISIONAL_PAUSED_STAGE
-        return "loading", _PREVIEW_PROVISIONAL_STAGE
-    return state_key, _PREVIEW_STAGE_LABELS[state_key]
+        # running notice. The notice never replaces the picture's own nature:
+        # a temporary or retained picture keeps saying what it is.
+        if state_key == "frame":
+            # The frame badge is invisible by design, so the notice is the only
+            # thing the user may read there, exactly as before.
+            return "loading", notice, None
+        return state_key, _PREVIEW_STAGE_LABELS[state_key], notice
+    return state_key, _PREVIEW_STAGE_LABELS[state_key], None
 
 
 def _is_retryable_av_state(state: AVPreviewState) -> bool:

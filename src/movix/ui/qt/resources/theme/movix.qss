@@ -1937,6 +1937,14 @@ QLabel#movix-preview-stage-status[movixPreviewState="loading"] {
     color: {{warning}};
 }
 
+QLabel#movix-preview-stage-status[movixPreviewState="seeking"] {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-preview-stage-status[movixPreviewState="temporary"] {
+    color: {{warning}};
+}
+
 QLabel#movix-preview-stage-status[movixPreviewState="ended"],
 QLabel#movix-preview-stage-status[movixPreviewState="outside"] {
     color: {{text_secondary}};

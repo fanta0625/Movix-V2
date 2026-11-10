@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from fractions import Fraction
 import importlib.util
 import re
 from pathlib import Path
@@ -21,7 +22,16 @@ from movix.app import (
     PreviewCoordinator,
     VisualStatus,
 )
-from movix.core import Time, TimeRange, create_project_semantic_snapshot
+from movix.core import (
+    ClipColorAdjustments,
+    ClipEffect,
+    ClipEffectKind,
+    BlurEffectParams,
+    FrameRate,
+    Time,
+    TimeRange,
+    create_project_semantic_snapshot,
+)
 from movix.program import (
     ProgramEvaluationSuccess,
     ProgramInputCorrelation,
@@ -1245,6 +1255,666 @@ def test_reference_panel_keeps_pixels_during_active_scrub_loading() -> None:
     panel.close()
 
 
+def test_reference_panel_keeps_the_last_picture_for_a_paused_seek() -> None:
+    """A paused seek states that the picture on screen is not its target.
+
+    The reported case: a long-GOP source still has no exact frame for the seek
+    target, so the monitor used to blank the canvas and read "LOADING" for the
+    whole decode. The last accepted picture of the same contribution now stays,
+    and the stage badge says it is not this target's exact frame.
+    """
+
+    application = _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator, stable_state, retained_state, request, displayed = (
+        _make_stable_av_frame_state()
+    )
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    paused = replace(
+        stable_state,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+    )
+    panel.set_av_preview_state(paused)
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    frame = QtAVPreviewFrame(
+        request=request,
+        frame=displayed,
+        image=image,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
+        media_path=Path("retained-frame.mp4"),
+    )
+    assert panel.set_av_preview_frame(frame) is True
+
+    # A paused discrete seek to another Program time: new generation, no
+    # accepted frame yet, no playback intent.
+    seeking = replace(
+        retained_state,
+        generation=retained_state.generation + 1,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+        visual_status=VisualStatus.LOADING,
+        frame=None,
+    )
+    panel.set_av_preview_state(seeking)
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel.qt_av_frame is frame
+    assert panel.qt_av_frame.frame.presentation_time != seeking.position
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "seeking"
+    )
+    assert "Seeking" in panel._preview_status_label.text()
+
+    # A picture of another contribution may never stand in for this one.
+    other_request = replace(request, timeline_id="other-timeline")
+    panel.set_av_preview_state(
+        replace(seeking, video_request=other_request)
+    )
+    application.processEvents()
+    assert panel.has_preview_image is False
+    assert panel.preview_text.startswith("LOADING")
+    panel.close()
+
+
+def test_reference_panel_names_a_retained_temporary_picture() -> None:
+    """A temporary scrub picture stays labelled after its exact re-request."""
+
+    application = _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator, stable_state, retained_state, request, displayed = (
+        _make_stable_av_frame_state()
+    )
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    paused = replace(
+        stable_state,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+    )
+    # A temporary picture: real Program time of its demand, borrowed source
+    # sample, never exact.
+    temporary = replace(
+        displayed,
+        presentation_time=request.timeline_time,
+        exact=False,
+    )
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    frame = QtAVPreviewFrame(
+        request=request,
+        frame=temporary,
+        image=image,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
+        media_path=Path("temporary-frame.mp4"),
+    )
+    panel.set_av_preview_state(replace(paused, frame=temporary))
+    assert panel.set_av_preview_frame(frame) is True
+    application.processEvents()
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "temporary"
+    )
+    assert panel._preview_status_label.text() == "Temporary picture"
+
+    # The exact re-request of the same target is in flight: the temporary
+    # picture stays visible and stays named as temporary.
+    exact_wait = replace(
+        paused,
+        generation=paused.generation + 1,
+        visual_status=VisualStatus.LOADING,
+        frame=None,
+    )
+    panel.set_av_preview_state(exact_wait)
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel.qt_av_frame is frame
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "temporary"
+    )
+
+    # The exact frame of that target replaces it and clears the notice.
+    exact_request = replace(request, generation=exact_wait.generation)
+    exact = replace(
+        temporary,
+        generation=exact_wait.generation,
+        exact=True,
+        label="exact frame",
+    )
+    panel.set_av_preview_state(
+        replace(
+            exact_wait,
+            visual_status=VisualStatus.FRAME,
+            video_request=exact_request,
+            frame=exact,
+        )
+    )
+    assert panel.set_av_preview_frame(
+        replace(frame, request=exact_request, frame=exact)
+    ) is True
+    application.processEvents()
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
+    assert panel.qt_av_frame.frame.exact is True
+    panel.close()
+
+
+def _edited_caption(
+    request: object,
+    text: str = "edited cue",
+) -> object:
+    """The same Program frame carrying a different caption cue."""
+
+    from movix.core import (
+        CaptionAlignment,
+        CaptionBackground,
+        CaptionColor,
+        CaptionFont,
+        CaptionLanguage,
+        CaptionOutline,
+        CaptionPosition,
+        CaptionShadow,
+        CaptionStyle,
+        TimeRange,
+    )
+    from movix.ui.preview import PreviewCaptionRequest
+
+    style = CaptionStyle(
+        font=CaptionFont("Sans"),
+        size_fraction=Fraction(1, 10),
+        color=CaptionColor(255, 255, 255, 255),
+        alignment=CaptionAlignment.CENTER,
+        outline=CaptionOutline(enabled=True),
+        shadow=CaptionShadow(),
+        background=CaptionBackground(),
+        position=CaptionPosition(Fraction(1, 2), Fraction(1, 2)),
+        max_width_fraction=Fraction(9, 10),
+    )
+    frame_time = request.timeline_time
+    return replace(
+        request,
+        caption=PreviewCaptionRequest(
+            track_id="track-caption",
+            cue_id="cue-edited",
+            language=CaptionLanguage("en-US"),
+            text=text,
+            style=style,
+            timeline_range=TimeRange(frame_time, Time.seconds(1)),
+            frame_time=frame_time,
+        ),
+    )
+
+
+def _with_top_layer(request: object, **changes: object) -> object:
+    """The same Program frame with one compositing input of its top layer."""
+
+    return replace(
+        request,
+        layers=(replace(request.top_layer, **changes),),
+    )
+
+
+_COMPOSITION_EDITS = {
+    "colour-grade": lambda request: _with_top_layer(
+        request,
+        color=ClipColorAdjustments(exposure_stops=Fraction(1)),
+    ),
+    "effect-stack": lambda request: _with_top_layer(
+        request,
+        effects=(
+            ClipEffect(
+                "effect-blur",
+                ClipEffectKind.BLUR,
+                BlurEffectParams(Fraction(4)),
+            ),
+        ),
+    ),
+    "transition-weight": lambda request: _with_top_layer(
+        request,
+        transition_group=0,
+        mix_weight=Fraction(1, 4),
+    ),
+    "caption-cue": _edited_caption,
+}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    list(_COMPOSITION_EDITS.values()),
+    ids=list(_COMPOSITION_EDITS),
+)
+def test_reference_panel_clears_an_edited_composition_instead_of_the_target(
+    edit,
+) -> None:
+    """An edited composition never reuses the pre-edit pixels.
+
+    Retaining pixels is only legal for the *same composed picture* at another
+    sample. A colour grade, effect stack, transition weight or caption cue that
+    changes at the same Program time composes different pixels, so the panel
+    clears them and keeps the honest loading placeholder instead of presenting
+    them as the target's own frame.
+    """
+
+    application = _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator, stable_state, retained_state, request, displayed = (
+        _make_stable_av_frame_state()
+    )
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    paused = replace(
+        stable_state,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+    )
+    panel.set_av_preview_state(paused)
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    frame = QtAVPreviewFrame(
+        request=request,
+        frame=displayed,
+        image=image,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
+        media_path=Path("shown.mp4"),
+    )
+    assert panel.set_av_preview_frame(frame) is True
+
+    # Control: an unchanged composition at another sample keeps the pixels.
+    sample_only = replace(
+        retained_state,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+        visual_status=VisualStatus.LOADING,
+        frame=None,
+    )
+    panel.set_av_preview_state(sample_only)
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "seeking"
+    )
+
+    # The edit itself: same Program time, different composed pixels.
+    edited_request = edit(request)
+    assert edited_request != request
+    edited_wait = replace(
+        sample_only,
+        generation=sample_only.generation + 1,
+        video_request=edited_request,
+    )
+    panel.set_av_preview_state(edited_wait)
+    application.processEvents()
+    assert panel.has_preview_image is False
+    assert panel.qt_av_frame is None
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "loading"
+    )
+    assert panel.preview_text.startswith("LOADING")
+
+    # The edited composition's own exact frame then takes the canvas.
+    edited_frame = replace(
+        displayed,
+        generation=edited_wait.generation,
+        presentation_time=edited_request.timeline_time,
+        label="edited frame",
+    )
+    panel.set_av_preview_state(
+        replace(
+            edited_wait,
+            visual_status=VisualStatus.FRAME,
+            frame=edited_frame,
+        )
+    )
+    assert panel.set_av_preview_frame(
+        replace(
+            frame,
+            request=edited_request,
+            frame=edited_frame,
+        )
+    ) is True
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
+    panel.close()
+
+
+def _preview_request_of(scenario) -> object:
+    """The real Program-demand value of one composite scenario."""
+
+    program = _program(scenario)
+    coordinator = PreviewCoordinator(
+        program=program,
+        source_revisions=_source_revisions(program),
+    )
+    request = coordinator.state.request
+    assert request is not None
+    return request
+
+
+def test_reference_panel_clears_a_new_exact_sample_at_the_same_program_time() -> None:
+    """A slip keeps the Program time but selects another exact source sample.
+
+    The demand keeps its Clip, asset, binding, revision and every compositing
+    input, so the pre-slip pixels would be presented as *this* target's own
+    frame (the frame badge is invisible). They are cleared instead and the
+    existing loading state is shown until the new exact sample arrives, while a
+    seek to another Program time still keeps its compatible picture and says it
+    is seeking.
+    """
+
+    application = _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    scenario = make_composite_scenario()
+    scenario.editor.insert_media_clip(
+        clip_id="clip-video",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
+    )
+    before_request = _preview_request_of(scenario)
+    # One real slip through the Timeline editor: same Program time, later
+    # source window.
+    scenario.editor.slip_clip("clip-video", Time(1, 5))
+    after_request = _preview_request_of(scenario)
+
+    assert after_request.timeline_time == before_request.timeline_time
+    before_layer = before_request.layers[0]
+    after_layer = after_request.layers[0]
+    assert after_layer.sample_time != before_layer.sample_time
+    # Only the sampled source changed: every compositing input is identical.
+    # ``window_sample`` carries those same sampled values (and the Clip's source
+    # window), which is exactly what a slip moves.
+    assert (
+        replace(
+            after_layer,
+            source_time=before_layer.source_time,
+            sample_time=before_layer.sample_time,
+            source_frame=before_layer.source_frame,
+            window_sample=before_layer.window_sample,
+        )
+        == before_layer
+    )
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=FrameRate(25, 1),
+        duration=Time.seconds(2),
+    )
+    panel.show()
+    application.processEvents()
+    displayed = AVPreviewFrame(
+        generation=before_request.generation,
+        clip_id=before_request.clip_id,
+        presentation_time=before_request.timeline_time,
+        label="pre-slip frame",
+    )
+    paused = replace(
+        _make_av_preview_state(),
+        generation=before_request.generation,
+        position=before_request.timeline_time,
+        video_time=before_request.timeline_time,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+        video_request=before_request,
+        frame=displayed,
+    )
+    panel.set_av_preview_state(paused)
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    shown = QtAVPreviewFrame(
+        request=before_request,
+        frame=displayed,
+        image=image,
+        source_presentation_time=before_layer.source_time,
+        source_frame=before_layer.source_frame,
+        media_path=Path("pre-slip.mp4"),
+    )
+    assert panel.set_av_preview_frame(shown) is True
+
+    # The slipped demand: same Program time, another exact source sample.
+    slipped_wait = replace(
+        paused,
+        generation=paused.generation + 1,
+        video_request=after_request,
+        visual_status=VisualStatus.LOADING,
+        frame=None,
+    )
+    panel.set_av_preview_state(slipped_wait)
+    application.processEvents()
+    assert panel.has_preview_image is False
+    assert panel.qt_av_frame is None
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "loading"
+    )
+    assert panel.preview_text.startswith("LOADING")
+
+    # The new exact sample takes the canvas and clears the notice.
+    exact = replace(
+        displayed,
+        generation=slipped_wait.generation,
+        label="slipped frame",
+    )
+    panel.set_av_preview_state(
+        replace(
+            slipped_wait,
+            visual_status=VisualStatus.FRAME,
+            frame=exact,
+        )
+    )
+    assert panel.set_av_preview_frame(
+        QtAVPreviewFrame(
+            request=after_request,
+            frame=exact,
+            image=image,
+            source_presentation_time=after_layer.source_time,
+            source_frame=after_layer.source_frame,
+            media_path=Path("slipped.mp4"),
+        )
+    ) is True
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
+
+    # Control: a *different* Program time still keeps the compatible picture.
+    frame_duration = Time(1, 25)
+    next_time = after_request.timeline_time + frame_duration
+    next_request = replace(
+        after_request,
+        timeline_time=next_time,
+        layers=(
+            replace(
+                after_layer,
+                source_time=after_layer.source_time + frame_duration,
+                sample_time=after_layer.sample_time + frame_duration,
+                source_frame=None,
+            ),
+        ),
+    )
+    panel.set_av_preview_state(
+        replace(
+            slipped_wait,
+            generation=slipped_wait.generation + 1,
+            position=next_time,
+            video_time=next_time,
+            video_request=next_request,
+        )
+    )
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel.qt_av_frame is not None
+    assert panel.qt_av_frame.request == after_request
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "seeking"
+    )
+    assert panel._preview_status_label.text() == "Seeking exact frame"
+    panel.close()
+
+
+def test_provisional_verification_keeps_the_picture_nature() -> None:
+    """A verification notice is orthogonal to what the pixels are.
+
+    Provisional media must keep saying that the verification is running without
+    erasing "temporary picture"/"seeking exact frame", and the end of that
+    verification must not degrade the badge into a generic loading state while
+    the exact frame has not arrived yet.
+    """
+
+    application = _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator, stable_state, retained_state, request, displayed = (
+        _make_stable_av_frame_state()
+    )
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    paused = replace(
+        stable_state,
+        playback_status=PlaybackStatus.PAUSED,
+        requested_playing=False,
+    )
+    panel.set_av_preview_state(paused)
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    temporary = replace(displayed, exact=False)
+    panel.set_av_preview_state(replace(paused, frame=temporary))
+    assert panel.set_av_preview_frame(
+        QtAVPreviewFrame(
+            request=request,
+            frame=temporary,
+            image=image,
+            source_presentation_time=request.top_layer.source_time,
+            source_frame=request.top_layer.source_frame,
+            media_path=Path("temporary.mp4"),
+        )
+    ) is True
+    assert panel._preview_status_label.text() == "Temporary picture"
+
+    panel.set_provisional_media_verification(True)
+    application.processEvents()
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "temporary"
+    )
+    assert panel._preview_status_label.text() == (
+        "Temporary picture / Verifying media"
+    )
+    panel.set_provisional_verification_paused(True)
+    application.processEvents()
+    assert panel._preview_status_label.text().startswith(
+        "Temporary picture / "
+    )
+    assert "verification paused" in panel._preview_status_label.text()
+
+    # The verification ends while the exact frame is still missing: the nature
+    # of the pixels stays, instead of degrading into "Loading".
+    exact_wait = replace(
+        paused,
+        generation=paused.generation + 1,
+        visual_status=VisualStatus.LOADING,
+        frame=None,
+    )
+    panel.set_av_preview_state(exact_wait)
+    panel.set_provisional_media_verification(False)
+    application.processEvents()
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "temporary"
+    )
+    assert panel._preview_status_label.text() == "Temporary picture"
+    assert panel.has_preview_image is True
+
+    # A retained picture of another Program time states its own nature too.
+    panel.set_av_preview_state(
+        replace(exact_wait, video_request=retained_state.video_request)
+    )
+    application.processEvents()
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "temporary"
+    )
+    panel.set_provisional_media_verification(True)
+    application.processEvents()
+    assert panel._preview_status_label.text() == (
+        "Temporary picture / Verifying media"
+    )
+    panel.set_provisional_media_verification(False)
+    assert panel._preview_status_label.text() == "Temporary picture"
+
+    # An exact frame clears the nature label and keeps the notice orthogonal.
+    exact = replace(
+        temporary,
+        generation=exact_wait.generation,
+        presentation_time=retained_state.video_request.timeline_time,
+        exact=True,
+        label="exact frame",
+    )
+    panel.set_av_preview_state(
+        replace(
+            exact_wait,
+            visual_status=VisualStatus.FRAME,
+            frame=exact,
+        )
+    )
+    assert panel.set_av_preview_frame(
+        QtAVPreviewFrame(
+            request=retained_state.video_request,
+            frame=exact,
+            image=image,
+            source_presentation_time=retained_state.video_request.top_layer.source_time,
+            source_frame=retained_state.video_request.top_layer.source_frame,
+            media_path=Path("exact.mp4"),
+        )
+    ) is True
+    application.processEvents()
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
+    panel.set_provisional_media_verification(True)
+    application.processEvents()
+    assert panel._preview_status_label.text() == "Verifying media"
+    assert panel._preview_status_label.property("movixPreviewState") == (
+        "loading"
+    )
+    panel.set_provisional_media_verification(False)
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
+    panel.close()
+
+
 def test_reference_panel_clears_stable_frame_on_invalidation() -> None:
     """A different contribution, a new generation or a non-frame status must
     clear the retained image; only the exact same contribution may keep it."""
@@ -1531,7 +2201,6 @@ def test_reference_panel_reuses_legacy_frame_pixmap_on_state_update() -> None:
 @pytest.mark.parametrize(
     ("playback_status", "visual_status", "with_error"),
     (
-        (PlaybackStatus.PAUSED, VisualStatus.LOADING, False),
         (PlaybackStatus.PAUSED, VisualStatus.GAP, False),
         (PlaybackStatus.PAUSED, VisualStatus.OUTSIDE, False),
         (PlaybackStatus.ERROR, VisualStatus.ERROR, True),

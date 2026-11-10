@@ -60,6 +60,14 @@
         <translation>加载中</translation>
     </message>
     <message>
+        <source>Seeking exact frame</source>
+        <translation>正在定位精确画面</translation>
+    </message>
+    <message>
+        <source>Temporary picture</source>
+        <translation>临时画面</translation>
+    </message>
+    <message>
         <location filename="../src/movix/ui/qt/preview_panel.py" line="83"/>
         <source>Gap</source>
         <translation>空白段</translation>

@@ -109,6 +109,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-028`：scrub 期间只需要显示最新可用目标画面、gap/end/错误；允许跳过中间请求，不得排队回放用户已越过的位置。
 - `PM-REQ-028A`：连续 scrub 可以先用最近已解码缓存帧或关键帧作为临时画面，优先使用精确缓存。临时画面必须携带真实来源时间、来源身份与质量等级，且不得被标为 exact；它只能来自同一物理来源、同一媒体 revision、同一代理身份与同一预览档位，禁止借用另一构图或另一贡献栈的旧合成图。精确解码成本可接受时仍走精确路径。
 - `PM-REQ-028B`：scrub release 立即安排最终目标的精确请求并恢复进入 scrub 前的播放意图；暂停、逐帧与 release 的最终画面必须精确，精确补交失败必须如实失败，旧临时画面、旧 generation 或旧档位不得覆盖新的精确结果。
+- `PM-REQ-028C`：paused seek、构图不变的编辑刷新与 scrub release 在目标的精确帧尚未返回时可以保留最近一次已显示的合法画面（或刚交付的临时画面），但保留的合法性判据是**完整像素依赖**：同一 Sequence/Canvas、同一有序层栈（贡献身份、物理来源/binding/revision、display transform、Transform、opacity、blend，以及调色、效果栈、创作 LUT、转场权重与 Fade 颜色）以及其上叠加的Title/Graphics 与主字幕 cue 全部相同，只允许精确 sample 不同；栅格档位不是构图。任何构图编辑（调色、效果、LUT、转场、字幕/图文、Transform/blend、素材替换/relink、代理失效）都必须清除旧画面，不得以旧构图冒充当前目标。**同一 Program 时间、同一素材与构图但任一视频层的精确源取样改变**（slip、变速、time-map 等只改源映射的编辑）同样属于不兼容：旧帧不是该目标自己的画面，必须清除并走既有 Loading，不得因为 Program 时间相同就认作当前精确结果。判据复用既有 demand 的取样身份，不新增状态或缓存；跨 Program 时间的 seek 仍按上述构图判据保留并显示定位提示。界面必须可读出并区分三种状态：目标精确帧、临时画面（真实来源时间、`exact=false`）、同一构图的另一节目时刻的最近稳定画面；临时画面永不满足精确 demand，精确帧到达后必须替换并清除“(临时/定位中)”提示。provisional 校验提示是正交信息，不得替换画面性质，校验结束也不得把“临时/定位中”退化为通用 Loading。gap、EOS、错误与关标签仍按既有契约清除。保留画面不得被当成定位更快，也不得改变精确 seek 的解码成本。
 - `PM-REQ-029`：快速连续 seek/scrub 采用 latest-wins。旧 frame、gap、error、finished 或 source result 不回跳、不闪回、不覆盖最新位置。
 - `PM-REQ-030`：seek 失败时保留最近稳定位置与画面归属，显示失败目标、稳定原因、Retry/返回路径；不得把失败目标写成已到达，也不得修改工程。
 - `PM-REQ-031`：Program seek 到 gap 显示 gap；到节目 EOS 显示 ended/EOS；到 EOS 后合法 Timeline 导航位置显示节目结束后/gap。Source seek 到 source end/out-of-range 使用独立 Source 边界状态。

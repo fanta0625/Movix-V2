@@ -6573,6 +6573,9 @@ class PreviewDriver(QtSemanticDriver):
     """Drive Preview transport controls and expose its published state."""
 
     _monitor_segment = "program"
+    # The pointer of one held playhead drag, so a test can observe the monitor
+    # between the press and the release.
+    _playhead_pointer: Any = None
 
     def _button(self, object_name: str) -> Any:
         from PySide6.QtWidgets import QPushButton, QToolButton
@@ -6655,23 +6658,93 @@ class PreviewDriver(QtSemanticDriver):
     def seek_to_time(self, target: Any) -> None:
         """Seek playhead to target time via the semantic playhead slider."""
         from fractions import Fraction
-        from PySide6.QtCore import QPoint, Qt
+
+        slider = self._playhead_slider()
+        if slider is None:
+            raise AssertionError("Preview playhead slider is not interactive")
+        if self.root._duration.to_fraction() <= 0:
+            return
+        self.press_playhead()
+        self.move_playhead_to(target)
+        self.release_playhead()
+
+        # A narrow player can map several edit frames to a single pixel.
+        # Complete the exact intent with the slider's real keyboard step.
+        edit_rate = self.root._edit_rate
+        if edit_rate is None:
+            raise AssertionError("Preview panel has no edit rate")
+        rate_frac = Fraction(edit_rate.numerator, edit_rate.denominator)
+        target_frame = round(float(target.to_fraction() * rate_frac))
+        self._complete_playhead_frame(slider, target_frame)
+
+    def press_playhead(self) -> None:
+        """Press the real playhead handle: the start of one scrub gesture.
+
+        Hold (:meth:`move_playhead_to`) and release (:meth:`release_playhead`)
+        let a test observe what the monitor shows *while* a continuous drag is
+        in progress instead of only after the release.
+        """
+        from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
+
+        slider = self._playhead_slider()
+        if slider is None:
+            raise AssertionError("Preview playhead is not interactive")
+        handle, _groove = self._playhead_geometry(slider)
+        self._playhead_pointer = handle.center()
+        QTest.mousePress(
+            slider,
+            Qt.MouseButton.LeftButton,
+            pos=self._playhead_pointer,
+        )
+        self.process_events()
+
+    def move_playhead_to(self, target: Any) -> None:
+        """Move the held playhead pointer to one exact Program time."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        slider = self._playhead_slider()
+        if slider is None:
+            raise AssertionError("Preview playhead is not interactive")
+        if self._playhead_pointer is None:
+            raise AssertionError("Preview playhead has no active press")
+        handle, groove = self._playhead_geometry(slider)
+        self._playhead_pointer = QPoint(
+            self._playhead_target_x(slider, groove, handle, target),
+            handle.center().y(),
+        )
+        QTest.mouseMove(slider, self._playhead_pointer)
+        self.process_events()
+
+    def release_playhead(self) -> None:
+        """Release the held playhead pointer at its current position."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        slider = self._playhead_slider()
+        if slider is None:
+            raise AssertionError("Preview playhead is not interactive")
+        pointer = self._playhead_pointer
+        if pointer is None:
+            raise AssertionError("Preview playhead has no active press")
+        QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=pointer)
+        self._playhead_pointer = None
+        self.process_events()
+
+    def _playhead_slider(self) -> Any:
+        """Return the interactive semantic playhead slider, or ``None``."""
+
         from PySide6.QtWidgets import QSlider
 
         slider = self.find_child(QSlider, "movix-preview-playhead")
         self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
-            raise AssertionError("Preview playhead slider is not interactive")
-        edit_rate = self.root._edit_rate
-        if edit_rate is None:
-            raise AssertionError("Preview panel has no edit rate")
-        duration = self.root._duration
-        if duration.to_fraction() <= 0:
-            return
-        rate_frac = Fraction(edit_rate.numerator, edit_rate.denominator)
-        target_frame = round(float(target.to_fraction() * rate_frac))
+            return None
+        return slider
 
+    @staticmethod
+    def _playhead_geometry(slider: Any) -> tuple[Any, Any]:
         from PySide6.QtWidgets import QStyle, QStyleOptionSlider
 
         option = QStyleOptionSlider()
@@ -6690,42 +6763,58 @@ class PreviewDriver(QtSemanticDriver):
         )
         if handle.isNull() or groove.isNull():
             raise AssertionError("Preview playhead has no slider geometry")
-        start = handle.center()
-        span = groove.width() - handle.width()
+        return handle, groove
 
-        target_x = None
+    def _playhead_target_x(
+        self,
+        slider: Any,
+        groove: Any,
+        handle: Any,
+        target: Any,
+    ) -> int:
+        """The groove x that maps to the exact edit frame of ``target``."""
+        from fractions import Fraction
+
+        edit_rate = self.root._edit_rate
+        if edit_rate is None:
+            raise AssertionError("Preview panel has no edit rate")
+        duration = self.root._duration
+        rate_frac = Fraction(edit_rate.numerator, edit_rate.denominator)
+        target_frame = round(float(target.to_fraction() * rate_frac))
+        span = groove.width() - handle.width()
         for x in range(groove.left(), groove.right() + 1):
             offset = x - groove.left() - handle.width() // 2
-            val = slider.style().sliderValueFromPosition(
+            value = slider.style().sliderValueFromPosition(
                 slider.minimum(), slider.maximum(), offset, span
             )
-            if val == target_frame:
-                target_x = x
-                break
-        if target_x is None:
-            fraction = min(1.0, max(0.0, float(target.to_fraction() / duration.to_fraction())))
-            target_x = groove.left() + handle.width() // 2 + round(span * fraction)
+            if value == target_frame:
+                return x
+        if duration.to_fraction() <= 0:
+            return handle.center().x()
+        fraction = min(
+            1.0,
+            max(0.0, float(target.to_fraction() / duration.to_fraction())),
+        )
+        return groove.left() + handle.width() // 2 + round(span * fraction)
 
-        target_point = QPoint(target_x, start.y())
-        QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=start)
-        self.process_events()
-        QTest.mouseMove(slider, target_point)
-        self.process_events()
-        QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=target_point)
-        self.process_events()
+    def _complete_playhead_frame(self, slider: Any, target_frame: int) -> None:
+        """Step the real slider to the exact frame a narrow player cannot map."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
 
-        # A narrow player can map several edit frames to a single pixel.
-        # Complete the exact intent with the slider's real keyboard step.
-        target_frame = max(slider.minimum(), min(slider.maximum(), target_frame))
+        target_frame = max(
+            slider.minimum(), min(slider.maximum(), target_frame)
+        )
         remaining = target_frame - slider.value()
-        if remaining:
-            if slider.singleStep() != 1:
-                raise AssertionError("Preview slider must step one edit frame")
-            slider.setFocus(Qt.FocusReason.OtherFocusReason)
-            key = Qt.Key.Key_Right if remaining > 0 else Qt.Key.Key_Left
-            for _ in range(abs(remaining)):
-                QTest.keyClick(slider, key)
-            self.process_events()
+        if not remaining:
+            return
+        if slider.singleStep() != 1:
+            raise AssertionError("Preview slider must step one edit frame")
+        slider.setFocus(Qt.FocusReason.OtherFocusReason)
+        key = Qt.Key.Key_Right if remaining > 0 else Qt.Key.Key_Left
+        for _ in range(abs(remaining)):
+            QTest.keyClick(slider, key)
+        self.process_events()
 
     def timecode_text(self) -> str:
         from PySide6.QtWidgets import QLabel
