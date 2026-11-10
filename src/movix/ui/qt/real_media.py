@@ -735,6 +735,30 @@ class _PreviewVideoDecodeThread(QThread):
                     )
                 )
 
+    def submit_refreshed(
+        self,
+        request: PreviewRequest,
+        serial: int,
+    ) -> None:
+        """Submit one demand again because its physical decode source changed.
+
+        The Program demand value is identical, so a value-based duplicate check
+        would swallow it; and any prepared native value of this identity may
+        still name the *previous* decode source (a proxy that was not usable
+        yet, or a cached proxy the consumer just switched off). The demand is
+        therefore resolved and encoded again on this thread against the current
+        answer of the single resolver.
+        """
+
+        if not self._retain_request(serial, request):
+            self._finish_refused(request, serial)
+            return
+        failure = _frame_layers_failure(request)
+        if failure is not None:
+            self._defer_failure(request, serial, failure)
+            return
+        self._publish("demand", request, serial)
+
     def prefetch(
         self,
         requests: tuple[PreviewRequest, ...],
@@ -1041,8 +1065,6 @@ class _PreviewVideoDecodeThread(QThread):
                 )
             )
         elif kind == "finished":
-            with self._condition:
-                self._request_epochs.pop(delivery.serial, None)
             request = self._take_request(delivery.serial)
             self._drop_lease(delivery.serial)
             if request is None:
@@ -1146,6 +1168,7 @@ class _PreviewVideoDecodeThread(QThread):
     def _take_request(self, serial: int) -> PreviewRequest | None:
         with self._condition:
             self._request_decode_sources.pop(serial, None)
+            self._request_epochs.pop(serial, None)
             return self._requests.pop(serial, None)
 
     def _finish_refused(
@@ -1415,6 +1438,28 @@ class PyAVVideoDecoderAdapter(QObject):
         self._latest_epoch = self._thread.decode_source_epoch
         self._has_live_request = True
         self._thread.submit_prepared(request, self._latest_serial)
+
+    def request_refreshed(self, request: PreviewRequest) -> None:
+        """Re-submit one authoritative demand under the current decode source.
+
+        Called when the same Program demand must be resolved again because its
+        physical decode source changed (a verified proxy became usable, or the
+        consumer switched its proxy policy). It is deliberately outside the
+        value-based duplicate rule: the demand value is identical by definition,
+        and a prepared native value of it may still name the previous file. The
+        new serial supersedes the in-flight task, so a frame of the old source
+        can never overwrite the new one.
+        """
+
+        if not isinstance(request, PreviewRequest):
+            raise TypeError("request must be a PreviewRequest")
+        if self._closed:
+            raise RuntimeError("PyAV video decoder adapter is closed")
+        self._latest_serial += 1
+        self._latest_request = request
+        self._latest_epoch = self._thread.decode_source_epoch
+        self._has_live_request = True
+        self._thread.submit_refreshed(request, self._latest_serial)
 
     def prefetch(
         self,

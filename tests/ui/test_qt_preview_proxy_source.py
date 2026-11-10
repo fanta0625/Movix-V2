@@ -840,11 +840,115 @@ def test_adapter_resubmits_the_same_demand_after_the_source_switches(
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
         assert not recorder.errors
         # Both frames are the same Program picture: the switch never blanks.
-        assert recorder.frames[0].image.size() == recorder.frames[1].image.size()
+        assert (
+            recorder.frames[0].image.size() == recorder.frames[1].image.size()
+        )
         assert adapter.gop_cache_stats["misses"] >= 1
         # The proxy is a different physical source, so a second bound session
         # was opened: the switch really changed the decoded file.
         assert adapter.sessions_opened >= 2
+    finally:
+        adapter.close()
+
+
+@native_required
+def test_a_refreshed_demand_resolves_the_new_source_without_an_epoch_bump(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """The explicit refresh is what makes a just-finished proxy usable.
+
+    Nothing has bound the new source yet when a proxy generation finishes, so
+    the resolver epoch is still the old one and a value-identical demand is
+    normally de-duplicated. A refresh must still resolve and encode it again
+    against the new source instead of reusing the previous file's encoding.
+    """
+
+    import shutil
+
+    from movix.app import DecodeStreamFacts
+    from movix.media import ProxyBinding, ProxyMediaOwner, ProxySpec
+
+    original = tmp_path / "original.mp4"
+    proxy = tmp_path / "proxy.mp4"
+    shutil.copyfile(FIXTURE, original)
+    shutil.copyfile(FIXTURE, proxy)
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    resolver = RuntimeDecodeSourceResolver(owner)
+    binding = ProxyBinding(original, "rev-a", ProxySpec())
+    facts = _probe_facts(original)
+    stream_facts = DecodeStreamFacts(
+        asset_id="test-asset",
+        media_revision="rev-a",
+        container_stream_index=0,
+        format_stream_id=None,
+        coded_width=3840,
+        coded_height=2160,
+        pixel_aspect_ratio=facts.pixel_aspect_ratio,
+        display_rotation_degrees_cw=0,
+        mirrored_horizontally=False,
+        color_primaries=facts.color_primaries,
+        color_transfer=facts.color_transfer,
+        color_matrix=facts.color_matrix,
+        color_range=facts.color_range,
+        presentation_start=facts.presentation_start,
+        duration=facts.duration,
+        frame_rate_mode=facts.frame_rate_mode,
+        declared_frame_rate=facts.declared_frame_rate,
+    )
+    from tests.ui.test_qt_real_media import (
+        _Recorder,
+        _request as _preview_request,
+        _wait_for,
+    )
+
+    adapter = PyAVVideoDecoderAdapter(
+        decode_source_resolver=resolver,
+    )
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        adapter.set_decode_source_facts({("test-asset", 0): stream_facts})
+        request = _preview_request(
+            "preview_25fps.mp4",
+            1,
+            media_path=original,
+        )
+        adapter.request(request)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        serial_after_first = adapter._latest_serial
+        epoch_before = resolver.epoch
+        assert (
+            recorder.frames[0].frame.decode_sources[0].kind
+            is DecodeSourceKind.ORIGINAL
+        )
+
+        # Publish a verified proxy, but bind nothing: the epoch is unchanged.
+        plan = owner.plan(binding)
+        assert plan is not None
+        plan.target_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(proxy, plan.target_path)
+        publish_proxy_metadata(
+            plan,
+            facts=_probe_facts(plan.target_path),
+            original_facts=facts,
+        )
+        assert resolver.epoch == epoch_before
+
+        adapter.request_refreshed(request)
+        assert adapter._latest_serial == serial_after_first + 1
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert not recorder.errors
+        # The refresh really re-resolved the same demand onto the new source.
+        source = recorder.frames[1].frame.decode_sources[0]
+        assert source.kind is DecodeSourceKind.PROXY
+        assert source.decision is DecodeSourceDecision.PROXY
+        assert source.fallback_reason is None
+        assert resolver.epoch > epoch_before
+        # Same Program picture, so the switch never blanks the monitor.
+        assert (
+            recorder.frames[0].image.size() == recorder.frames[1].image.size()
+        )
     finally:
         adapter.close()
 

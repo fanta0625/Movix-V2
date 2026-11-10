@@ -304,6 +304,413 @@ def _close(window, qt_application) -> None:
         qt_application.processEvents()
 
 
+def _gated_encoder(started, release):
+    """A real proxy encoder that only runs after the test releases it.
+
+    The gate makes the ordering deterministic: the Preview answers from the
+    original media while the proxy is still generating, and the release happens
+    with no further user interaction.
+    """
+
+    from movix.media import generate_proxy_media
+
+    def encoder(plan, cancel) -> None:
+        started.set()
+        while not release.is_set() and not cancel.is_set():
+            release.wait(0.01)
+        if cancel.is_set():
+            return
+        generate_proxy_media(plan, cancel_event=cancel)
+
+    return encoder
+
+
+def _preview_frame_sources(window) -> tuple[str, ...]:
+    """Physical decode sources of the frame the monitor currently presents."""
+
+    preview = window._current_runtime().preview_runtime.panel
+    state = preview.av_state
+    if state is None or state.frame is None:
+        return ()
+    return tuple(source.kind.value for source in state.frame.decode_sources)
+
+
+def _preview_frame_assets(window) -> tuple[str, ...]:
+    """Assets of the contributions the monitor currently presents."""
+
+    preview = window._current_runtime().preview_runtime.panel
+    state = preview.av_state
+    if state is None or state.video_request is None:
+        return ()
+    return tuple(layer.asset_id for layer in state.video_request.layers)
+
+
+def _count_decode_source_refreshes(monkeypatch, window) -> list:
+    """Record every refresh this tab's Preview really submitted.
+
+    The adapter entry is wrapped, not replaced: the demand still travels the
+    production path, and an unrelated failure in the refresh would still fail
+    the case.
+    """
+
+    refreshed: list = []
+    adapter = window._current_runtime().preview_runtime._video_decoder
+    original = adapter.request_refreshed
+
+    def counting(request):
+        refreshed.append(request)
+        return original(request)
+
+    monkeypatch.setattr(adapter, "request_refreshed", counting)
+    return refreshed
+
+
+def _current_scope(window) -> str:
+    state = window.workspace.observe()
+    return next(tab for tab in state.tabs if tab.is_current).tab_id
+
+
+def _two_clip_project(
+    tmp_path: Path,
+    clips: tuple[tuple[str, Path], ...],
+) -> Path:
+    """One Program whose Clips play one after another, in order.
+
+    The Program therefore *observes* every Asset while the playhead is only on
+    the first one, which is exactly the shape a decode-source notification has
+    to respect.
+    """
+
+    from movix.core import TrackKind
+    from movix.media import (
+        CadenceProbeMode,
+        MediaLocationObservation,
+        MediaUriKind,
+        import_probed_asset,
+        observe_media_target,
+        probe_local_media,
+    )
+    from tests.core.support import make_empty_project
+    from tests.ui.support.composite import video_clip
+
+    probes = []
+    for asset_id, media_path in clips:
+        target = _media_target(media_path)
+        probes.append(
+            (
+                asset_id,
+                media_path,
+                target,
+                MediaLocationObservation(
+                    target.normalized_absolute_path,
+                    MediaUriKind.ABSOLUTE_LOCAL,
+                    target.resolved_location_key,
+                ),
+                probe_local_media(
+                    media_path,
+                    cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+                ),
+            )
+        )
+    first_rate = next(
+        (
+            stream.frame_rate
+            for _asset, _path, _target, _location, probe in probes
+            for stream in probe.streams
+            if stream.kind is StreamKind.VIDEO
+            and stream.frame_rate is not None
+        ),
+        FrameRate(25, 1),
+    )
+    project = make_empty_project(
+        name="Two clip proxy workspace",
+        project_id="proxy-policy-two-clips",
+        edit_rate=first_rate,
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    cursor = Time.zero()
+    for asset_id, media_path, target, location, probe in probes:
+        observation = observe_media_target(
+            asset_id,
+            target,
+            location=location,
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+        )
+        confirmed = tuple(
+            f"video-stream-{stream.container_stream_index}"
+            for stream in probe.streams
+            if stream.kind is StreamKind.VIDEO
+        )
+        asset = import_probed_asset(
+            project,
+            probe,
+            asset_id=asset_id,
+            name=asset_id,
+            semantic_media_target=target,
+            expected_media_baseline=observation.revision_signature,
+            confirmed_stream_ids=confirmed,
+        )
+        stream = next(
+            value
+            for value in asset.streams
+            if isinstance(value, VideoStream) and value.binding is not None
+        )
+        duration = stream.duration
+        if duration is None or duration > Time.seconds(1):
+            duration = Time.seconds(1)
+        editor.insert_clip(
+            "v1",
+            video_clip(
+                f"clip-{asset_id}",
+                asset_id,
+                stream.id,
+                duration=duration,
+                timeline_start=cursor,
+            ),
+        )
+        cursor = cursor + duration
+    path = tmp_path / "two-clips.movix"
+    project.save_json(path)
+    return path
+
+
+def test_a_finished_proxy_re_answers_the_frame_on_screen(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    """A proxy that becomes usable takes over without any user interaction.
+
+    A proxy becoming usable cannot change the Program demand, so the Preview
+    must re-submit the *same* demand against the new decode source. Otherwise a
+    paused Program keeps waiting for an original-media decode that the finished
+    proxy has already made unnecessary.
+    """
+
+    from threading import Event
+
+    started = Event()
+    release = Event()
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    project_path = _project(tmp_path, media_path, asset_id="asset-uhd")
+    window = None
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            project_path,
+            encoder=_gated_encoder(started, release),
+        )
+        driver.wait_for(
+            started.is_set,
+            description="the proxy generation to start",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        driver.preview().click_next_frame()
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("original",),
+            description="accepted Preview frame decoded from the original",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        before = _project_state(window)
+
+        release.set()
+        driver.wait_for(
+            lambda: _row(window, "asset-uhd").status_token == "proxy_ready",
+            description="the generated proxy becomes ready",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        # No click, no seek and no policy change: only the finished proxy.
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("proxy",),
+            description="accepted Preview frame re-answered from the proxy",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        # The switch is a runtime decode-source fact only.
+        assert _project_state(window) == before
+    finally:
+        release.set()
+        if window is not None:
+            _close(window, qt_application)
+
+def test_a_ready_proxy_takes_over_only_the_clip_it_belongs_to(
+    qt_application,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """A finished proxy re-answers the frame only if it is part of that frame.
+
+    The Program observes every Asset it references, but a proxy that became
+    ready for a Clip the playhead is not on is no decode-source change for the
+    current demand: re-submitting that demand would cancel and restart the
+    decode of the picture the user is watching for nothing.
+    """
+
+    from threading import Event
+
+    started = Event()
+    release = Event()
+    home_media = _write_nonstandard_uhd_fixture(tmp_path / "home-3840x2088.mp4")
+    away_media = _write_nonstandard_uhd_fixture(tmp_path / "away-3840x2088.mp4")
+    project_path = _two_clip_project(
+        tmp_path,
+        (("asset-home", home_media), ("asset-away", away_media)),
+    )
+    window = None
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            project_path,
+            encoder=_gated_encoder(started, release),
+        )
+        driver.wait_for(
+            started.is_set,
+            description="a proxy generation to start",
+            observe=lambda: _row(window, "asset-home").status_text,
+            timeout_ms=120_000,
+        )
+        # The playhead is at the Program start, i.e. on the first Clip only.
+        driver.wait_for(
+            lambda: _preview_frame_assets(window) == ("asset-home",),
+            description="accepted Preview frame of the first Clip",
+            observe=lambda: _preview_frame_assets(window),
+            timeout_ms=60_000,
+        )
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("original",),
+            description="accepted Preview frame decoded from the original",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        before = _project_state(window)
+        refreshed = _count_decode_source_refreshes(monkeypatch, window)
+
+        # Both Assets' proxies become ready (the scheduler runs one encode at a
+        # time). The current Clip's takeover is observed only after both
+        # notifications were delivered, so a refresh caused by the unrelated
+        # one would have happened by then.
+        release.set()
+        driver.wait_for(
+            lambda: _row(window, "asset-away").status_token == "proxy_ready",
+            description="the unrelated Clip's proxy becomes ready",
+            observe=lambda: _row(window, "asset-away").status_text,
+            timeout_ms=120_000,
+        )
+        driver.wait_for(
+            lambda: _row(window, "asset-home").status_token == "proxy_ready",
+            description="the current Clip's proxy becomes ready",
+            observe=lambda: _row(window, "asset-home").status_text,
+            timeout_ms=120_000,
+        )
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("proxy",),
+            description="accepted Preview frame re-answered from the proxy",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+
+        # Exactly one refresh: the one the current Clip's own READY asked for.
+        # A refresh caused by the unrelated READY would carry the same demand
+        # value (the current frame), so only the count can show it happened.
+        assert len(refreshed) == 1
+        assert {
+            request.top_layer.asset_id for request in refreshed
+        } == {"asset-home"}
+        assert _preview_frame_assets(window) == ("asset-home",)
+        assert _project_state(window) == before
+    finally:
+        release.set()
+        if window is not None:
+            _close(window, qt_application)
+
+
+def _deliver_queued_notifications(qt_application) -> None:
+    """Run every already-queued slot call (the generation worker's READY)."""
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall.value)
+    qt_application.processEvents()
+
+
+def test_a_repeated_ready_notification_does_not_resubmit_the_demand(
+    qt_application,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """A READY of a source already on screen is not a decode-source change.
+
+    The scheduler republishes ``ready`` whenever a consumer re-asks for the same
+    verified artefact. That is a status projection, not a new file, so the tab
+    must not turn it into a re-submission of the frame it already shows.
+    """
+
+    from threading import Event
+
+    from movix.app.proxy_policy import ProxyTriggerReason
+
+    started = Event()
+    release = Event()
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    project_path = _project(tmp_path, media_path, asset_id="asset-uhd")
+    window = None
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            project_path,
+            encoder=_gated_encoder(started, release),
+        )
+        driver.wait_for(
+            started.is_set,
+            description="the proxy generation to start",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("original",),
+            description="accepted Preview frame decoded from the original",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        refreshed = _count_decode_source_refreshes(monkeypatch, window)
+        release.set()
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("proxy",),
+            description="accepted Preview frame decoded from the proxy",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=120_000,
+        )
+        after_takeover = len(refreshed)
+        assert after_takeover >= 1
+        before = _project_state(window)
+
+        policy = window.workspace.proxy_policy
+        # Ask for the same verified artefact again: the scheduler republishes
+        # ``ready`` without any policy change of this label.
+        policy.request_for(
+            _context(media_path, _current_scope(window)),
+            reason=ProxyTriggerReason.USER_FORCE,
+        )
+        # Deliver every queued notification, then look at what it did.
+        _deliver_queued_notifications(qt_application)
+
+        assert len(refreshed) == after_takeover
+        # The picture and the Program are untouched by the repeat.
+        assert _preview_frame_sources(window) == ("proxy",)
+        assert _project_state(window) == before
+    finally:
+        release.set()
+        if window is not None:
+            _close(window, qt_application)
+
+
 def test_auto_is_the_default_and_generates_a_non_standard_uhd_proxy(
     qt_application,
     tmp_path: Path,

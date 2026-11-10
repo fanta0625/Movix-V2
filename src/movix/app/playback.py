@@ -595,6 +595,18 @@ class AudioDecoderPort(Protocol):
 class VideoDecoderPort(Protocol):
     def request(self, request: PreviewRequest) -> None: ...
 
+    def request_refreshed(self, request: PreviewRequest) -> None:
+        """Re-submit one Program demand under the current decode source.
+
+        Called when the *physical* decode source of a value-identical demand
+        changed without the demand value changing (a verified proxy became
+        usable, or this consumer switched its proxy policy). An implementation
+        must resolve and submit this demand again instead of treating it as a
+        value-identical duplicate, and must supersede the serial it replaces so
+        an outcome of the previous source can never answer it.
+        """
+        ...
+
     def prefetch(self, requests: tuple[PreviewRequest, ...]) -> None:
         """Set (or clear with an empty tuple) the bounded lookahead window.
 

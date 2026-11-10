@@ -22,6 +22,7 @@ from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
     CommandId,
+    DecodeSourceKind,
     DecodeStreamFacts,
     MonotonicPlaybackClock,
     PlaybackClockKind,
@@ -33,6 +34,7 @@ from movix.app import (
     PreviewProgramPreflightResult,
     PreviewQualityChoice,
     ProjectSession,
+    ProxyWorkState,
     RuntimeDecodeSourceResolver,
     RecordRange,
     RecordRangeSession,
@@ -347,6 +349,10 @@ class _WorkspacePreviewRuntime(QObject):
     # and the stage badge re-read the derived status when it flips; it is never
     # a Project fact and never changes media evidence.
     background_decode_paused_changed = Signal(bool)
+    # One proxy generation status change that can change this tab's physical
+    # decode source, delivered from the generation worker to this owner's
+    # thread before the Preview re-resolves its current demand.
+    _proxy_work_ready = Signal(str)
 
     def __init__(
         self,
@@ -388,6 +394,20 @@ class _WorkspacePreviewRuntime(QObject):
         if proxy_policy is not None:
             self._proxy_policy_listener = self._proxy_policy_changed
             proxy_policy.add_listener(self._proxy_policy_listener)
+        self._proxy_scheduler_listener = None
+        if proxy_policy is not None:
+            # The scheduler owns generation; this runtime only notices when one
+            # of *its* Asset's proxies becomes usable, because that changes the
+            # physical decode source of a value-identical demand. The listener
+            # runs on the generation worker, so the reaction travels through
+            # this object's queued signal.
+            try:
+                scheduler = proxy_policy.scheduler
+            except (TypeError, RuntimeError):
+                scheduler = None
+            if scheduler is not None:
+                self._proxy_scheduler_listener = self._proxy_work_changed
+                scheduler.add_status_listener(self._proxy_scheduler_listener)
         self._decode_source_facts: dict[
             tuple[str, int], DecodeStreamFacts
         ] = {}
@@ -471,6 +491,10 @@ class _WorkspacePreviewRuntime(QObject):
         self._teardown_requested.connect(
             self._teardown_on_owner_thread,
             Qt.ConnectionType.BlockingQueuedConnection,
+        )
+        self._proxy_work_ready.connect(
+            self._refresh_decode_source_after_proxy_ready,
+            Qt.ConnectionType.QueuedConnection,
         )
         panel.play_requested.connect(self._toggle_requested)
         panel.pause_requested.connect(self._toggle_requested)
@@ -1368,6 +1392,19 @@ class _WorkspacePreviewRuntime(QObject):
         policy = self._proxy_policy
         listener = self._proxy_policy_listener
         self._proxy_policy_listener = None
+        scheduler_listener = self._proxy_scheduler_listener
+        self._proxy_scheduler_listener = None
+        if policy is not None:
+            scheduler = None
+            try:
+                scheduler = policy.scheduler
+            except (TypeError, RuntimeError):
+                scheduler = None
+            if scheduler is not None and scheduler_listener is not None:
+                try:
+                    scheduler.remove_status_listener(scheduler_listener)
+                except (RuntimeError, TypeError):
+                    pass
         if policy is not None and listener is not None:
             try:
                 policy.remove_listener(listener)
@@ -1857,6 +1894,85 @@ class _WorkspacePreviewRuntime(QObject):
         state = coordinator.refresh_decode_source()
         if controller is not None:
             controller.display_state(state)
+
+    def _proxy_work_changed(self, status: object) -> None:
+        """Note one proxy generation status change (generation worker thread).
+
+        A proxy that just became usable changes the physical decode source of a
+        value-identical demand. Only that transition matters here: the resolver
+        still verifies the artefact before it is used, and this owner never
+        starts, steers or judges a generation.
+        """
+
+        if self._closed:
+            return
+        if getattr(status, "state", None) is not ProxyWorkState.READY:
+            return
+        asset_id = getattr(status, "asset_id", None)
+        if not isinstance(asset_id, str) or not asset_id:
+            return
+        self._proxy_work_ready.emit(asset_id)
+
+    @Slot(str)
+    def _refresh_decode_source_after_proxy_ready(self, asset_id: str) -> None:
+        """Re-resolve this tab's demand after one of *its* proxies became usable.
+
+        The same Program demand is re-submitted against the current answer of
+        the single resolver, so a paused Program stops waiting for an
+        original-media long-GOP decode that the finished proxy has already made
+        unnecessary. Nothing here decides *which* file is decoded: a proxy that
+        fails checksum, facts or revision verification still resolves to the
+        original media.
+
+        Only a contribution of the *current* demand may trigger this. The
+        observed-source map spans the whole Program, so a proxy that finished
+        for a Clip the playhead is not on is no decode-source change here: nor
+        is it allowed to re-submit (and thereby restart) the decode of the frame
+        the user is watching.
+        """
+
+        if self._closed:
+            return
+        if self._proxy_modes().get(asset_id) is ProxyMode.OFF:
+            return
+        coordinator = self._coordinator
+        if coordinator is None:
+            return
+        state = coordinator.state
+        request = state.video_request
+        if request is None or not any(
+            layer.asset_id == asset_id for layer in request.layers
+        ):
+            return
+        if state.frame is not None and self._presented_from_proxy(
+            state, asset_id
+        ):
+            # The picture on screen already came from this Asset's proxy, so
+            # this notification is not a decode-source change for this tab.
+            return
+        try:
+            state = coordinator.refresh_decode_source()
+        except (RuntimeError, TypeError, ValueError):
+            return
+        controller = self._controller
+        if controller is not None:
+            controller.display_state(state)
+
+    @staticmethod
+    def _presented_from_proxy(state: object, asset_id: str) -> bool:
+        """Whether this Asset's layer of the shown frame is the proxy."""
+
+        frame = getattr(state, "frame", None)
+        if frame is None:
+            return False
+        sources = [
+            source
+            for source in frame.decode_sources
+            if source.asset_id == asset_id
+        ]
+        return bool(sources) and all(
+            source.kind is DecodeSourceKind.PROXY for source in sources
+        )
 
     def _observe_proxy_delivery(self, sample: object) -> None:
         """Feed one measured original-path delivery to the session policy."""

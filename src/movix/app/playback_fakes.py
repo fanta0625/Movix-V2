@@ -400,6 +400,7 @@ class FakeVideoDecoder:
         self._prewarmed: list[PreviewRequest] = []
         self._pending_prewarm: PreviewRequest | None = None
         self._cancelled: list[PreviewRequest] = []
+        self._refreshed: list[PreviewRequest] = []
         # Speculative cancellation is tracked apart from authoritative
         # replacement: a replaced lookahead window is not a user-visible
         # request being taken away, and a later authoritative demand for the
@@ -427,6 +428,12 @@ class FakeVideoDecoder:
     @property
     def prewarmed_requests(self) -> tuple[PreviewRequest, ...]:
         return tuple(self._prewarmed)
+
+    @property
+    def refreshed_requests(self) -> tuple[PreviewRequest, ...]:
+        """Demands re-submitted for a decode-source change (never de-duplicated)."""
+
+        return tuple(self._refreshed)
 
     @property
     def pending_prewarm(self) -> PreviewRequest | None:
@@ -470,6 +477,20 @@ class FakeVideoDecoder:
         request: PreviewRequest,
     ) -> None:
         self.request(request)
+
+    def request_refreshed(
+        self,
+        request: PreviewRequest,
+    ) -> None:
+        """Re-submit the same demand value because its decode source changed.
+
+        Recorded separately because this is the one entry that may never be
+        swallowed as a value-identical duplicate: the fake keeps no decode
+        source of its own, so it only proves the owner asked for the refresh.
+        """
+
+        self.request(request)
+        self._refreshed.append(request)
 
     def prefetch(
         self,

@@ -478,3 +478,107 @@ def test_the_gui_thread_publishes_but_never_encodes(
     finally:
         driver.close_tab_with_discard(0)
         window.close()
+
+
+@dataclass(frozen=True)
+class _Delivery:
+    """One executor delivery stand-in: identity only, never decoded here."""
+
+    kind: str
+    serial: int
+    cancelled: bool = False
+    code: str = "media_decode_failed"
+    message: str = "Preview video decode failed"
+
+
+def test_a_refreshed_demand_is_encoded_again_for_the_new_source(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refresh never reuses the encoding of the previous decode source.
+
+    A proxy that has just become usable has not bound anything yet, so the
+    decode-source epoch is unchanged and the demand value is identical: only the
+    explicit refresh entry may resolve and encode the same demand again.
+    """
+
+    thread = _thread(qt_application)
+    executor = _FakeExecutor()
+    thread._executor = executor
+    encoded, _threads = _with_encoder(monkeypatch, thread)
+    try:
+        request = _Demand(1, Time(5, 25))
+        # A prepared speculative encoding of this exact demand identity already
+        # exists, and it still names the previous physical source.
+        thread._retain_request(1, request)
+        thread._publish("lookahead", (request,), 1)
+        thread._drain_pending(executor)
+        assert encoded == [request]
+        stale_encoding = executor.prefetched[0][1][0]
+
+        thread.submit_refreshed(request, 2)
+        thread._drain_pending(executor)
+
+        # The same value was resolved and encoded again on the bridge thread.
+        assert encoded == [request, request]
+        assert [serial for serial, _ in executor.submitted] == [2]
+        assert executor.submitted[0][1] is not stale_encoding
+    finally:
+        thread._release_all_leases()
+
+
+def test_a_late_outcome_of_the_superseded_source_leaves_the_new_request_intact(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No frame, error or finish of the replaced source reaches the new demand.
+
+    The refresh re-submits one value-identical demand, so the only thing that
+    separates the two requests is their serial and the decode-source epoch the
+    older one was resolved under.
+    """
+
+    class _Resolver:
+        def __init__(self) -> None:
+            self.epoch = 0
+
+    resolver = _Resolver()
+    thread = _PreviewVideoDecodeThread(
+        _VideoDecodeSignals(),
+        Time(1, 1),
+        parent=qt_application,
+        decode_source_resolver=resolver,
+    )
+    executor = _FakeExecutor()
+    thread._executor = executor
+    frames: list[object] = []
+    thread._signals.frame_ready.connect(frames.append)
+    _with_encoder(monkeypatch, thread)
+    try:
+        request = _Demand(1, Time(6, 25))
+        thread._retain_request(1, request)
+        thread._publish("demand", request, 1)
+        thread._drain_pending(executor)
+        assert [serial for serial, _ in executor.submitted] == [1]
+
+        # The proxy became usable: the resolver's answer for this exact demand
+        # value changed and the refresh supersedes serial 1.
+        resolver.epoch = 1
+        thread.submit_refreshed(request, 2)
+        assert thread._is_stale_decode_source(1) is True
+        # The new request is the current decode source: it is not stale.
+        assert thread._is_stale_decode_source(2) is False
+        thread._handle_delivery(_Delivery("frame", 1))
+        thread._handle_delivery(_Delivery("finished", 1, cancelled=True))
+
+        # A frame of the replaced source is never shown, and its terminal
+        # outcome never clears the demand that replaced it.
+        assert frames == []
+        assert 2 in thread._requests
+        assert thread._request_epochs[2] == 1
+        assert 1 not in thread._requests
+
+        thread._drain_pending(executor)
+        assert [serial for serial, _ in executor.submitted] == [1, 2]
+    finally:
+        thread._release_all_leases()

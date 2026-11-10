@@ -609,13 +609,16 @@ class AVPreviewCoordinator:
         self._preview_decode_observer = observer
 
     def refresh_decode_source(self) -> AVPreviewState:
-        """Re-issue the current demand under the current decode-source policy.
+        """Re-submit the current demand under the current decode source.
 
-        A proxy becoming ready or a consumer switching its proxy policy changes
-        the physical decode source of a value-identical demand. Re-resolving the
-        same Program position keeps the accepted picture on screen (the adapter
-        submits the same demand under a new serial and drops a superseded
-        source's frame), so no black flash and no Project change is involved.
+        A proxy becoming usable or a consumer switching its proxy policy changes
+        the physical decode source of a value-identical demand. The Program
+        demand value itself cannot change for that, so the same demand is
+        re-submitted explicitly: waiting for a *different* demand would leave a
+        paused Program waiting for an original-media decode (a long-GOP scan)
+        the finished proxy has already made unnecessary. The adapter submits the
+        same Program identity under a new serial and drops a superseded source's
+        frame, so no black flash and no Project change is involved.
         """
 
         self._ensure_open()
@@ -625,6 +628,9 @@ class AVPreviewCoordinator:
         ):
             return self._state
         self._sync_visual(force=True)
+        request = self._state.video_request
+        if request is not None:
+            self._issue_video_request(request, resubmit=True)
         return self._state
 
     def _attach_audio_ports(
@@ -2615,7 +2621,26 @@ class AVPreviewCoordinator:
         self._video_cut_prewarm_key = None
         self._video_selection_key = None
 
-    def _issue_video_request(self, request, *, prepare: bool = False) -> None:
+    def _issue_video_request(
+        self,
+        request,
+        *,
+        prepare: bool = False,
+        resubmit: bool = False,
+    ) -> None:
+        """Hand one authoritative Program demand to the decoder port.
+
+        ``prepare`` asks for the continuous-scrub prepared lane. ``resubmit``
+        re-issues a demand whose Program *value* is unchanged because the
+        physical decode source of that same Program instant changed (a verified
+        proxy became usable, or the consumer switched its proxy policy). Such a
+        demand is neither the pending duplicate nor mergeable into the in-flight
+        one: the port must resolve and encode it again against the current
+        decode source. It is part of ``VideoDecoderPort``, so falling back to
+        ``request`` here (which a port may de-duplicate by value) is not an
+        option.
+        """
+
         if request is None or self._video_decoder is None:
             return
         if not request.has_video_layers:
@@ -2626,10 +2651,12 @@ class AVPreviewCoordinator:
             self._video_request_pending = None
             self._video_request_merged = False
             return
-        if self._video_request_pending == request:
+        if not resubmit and self._video_request_pending == request:
             return
         pending = self._video_request_pending
-        if self._can_reuse_inflight_video_request(pending, request):
+        if not resubmit and self._can_reuse_inflight_video_request(
+            pending, request
+        ):
             # Let the current composite finish within the hard sync budget
             # while playback advances. Larger gaps and changed layer stacks
             # still take the latest-wins path below.
@@ -2657,6 +2684,8 @@ class AVPreviewCoordinator:
         try:
             if prepare and hasattr(self._video_decoder, "request_prepared"):
                 self._video_decoder.request_prepared(request)
+            elif resubmit:
+                self._video_decoder.request_refreshed(request)
             else:
                 self._video_decoder.request(request)
         except PlaybackPortFailure as error:
@@ -2853,16 +2882,23 @@ class AVPreviewCoordinator:
         # tier's late delivery may still be the picture that keeps the monitor
         # from flashing black, but it can never replace the accepted clear frame
         # of the same time. The tier never changes which Program time is shown.
+        # Among deliveries of that same time and tier the newest one wins, so a
+        # demand re-submitted under another physical decode source really
+        # replaces the older copy of the same Program frame instead of leaving
+        # the superseded source's picture on screen forever.
         current_scale = request.raster_scale
-        frame = max(
-            eligible,
-            key=lambda value: (
-                value.presentation_time.to_fraction(),
-                value.raster_scale == current_scale,
+        ordered = list(eligible)
+        selected = max(
+            range(len(ordered)),
+            key=lambda position: (
+                ordered[position].presentation_time.to_fraction(),
+                ordered[position].raster_scale == current_scale,
                 # At one Program time and tier the exact frame always wins.
-                value.exact,
+                ordered[position].exact,
+                position,
             ),
         )
+        frame = ordered[selected]
         # Frames strictly older than the selected one can never be selected
         # again, so only the current frame and its bounded lookahead remain.
         frame_time = frame.presentation_time.to_fraction()

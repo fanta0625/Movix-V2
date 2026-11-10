@@ -3181,13 +3181,147 @@ def test_decode_source_refresh_keeps_the_demand_and_the_picture() -> None:
 
     # A proxy becoming ready keeps the demand value identical: the refresh must
     # not clear the accepted picture, cancel the run or replace the demand with
-    # a different Program instant (the adapter owns re-submission).
+    # a different Program instant.
     refreshed = coordinator.refresh_decode_source()
 
     assert refreshed.playback_status is PlaybackStatus.PLAYING
     assert refreshed.video_request == demand
     assert refreshed.frame == frame
     assert refreshed.visual_status is VisualStatus.FRAME
+
+
+def test_decode_source_refresh_resubmits_the_value_identical_demand() -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    _advance_playing_clock(harness, 480)
+    demand = coordinator.state.video_request
+    frame = coordinator.state.frame
+    assert demand is not None and frame is not None
+    issued = len(harness.video_decoder.requests)
+    skipped = coordinator.state.skipped_video_demands
+
+    # A decode-source change does not change the Program demand, so waiting for
+    # a *different* demand would never re-resolve it: the same demand must be
+    # handed to the decoder port again.
+    refreshed = coordinator.refresh_decode_source()
+
+    assert len(harness.video_decoder.requests) == issued + 1
+    assert harness.video_decoder.requests[-1] == demand
+    assert coordinator._video_request_pending == demand
+    # Re-submitting one demand is not the decimation counter: no Program instant
+    # was skipped by a newer one.
+    assert refreshed.skipped_video_demands == skipped
+    # The new submission really answers this demand.
+    accepted = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next()
+    )
+    assert accepted.visual_status is VisualStatus.FRAME
+    assert accepted.frame is not None
+    assert accepted.frame.presentation_time == demand.timeline_time
+    assert coordinator._video_request_pending is None
+
+
+def test_refresh_resubmits_a_paused_seek_demand_that_is_still_pending() -> None:
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.seek(Time.seconds(1))
+    pending = coordinator._video_request_pending
+    assert pending is not None
+    issued = len(harness.video_decoder.requests)
+
+    # The reported case: a paused seek waits for the original media, and the
+    # verified proxy becomes usable while that demand is still in flight. The
+    # pending demand must be re-submitted instead of waiting for a Program value
+    # that can never change.
+    coordinator.refresh_decode_source()
+
+    assert len(harness.video_decoder.requests) == issued + 1
+    assert harness.video_decoder.requests[-1] == pending
+    assert coordinator._video_request_pending == pending
+    accepted = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next()
+    )
+    assert accepted.visual_status is VisualStatus.FRAME
+    assert coordinator._video_request_pending is None
+
+
+def test_a_refreshed_delivery_replaces_the_same_program_frame() -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    _advance_playing_clock(harness, 480)
+    original = coordinator.state.frame
+    assert original is not None and original.decode_sources == ()
+
+    # The value-identical re-submission answers the same Program frame from
+    # another physical source. The newer delivery must replace the older copy of
+    # that same Program time and tier instead of leaving the superseded source
+    # on screen forever.
+    coordinator.refresh_decode_source()
+    pending = coordinator._video_request_pending
+    assert pending is not None
+    source = PreviewDecodeSource(
+        asset_id="test-asset",
+        kind=DecodeSourceKind.PROXY,
+        media_revision="rev-a",
+        decision=DecodeSourceDecision.PROXY,
+        decode_source_identity="proxy:binding:revision",
+    )
+    accepted = coordinator.accept_video_frame(
+        AVPreviewFrame(
+            generation=pending.generation,
+            clip_id=pending.clip_id,
+            presentation_time=pending.timeline_time,
+            label="proxy source",
+            raster_scale=pending.raster_scale,
+            decode_sources=(source,),
+        )
+    )
+
+    assert accepted.visual_status is VisualStatus.FRAME
+    assert accepted.frame is not None
+    assert accepted.frame.label == "proxy source"
+    assert accepted.frame.decode_sources == (source,)
+
+
+def test_decode_source_refresh_uses_the_refresh_entry_not_a_plain_request() -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    _advance_playing_clock(harness, 480)
+    demand = coordinator.state.video_request
+    assert demand is not None
+    plain = len(harness.video_decoder.requests)
+
+    coordinator.refresh_decode_source()
+
+    # A decoder port de-duplicates a value-identical live demand, so the refresh
+    # must not travel the ordinary request lane: the port has one explicit entry
+    # for "same demand value, another physical decode source".
+    assert harness.video_decoder.refreshed_requests == (demand,)
+    assert len(harness.video_decoder.requests) == plain + 1
+
+
+def test_decode_source_refresh_keeps_the_transport_and_the_audio_epoch() -> None:
+    harness = _linked_harness()
+    coordinator = _play_linked_audio_run(harness)
+    _advance_playing_clock(harness, 480)
+    before = coordinator.state
+    audio_requests = harness.audio_decoder.requests
+    epoch_before = harness.device.current_epoch
+
+    after = coordinator.refresh_decode_source()
+
+    # A decode-source switch is a video-decode fact only: it never rebuilds the
+    # audio epoch, moves the playhead or changes transport intent.
+    assert after.playback_status is before.playback_status
+    assert after.clock_kind is before.clock_kind
+    assert after.requested_playing == before.requested_playing
+    assert after.position == before.position
+    assert after.device_epoch == before.device_epoch
+    assert after.video_time == before.video_time
+    assert after.frame == before.frame
+    assert harness.device.current_epoch == epoch_before
+    assert harness.audio_decoder.requests == audio_requests
+    assert harness.audio_decoder.cancelled_requests == ()
 
 
 def test_scrub_release_reissues_the_exact_demand_after_dedupe() -> None:

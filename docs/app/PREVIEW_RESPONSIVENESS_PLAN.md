@@ -935,3 +935,20 @@ READY 1280×696 代理、1920×1080 工程、起播 120 s、带音轨、1600×90
   python tests/.tmp/preview-quality-headroom-20261109/probe_window_phases.py --native --quality auto --tag round1-auto --start 120 --output tests/.tmp/preview-quality-headroom-20261109/reports
   python tests/.tmp/preview-quality-headroom-20261109/run_rounds.py 3
   ```
+
+## Seek 后长时间 LOADING 的来源归因与代理接管（2026-11-12 交付）
+
+机制、契约与完整证据由 [A/V Preview §36](AV_PREVIEW_COORDINATION_V0_1.md#36-代理就绪后接管当前-demand同刻新交付与有界身份2026-11-12-交付)
+拥有，本节只记录它对本计划（响应性）的含义。
+
+- **归因成立**：真实素材（3840×2088、30 fps、241 s、只有 0 秒一个关键帧）在代理已验证时
+  每次 seek 的 loading episode 为 20–88 ms；在代理仍在生成时同一位置的首帧为 12.87 s / 22.70 s，
+  且每个 demand 的 provenance 都是 `ORIGINAL_FALLBACK` + `proxy_generating`。
+  因此"停在加载中"在本环境等于"该 demand 由原始媒体回答"，不是档位问题：
+  强制原始路径的对照里 1/2 与 1/4 在 120/220/235 s 处同样不产出目标帧。
+- **已收口的响应性缺口**：代理变为可用后，预览会重新提交逐值相同的 demand 并立即从代理回答，
+  不再等原始媒体的长 GOP 补解跑完；同刻同档由最新交付取代旧交付，画面不闪黑。
+- **剩余成本（不是缺陷）**：冷启动到代理可用之间（本素材实测超过 80 s）的精确 seek 仍由
+  原始媒体回答，首帧成本与素材 GOP 结构成正比。是否在该窗口给出显式产品提示属于 Product 决定。
+- **证据边界**：本环境桌面 1024×768（Preview 舞台 169×95 物理像素），不构成物理 present、
+  DPI/RHI、GPU、声音或用户机器性能证据；用户现场的最大化显示工作量仍未复现。

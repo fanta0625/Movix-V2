@@ -1620,3 +1620,100 @@ Preview 侧只有一条链：唯一 resolver（`movix.app.runtime_decode_source`
   120 s 首帧 7.95 s、0 s 首帧 47 ms；同一位置代理首帧 16 ms。因此“seek 后长时间加载”在
   证据上等于“该 demand 由原始媒体回答”（resolver fallback 或代理尚未生成），
   现在由 35.2 的 provenance 与诊断码直接可见。
+
+## 36. 代理就绪后接管当前 demand、同刻新交付与有界身份（2026-11-12 交付）
+
+本节只补齐既有 owner 内的三处缺口，不新增解码路线、调度器、时钟或公共入口；
+代理验证强度（checksum、facts、revision、覆盖范围）逐项不变。
+
+### 36.1 归因结论：长时间 LOADING 等于「该 demand 由原始媒体回答」
+
+真实素材（3840×2088、30 fps、约 241 s、全部 7229 个视频包只有 0 秒一个关键帧）与真实工程
+`测试.movix`，正式 `application.main`、真实 Workspace 控件、真实 native/audio backend、
+最大化窗口、手动 1/2：
+
+| 场景 | demand 的 provenance | 首个目标帧 | loading episode |
+| --- | --- | --- | --- |
+| 代理已验证为 READY（`%LOCALAPPDATA%/Movix/proxies`） | 全部 `PROXY`（27 710 次编码，0 fallback） | 0.3–16 ms | 37 段、最大 88 ms、p95 74 ms |
+| 代理仍在生成（空代理目录） | 全部 `ORIGINAL_FALLBACK` + `proxy_generating`（7 522 次） | 跳 222 s = **22.70 s**；跳 120 s = **12.87 s** | 22.72 s、12.88 s |
+
+同一素材强制原始路径（诊断对照）时 1/2 与 1/4 在 120 s / 220 s / 235 s 处同样不产出目标帧，
+因此**档位不是解码来源差异**：档位只改变合成栅格与显示缩放成本；只要素材被原始媒体回答，
+两档都要付长 GOP 正向补解。用户报告的“1/2 停在加载中、切 1/4 相对流畅”在本环境的可复现
+机制是“代理尚未可用”，不是档位本身。
+
+### 36.2 解码来源变化必须能作用于逐值相同的 demand
+
+`AVPreviewCoordinator.refresh_decode_source()` 是解码来源变化的唯一入口（代理变为可用、
+本标签切换 proxy 策略）。Program demand 的值在这种变化下**逐值不变**，因此：
+
+- 刷新必须显式重新提交当前 demand（`_issue_video_request(..., resubmit=True)`），
+  不能被“与 pending 相等”或“可并入 in-flight”两条合并规则吞掉；
+- 新提交是一次新的 serial，旧 serial 的帧仍按既有 `_accepts`/`_task_finished` 规则丢弃，
+  已接受画面不被清空（不闪黑）；
+- 重新提交时**不得复用**上一次的解码编码值（prepared/prewarm）：它可能仍指向旧文件，
+  因此 `submit_refreshed` 直接走 `demand` 邮箱在本线程重新解析与编码；
+- adapter 的值去重规则（逐值相同 + 仍在飞行 + epoch 未变）对普通 `request` 完全不变，
+  刷新的豁免只属于这一条显式路径。该路径是 port 契约的一部分
+  （`movix.app.playback.VideoDecoderPort.request_refreshed`），不接受“port 没有这个方法就
+  退回普通 `request`”的降级：退回会被值去重吞掉，正是本节要修的缺陷本身。
+
+同刻（同 Program 时间、同栅格档位）的两份交付中，**最新的已接受交付**取代较旧的一份：
+否则被取代来源的画面会永远留在屏幕上，`provenance` 与 Media Panel 的“Preview uses proxy media”
+也会与真实解码来源矛盾。档位优先、exact 优先的顺序不变，因此旧档迟到帧仍不能覆盖当前档清晰帧。
+
+### 36.3 代理变为可用时由既有 scheduler 通知，不轮询
+
+`ProxyGenerationScheduler.add_status_listener` 是已有的状态投影通道。本标签的 Preview runtime
+注册一个监听器，只在**当前 demand 的贡献素材**的状态变为 `READY`、且本标签策略不是 `off` 时，
+经该 runtime 的 queued signal 回到 GUI 线程，再调用 `refresh_decode_source()`：
+
+- 触发条件是 `coordinator.state.video_request.layers` 里的 `asset_id`，不是“本标签观察过的
+  素材”：admission 观察的是整个 Program 的 Source 依赖，用观察集合判断会让“别的 Clip 的代理
+  就绪”重新提交（并因此取消重解）用户正在看的那一帧；
+- 已显示画面中该素材已来自代理时不重复提交：同一 `READY` 重发不构成新的解码来源变化；
+- 它不决定“用哪个文件”：解析仍由唯一 resolver 完成，验证失败照样回退原始媒体；
+- 它不启动、不取消、不评判生成任务，也不引入第二个 scheduler 或计时器；
+- 关闭标签/运行时即移除监听器，迟到通知在 `_closed` 检查处零副作用。
+
+### 36.4 有界身份：终态必须回收 request、epoch 与 lease
+
+bridge 的 request 身份、解码来源 epoch 与交互 lease 都以 `_MAX_RETAINED_REQUESTS` 为界。
+内联（准备好的投机帧直接成为权威帧）与拒绝路径都必须回收这三者，否则长会话里
+`_request_epochs` 会随每个 demand 无限增长，破坏“有界”不变量。
+
+### 36.5 证据与边界
+
+- 确定性回归：`tests/app/test_av_preview_coordinator.py`
+  （`test_decode_source_refresh_resubmits_the_value_identical_demand`、
+  `test_refresh_resubmits_a_paused_seek_demand_that_is_still_pending`、
+  `test_a_refreshed_delivery_replaces_the_same_program_frame` 断言同刻新交付取代旧交付；
+  `test_decode_source_refresh_uses_the_refresh_entry_not_a_plain_request` 断言刷新走 port 的
+  显式入口，`test_decode_source_refresh_keeps_the_transport_and_the_audio_epoch` 断言
+  position/transport/设备 epoch 与音频请求不变）、
+  `tests/ui/test_qt_preview_demand_mailbox.py`
+  （`test_a_refreshed_demand_is_encoded_again_for_the_new_source`：已有的 prepared 编码与未变的
+  epoch 都不得被复用；`test_a_late_outcome_of_the_superseded_source_leaves_the_new_request_intact`：
+  旧 serial 的 frame/finished 被丢弃且不清除新 request）、
+  `tests/ui/test_qt_preview_proxy_source.py`
+  （`test_a_refreshed_demand_resolves_the_new_source_without_an_epoch_bump`）、
+  `tests/ui/test_qt_real_media.py`
+  （`test_completed_demands_leave_no_request_identity_behind`：`_requests`/`_request_epochs`/
+  `_leases` 三者都保持有界；`test_a_late_outcome_of_a_refreshed_demand_cannot_reach_the_owner`：
+  逐值相同的刷新里，旧 serial 的 error/finished 不进入 owner 也不结束新请求）、
+  `tests/ui/test_qt_proxy_policy_semantic.py`
+  （`test_a_finished_proxy_re_answers_the_frame_on_screen`：门控编码器保证先有原始帧、
+  代理就绪后**无任何用户交互**即自动接管；
+  `test_a_ready_proxy_takes_over_only_the_clip_it_belongs_to`：Program 含两个 Clip 时只有当前
+  Clip 的 READY 产生一次重新提交；
+  `test_a_repeated_ready_notification_does_not_resubmit_the_demand`：重发的 READY 不产生提交）。
+- 负向验证（同一代码态）：移除 READY 接线、把刷新退回普通 `request`、撤销同刻“最新交付胜”
+  或恢复“按观察集合判断素材”，上述用例分别以超时、`refreshed_requests == ()`、旧画面胜出与
+  2 次重新提交明确失败；仅靠重复运行通过不能替代该证据。
+- 证据边界：本环境桌面为 1024×768、DPR 1.0、96 DPI（2026-11-12 复审重新核验），因此不构成
+  物理 present、DPI/RHI、GPU、声音或用户机器性能证据；用户现场的最大化显示工作量未复现，
+  本批只证明“解码来源归因、代理就绪自动接管与请求身份有界”成立。
+- 产品层剩余项（不是本批缺陷）：冷启动到代理可用之间（本素材实测超过 80 s）的精确 seek
+  仍必须由原始媒体回答，首帧成本与素材 GOP 结构成正比；该事实现在由 provenance、
+  `fallback_reason` 与 `video_decode_original_fallback` 诊断码直接可见，产品是否需要在
+  该窗口给出显式“代理生成中”提示属于 Product 决定，不在本节范围内。

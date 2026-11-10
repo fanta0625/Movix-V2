@@ -572,6 +572,116 @@ def test_cancel_revokes_acceptance_of_late_result(qt_application: Any) -> None:
     assert recorder.errors == []
 
 
+def test_a_late_outcome_of_a_refreshed_demand_cannot_reach_the_owner(
+    qt_application: Any,
+) -> None:
+    """A refresh supersedes the *serial*, never the demand value.
+
+    The replaced and the replacing request are value-identical, so only the
+    serial rule can keep a late error or a late finish of the previous decode
+    source from breaking the request that took over.
+    """
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        request = _request("preview_25fps.mp4", 3)
+        _submit(adapter, request)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        superseded = adapter._latest_serial
+        adapter.request_refreshed(request)
+        current = adapter._latest_serial
+        assert current == superseded + 1
+
+        # The replaced serial reports a failure and a finish that arrive late.
+        adapter._signals.error_ready.emit(
+            real_media._PlaybackVideoFailure(
+                request=request,
+                serial=superseded,
+                error=real_media.PlaybackError(
+                    generation=request.generation,
+                    device_epoch=0,
+                    kind=PlaybackErrorKind.MEDIA,
+                    code="media_decode_failed",
+                    message="Preview video decode failed",
+                ),
+            )
+        )
+        adapter._signals.finished.emit(
+            real_media._FinishedVideoRequest(
+                request=request,
+                serial=superseded,
+                cancelled=True,
+            )
+        )
+        # The late finish did not end the request that replaced it.
+        assert adapter._has_live_request is True
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert _wait_for(qt_application, lambda: len(recorder.finished) == 2)
+        for _ in range(10):
+            qt_application.processEvents()
+    finally:
+        adapter.close()
+
+    assert recorder.errors == []
+    # Both accepted frames answer the same demand value; the late outcome of the
+    # superseded serial contributed nothing.
+    assert [frame.request for frame in recorder.frames] == [request, request]
+    assert len(recorder.finished) == 2
+
+
+def test_completed_demands_leave_no_request_identity_behind(
+    qt_application: Any,
+) -> None:
+    """Every terminal outcome releases its bounded request identity and lease.
+
+    The bridge keeps at most ``_MAX_RETAINED_REQUESTS`` request identities,
+    decode epochs and interactive leases. Each demand below is answered inline
+    from a completed lookahead slot, which is the path that must release the
+    identity itself instead of waiting for a queued completion delivery.
+    """
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        for index in range(12):
+            request = _request(
+                "preview_25fps.mp4",
+                1,
+                sample_time=Time(index, 25),
+            )
+            _prefetch(adapter, request)
+            assert _wait_for(
+                qt_application,
+                lambda: adapter.retained_prefetch_frames >= 1,
+            )
+            _submit(adapter, request)
+            expected = index + 1
+            assert _wait_for(
+                qt_application,
+                lambda wanted=expected: len(recorder.frames) >= wanted,
+            )
+        assert len(recorder.frames) == 12
+        assert not recorder.errors
+        assert _wait_for(
+            qt_application,
+            lambda: not adapter._has_live_request,
+        )
+        assert (
+            len(adapter._thread._requests)
+            <= real_media._MAX_RETAINED_REQUESTS
+        )
+        assert (
+            len(adapter._thread._request_epochs)
+            <= real_media._MAX_RETAINED_REQUESTS
+        )
+        assert len(adapter._thread._leases) <= real_media._MAX_RETAINED_REQUESTS
+    finally:
+        adapter.close()
+
+
 def test_close_is_bounded_and_leaves_no_retained_work(
     qt_application: Any,
 ) -> None:
