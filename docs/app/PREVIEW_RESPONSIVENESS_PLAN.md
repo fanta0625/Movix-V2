@@ -952,3 +952,104 @@ READY 1280×696 代理、1920×1080 工程、起播 120 s、带音轨、1600×90
   原始媒体回答，首帧成本与素材 GOP 结构成正比。是否在该窗口给出显式产品提示属于 Product 决定。
 - **证据边界**：本环境桌面 1024×768（Preview 舞台 169×95 物理像素），不构成物理 present、
   DPI/RHI、GPU、声音或用户机器性能证据；用户现场的最大化显示工作量仍未复现。
+
+## 帧所有权与内存复制审计（2026-11-13 交付）
+
+本批只回答一个问题：正式 Preview 的帧链路里哪些阶段真的复制/分配像素、代价多大，以及
+是否值得为它引入跨语言不可变缓冲所有权。审计工具是
+`tests/tools/preview_frame_copy_audit/`（opt-in，不进默认 pytest），记账 owner 是
+[A/V Preview §37](AV_PREVIEW_COORDINATION_V0_1.md#37-accepted后继帧所有权与内存复制账本2026-11-13-交付)。
+
+### 复制链（同机、真实素材、每个数字都是产品代码里的直接测量）
+
+素材 `屏幕录制 2026-11-01 135759.mp4`（3840×2088 / 30 fps / 1.02 GB / H.264，软件解码），
+工程画布 1920×1080，Timeline 放 20 s；正式 `WorkspaceWindow` 组合 + 真实 Program Monitor
+控件 + 语义 Driver（Play/Pause、播放头 seek、拖拽 scrub、档位下拉框），offscreen、DPR 1.0。
+
+| 阶段 | 是否复制像素 | 每帧字节（1920×1080 档） | 每帧字节（960×540 档） | 说明 |
+| --- | --- | --- | --- | --- |
+| native 解码 + YUV→RGB24 + compositor | 是（Rust 内部） | 6.22 MB | 1.56 MB | 由 executor 计数器覆盖，不在本账本 |
+| `NATIVE_DELIVERY`（Rust → `PyByteArray`） | 是 | 6.22 MB | 1.56 MB | 唯一的跨语言拷贝 |
+| `QIMAGE_WRAP` | **否** | **0 B** | **0 B** | 逐帧记为 0 字节，并用变异探针证明同一内存 |
+| `OVERLAY_RASTER` | 仅当有图形/字幕 | +6.22 MB/次 | +1.56 MB/次 | 共享 graphics/caption 阶段各返回一幅新栅格 |
+| `QPIXMAP_CONVERSION` | 是 | 6.22 MB 源（平台存储为 ARGB32 8.29 MB） | 1.56 MB（2.07 MB） | `QPixmap.fromImage`，含 RGB24→ARGB32_Premultiplied |
+| `DISPLAY_SCALE` | 是（重采样） | 目标画布物理像素 | 同 | 与源栅格无关，随目标面积增长 |
+| `CANVAS_PAINT` | 平台内部（NOT-MEASURED 字节） | — | — | 只测时间 |
+
+### 每帧成本（正式路径，6–7 s 连续播放，~183 帧/相位）
+
+窗口 2560×1440（Preview 画布 1035×582 物理像素）。该组相位由已 READY 的代理回答同一
+Program demand（栅格档位与原始相同，复制链逐项一致，对照见本节 proxy 两行）：
+
+| 档位 | 交付栅格 | 复制次数/帧 | 复制字节/帧 | 复制耗时/帧 | QPixmap | 重采样 | 绘制 | 显示端合计 | 复制吞吐 | 采样节拍 p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 完整 | 1920×1080 | 3 | 15.29 MB | 2.05 ms | 0.68 ms | 0.80 ms | 1.13 ms | 3.17 ms | 392 MB/s | 33.7 ms |
+| 1/2 | 960×540 | 3 | 5.52 MB | 0.92 ms | 0.17 ms | 0.61 ms | 0.97 ms | 1.89 ms | 147 MB/s | 32.9 ms |
+| 1/4 | 480×270 | 3 | 3.18 MB | 1.74 ms | 0.05 ms | 1.66 ms | 0.79 ms | 2.53 ms | 85 MB/s | 32.2 ms |
+
+窗口对照（自动档位，完整档位时的目标面积效应）：
+
+| 窗口 | 画布物理 rect | 自动档位 | 复制耗时/帧 | 重采样 | 绘制 | 采样节拍 p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 | 660×371 | 1/2 | 0.67–0.80 ms | 0.42–0.47 ms | 0.47–0.62 ms | 32.3–32.7 ms |
+| 2560×1440 | 1035×582 | 完整 | 2.05 ms | 0.80 ms | 1.13 ms | 33.7 ms |
+| 3840×2088 | 1680×945 | 完整 | 2.64 ms | 1.38 ms | 1.64 ms | 33.7 ms |
+
+- **结论 1（复制不是当前主要成本）**：在策略实际选择的档位上，跨语言拷贝 + `QPixmap` 转换
+  合计 0.9–2.6 ms/帧，占 33.3 ms 帧预算的 3–8 %；其余约 30 ms 是解码、YUV→RGB24、合成与调度。
+  `QPixmap` 转换是其中最大的一项，而它不是“跨语言缓冲”问题。
+- **结论 2（最大化窗口的负担是缩放，不是复制）**：同一完整档位下，窗口从 1080p 放大到
+  1680×945 画布，复制只从 2.05 ms 增到 2.64 ms（源栅格不变），而重采样 + 绘制从 1.93 ms
+  增到 3.02 ms（目标像素变多）。1/4 档位最能说明这一点：复制只有 0.05–1.74 ms，但把
+  480×270 放大到 1035×582 要 1.66 ms。物理 4K 最大化（7.7 M 像素目标）未测；任务内
+  直接对同一套 Qt 调用做的边界测量（4K 栅格 → 3760×2045，脚本与 JSON 见
+  `tests/.tmp/frame-ownership-audit/explore2.py` / `explore2.json`）为重采样 7.8 ms +
+  绘制 2.6 ms + `QPixmap` 转换 4.8 ms，属 NOT-MEASURED 产品证据。
+- 重复性：逐档对照一律使用手动档位；“自动”相位允许在同一窗口内降档（策略本意），
+  因此其交付字节会混合两个档位。同一字节量下，机械负载不同会明显漂移 offscreen harness
+  的复制耗时与节拍（本次 0.67–2.65 ms/帧），但复制次数（3 次/帧）与每帧字节量稳定。
+- **结论 3（stale / cancelled 不保留大缓冲）**：过期交付在进入缓冲前就被拒绝
+  （`dropped`/`generation`/`approximate_demand`），新代次、stall、close 与缓冲裁剪都会
+  `released` 并把保留字节量写回 0。稳态保留量：1/2 档 2.07 MB 源 pixmap + 0.98–2.40 MB
+  缩放 pixmap；完整档 8.29 MB + 2.40–6.35 MB；协调器缓冲峰值恒为 1 帧
+  （1.56 MB / 6.22 MB），反复 seek 12 次仍 ≤ 8 帧上限。
+- seek 后首帧：6 次离散 seek 的 p50 452 ms / p95 589 ms / max 830 ms（4K 原始素材冷 seek，
+  由解码与 GOP 结构主导，复制占比可忽略）。
+- READY 代理接管：同一 demand 改由代理回答后，复制链**不变**（3 次/帧、4.09 MB/帧、
+  0.67 ms/帧），差异只在解码成本；代理路径的 `decode_source_kind` 逐帧可见。
+- 共享/不共享：真正共享的是“`QImage` ↔ 交付缓冲”（0 字节 + 变异探针）；同一帧在多次重绘
+  之间复用同一个缩放 pixmap；真正复制的仍是 Rust→Python、`QImage`→`QPixmap`、
+  pixmap→画布物理像素；绘制写入平台后备存储的字节量属平台内部实现，标为 NOT-MEASURED。
+
+### 决定：本批不实施不可变缓冲所有权（方案 A）
+
+- 触发条件不满足：方案 A 只能消除 `NATIVE_DELIVERY` 那一次拷贝（0.13–0.58 ms 实测，
+  4K 栅格档约 3.3 ms），而策略选档下它只占帧预算的 0.4–2 %；更大的 `QPixmap` 转换与
+  重采样都不在它的作用域内。
+- 代价与风险不对称：为 0.1–3 ms 引入 PyO3 `__getbuffer__` 所有权（Rust `Arc` 缓冲 + 只读
+  buffer protocol + 跨 Qt 生命周期）会新增一段必须靠不变量证明的 unsafe 边界；审计没有
+  证明当前跨语言拷贝是主要成本，因此按停止线只交付测量结论。
+- 方案 B 的同尺寸/同格式复用也已排除：Qt 对同尺寸 `scaled()` 已经是 0.01–0.04 ms 的
+  直通（实测），没有可省的重复分配；每帧必须重采样是因为“源栅格 ≠ 画布物理像素”，
+  而按 `DEC-01` 不允许改变显示采样或几何。
+- 重新开放的判据（任一成立即可另开任务）：①目标机器用 4K 物理最大化窗口，且
+  `NATIVE_DELIVERY` 稳定超过帧预算的 10 %；②真实素材进入图形/字幕叠层后 `OVERLAY_RASTER`
+  每帧 ≥ 2 幅整幅栅格；③解码侧优化到 < 10 ms/帧后，复制占比升到主要成本。
+- 真正瓶颈与后续方向：软件 H.264 解码 + YUV→RGB24 + 合成约 30 ms/帧（完整档），
+  已有 executor 计数器可细分；物理 4K 最大化时的重采样/绘制走 GPU/RHI 才可能有数量级收益，
+  按本文既有规则须另开架构任务。
+
+### 证据与命令
+
+```powershell
+python tests/tools/preview_frame_copy_audit/main.py --window 2560x1440 `
+  --phases playback,half,quarter,full --report tests/.tmp/frame-ownership-audit/audit_tiers.json
+python tests/tools/preview_frame_copy_audit/main.py --phases playback,proxy `
+  --report tests/.tmp/frame-ownership-audit/audit_proxy.json
+```
+
+- 本次运行的原始 JSON（`audit*.json`）、审计工程 `audit_project.movix.json` 与边界探针
+  `explore2.py` / `explore2.json` 留在 `tests/.tmp/frame-ownership-audit/`（不入库，
+  可删除后由同一命令重建）。
+- 证据边界：offscreen 组合 + 真实算子/解码；采样节拍包含 harness 自己的事件循环泵送，
+  不是物理 present；DPI/RHI/GPU、物理声音与用户机器均未测。

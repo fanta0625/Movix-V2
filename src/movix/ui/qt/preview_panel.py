@@ -100,9 +100,12 @@ from movix.app import (
     MonitorVideoTransformSetDraft,
     PlaybackStatus,
     PreviewDisplayCost,
+    PreviewFrameIdentity,
+    PreviewFrameStage,
     PreviewQualityChoice,
     VisualStatus,
     plan_batch_transform,
+    preview_frame_ledger,
 )
 from movix.app.batch_transform import (
     BATCH_TRANSFORM_ANIMATED_WITHOUT_KEYFRAME,
@@ -466,6 +469,9 @@ class _PreviewCanvasLabel(QLabel):
         self._aspect_ratio: Fraction = Fraction(16, 9)
         self._placeholder_text: str = text
         self._current_pixmap: QPixmap | None = None
+        # The frame these pixels belong to, so one paint can be attributed to
+        # the exact delivered frame the ownership ledger already knows.
+        self._canvas_frame_identity: PreviewFrameIdentity | None = None
         self._is_gap: bool = False
         self._compositing_projection: ClipCompositingEditorProjection | None = None
         self._monitor_zoom: float = 1.0
@@ -549,7 +555,12 @@ class _PreviewCanvasLabel(QLabel):
 
         return self._placeholder_text
 
-    def set_canvas_pixmap(self, pixmap: QPixmap | None) -> None:
+    def set_canvas_pixmap(
+        self,
+        pixmap: QPixmap | None,
+        *,
+        identity: PreviewFrameIdentity | None = None,
+    ) -> None:
         """Publish the canvas pixels without a per-frame QLabel relayout.
 
         The stage is painted by :meth:`paintEvent` itself (aspect-fitted black
@@ -563,8 +574,10 @@ class _PreviewCanvasLabel(QLabel):
         """
 
         if self._current_pixmap is pixmap:
+            self._canvas_frame_identity = identity
             return
         self._current_pixmap = pixmap
+        self._canvas_frame_identity = identity
         self.update()
 
     def pixmap(self) -> QPixmap:  # noqa: N802 - Qt API compatibility
@@ -613,6 +626,21 @@ class _PreviewCanvasLabel(QLabel):
         return base
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        ledger = preview_frame_ledger()
+        identity = self._canvas_frame_identity
+        started = None if identity is None else ledger.start()
+        self._paint_canvas(event)
+        if started is not None:
+            pixmap = self._current_pixmap
+            ledger.record_copy(
+                stage=PreviewFrameStage.CANVAS_PAINT,
+                identity=identity,
+                byte_count=0,
+                nanos=ledger.elapsed(started),
+                storage_key=0 if pixmap is None else int(pixmap.cacheKey()),
+            )
+
+    def _paint_canvas(self, event: QEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -7430,12 +7458,36 @@ class ReferencePreviewPanel(QWidget):
         self._preview_source_pixmap = None
         self._preview_scaled_pixmap = None
         self._preview_scaled_key = None
+        ledger = preview_frame_ledger()
+        if ledger.enabled:
+            # Releasing the pixmap caches is the product's own release point:
+            # neither monitor storage is retained after this line.
+            ledger.record_retention("panel_source_pixmap", 0)
+            ledger.record_retention("panel_scaled_pixmap", 0)
 
     def _create_preview_source_pixmap(
         self,
         frame: QtPreviewFrame | QtAVPreviewFrame,
     ) -> QPixmap:
-        return QPixmap.fromImage(frame.image)
+        ledger = preview_frame_ledger()
+        if not ledger.enabled:
+            # The ledger is off: this monitor path does exactly the work it did
+            # before the ledger existed, including the conversion itself.
+            return QPixmap.fromImage(frame.image)
+        started = ledger.start()
+        pixmap = QPixmap.fromImage(frame.image)
+        ledger.record_copy(
+            stage=PreviewFrameStage.QPIXMAP_CONVERSION,
+            identity=_panel_frame_identity(frame),
+            byte_count=frame.image.sizeInBytes(),
+            nanos=ledger.elapsed(started),
+            storage_key=int(pixmap.cacheKey()),
+        )
+        ledger.record_retention(
+            "panel_source_pixmap",
+            _pixmap_byte_count(pixmap),
+        )
+        return pixmap
 
     def _scale_preview_pixmap(
         self,
@@ -7447,13 +7499,37 @@ class ReferencePreviewPanel(QWidget):
             max(1, round(target_size.width() * device_pixel_ratio)),
             max(1, round(target_size.height() * device_pixel_ratio)),
         )
+        ledger = preview_frame_ledger()
+        started = ledger.start()
         pixmap = source_pixmap.scaled(
             physical_size,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
         pixmap.setDevicePixelRatio(device_pixel_ratio)
+        if started is not None:
+            ledger.record_copy(
+                stage=PreviewFrameStage.DISPLAY_SCALE,
+                identity=self._panel_display_identity(),
+                byte_count=_pixmap_byte_count(pixmap),
+                nanos=ledger.elapsed(started),
+                storage_key=int(pixmap.cacheKey()),
+            )
+            ledger.record_retention(
+                "panel_scaled_pixmap",
+                _pixmap_byte_count(pixmap),
+            )
         return pixmap
+
+    def _panel_display_identity(self) -> PreviewFrameIdentity | None:
+        """Identity of the frame the monitor is currently scaling."""
+
+        frame = (
+            self._qt_av_frame
+            if self._qt_av_frame is not None
+            else self._qt_frame
+        )
+        return None if frame is None else _panel_frame_identity(frame)
 
     def _render_preview_image(self) -> None:
         frame = (
@@ -7502,7 +7578,10 @@ class ReferencePreviewPanel(QWidget):
             self._preview_scaled_pixmap = pixmap
             self._preview_scaled_key = scaled_key
         self._preview_label.setText("")
-        self._preview_label.set_canvas_pixmap(self._preview_scaled_pixmap)
+        self._preview_label.set_canvas_pixmap(
+            self._preview_scaled_pixmap,
+            identity=_panel_frame_identity(frame),
+        )
         program_time = Time.zero()
         generation = 0
         if isinstance(frame, QtAVPreviewFrame):
@@ -7916,6 +7995,48 @@ def _same_video_source(left: PreviewRequest, right: PreviewRequest) -> bool:
         left.timeline_id == right.timeline_id
         and left.canvas == right.canvas
         and _same_layer_stack(left, right)
+    )
+
+
+def _panel_frame_identity(
+    frame: QtPreviewFrame | QtAVPreviewFrame,
+) -> PreviewFrameIdentity | None:
+    """The ownership identity of one monitor frame, or ``None`` when unknown.
+
+    A Program frame carries its own generation, contribution and raster tier; a
+    Source Monitor frame has no tier, so its full raster is recorded as the
+    identity the ledger joins its copies by.
+    """
+
+    image = frame.image
+    if image.isNull():
+        return None
+    if isinstance(frame, QtAVPreviewFrame):
+        return PreviewFrameIdentity(
+            generation=frame.frame.generation,
+            clip_id=frame.frame.clip_id,
+            presentation_seconds=frame.frame.presentation_time.to_fraction(),
+            raster_scale=frame.frame.raster_scale,
+            raster_width=image.width(),
+            raster_height=image.height(),
+        )
+    return PreviewFrameIdentity(
+        generation=frame.generation,
+        clip_id=frame.clip_id,
+        presentation_seconds=frame.presentation_time.to_fraction(),
+        raster_scale=Fraction(1),
+        raster_width=image.width(),
+        raster_height=image.height(),
+    )
+
+
+def _pixmap_byte_count(pixmap: QPixmap) -> int:
+    """Pixel bytes one pixmap storage holds in the raster backend."""
+
+    if pixmap.isNull():
+        return 0
+    return (
+        pixmap.width() * pixmap.height() * max(1, int(pixmap.depth())) // 8
     )
 
 

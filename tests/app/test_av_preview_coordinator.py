@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from fractions import Fraction
 
 import pytest
 
@@ -3345,3 +3346,252 @@ def test_scrub_release_reissues_the_exact_demand_after_dedupe() -> None:
     assert exact.approximate_scrub is False
     assert exact.timeline_time == approximate.timeline_time
     assert exact.generation != approximate.generation
+
+
+# --- Frame-ownership ledger -------------------------------------------------
+#
+# The Preview coordinator is the acceptance owner of a delivered frame, so the
+# frame-ownership ledger gets its accept/drop/replace/release facts from here.
+# These tests drive the same fake ports the rest of this file uses; the ledger
+# is the only application-global participant, and it is always torn down.
+
+
+@pytest.fixture
+def frame_ledger():
+    from movix.app import enable_preview_frame_ledger, preview_frame_ledger
+
+    ledger = enable_preview_frame_ledger()
+    try:
+        yield ledger
+    finally:
+        preview_frame_ledger().disable()
+
+
+def _seed_frame_bytes(frame, byte_count: int) -> None:
+    """Record the payload the Qt bridge would have copied for this frame."""
+
+    from movix.app import (
+        PreviewFrameIdentity,
+        PreviewFrameStage,
+        preview_frame_ledger,
+    )
+
+    preview_frame_ledger().record_copy(
+        stage=PreviewFrameStage.NATIVE_DELIVERY,
+        identity=PreviewFrameIdentity(
+            generation=frame.generation,
+            clip_id=frame.clip_id,
+            presentation_seconds=frame.presentation_time.to_fraction(),
+            raster_scale=frame.raster_scale,
+            raster_width=1920,
+            raster_height=1080,
+            serial=1,
+            decode_source_kind="original",
+        ),
+        byte_count=byte_count,
+    )
+
+
+def _events(ledger) -> list[tuple[str, str]]:
+    from movix.app import PreviewFrameLifecycleRecord
+
+    return [
+        (record.event.value, record.reason)
+        for record in ledger.snapshot(reset=False).records
+        if isinstance(record, PreviewFrameLifecycleRecord)
+    ]
+
+
+def _last_lifecycle(ledger, event) -> object:
+    from movix.app import PreviewFrameLifecycleRecord
+
+    matches = [
+        record
+        for record in ledger.snapshot(reset=False).records
+        if isinstance(record, PreviewFrameLifecycleRecord)
+        and record.event is event
+    ]
+    assert matches, f"no {event.value} record was written"
+    return matches[-1]
+
+
+def test_an_accepted_frame_records_its_retained_payload(frame_ledger) -> None:
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    frame = harness.video_decoder.complete_next()
+    _seed_frame_bytes(frame, 6_220_800)
+    coordinator.accept_video_frame(frame)
+
+    accepted = _last_lifecycle(preview_frame_ledger(), PreviewFrameEvent.ACCEPTED)
+
+    assert accepted.identity.generation == frame.generation
+    assert accepted.identity.clip_id == frame.clip_id
+    assert accepted.retained_frames == 1
+    # The payload recorded by the bridge joins this app-side acceptance even
+    # though the bridge knew the real raster and the coordinator does not.
+    assert accepted.retained_bytes == 6_220_800
+
+
+def test_a_frame_of_a_cancelled_generation_is_dropped(frame_ledger) -> None:
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    first = harness.video_decoder.complete_next()
+    coordinator.accept_video_frame(first)
+    stale = harness.video_decoder.frame_for(
+        harness.video_decoder.requests[-1],
+        presentation_time=first.presentation_time,
+    )
+
+    coordinator.seek(Time(1, 1))
+    result = coordinator.accept_video_frame(stale)
+
+    dropped = _last_lifecycle(preview_frame_ledger(), PreviewFrameEvent.DROPPED)
+    assert dropped.reason == "generation"
+    assert dropped.identity.generation == stale.generation
+    assert all(frame.generation != stale.generation for frame in coordinator._video_frames)
+    assert result.frame is None or result.frame.generation == coordinator.state.generation
+
+
+def test_an_approximate_frame_cannot_enter_an_exact_demand(frame_ledger) -> None:
+    from dataclasses import replace as dataclass_replace
+
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    frame = dataclass_replace(harness.video_decoder.complete_next(), exact=False)
+
+    coordinator.accept_video_frame(frame)
+
+    dropped = _last_lifecycle(preview_frame_ledger(), PreviewFrameEvent.DROPPED)
+    assert dropped.reason == "approximate_demand"
+    assert coordinator._video_frames == []
+
+
+def test_a_new_generation_releases_the_previous_frames(frame_ledger) -> None:
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    frame = harness.video_decoder.complete_next()
+    _seed_frame_bytes(frame, 6_220_800)
+    coordinator.accept_video_frame(frame)
+    assert coordinator._video_frames
+
+    coordinator.seek(Time(2, 1))
+
+    released = _last_lifecycle(preview_frame_ledger(), PreviewFrameEvent.RELEASED)
+    assert released.reason == "cancelled_generation"
+    assert released.retained_frames == 1
+    assert released.retained_bytes == 6_220_800
+    assert coordinator._video_frames == []
+
+
+def test_closing_releases_every_buffered_frame(frame_ledger) -> None:
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    scenario = make_composite_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video-unlinked",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.play()
+    frame = harness.video_decoder.complete_next()
+    _seed_frame_bytes(frame, 6_220_800)
+    coordinator.accept_video_frame(frame)
+
+    state = coordinator.close()
+
+    assert state.playback_status is PlaybackStatus.CLOSED
+    released = _last_lifecycle(preview_frame_ledger(), PreviewFrameEvent.RELEASED)
+    assert released.reason == "close"
+    assert released.retained_frames == 1
+    assert released.retained_bytes == 6_220_800
+    assert coordinator._video_frames == []
+    assert state.frame is None
+
+
+def test_a_newer_delivery_replaces_the_same_time_and_tier(frame_ledger) -> None:
+    from dataclasses import replace as dataclass_replace
+
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    first = harness.video_decoder.complete_next()
+    coordinator.accept_video_frame(first)
+    newer = dataclass_replace(first, label="newer delivery of the same frame")
+
+    coordinator.accept_video_frame(newer)
+
+    events = _events(preview_frame_ledger())
+    assert ("replaced", "same_time_tier") in events
+    assert coordinator.state.frame == newer
+
+
+def test_a_frame_behind_the_hard_sync_budget_is_dropped(frame_ledger) -> None:
+    from movix.app import PreviewFrameEvent, preview_frame_ledger
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.seek(Time(3, 1))
+    request = harness.video_decoder.requests[-1]
+    late = harness.video_decoder.frame_for(
+        request,
+        presentation_time=Time.zero(),
+    )
+
+    coordinator.accept_video_frame(late)
+
+    dropped = _last_lifecycle(preview_frame_ledger(), PreviewFrameEvent.DROPPED)
+    assert dropped.reason == "beyond_hard_sync"
+    assert dropped.identity.presentation_seconds == Fraction(0)
+    assert coordinator._video_frames == []
+
+
+def test_repeated_seeks_keep_the_frame_buffer_bounded(frame_ledger) -> None:
+    from movix.app import (
+        PreviewFrameEvent,
+        PreviewFrameLifecycleRecord,
+        preview_frame_ledger,
+    )
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    for index in range(12):
+        coordinator.seek(Time(index, 4))
+        frame = harness.video_decoder.complete_next()
+        _seed_frame_bytes(frame, 1_555_200)
+        coordinator.accept_video_frame(frame)
+        assert (
+            len(coordinator._video_frames)
+            <= AVPreviewCoordinator._MAX_BUFFERED_VIDEO_FRAMES
+        )
+
+    snapshot = preview_frame_ledger().snapshot(reset=False)
+    accepted = [
+        record
+        for record in snapshot.records
+        if isinstance(record, PreviewFrameLifecycleRecord)
+        and record.event is PreviewFrameEvent.ACCEPTED
+    ]
+    assert accepted
+    assert max(record.retained_bytes for record in accepted) <= (
+        AVPreviewCoordinator._MAX_BUFFERED_VIDEO_FRAMES * 1_555_200
+    )

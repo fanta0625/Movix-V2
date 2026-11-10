@@ -53,6 +53,11 @@ from .preview_audio import (
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
 )
+from .preview_frame_ledger import (
+    PreviewFrameEvent,
+    PreviewFrameIdentity,
+    preview_frame_ledger,
+)
 from .proxy_feedback import ProxyPlaybackSample
 from .runtime_decode_source import DecodeSourceKind
 from .preview_quality import (
@@ -128,6 +133,28 @@ def _quality_frame_key(frame) -> tuple[int, str, Time, Fraction]:
         frame.clip_id,
         frame.presentation_time,
         frame.raster_scale,
+    )
+
+
+def _frame_ledger_identity(frame: AVPreviewFrame) -> PreviewFrameIdentity:
+    """Name one accepted-side frame for the frame-ownership ledger.
+
+    The coordinator knows the frame's Program identity and raster tier but not
+    the delivered raster, the delivery serial or the physical decode source;
+    those are recorded by the Qt bridge that resolves them, and the raster
+    dimensions stay ``1`` here because :attr:`PreviewFrameIdentity.key` joins
+    the two recording sites on generation, contribution, Program time and tier
+    only. A copy recorded on the decode worker and the acceptance recorded here
+    therefore name the same frame without inventing a raster it did not see.
+    """
+
+    return PreviewFrameIdentity(
+        generation=frame.generation,
+        clip_id=frame.clip_id,
+        presentation_seconds=frame.presentation_time.to_fraction(),
+        raster_scale=frame.raster_scale,
+        raster_width=1,
+        raster_height=1,
     )
 
 
@@ -1029,7 +1056,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
-        self._video_frames.clear()
+        self._release_video_frames("refresh")
         self._video_request_pending = None
         self._video_request_merged = False
         self._video_lookahead_request = ()
@@ -1220,10 +1247,61 @@ class AVPreviewCoordinator:
                 self._maybe_start_monotonic()
         return self._state
 
+    def _superseded_at_same_time_and_tier(self, frame: AVPreviewFrame) -> bool:
+        """True when this delivery replaces a buffered frame of the same facts."""
+
+        if not preview_frame_ledger().enabled:
+            return False
+        return any(
+            value.presentation_time == frame.presentation_time
+            and value.raster_scale == frame.raster_scale
+            for value in self._video_frames
+        )
+
+    def _retained_video_bytes(self) -> int:
+        """Delivered payload bytes the coordinator's frame buffer still holds."""
+
+        ledger = preview_frame_ledger()
+        if not ledger.enabled:
+            return 0
+        return ledger.retained_bytes(
+            tuple(
+                _frame_ledger_identity(value) for value in self._video_frames
+            )
+        )
+
+    def _release_video_frames(self, reason: str) -> None:
+        """Drop every buffered frame and record the release for the ledger."""
+
+        ledger = preview_frame_ledger()
+        if ledger.enabled and self._video_frames:
+            ledger.record_frame(
+                event=PreviewFrameEvent.RELEASED,
+                reason=reason,
+                retained_frames=len(self._video_frames),
+                retained_bytes=self._retained_video_bytes(),
+            )
+        self._video_frames.clear()
+
     def accept_video_frame(self, frame: AVPreviewFrame) -> AVPreviewState:
         if not isinstance(frame, AVPreviewFrame):
             raise TypeError("frame must be an AVPreviewFrame")
+        ledger = preview_frame_ledger()
+        identity = (
+            _frame_ledger_identity(frame) if ledger.enabled else None
+        )
         if self._closing or self._closed or frame.generation != self._generation:
+            ledger.record_frame(
+                event=PreviewFrameEvent.DROPPED,
+                identity=identity,
+                reason=(
+                    "closed"
+                    if self._closing or self._closed
+                    else "generation"
+                ),
+                retained_frames=len(self._video_frames),
+                retained_bytes=self._retained_video_bytes(),
+            )
             return self._state
         if (
             not frame.exact
@@ -1233,7 +1311,25 @@ class AVPreviewCoordinator:
             # A temporary scrub picture can only ever answer a scrub demand; it
             # must not enter the buffer of an exact demand (release, pause,
             # step, discrete seek or playback).
+            ledger.record_frame(
+                event=PreviewFrameEvent.DROPPED,
+                identity=identity,
+                reason="approximate_demand",
+                retained_frames=len(self._video_frames),
+                retained_bytes=self._retained_video_bytes(),
+            )
             return self._state
+        if self._superseded_at_same_time_and_tier(frame):
+            # A newer delivery of the same Program time and raster tier really
+            # replaces the older copy; the superseded one is only kept until
+            # the selection drops it.
+            ledger.record_frame(
+                event=PreviewFrameEvent.REPLACED,
+                identity=identity,
+                reason="same_time_tier",
+                retained_frames=len(self._video_frames),
+                retained_bytes=self._retained_video_bytes(),
+            )
         if frame not in self._video_frames:
             self._video_frames.append(frame)
             self._video_arrival_serial += 1
@@ -1260,6 +1356,12 @@ class AVPreviewCoordinator:
                 self._observe_preview_decode(frame, latency)
         self._select_video_frame()
         self._video_request_merged = False
+        ledger.record_frame(
+            event=PreviewFrameEvent.ACCEPTED,
+            identity=identity,
+            retained_frames=len(self._video_frames),
+            retained_bytes=self._retained_video_bytes(),
+        )
         if self._state.playback_status is PlaybackStatus.BUFFERING:
             if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 self._maybe_start_audio()
@@ -1673,7 +1775,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
-        self._video_frames.clear()
+        self._release_video_frames("close")
         self._video_request_pending = None
         self._epoch_prepared = False
         self._state = AVPreviewState(
@@ -1766,7 +1868,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._device_supplied_frame = self._epoch_output_start
         self._meter_blocks.clear()
-        self._video_frames.clear()
+        self._release_video_frames("cancelled_generation")
         self._video_request_pending = None
         self._video_request_merged = False
         self._video_lookahead_request = ()
@@ -2395,7 +2497,7 @@ class AVPreviewCoordinator:
         duration = self.duration
         self._window_position = duration
         self._pending_audio_request = None
-        self._video_frames.clear()
+        self._release_video_frames("end_of_stream")
         self._state = replace(
             self._state,
             position=duration,
@@ -2902,11 +3004,31 @@ class AVPreviewCoordinator:
         # Frames strictly older than the selected one can never be selected
         # again, so only the current frame and its bounded lookahead remain.
         frame_time = frame.presentation_time.to_fraction()
+        dropped_by_trim: list[AVPreviewFrame] = []
+        if preview_frame_ledger().enabled:
+            dropped_by_trim = [
+                value
+                for value in self._video_frames
+                if value.presentation_time.to_fraction() < frame_time
+            ]
         self._video_frames = [
             value
             for value in self._video_frames
             if value.presentation_time.to_fraction() >= frame_time
         ]
+        if dropped_by_trim:
+            ledger = preview_frame_ledger()
+            ledger.record_frame(
+                event=PreviewFrameEvent.RELEASED,
+                reason="buffer_trim",
+                retained_frames=len(dropped_by_trim),
+                retained_bytes=ledger.retained_bytes(
+                    tuple(
+                        _frame_ledger_identity(value)
+                        for value in dropped_by_trim
+                    )
+                ),
+            )
         # The frame already being displayed is the stable frame.  Its age
         # crossing the soft tolerance while the successor demand is still in
         # flight is not a late delivery: retaining it is the Product's
@@ -2920,6 +3042,14 @@ class AVPreviewCoordinator:
         lag = self._state.position - frame.presentation_time
         if lag > self._hard_sync_threshold and not retained:
             self._video_frames.remove(frame)
+            ledger = preview_frame_ledger()
+            ledger.record_frame(
+                event=PreviewFrameEvent.DROPPED,
+                identity=_frame_ledger_identity(frame),
+                reason="beyond_hard_sync",
+                retained_frames=len(self._video_frames),
+                retained_bytes=self._retained_video_bytes(),
+            )
             self._state = replace(
                 self._state,
                 visual_status=VisualStatus.LOADING,
@@ -3009,7 +3139,7 @@ class AVPreviewCoordinator:
         if self._video_stall_reported:
             return
         self._video_stall_reported = True
-        self._video_frames = []
+        self._release_video_frames("stall")
         self._video_selection_key = None
         self._visual_lag_anchor = None
         self._state = replace(
@@ -3039,7 +3169,7 @@ class AVPreviewCoordinator:
             self._video_stall_since = None
             self._video_stall_reported = False
             return self._rebuffer_from_current("hard_video_rebuffer")
-        self._video_frames.clear()
+        self._release_video_frames("hard_wait")
         self._video_selection_key = None
         self._visual_lag_anchor = None
         self._video_stall_since = None

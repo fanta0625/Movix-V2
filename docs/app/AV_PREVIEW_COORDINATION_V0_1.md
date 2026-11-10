@@ -1717,3 +1717,111 @@ bridge 的 request 身份、解码来源 epoch 与交互 lease 都以 `_MAX_RETA
   仍必须由原始媒体回答，首帧成本与素材 GOP 结构成正比；该事实现在由 provenance、
   `fallback_reason` 与 `video_decode_original_fallback` 诊断码直接可见，产品是否需要在
   该窗口给出显式“代理生成中”提示属于 Product 决定，不在本节范围内。
+
+## 37. Accepted后继：帧所有权与内存复制账本（2026-11-13 交付）
+
+本节拥有 Preview 帧路径的**帧所有权与复制记账边界**：哪些阶段复制像素、以什么身份
+被记账、owner 在什么时序释放，以及跨语言/跨 Qt 存储的缓冲区生命周期不变量。像素语义、
+generation/serial/stale/exact 接受权仍由上文各节拥有；本节的账本只观察，不参与接受。
+
+### 37.1 唯一 owner 与开关
+
+- `movix.app.preview_frame_ledger` 是应用级唯一账本 owner，导出 `PreviewFrameLedger`、
+  `PreviewFrameIdentity`、`PreviewFrameStage`、`PreviewFrameEvent`、
+  `PreviewFrameCopyRecord`、`PreviewFrameLifecycleRecord`、`PreviewFrameStageTotal`、
+  `PreviewFrameLedgerSnapshot`、`preview_frame_ledger()`、
+  `enable_preview_frame_ledger()`、`disable_preview_frame_ledger()`。
+- 默认**关闭**。关闭时每个记录入口先看开关并直接返回，`start()` 返回 `None`、
+  `elapsed(None)` 返回 `0`，pixmap 转换与缩放走原有语句、不构造任何记录结构；唯一额外
+  工作是交付侧每帧一次的身份值（微秒级，不改变像素、时序或接受权）。账本从不读媒体文件、
+  从不新增 decoder/renderer/clock/scheduler，也从不进入 Project/history/dirty/revision。
+- 记录有界：最近 512 条记录（`max_records`）、最近 512 个帧的交付字节量
+  （`max_frame_bytes`），并按窗口 drain（`snapshot(reset=True)`）。长会话不会累积。
+- 记录入口同时被解码 worker（native → Python 交付）与 GUI 线程（pixmap、paint、接受）
+  调用，内部用一把锁串行化；同一帧的复制只记一次。
+
+### 37.2 阶段语义（哪些是复制、哪些不是）
+
+| `PreviewFrameStage` | 语义 | 是否分配像素 |
+| --- | --- | --- |
+| `NATIVE_DELIVERY` | native 合成栅格成为 Python 交付缓冲（`PyByteArray`） | 是，`width*height*3` |
+| `OVERLAY_RASTER` | 共享 graphics/caption 阶段返回了新的整幅栅格 | 是 |
+| `QIMAGE_WRAP` | `QImage` 直接读交付缓冲 | 否，**必须记为 0 字节** |
+| `QPIXMAP_CONVERSION` | `QPixmap.fromImage`（含 RGB24 → ARGB32_Premultiplied 转换） | 是 |
+| `DISPLAY_SCALE` | 平滑重采样到监视器画布物理像素 | 是 |
+| `CANVAS_PAINT` | 监视器 `paintEvent` 绘制（平台后备存储内部实现） | 只记时间 |
+
+“零字节阶段”是本节的核心表达方式：`QIMAGE_WRAP` 记为 0 字节，才让“QImage 复用交付缓冲”
+成为一次**测量**而不是一句注释；未发生的阶段在审计工具里是 `measured: false`（未知），
+绝不折算成“免费”。
+
+### 37.3 身份规则
+
+- `PreviewFrameIdentity` 由帧自身事实构成：generation、contribution（`clip_id`）、
+  精确 Program 时间、`raster_scale`、交付栅格宽高，另带交付 serial 与物理解码来源
+  （`original` / `proxy` / 组合）。**不使用 Python `id`，不使用裸内存地址**。
+- 交付缓冲由账本铸造单调递增 `buffer_token`；`QImage`/`QPixmap` 存储用 Qt 文档化的
+  `cacheKey()`。两者都只在该存储存活期间有效，且都不暴露地址给产品逻辑或缓存 key。
+- 跨站点 join 用 `PreviewFrameIdentity.key`（generation/contribution/Program 时间/档位）：
+  解码 worker 记录时知道真实栅格与 serial，协调器记录时不知道，两者仍能对上同一帧，
+  且另一档位、另一时刻或另一代次的帧永远不会被错误合并。
+
+### 37.4 生命周期事件与保留量
+
+| 事件 | 触发点 | `reason` |
+| --- | --- | --- |
+| `accepted` | `AVPreviewCoordinator.accept_video_frame` 接受后 | 空 |
+| `dropped` | 代次不符 / 精确 demand 拒绝临时画面 / 落后硬同步预算 | `generation`、`closed`、`approximate_demand`、`beyond_hard_sync` |
+| `replaced` | 同一 Program 时间与同档位已有缓冲帧时又到达新交付 | `same_time_tier` |
+| `released` | 缓冲清理点（刷新、新代次、EOS、stall、硬等待、close、缓冲裁剪） | `refresh`、`cancelled_generation`、`end_of_stream`、`stall`、`hard_wait`、`close`、`buffer_trim` |
+
+每个事件带 `retained_frames` 与 `retained_bytes`（协调器缓冲当前仍持有的交付字节量，
+按 37.3 的 key 查得）。监视器自己的保留量由 `record_retention(owner, bytes)` 投影，
+owner 为 `panel_source_pixmap`、`panel_scaled_pixmap`；释放像素缓存的唯一位置
+（`_reset_preview_pixmap_cache`）写 0，因此“已释放”是可断言的证据而不是数字变小。
+
+### 37.5 所有权不变量
+
+1. **显示期间有效**：一次交付的 `QImage` 只读该次交付的缓冲；`QtAVPreviewFrame.raster`
+   与图像同寿命，PySide6 也保留该缓冲对象的引用（2026-11-13 实测：帧对象被丢弃后
+   图像仍读到同一缓冲内容）。
+2. **不可写**：产品从不写交付缓冲；唯一允许的写入是测试里证明“共享”的变异探针。
+3. **不跨界**：不同交付（另一 generation、另一档位、另一物理解码来源）永不共享像素缓冲；
+   原始与代理即使回答同一 Program 时刻，也是两次交付、两个缓冲。
+4. **过期即释放**：`dropped`/`released` 后协调器缓冲不再持有该帧，`close` 后
+   `_video_frames` 为空且保留量为 0。
+5. **Export 不读 Preview 缓冲**：`movix.export` 不导入账本、不引用 `QtAVPreviewFrame`，
+   导出只从 Asset/plan 读取原始媒体。
+6. **不改变接受权**：账本不参与 generation、serial、stale、exact、revision 判定，也不
+   改变面板显示顺序；关闭账本后所有可观察行为逐值相同。
+
+### 37.6 记录点（产品代码）
+
+| 位置 | 记录 |
+| --- | --- |
+| `real_media._build_qt_frame` | `NATIVE_DELIVERY`、`OVERLAY_RASTER`（graphics/caption 各一次）、`QIMAGE_WRAP` |
+| `real_media.build_program_canvas_frame` | 无视频层 Program 帧的 `NATIVE_DELIVERY` + `QIMAGE_WRAP` |
+| `preview_panel._create_preview_source_pixmap` / `_scale_preview_pixmap` | `QPIXMAP_CONVERSION`、`DISPLAY_SCALE` 与两个 pixmap 保留量 |
+| `preview_panel._reset_preview_pixmap_cache` | 两个 pixmap 保留量归零 |
+| `preview_panel._PreviewCanvasLabel.paintEvent` | `CANVAS_PAINT` 耗时 |
+| `av_preview.AVPreviewCoordinator` | `accepted`/`dropped`/`replaced`/`released` 及其保留量 |
+
+`_PreviewCanvasLabel.set_canvas_pixmap(pixmap, identity=...)` 只携带“这些像素属于哪一帧”，
+不改变绘制路径、布局或像素。
+
+### 37.7 证据
+
+- 账本自身（有界、默认关闭、窗口 drain、身份 join、线程安全、拒绝不诚实输入）：
+  `tests/app/test_preview_frame_ledger.py`。
+- 协调器生命周期事件与保留量：
+  `tests/app/test_av_preview_coordinator.py` 的 Frame-ownership ledger 段（接受、代次丢弃、
+  临时画面拒绝、新代次释放、close 释放、同刻同档替换、硬同步丢弃、反复 seek 有界缓冲）。
+- 真实 Qt 路径的所有权与零复制证明、档位/窗口几何、
+  close 释放与 Export 边界：`tests/ui/test_qt_preview_frame_ownership.py`。
+- 审计工具与其纯聚合逻辑：`tests/tools/preview_frame_copy_audit/`、
+  `tests/tools/test_preview_frame_copy_audit.py`。
+- 负向验证（同一代码态）：把 `_build_qt_frame` 的 `QImage` 改成 `.copy()` 后
+  “QImage 就地复用交付缓冲”与“帧对象丢弃后像素仍有效”两条用例失败；把
+  `_release_video_frames` 改成不清空后，close/新代次/硬同步共 4 条用例失败。
+- 证据边界：以上为 offscreen 正式 Workspace 组合与真实算子/解码；物理 present、DPI/RHI、
+  GPU 与声音仍按本文既有规则处理，账本不提供这些证据。

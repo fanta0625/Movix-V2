@@ -44,9 +44,12 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
     PreviewDecodeSource,
+    PreviewFrameIdentity,
+    PreviewFrameStage,
     RuntimeDecodeBinding,
     RuntimeDecodeSourceResolver,
     preview_display_raster_size,
+    preview_frame_ledger,
 )
 from movix.media import (
     CaptionPaint,
@@ -1994,6 +1997,35 @@ def _resolve_decode_source(
         return None
 
 
+def _frame_identity(
+    request: PreviewRequest,
+    delivery: object,
+    decode_sources: tuple[PreviewDecodeSource, ...],
+) -> PreviewFrameIdentity:
+    """Name one delivered frame by its own facts, for the ownership ledger.
+
+    The identity never contains a Python ``id`` or a memory address: the
+    delivery serial comes from the executor, the raster from the delivered
+    payload and the decode-source kind from the resolved physical sources of
+    this delivery. The ledger uses it to join a copy measured on the decode
+    worker with the acceptance event measured on the GUI thread.
+    """
+
+    kinds = "+".join(
+        sorted({str(source.kind.value) for source in decode_sources})
+    )
+    return PreviewFrameIdentity(
+        generation=request.generation,
+        clip_id=request.clip_id,
+        presentation_seconds=request.timeline_time.to_fraction(),
+        raster_scale=request.raster_scale,
+        raster_width=int(delivery.width),
+        raster_height=int(delivery.height),
+        serial=int(getattr(delivery, "serial", 0) or 0),
+        decode_source_kind=kinds,
+    )
+
+
 def _build_qt_frame(
     request: PreviewRequest,
     delivery: object,
@@ -2012,11 +2044,14 @@ def _build_qt_frame(
     graphics_record = None if graphics_layer is None else graphics_layer[1]
     graphics_paint = None if graphics_layer is None else graphics_layer[0]
     graphics_payload: bytes | None = None
+    ledger = preview_frame_ledger()
+    identity = _frame_identity(request, delivery, decode_sources)
     if graphics_paint is not None:
         canvas = request.canvas
         # Overlays are painted exactly once, at the raster this tier delivers.
         width, height = delivery.width, delivery.height
         try:
+            started = ledger.start()
             base = _tight_rgb24(
                 delivery.payload,
                 width,
@@ -2028,6 +2063,12 @@ def _build_qt_frame(
                 canvas,
                 graphics_paint,
                 (width, height),
+            )
+            ledger.record_copy(
+                stage=PreviewFrameStage.OVERLAY_RASTER,
+                identity=identity,
+                byte_count=len(graphics_payload),
+                nanos=ledger.elapsed(started),
             )
         except Exception:
             graphics_record = QtPreviewGraphicsPaint(
@@ -2045,6 +2086,12 @@ def _build_qt_frame(
         payload=graphics_payload,
     )
     painted = None if caption is None else caption[0]
+    if painted is not None:
+        ledger.record_copy(
+            stage=PreviewFrameStage.OVERLAY_RASTER,
+            identity=identity,
+            byte_count=len(painted),
+        )
     # The accepted frame raster is the composited Program raster after every
     # shared overlay stage: Title/Graphics first (in Track order) and then the
     # main Caption Track. When no caption is visible the graphics raster *is*
@@ -2053,7 +2100,14 @@ def _build_qt_frame(
     if overlay is None:
         # The native delivery hands over a mutable transfer buffer; the image
         # wraps it directly and the accepted frame below keeps it alive.
+        started = ledger.start()
         raster = delivery.payload_array
+        buffer_token = ledger.record_copy(
+            stage=PreviewFrameStage.NATIVE_DELIVERY,
+            identity=identity,
+            byte_count=len(raster),
+            nanos=ledger.elapsed(started),
+        )
         image = QImage(
             raster,
             delivery.width,
@@ -2066,6 +2120,11 @@ def _build_qt_frame(
         # cue composited on top; Qt only displays what the native stage
         # produced and never owns caption pixels.
         raster = overlay
+        buffer_token = ledger.record_copy(
+            stage=PreviewFrameStage.NATIVE_DELIVERY,
+            identity=identity,
+            byte_count=len(overlay),
+        )
         image = QImage(
             overlay,
             delivery.width,
@@ -2073,6 +2132,15 @@ def _build_qt_frame(
             delivery.width * 3,
             QImage.Format.Format_RGB888,
         )
+    # The image reads the delivered pixels in place; recording the wrap with
+    # zero bytes is what makes that a measured fact instead of an assumption.
+    ledger.record_copy(
+        stage=PreviewFrameStage.QIMAGE_WRAP,
+        identity=identity,
+        byte_count=0,
+        buffer_token=buffer_token,
+        storage_key=int(image.cacheKey()),
+    )
     if image.isNull():
         raise _MediaDecodeError(
             "media_image_conversion_failed",
@@ -2567,6 +2635,27 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
         graphics_layer = None
     graphics_record = None if graphics_layer is None else graphics_layer[1]
     graphics_paint = None if graphics_layer is None else graphics_layer[0]
+    ledger = preview_frame_ledger()
+    identity = PreviewFrameIdentity(
+        generation=request.generation,
+        clip_id=request.presentation_id,
+        presentation_seconds=request.timeline_time.to_fraction(),
+        raster_scale=request.raster_scale,
+        raster_width=width,
+        raster_height=height,
+    )
+
+    final_token = 0
+
+    def record(stage: PreviewFrameStage, payload: object) -> int:
+        nonlocal final_token
+        final_token = ledger.record_copy(
+            stage=stage,
+            identity=identity,
+            byte_count=len(payload),
+        )
+        return final_token
+
     if graphics_paint is not None:
         try:
             payload = compose_program_canvas_layers(
@@ -2574,12 +2663,14 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
                 (),
                 raster_scale=request.raster_scale,
             )
+            record(PreviewFrameStage.NATIVE_DELIVERY, payload)
             payload = _paint_graphics_on_raster(
                 payload,
                 canvas,
                 graphics_paint,
                 (width, height),
             )
+            record(PreviewFrameStage.OVERLAY_RASTER, payload)
         except MediaError:
             graphics_record = QtPreviewGraphicsPaint(
                 object_ids=graphics_record.object_ids,
@@ -2595,12 +2686,14 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
                 (),
                 raster_scale=request.raster_scale,
             )
+            record(PreviewFrameStage.NATIVE_DELIVERY, payload)
     else:
         payload = compose_program_canvas_layers(
             canvas,
             (),
             raster_scale=request.raster_scale,
         )
+        record(PreviewFrameStage.NATIVE_DELIVERY, payload)
     if caption is not None:
         paint, caption_record = _prepare_caption_paint(caption)
         if paint is not None:
@@ -2614,12 +2707,23 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
                 paint,
                 raster_size=(width, height),
             )
+            record(PreviewFrameStage.OVERLAY_RASTER, payload)
+    # The canvas frame arrives as a native-produced raster; the shared
+    # graphics/caption stages each returned a new one on top of it, and the
+    # QImage below reads the last of them in place.
     image = QImage(
         payload,
         width,
         height,
         width * 3,
         QImage.Format.Format_RGB888,
+    )
+    ledger.record_copy(
+        stage=PreviewFrameStage.QIMAGE_WRAP,
+        identity=identity,
+        byte_count=0,
+        buffer_token=final_token,
+        storage_key=int(image.cacheKey()),
     )
     if image.isNull():
         raise _MediaDecodeError(
