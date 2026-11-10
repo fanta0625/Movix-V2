@@ -720,6 +720,17 @@ Program Canvas、Clip 几何与时间始终是工程真相；预览档位只改�
 - **显示耗时不随档位单调下降（实测）**：同一监视器几何下，把已交付栅格放大到画布物理尺寸同样要付出平滑缩放成本，且源栅格越小、放大倍数越大。同机 1485×836 物理像素实测：`完整`（1920×1080 源）源图+缩放 p50 约 2.06 ms、`1/4`（480×270 源）约 3.39 ms。因此自动策略必须按实测总成本判定，不能假设“降档一定更轻”。
 - **测试入口**：`tests/app/test_preview_quality.py`（纯策略与阈值：headroom 三态、显示耗时配对、`discard_pending_delivery` 只结束待配对交付、几何升高不绕过升档资格、有界往返）、`tests/app/test_av_preview_quality.py`（身份、迟到拒绝、暂停补交、暂停交互窗口的唤醒语义、显示耗时的完整帧身份（generation/clip/Program 时间/档位）配对、旧帧与重复报告不消耗新帧槽、未配对交付仍由 `tick` 提交、generation 不连续时旧待配对交付既不被旧报告完成也不被 `tick` 提交、几何隔离与 close）、`tests/media/test_program_canvas_preview_scale.py` 与 native `compositor`/`executor`/`session` 单测（逐项投影）、`tests/ui/test_qt_preview.py`（面板单帧显示耗时报告与身份、几何重绘不重报）、`tests/ui/test_qt_preview_quality_semantic.py`（真实 Workspace、zh_CN、暂停连续 seek 的自动降档与稳定回清晰、真实 monitor zoom 反馈与返回 Fit、真实窗口几何只抬升上限而不抬升档位、显示耗时经真实运行时到达策略、零 Project 副作用）、`tests/ui/test_qt_preview_caption_black_gap.py`（无视频层画布帧的切档与自动回升、迟到低档拒绝）。
 
+### 7.6 物理解码源与逻辑源栅格（代理几何等价，2026-11-10 交付）
+
+Preview 的**物理解码源**可以是已验证代理（owner `movix.app.runtime_decode_source`）。代理栅格规则是对显示尺寸做一次等比 fit、再按编码对齐向下取整，因此代理 coded raster 通常小于原始 coded raster，且**两轴比例可以略有不同**。
+
+- **几何基准是准入的源显示栅格**（原始媒体 coded raster + Core `VideoDisplayTransform` + `source_pixel_aspect_ratio`）：显示矩形与中心、`ClipTransform.scale`/`rotation_degrees_cw`/`position` 的语义、`BlurEffectParams.radius` 的“源显示像素”单位、crop/mask/key 的归一化坐标都定义在它上面。物理解码源只决定**从哪里采样**，不得改变显示几何。
+- **跑代理时的唯一补偿**：native 层携带可选的准入逻辑栅格（demand 上的 `source_logical_width_pixels` / `source_logical_height_pixels`，仅当实际解码栅格与准入栅格不同时设置）。执行器按准入栅格（乘当前 preview 的 `S`）确定显示矩形，并按**每轴各自**的 `实际栅格 / 逻辑栅格` 比例把显示坐标映射到实际栅格；不得用单一宽度比例代替（编码对齐造成的两轴差异必须保留）。
+- **源显示像素量的同一比例**：`BlurEffectParams.radius` 的 `× S` 追加同一物理比例（两轴在编码对齐误差内同值，取均值）；sharpen 核足迹、crop/mask/key 的归一化参数、PAR、display transform、旋转/镜像与阶段顺序不变。
+- **无补偿时逐字节不变**：原始媒体解码、或代理恰好保持准入栅格时，逻辑栅格不设置，映射比例精确为 `1`，行为与既有实现逐字节相同。
+- **验收不看输出宽高**：同一 `ClipTransform` 下原始与代理必须占据**相同的画布矩形**（位置与内容边界逐轴一致，允许重采样像素差）；相同 `canvas` 输出尺寸不构成几何一致的证据。Export 始终使用原始媒体，因此该字段恒为 `None`。
+- **测试入口**：native `compositor` 单测（`smaller_decode_raster_keeps_the_program_display_rectangle`、`decode_raster_ratios_are_applied_per_axis`、`logical_raster_composes_with_display_rotation_and_source_par`、`blur_radius_follows_the_physical_decode_raster`）；`tests/ui/test_qt_preview_proxy_source.py`（真实缩小代理 + 真实 executor 的合成内容边界、demand 携带准入栅格、typed provenance）。
+
 ### 7.4 会话级 monitor parameter draft（2026-10-28 交付）
 
 Program Preview 允许显示尚未提交的参数草稿。唯一 owner 是 `movix.app.monitor_draft` 的

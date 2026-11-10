@@ -288,6 +288,19 @@ pub struct CompositorLayer {
     pub raster: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    /// Admitted logical source raster of this layer: the original media's coded
+    /// raster (Core display transform not yet applied), which is the raster the
+    /// Program's `ClipTransform`, effects and source-display coordinates are
+    /// defined on.  `None` means the decoded raster *is* that raster.
+    ///
+    /// A physical decode source that is smaller than the admitted raster (a
+    /// verified proxy) must not change Program geometry: the logical source
+    /// display rectangle is placed on the canvas exactly as the original would
+    /// be, and the smaller raster is only the sampling source of that
+    /// rectangle.  Without it, `transform.scale = 1` would show a proxy at the
+    /// proxy's pixel size instead of the source's Program display size.
+    pub logical_width: Option<u32>,
+    pub logical_height: Option<u32>,
     pub mirrored_horizontally: bool,
     pub display_rotation_degrees_cw: i64,
     pub source_pixel_aspect: Rational,
@@ -411,6 +424,11 @@ struct PreparedLayer<'a> {
     rgba: Option<Vec<u8>>,
     width: usize,
     height: usize,
+    /// Display units per *actual* raster pixel on each axis, i.e. the admitted
+    /// source pixel aspect composed with the logical-to-actual raster ratio of
+    /// the physical decode source.  Every sampling path divides the display
+    /// coordinate by these, so the raster lookup and the Program geometry stay
+    /// one computation.
     par_x: f64,
     par_y: f64,
     source_center_x: f64,
@@ -528,18 +546,6 @@ fn prepare_layer_scaled<'a>(
         ));
     }
     let quarter_turn = matches!(layer.display_rotation_degrees_cw, 90 | 270);
-    let (display_extent_w, display_extent_h) = if quarter_turn {
-        (display_width as f64, display_height as f64 * source_par)
-    } else {
-        (display_width as f64 * source_par, display_height as f64)
-    };
-    let (par_x, par_y) = if quarter_turn {
-        (1.0, source_par)
-    } else {
-        (source_par, 1.0)
-    };
-    let source_center_x = display_extent_w / 2.0;
-    let source_center_y = display_extent_h / 2.0;
     // The preview raster scale shrinks the whole render pipeline uniformly:
     // the canvas extent, the Clip position on that canvas and the decoded
     // source raster are all scaled by the same exact factor, so a normalized
@@ -551,6 +557,62 @@ fn prepare_layer_scaled<'a>(
             "Preview raster scale must be finite and positive",
         ));
     }
+    // The display rectangle is defined by the *logical* source raster, i.e. the
+    // admitted raster of the Program source at this preview tier. When the
+    // physical decode source is smaller (a proxy), only the sampling raster
+    // shrinks: the rectangle, its centre, the Clip scale and the Clip position
+    // keep exactly the geometry the original media would produce.
+    let (logical_display_w, logical_display_h) = match (
+        layer.logical_width,
+        layer.logical_height,
+    ) {
+        (Some(logical_width), Some(logical_height)) => {
+            if logical_width == 0 || logical_height == 0 {
+                return Err(compositor_error(
+                    "Logical source raster must be non-empty",
+                ));
+            }
+            let (width, height) = (
+                logical_width as f64 * scale_factor,
+                logical_height as f64 * scale_factor,
+            );
+            if quarter_turn {
+                (height, width)
+            } else {
+                (width, height)
+            }
+        }
+        (None, None) => (display_width as f64, display_height as f64),
+        _ => {
+            return Err(compositor_error(
+                "Logical source raster requires both a width and a height",
+            ))
+        }
+    };
+    let (display_extent_w, display_extent_h) = if quarter_turn {
+        (logical_display_w, logical_display_h * source_par)
+    } else {
+        (logical_display_w * source_par, logical_display_h)
+    };
+    // One display unit per actual raster pixel: the source pixel aspect plus the
+    // logical-to-actual raster ratio. With no compensation this is exactly the
+    // admitted pixel aspect, so the byte-exact original path is unchanged.
+    let par_x = display_extent_w / display_width as f64;
+    let par_y = display_extent_h / display_height as f64;
+    if !par_x.is_finite() || par_x <= 0.0 || !par_y.is_finite() || par_y <= 0.0 {
+        return Err(compositor_error(
+            "Logical source raster must keep a positive display extent",
+        ));
+    }
+    // A source-display-pixel quantity (the blur radius) follows the uniform
+    // physical scale of the decode source: its two axes carry the same proxy
+    // scale up to the encoder's per-axis raster alignment, so their mean is the
+    // physical pixels per logical source display pixel.
+    let source_raster_ratio = (display_width as f64 / logical_display_w
+        + display_height as f64 / logical_display_h)
+        / 2.0;
+    let source_center_x = display_extent_w / 2.0;
+    let source_center_y = display_extent_h / 2.0;
     let position_x = rational_to_f64(layer.position_x) * scale_factor;
     let position_y = rational_to_f64(layer.position_y) * scale_factor;
     let scale = rational_to_f64(layer.scale);
@@ -596,7 +658,7 @@ fn prepare_layer_scaled<'a>(
             display_width,
             display_height,
             &layer.effects,
-            scale_factor,
+            scale_factor * source_raster_ratio,
             cancel,
         )?)
     };
@@ -2387,6 +2449,8 @@ mod tests {
             raster,
             width,
             height,
+            logical_width: None,
+            logical_height: None,
             mirrored_horizontally: false,
             display_rotation_degrees_cw: 0,
             source_pixel_aspect: one(),
@@ -3235,6 +3299,8 @@ mod tests {
             raster: vec![0, 0, 0, 255, 255, 255],
             width: 1,
             height: 2,
+            logical_width: None,
+            logical_height: None,
             mirrored_horizontally: false,
             display_rotation_degrees_cw: 90,
             source_pixel_aspect: one(),
@@ -3351,6 +3417,8 @@ mod tests {
             raster: vec![0, 0, 0, 255, 255, 255],
             width: 1,
             height: 2,
+            logical_width: None,
+            logical_height: None,
             mirrored_horizontally: false,
             display_rotation_degrees_cw: 90,
             source_pixel_aspect: Rational::new(2, 1),
@@ -3713,6 +3781,147 @@ mod tests {
         assert!(
             (half_width as f64 - expected).abs() <= 1.0,
             "full {full_width} / half {half_width}"
+        );
+    }
+
+    /// Inclusive bounding box of the pixels that differ from the canvas
+    /// background, so a test can assert the *area the picture occupies* instead
+    /// of only the output raster size.
+    fn content_bbox(
+        output: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let mut bounds: Option<(u32, u32, u32, u32)> = None;
+        for y in 0..height {
+            for x in 0..width {
+                let index = ((y * width + x) * 3) as usize;
+                if output[index] == 0 && output[index + 1] == 0 && output[index + 2] == 0 {
+                    continue;
+                }
+                bounds = match bounds {
+                    None => Some((x, y, x, y)),
+                    Some((min_x, min_y, max_x, max_y)) => Some((
+                        min_x.min(x),
+                        min_y.min(y),
+                        max_x.max(x),
+                        max_y.max(y),
+                    )),
+                };
+            }
+        }
+        bounds
+    }
+
+    fn compensated_proxy_layer(
+        logical_width: u32,
+        logical_height: u32,
+        width: u32,
+        height: u32,
+        rgb: [u8; 3],
+    ) -> CompositorLayer {
+        let mut layer = identity_layer(solid(width, height, rgb), width, height);
+        layer.logical_width = Some(logical_width);
+        layer.logical_height = Some(logical_height);
+        layer
+    }
+
+    #[test]
+    fn smaller_decode_raster_keeps_the_program_display_rectangle() {
+        // The Program places a 24x12 source on a 24x12 canvas at scale 1. A
+        // verified proxy of the same media decodes at 8x4; its admitted logical
+        // raster is still 24x12, so the picture must occupy the same rectangle
+        // and not the proxy's own pixel size in the canvas centre.
+        let original = identity_layer(solid(24, 12, [200, 40, 60]), 24, 12);
+        let proxy = compensated_proxy_layer(24, 12, 8, 4, [200, 40, 60]);
+        let original_out =
+            compose_canvas_layers(24, 12, one(), &[original], &never_cancel())
+                .expect("original compose");
+        let proxy_out = compose_canvas_layers(24, 12, one(), &[proxy.clone()], &never_cancel())
+            .expect("proxy compose");
+        assert_eq!(content_bbox(&original_out, 24, 12), Some((0, 0, 23, 11)));
+        assert_eq!(content_bbox(&proxy_out, 24, 12), Some((0, 0, 23, 11)));
+        // Interior pixels are the same colour: the proxy is resampled, not
+        // shrunk or brightened.
+        let centre = ((6 * 24) + 12) * 3;
+        for channel in 0..3 {
+            let original_value = original_out[centre + channel] as i32;
+            let proxy_value = proxy_out[centre + channel] as i32;
+            assert!(
+                (original_value - proxy_value).abs() <= 2,
+                "channel {channel}: {original_value} vs {proxy_value}"
+            );
+        }
+        // Without the admitted logical raster the same proxy really would be
+        // drawn at its own raster size in the canvas centre: this is the defect
+        // the compensation exists for, so the assertion above stays load-bearing.
+        let mut uncompensated = proxy;
+        uncompensated.logical_width = None;
+        uncompensated.logical_height = None;
+        let uncompensated_out =
+            compose_canvas_layers(24, 12, one(), &[uncompensated], &never_cancel())
+                .expect("uncompensated compose");
+        assert_eq!(
+            content_bbox(&uncompensated_out, 24, 12),
+            Some((8, 4, 15, 7))
+        );
+    }
+
+    #[test]
+    fn decode_raster_ratios_are_applied_per_axis() {
+        // The proxy raster rule fits one uniform scale and then floors each axis
+        // to the encoder alignment, so the two axes need not carry the same
+        // integer ratio. Compensating with one width ratio would leave the other
+        // axis short.
+        let original = identity_layer(solid(24, 12, [90, 160, 210]), 24, 12);
+        let proxy = compensated_proxy_layer(24, 12, 7, 5, [90, 160, 210]);
+        let original_out =
+            compose_canvas_layers(24, 12, one(), &[original], &never_cancel())
+                .expect("original compose");
+        let proxy_out = compose_canvas_layers(24, 12, one(), &[proxy], &never_cancel())
+            .expect("proxy compose");
+        assert_eq!(content_bbox(&original_out, 24, 12), Some((0, 0, 23, 11)));
+        assert_eq!(content_bbox(&proxy_out, 24, 12), Some((0, 0, 23, 11)));
+    }
+
+    #[test]
+    fn logical_raster_composes_with_display_rotation_and_source_par() {
+        // A 12x6 anamorphic source (PAR 2) displayed with a quarter turn keeps
+        // its 6x24 display rectangle when it decodes from a 4x2 proxy.
+        let mut original = identity_layer(solid(12, 6, [30, 200, 120]), 12, 6);
+        original.display_rotation_degrees_cw = 90;
+        original.source_pixel_aspect = Rational::new(2, 1);
+        let mut proxy = compensated_proxy_layer(12, 6, 4, 2, [30, 200, 120]);
+        proxy.display_rotation_degrees_cw = 90;
+        proxy.source_pixel_aspect = Rational::new(2, 1);
+        let original_out =
+            compose_canvas_layers(6, 24, one(), &[original], &never_cancel())
+                .expect("original compose");
+        let proxy_out = compose_canvas_layers(6, 24, one(), &[proxy], &never_cancel())
+            .expect("proxy compose");
+        assert_eq!(content_bbox(&original_out, 6, 24), Some((0, 0, 5, 23)));
+        assert_eq!(content_bbox(&proxy_out, 6, 24), Some((0, 0, 5, 23)));
+    }
+
+    #[test]
+    fn blur_radius_follows_the_physical_decode_raster() {
+        // The blur radius is a source display pixel quantity. A 1/2 proxy has
+        // half the physical pixels per logical source display pixel, so the same
+        // Core radius must blur twice as many proxy pixels to look unchanged.
+        let original = blurred_edge_layer(64, 16, Rational::new(4, 1));
+        let mut proxy = blurred_edge_layer(32, 8, Rational::new(4, 1));
+        proxy.logical_width = Some(64);
+        proxy.logical_height = Some(16);
+        let original_out = compose_canvas_layers(64, 16, one(), &[original], &never_cancel())
+            .expect("original blur compose");
+        let proxy_out = compose_canvas_layers(64, 16, one(), &[proxy], &never_cancel())
+            .expect("proxy blur compose");
+        let original_width = blurred_transition_width(&original_out, 64, 16);
+        let proxy_width = blurred_transition_width(&proxy_out, 64, 16);
+        assert!(original_width > 0);
+        assert!(
+            (proxy_width as f64 - original_width as f64).abs() <= 2.0,
+            "original {original_width} / proxy {proxy_width}"
         );
     }
 

@@ -144,6 +144,15 @@ pub struct WindowVideoContribution {
     /// semantics.  It is part of the source identity so a proxy frame can never
     /// be served, promoted or cached for the original (or the reverse).
     pub decode_source_kind: String,
+    /// Admitted logical source raster of the Program source (the original
+    /// media's coded raster, Core display transform not yet applied).  It is set
+    /// only when the physical decode raster is smaller than that raster, i.e. a
+    /// verified proxy: the Program geometry, the Clip transform and the
+    /// source-display-pixel quantities stay those of the admitted raster, and
+    /// the proxy raster is only what is sampled.  `None` keeps the decoded
+    /// raster as the geometry reference, which is the pre-proxy behaviour.
+    pub source_logical_width_pixels: Option<i64>,
+    pub source_logical_height_pixels: Option<i64>,
     /// Core Program canvas raster width in pixels (`ProgramCanvas.width_pixels`).
     pub canvas_width_pixels: i64,
     /// Core Program canvas raster height in pixels (`ProgramCanvas.height_pixels`).
@@ -2668,10 +2677,35 @@ fn decode_task(
                 canvas_error("Transition group is not representable")
             })?
         };
+        // The admitted logical source raster keeps Program geometry independent
+        // of which physical file answered the demand (a smaller proxy changes
+        // only the sampling raster, never the displayed rectangle).
+        let (logical_width, logical_height) = match (
+            contribution.source_logical_width_pixels,
+            contribution.source_logical_height_pixels,
+        ) {
+            (None, None) => (None, None),
+            (Some(width), Some(height)) if width > 0 && height > 0 => {
+                let width = u32::try_from(width).map_err(|_| {
+                    canvas_error("Logical source raster width is not representable")
+                })?;
+                let height = u32::try_from(height).map_err(|_| {
+                    canvas_error("Logical source raster height is not representable")
+                })?;
+                (Some(width), Some(height))
+            }
+            _ => {
+                return Err(canvas_error(
+                    "Logical source raster requires a positive width and height",
+                ))
+            }
+        };
         compositor_layers.push(CompositorLayer {
             raster,
             width: decode_result.width,
             height: decode_result.height,
+            logical_width,
+            logical_height,
             mirrored_horizontally: contribution.mirrored_horizontally,
             display_rotation_degrees_cw: contribution.rotation_degrees_cw,
             source_pixel_aspect: layer.source_pixel_aspect,
@@ -2737,6 +2771,8 @@ mod tests {
             media_path: format!("/media/{asset}.mp4"),
             container_stream_index: 0,
             decode_source_kind: "original".to_string(),
+            source_logical_width_pixels: None,
+            source_logical_height_pixels: None,
             format_stream_id: Some(0),
             binding_kind: "video".to_string(),
             media_revision: revision,

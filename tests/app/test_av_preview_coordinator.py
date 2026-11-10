@@ -8,6 +8,9 @@ from movix.app import (
     AVPreviewCoordinator,
     AVPreviewFrame,
     AudioDeviceRunState,
+    DecodeFallbackReason,
+    DecodeSourceDecision,
+    DecodeSourceKind,
     FakeAudioDecoder,
     FakeAudioDevice,
     FakePlaybackClock,
@@ -18,6 +21,7 @@ from movix.app import (
     PlaybackStatus,
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
+    PreviewDecodeSource,
     VisualStatus,
 )
 from movix.core import (
@@ -488,6 +492,40 @@ def test_seek_outside_ends_and_play_restarts_new_generation_from_zero() -> None:
     assert restarted.position == Time.zero()
     assert restarted.requested_playing
     assert restarted.playback_status is PlaybackStatus.BUFFERING
+
+
+def test_accepted_original_fallback_is_recorded_once() -> None:
+    """A typed proxy fallback stays visible in the bounded diagnostic codes.
+
+    The exact reason and binding stay on the delivered frame provenance; the run
+    only gains one deduplicated code, so a long fallback period cannot grow the
+    state or log every frame.
+    """
+
+    harness = _linked_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    frame = harness.video_decoder.complete_next()
+    source = PreviewDecodeSource(
+        asset_id=frame.decode_sources[0].asset_id
+        if frame.decode_sources
+        else "asset-video",
+        kind=DecodeSourceKind.ORIGINAL,
+        media_revision="rev-fallback",
+        decision=DecodeSourceDecision.ORIGINAL_FALLBACK,
+        fallback_reason=DecodeFallbackReason.PROXY_GENERATING,
+        decode_source_identity="original:asset-video:rev-fallback",
+    )
+    state = coordinator.accept_video_frame(
+        replace(frame, decode_sources=(source,))
+    )
+    assert "video_decode_original_fallback" in state.diagnostics
+    assert state.diagnostics.count("video_decode_original_fallback") == 1
+    # A second fallback delivery does not append anything again.
+    again = coordinator.accept_video_frame(
+        replace(frame, label="fallback frame 2", decode_sources=(source,))
+    )
+    assert again.diagnostics.count("video_decode_original_fallback") == 1
 
 
 def test_idle_with_pending_decode_is_underrun_not_eos() -> None:

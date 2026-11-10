@@ -23,7 +23,11 @@ from movix.ui import PreviewRequest
 
 from .preview_audio import PreviewAudioResolution
 from .preview_quality import PreviewQualityChoice
-from .runtime_decode_source import DecodeSourceKind
+from .runtime_decode_source import (
+    DecodeFallbackReason,
+    DecodeSourceDecision,
+    DecodeSourceKind,
+)
 
 
 class PlaybackStatus(str, Enum):
@@ -341,11 +345,20 @@ class PreviewDecodeSource:
     changes pixels. The proxy policy uses it to attribute a measured delivery to
     the original media instead of guessing, and to refuse to treat a proxy
     delivery as evidence for creating another proxy.
+
+    ``decision`` and ``fallback_reason`` are the resolver's typed answer for
+    *this* demand, so a delivery can be attributed ("decoded from the original
+    because the proxy was still generating") without re-resolving it or writing
+    a per-frame log. ``decode_source_identity`` is the physical binding that
+    answered (original asset revision or proxy binding plus proxy revision).
     """
 
     asset_id: str
     kind: DecodeSourceKind
     media_revision: str
+    decision: DecodeSourceDecision | None = None
+    fallback_reason: DecodeFallbackReason | None = None
+    decode_source_identity: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.asset_id, str) or not self.asset_id:
@@ -354,6 +367,25 @@ class PreviewDecodeSource:
             raise TypeError("kind must be a DecodeSourceKind")
         if not isinstance(self.media_revision, str) or not self.media_revision:
             raise ValueError("media_revision must be a non-empty string")
+        if self.decision is not None and not isinstance(
+            self.decision, DecodeSourceDecision
+        ):
+            raise TypeError("decision must be a DecodeSourceDecision or None")
+        if self.fallback_reason is not None and not isinstance(
+            self.fallback_reason, DecodeFallbackReason
+        ):
+            raise TypeError(
+                "fallback_reason must be a DecodeFallbackReason or None"
+            )
+        if self.kind is DecodeSourceKind.PROXY and self.fallback_reason is not None:
+            raise ValueError("a proxy decode source carries no fallback reason")
+        if (
+            self.decision is DecodeSourceDecision.ORIGINAL_FALLBACK
+            and self.fallback_reason is None
+        ):
+            raise ValueError("an original fallback carries a typed reason")
+        if not isinstance(self.decode_source_identity, str):
+            raise TypeError("decode_source_identity must be a string")
 
 
 @dataclass(frozen=True, slots=True)

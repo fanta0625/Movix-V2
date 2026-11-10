@@ -329,6 +329,8 @@ impl NativeExecutionWindowVideo {
         clip_mirrored_horizontally=false,
         creative_lut=None,
         decode_source_kind=None,
+        source_logical_width_pixels=None,
+        source_logical_height_pixels=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -369,6 +371,8 @@ impl NativeExecutionWindowVideo {
         clip_mirrored_horizontally: bool,
         creative_lut: Option<&Bound<'_, NativeLut>>,
         decode_source_kind: Option<String>,
+        source_logical_width_pixels: Option<i64>,
+        source_logical_height_pixels: Option<i64>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -422,6 +426,22 @@ impl NativeExecutionWindowVideo {
                 ))
             }
         };
+        if let (Some(width), Some(height)) = (
+            source_logical_width_pixels,
+            source_logical_height_pixels,
+        ) {
+            if width <= 0 || height <= 0 {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "logical source raster must be positive",
+                ));
+            }
+        } else if source_logical_width_pixels.is_some()
+            || source_logical_height_pixels.is_some()
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "logical source raster requires both a width and a height",
+            ));
+        }
         Ok(NativeExecutionWindowVideo {
             inner: Arc::new(WindowVideoContribution {
                 clip_id,
@@ -434,6 +454,8 @@ impl NativeExecutionWindowVideo {
                 media_revision,
                 decode_source_kind: decode_source_kind
                     .unwrap_or_else(|| "original".to_string()),
+                source_logical_width_pixels,
+                source_logical_height_pixels,
                 mirrored_horizontally,
                 rotation_degrees_cw,
                 position_x: Rational::new(position_x_num, position_x_den),
@@ -501,6 +523,17 @@ impl NativeExecutionWindowVideo {
     #[getter]
     fn decode_source_kind(&self) -> &str {
         &self.inner.decode_source_kind
+    }
+
+    /// Admitted logical source raster of a smaller physical decode source.
+    #[getter]
+    fn source_logical_width_pixels(&self) -> Option<i64> {
+        self.inner.source_logical_width_pixels
+    }
+
+    #[getter]
+    fn source_logical_height_pixels(&self) -> Option<i64> {
+        self.inner.source_logical_height_pixels
     }
 
     #[getter]
@@ -3134,6 +3167,9 @@ struct NativeCompositorLayer {
     raster: Vec<u8>,
     width: u32,
     height: u32,
+    /// Admitted logical source raster of the layer (see `CompositorLayer`).
+    logical_width: Option<u32>,
+    logical_height: Option<u32>,
     mirrored_horizontally: bool,
     display_rotation_degrees_cw: i64,
     source_pixel_aspect_num: i64,
@@ -3203,6 +3239,8 @@ impl NativeCompositorLayer {
         color_grade=None,
         clip_mirrored_horizontally=false,
         creative_lut=None,
+        logical_width=None,
+        logical_height=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -3235,11 +3273,15 @@ impl NativeCompositorLayer {
         color_grade: Option<&Bound<'_, NativeColorGrade>>,
         clip_mirrored_horizontally: bool,
         creative_lut: Option<&Bound<'_, NativeLut>>,
+        logical_width: Option<u32>,
+        logical_height: Option<u32>,
     ) -> PyResult<Self> {
         Ok(NativeCompositorLayer {
             raster,
             width,
             height,
+            logical_width,
+            logical_height,
             mirrored_horizontally,
             display_rotation_degrees_cw,
             source_pixel_aspect_num,
@@ -3339,6 +3381,8 @@ fn compose_canvas_layers(
             raster: layer.raster.clone(),
             width: layer.width,
             height: layer.height,
+            logical_width: layer.logical_width,
+            logical_height: layer.logical_height,
             mirrored_horizontally: layer.mirrored_horizontally,
             display_rotation_degrees_cw: layer.display_rotation_degrees_cw,
             source_pixel_aspect: exact_rational(

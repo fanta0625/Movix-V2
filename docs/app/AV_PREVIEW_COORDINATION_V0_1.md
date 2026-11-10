@@ -1564,3 +1564,59 @@ widget 内容发布：一次 `QLabel.setText`/`setPixmap` 会把该标签的尺�
 - 证据边界：以上是应用级接受节奏与 widget 绘制成本，不是物理 present、DPI/RHI、GPU 或物理声音
   证据；用户报告的外部 CPU 抢占条件（交付 32 ms、系统总 CPU 77–100 %）未在本环境复现，
   因此不宣称用户可见流畅度已解决，只宣称判定机制正确且被确定性回归锁定。
+
+## 35. 代理逻辑栅格、解码 provenance 与取消代次的终态（2026-11-10 交付）
+
+本节只补齐既有 owner 内的三处缺口，不新增解码路线、调度器、时钟或公共入口。
+
+### 35.1 代理与原始占据同一 Program 显示矩形
+
+几何与每轴映射规则由 [Effects Contract §7.6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有。
+Preview 侧只有一条链：唯一 resolver（`movix.app.runtime_decode_source`）决定物理解码源 →
+`encode_native_video_demand` 在**实际解码栅格≠准入栅格**时把准入 coded raster 作为
+`source_logical_width_pixels`/`source_logical_height_pixels` 交给 native contribution →
+唯一 executor → 唯一 compositor。Program 值（sample、`ClipTransform`、效果、颜色、混合、转场）
+逐值不变，Project/history/dirty/revision 与 Export 质量路径不受影响。
+
+### 35.2 每次交付都带 typed 解码 provenance
+
+`PreviewDecodeSource`（`movix.app.playback`）在既有 `asset_id`/`kind`/`media_revision` 之外携带
+该 demand 的 resolver 结论：`decision`（`PROXY`/`ORIGINAL`/`ORIGINAL_FALLBACK`）、
+`fallback_reason`（`DecodeFallbackReason` 闭集，仅 fallback 时非空）与 `decode_source_identity`
+（实际物理绑定：原始 revision 或 proxy binding + proxy revision）。
+
+- 它是 runtime 诊断事实，不进入 Project、不改像素，也不是逐帧日志：语义只随已接受帧传递。
+- 协调器只在接受帧时把“代理不可用”并入既有去重诊断码 `video_decode_original_fallback`
+  （有界，不随 fallback 时长增长），具体 reason/绑定仍在该帧的 provenance 上。
+- 归因用途：区分“慢 seek（原始媒体精确取样）”与“代理在用的请求生命周期问题”，
+  禁止把强制原始路径的实验当作代理路径证据。
+
+### 35.3 被取消代次的 demand 必须有终态
+
+- worker 在提交前拒绝一个 demand 的唯一原因是“worker 已关闭”或“该 generation 已被取消”。
+  两种情况都不再有 executor 任务，因此必须报告终态（`finished`，`cancelled=True`，无帧）：
+  保留为 bridge 的 live request 会让下一次逐值相同的 demand 被 adapter 当作 duplicate 吞掉，
+  该 Program 帧就再也无法被回答。
+- 拒绝路径同时回收该 serial 的保留身份与交互 lease；旧 serial 完成仍不得清除新 pending
+  （`_accepts`/`_task_finished` 的 serial 规则不变）。
+
+### 35.4 证据与边界
+
+- 确定性回归：`tests/ui/test_qt_real_media.py`（`test_a_cancelled_generation_demand_ends_as_a_terminal_outcome`、
+  `test_a_refused_demand_does_not_swallow_the_next_demand`）、
+  `tests/ui/test_qt_preview_proxy_source.py`（`test_proxy_raster_keeps_the_program_display_geometry`、
+  `test_demand_carries_the_admitted_raster_of_a_smaller_proxy`、
+  `test_demand_reports_the_typed_fallback_that_answered_it`）、
+  `tests/app/test_av_preview_coordinator.py`（`test_accepted_original_fallback_is_recorded_once`）、
+  native `compositor` 单测（见 Effects Contract §7.6）。
+- 真实工程复测（正式 `application.main` + 语义 Driver + 真实 native/audio backend）：修正画面后
+  代理被真实使用（每次 demand 的 provenance 均为 `proxy`，0 次 fallback），1/2 与 1/4 稳态约
+  29.6–29.8 fps、无 loading episode、无 `audio_output_underrun`、epoch 不变；单帧合成成本
+  1/2 约 2.3 ms、1/4 约 1.4 ms（960×540 与 480×270 画布）。
+- 证据边界：该环境为 1024×768 虚拟桌面（Preview 舞台 290×163 物理像素），不能代表用户的
+  最大化显示工作量；结果只说明“画面正确时的请求生命周期”与“代理 seek 首帧”成立，
+  不构成物理 present、DPI/RHI 或性能验收。
+- 已确认的剩余机制（不是本批缺陷）：该素材 7229 个视频包只有 0 秒一个关键帧，原始媒体
+  120 s 首帧 7.95 s、0 s 首帧 47 ms；同一位置代理首帧 16 ms。因此“seek 后长时间加载”在
+  证据上等于“该 demand 由原始媒体回答”（resolver fallback 或代理尚未生成），
+  现在由 35.2 的 provenance 与诊断码直接可见。

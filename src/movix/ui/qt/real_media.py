@@ -36,6 +36,7 @@ from movix.program import (
 )
 from movix.app import (
     AVPreviewFrame,
+    DecodeSourceDecision,
     DecodeSourceKind,
     DecodeStreamFacts,
     PlaybackError,
@@ -369,6 +370,12 @@ class _PreviewVideoDecodeThread(QThread):
         """
 
         if not self._retain_request(serial, request):
+            # A demand this worker refuses (a closed worker or a generation that
+            # was already cancelled) is a terminal non-frame outcome: the
+            # executor owns no task for it, so the bridge must be told instead
+            # of keeping it as a live request that would swallow the next
+            # value-identical demand as a duplicate.
+            self._finish_refused(request, serial)
             return
         failure = _frame_layers_failure(request)
         if failure is not None:
@@ -395,15 +402,24 @@ class _PreviewVideoDecodeThread(QThread):
             self._defer_failure(request, serial, _decode_error(error))
             return
         with self._condition:
-            if (
-                self._closed
-                or serial != self._latest_serial
-                or request.generation <= self._cancelled_generation
-            ):
+            if self._closed or serial != self._latest_serial:
                 return
-            self._retain_decode_sources(serial, sources)
-            self._take_lease(serial)
-            self._release_superseded_leases(serial)
+            cancelled_generation = (
+                request.generation <= self._cancelled_generation
+            )
+            if not cancelled_generation:
+                self._retain_decode_sources(serial, sources)
+                self._take_lease(serial)
+                self._release_superseded_leases(serial)
+        if cancelled_generation:
+            # The generation this demand belongs to is already over, so nothing
+            # was submitted. Report the terminal outcome for the *latest* serial
+            # so no pending request can outlive its cancelled generation.
+            self._finish_refused(request, serial)
+            return
+        with self._condition:
+            if self._closed or serial != self._latest_serial:
+                return
             try:
                 ready = executor.submit(demand, serial)
             except BaseException:
@@ -447,15 +463,21 @@ class _PreviewVideoDecodeThread(QThread):
             self._emit_failure(request, serial, _decode_error(error))
             return
         with self._condition:
-            if (
-                self._closed
-                or serial != self._latest_serial
-                or request.generation <= self._cancelled_generation
-            ):
+            if self._closed or serial != self._latest_serial:
                 return
-            self._retain_decode_sources(serial, sources)
-            self._take_lease(serial)
-            self._release_superseded_leases(serial)
+            cancelled_generation = (
+                request.generation <= self._cancelled_generation
+            )
+            if not cancelled_generation:
+                self._retain_decode_sources(serial, sources)
+                self._take_lease(serial)
+                self._release_superseded_leases(serial)
+        if cancelled_generation:
+            self._finish_refused(request, serial)
+            return
+        with self._condition:
+            if self._closed or serial != self._latest_serial:
+                return
             try:
                 ready = executor.submit(demand, serial)
             except BaseException:
@@ -676,6 +698,7 @@ class _PreviewVideoDecodeThread(QThread):
         serial: int,
     ) -> None:
         if not self._retain_request(serial, request):
+            self._finish_refused(request, serial)
             return
         try:
             demand = self._demand(
@@ -1124,6 +1147,31 @@ class _PreviewVideoDecodeThread(QThread):
         with self._condition:
             self._request_decode_sources.pop(serial, None)
             return self._requests.pop(serial, None)
+
+    def _finish_refused(
+        self,
+        request: PreviewRequest,
+        serial: int,
+    ) -> None:
+        """Report one authoritative demand that will never be submitted.
+
+        A demand whose generation was already cancelled (or whose worker is
+        closing) has no executor task and no delivery of its own. Leaving it as
+        the bridge's *live* request would make the adapter treat the next
+        value-identical demand as a duplicate and swallow it, so nothing would
+        ever answer that Program frame. The terminal outcome is the same as a
+        superseded demand: finished, cancelled, no frame.
+        """
+
+        if self._closed:
+            return
+        self._take_request(serial)
+        self._drop_lease(serial)
+        self._signals.finished.emit(
+            _FinishedVideoRequest(
+                request=request, serial=serial, cancelled=True,
+            )
+        )
 
     def _retain_decode_sources(
         self,
@@ -1588,6 +1636,7 @@ def encode_native_video_layer(
     *,
     canvas: ProgramCanvas,
     decode_source: RuntimeDecodeBinding | None = None,
+    logical_raster: tuple[int, int] | None = None,
 ) -> object:
     """Encode one ordered frame layer as a pure native contribution value.
 
@@ -1600,6 +1649,12 @@ def encode_native_video_layer(
     the original media or a verified proxy of it.  Only the physical decode
     source, its stream binding and the decode-source kind change; every Program
     value (sample, transform, effects, colour, blend, transition) is untouched.
+
+    ``logical_raster`` is the admitted source display raster of the Program
+    source (the original media's coded raster) and is passed only when the
+    physical decode raster is smaller, i.e. a verified proxy.  The executor then
+    keeps the Program geometry of that raster and samples the proxy raster into
+    it, so ``ClipTransform.scale`` never means "proxy pixels".
     """
 
     if not isinstance(layer, PreviewLayerRequest):
@@ -1610,6 +1665,20 @@ def encode_native_video_layer(
         decode_source, RuntimeDecodeBinding
     ):
         raise TypeError("decode_source must be a RuntimeDecodeBinding or None")
+    if logical_raster is not None:
+        if (
+            not isinstance(logical_raster, tuple)
+            or len(logical_raster) != 2
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value <= 0
+                for value in logical_raster
+            )
+        ):
+            raise ValueError(
+                "logical_raster must be a pair of positive integers or None"
+            )
     if decode_source is None:
         media_path = local_media_path_from_target(layer.media_target)
         binding = layer.binding
@@ -1675,6 +1744,12 @@ def encode_native_video_layer(
         fade_blue=None if layer.fade_color is None else layer.fade_color.blue,
         blend_mode=layer.blend_mode.value,
         clip_mirrored_horizontally=transform.mirror_horizontal,
+        source_logical_width_pixels=(
+            None if logical_raster is None else logical_raster[0]
+        ),
+        source_logical_height_pixels=(
+            None if logical_raster is None else logical_raster[1]
+        ),
         effects=[
             encode_native_effect(module, effect) for effect in layer.effects
         ],
@@ -1737,6 +1812,17 @@ def encode_native_video_demand(
                     else resolved.source_kind
                 ),
                 media_revision=_layer_media_revision(layer, decode_source_facts),
+                decision=(
+                    DecodeSourceDecision.ORIGINAL
+                    if resolved is None
+                    else resolved.decision
+                ),
+                fallback_reason=(
+                    None if resolved is None else resolved.fallback_reason
+                ),
+                decode_source_identity=(
+                    "" if resolved is None else resolved.decode_source_identity
+                ),
             )
         )
         native_video = encode_native_video_layer(
@@ -1744,6 +1830,11 @@ def encode_native_video_demand(
             layer,
             canvas=request.canvas,
             decode_source=resolved,
+            logical_raster=_logical_source_raster(
+                layer,
+                resolved,
+                decode_source_facts,
+            ),
         )
         aspect = layer.source_pixel_aspect_ratio
         source = layer.source_time.to_fraction()
@@ -1790,6 +1881,36 @@ def _layer_media_revision(
         if stream_facts is not None:
             return stream_facts.media_revision
     return str(layer.source_revision)
+
+
+def _logical_source_raster(
+    layer: PreviewLayerRequest,
+    resolved: RuntimeDecodeBinding | None,
+    facts: Mapping[tuple[str, int], DecodeStreamFacts] | None,
+) -> tuple[int, int] | None:
+    """The admitted source display raster of a smaller physical decode source.
+
+    The Program's geometry, effects and source-display-pixel quantities are
+    defined on the admitted raster of the original media.  A verified proxy may
+    decode at a smaller raster (the proxy raster rule only fits the displayed
+    size and floors each axis to the encoder alignment), so the executor needs
+    that admitted raster to keep the same displayed rectangle.  ``None`` means
+    the decoded raster *is* the admitted raster, which is every original-media
+    demand and every proxy that happens to keep the full raster.
+    """
+
+    if resolved is None or not resolved.is_proxy:
+        return None
+    binding = layer.binding
+    if facts is None or binding is None:
+        return None
+    stream_facts = facts.get((layer.asset_id, binding.container_stream_index))
+    if stream_facts is None:
+        return None
+    admitted = (stream_facts.coded_width, stream_facts.coded_height)
+    if resolved.coded_raster == admitted:
+        return None
+    return admitted
 
 
 def _resolve_decode_source(

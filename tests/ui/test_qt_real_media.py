@@ -1833,6 +1833,89 @@ def test_cancel_and_close_reclaim_snapshots_and_prepared_encodings(
     assert thread._closed
 
 
+def test_a_cancelled_generation_demand_ends_as_a_terminal_outcome(
+    qt_application: Any,
+) -> None:
+    """A refused demand must not stay the bridge's live request forever.
+
+    A generation that was already cancelled can never reach the executor. The
+    bridge is told the demand is finished (cancelled, no frame) instead of
+    keeping it live: a live request for a generation with no task would make the
+    adapter swallow the next value-identical demand as a duplicate, so that
+    Program frame could never be answered again.
+    """
+
+    class _Executor:
+        def __init__(self) -> None:
+            self.submitted: list[int] = []
+
+        def submit(self, demand: Any, serial: int) -> None:
+            self.submitted.append(serial)
+            return None
+
+    signals = real_media._VideoDecodeSignals()
+    thread = real_media._PreviewVideoDecodeThread(
+        signals, Time(1, 1), parent=qt_application
+    )
+    completions: list[Any] = []
+    signals.finished.connect(completions.append)
+    executor = _Executor()
+    request = _request("preview_25fps.mp4", 1)
+    try:
+        # The exact race: the identity is retained, then the generation is
+        # cancelled on the GUI thread before this worker submits it.
+        assert thread._retain_request(1, request)
+        thread.cancel(generation=1)
+        thread._encode = lambda request: (object(), ())
+        thread._submit_async(executor, request, 1)
+        assert executor.submitted == []
+        assert [
+            (item.serial, item.cancelled) for item in completions
+        ] == [(1, True)]
+        # No retained identity or interactive lease may outlive the refusal.
+        assert thread._requests == {}
+        assert thread._leases == {}
+    finally:
+        thread.request_close()
+
+
+def test_a_refused_demand_does_not_swallow_the_next_demand(
+    qt_application: Any,
+) -> None:
+    """After a cancel, an identical demand ends and a live one still decodes."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    request = _request("preview_25fps.mp4", 1)
+    try:
+        _submit(adapter, request)
+        adapter.cancel(generation=1)
+        assert _wait_for(
+            qt_application,
+            lambda: not adapter._has_live_request,
+            timeout_ms=1_000,
+        )
+        # The same value of the cancelled generation is refused, and the bridge
+        # must end it instead of claiming it is live work.
+        _submit(adapter, request)
+        assert _wait_for(
+            qt_application,
+            lambda: not adapter._has_live_request,
+            timeout_ms=1_000,
+        )
+        assert not recorder.errors
+        # A live generation is still decoded for the very same Program demand.
+        before = len(recorder.frames)
+        _submit(adapter, replace(request, generation=2))
+        assert _wait_for(
+            qt_application,
+            lambda: len(recorder.frames) == before + 1,
+        )
+    finally:
+        adapter.close()
+
+
 def test_a_superseded_published_demand_is_never_submitted(
     qt_application: Any,
 ) -> None:

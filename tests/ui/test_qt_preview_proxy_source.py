@@ -16,6 +16,9 @@ from pathlib import Path
 import pytest
 
 from movix.app import (
+    DecodeFallbackReason,
+    DecodeSourceDecision,
+    DecodeSourceKind,
     DecodeStreamRequest,
     RuntimeDecodeSourceResolver,
 )
@@ -82,7 +85,13 @@ def _facts(
     )
 
 
-def _publish_proxy(owner: ProxyMediaOwner, revision: str = "rev-a") -> ProxyBinding:
+def _publish_proxy(
+    owner: ProxyMediaOwner,
+    revision: str = "rev-a",
+    *,
+    proxy_raster: tuple[int, int] = (160, 96),
+    original_raster: tuple[int, int] = (3840, 2160),
+) -> ProxyBinding:
     binding = ProxyBinding(FIXTURE, revision, ProxySpec())
     plan = owner.plan(binding)
     assert plan is not None
@@ -90,8 +99,10 @@ def _publish_proxy(owner: ProxyMediaOwner, revision: str = "rev-a") -> ProxyBind
     plan.target_path.write_bytes(b"proxy-payload")
     publish_proxy_metadata(
         plan,
-        facts=_facts(width=160, height=96),
-        original_facts=_facts(width=3840, height=2160),
+        facts=_facts(width=proxy_raster[0], height=proxy_raster[1]),
+        original_facts=_facts(
+            width=original_raster[0], height=original_raster[1]
+        ),
     )
     return binding
 
@@ -212,6 +223,324 @@ def test_demand_without_a_proxy_still_decodes_the_original(
         decode_source_facts={},
     )
     assert demand.video.decode_source_kind == "original"
+    # No smaller physical raster: the decoded raster is the admitted one.
+    assert demand.video.source_logical_width_pixels is None
+    assert demand.video.source_logical_height_pixels is None
+
+
+def _decode_facts(width: int, height: int) -> object:
+    """The admitted stream facts one runtime demand would carry."""
+
+    from movix.app import DecodeStreamFacts
+
+    return DecodeStreamFacts(
+        asset_id="asset-1",
+        media_revision="rev-a",
+        container_stream_index=0,
+        format_stream_id=None,
+        coded_width=width,
+        coded_height=height,
+        pixel_aspect_ratio=Fraction(1),
+        display_rotation_degrees_cw=0,
+        mirrored_horizontally=False,
+        color_primaries=None,
+        color_transfer=None,
+        color_matrix=None,
+        color_range=None,
+        presentation_start=Fraction(0),
+        duration=Fraction(2),
+        frame_rate_mode="constant",
+        declared_frame_rate=Fraction(25),
+    )
+
+
+@native_required
+def test_demand_reports_the_typed_fallback_that_answered_it(
+    tmp_path: Path,
+) -> None:
+    """The delivery provenance carries the resolver's typed per-demand answer.
+
+    A delivery can be attributed ("decoded from the original because no verified
+    proxy was available") without re-resolving it and without a per-frame log.
+    """
+
+    module = load_native_module()
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    resolver = RuntimeDecodeSourceResolver(owner)
+    layer = _layer()
+    facts = {("asset-1", 0): _decode_facts(5120, 2880)}
+    fallback_sources: list = []
+    demand = encode_native_video_demand(
+        module,
+        _request_object([layer]),
+        decode_source_resolver=resolver,
+        decode_source_facts=facts,
+        on_decode_sources=fallback_sources.append,
+    )
+    assert demand.video.decode_source_kind == "original"
+    (source,) = fallback_sources[0]
+    assert source.kind is DecodeSourceKind.ORIGINAL
+    assert source.decision is DecodeSourceDecision.ORIGINAL_FALLBACK
+    assert source.fallback_reason is DecodeFallbackReason.PROXY_UNAVAILABLE
+    assert source.decode_source_identity.startswith("original:")
+
+    # A verified proxy reports its own decision and physical binding identity.
+    _publish_proxy(
+        owner,
+        proxy_raster=(1280, 720),
+        original_raster=(5120, 2880),
+    )
+    proxy_sources: list = []
+    proxied = encode_native_video_demand(
+        module,
+        _request_object([layer]),
+        decode_source_resolver=resolver,
+        decode_source_facts=facts,
+        on_decode_sources=proxy_sources.append,
+    )
+    assert proxied.video.decode_source_kind == "proxy"
+    (proxy_source,) = proxy_sources[0]
+    assert proxy_source.kind is DecodeSourceKind.PROXY
+    assert proxy_source.decision is DecodeSourceDecision.PROXY
+    assert proxy_source.fallback_reason is None
+    assert proxy_source.decode_source_identity.startswith("proxy:")
+
+
+@native_required
+def test_demand_carries_the_admitted_raster_of_a_smaller_proxy(
+    tmp_path: Path,
+) -> None:
+    """The native contribution states the admitted raster the proxy decodes for.
+
+    The proxy raster rule fits the displayed size and floors each axis to the
+    encoder alignment, so a verified proxy is normally smaller than the original
+    coded raster. The Program geometry must stay the admitted one, and the
+    executor learns it from the demand rather than from the proxy file.
+    """
+
+    module = load_native_module()
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    _publish_proxy(
+        owner,
+        proxy_raster=(1280, 720),
+        original_raster=(5120, 2880),
+    )
+    resolver = RuntimeDecodeSourceResolver(owner)
+    layer = _layer()
+    demand = encode_native_video_demand(
+        module,
+        _request_object([layer]),
+        decode_source_resolver=resolver,
+        decode_source_facts={
+            ("asset-1", 0): _decode_facts(5120, 2880),
+        },
+    )
+    video = demand.video
+    assert video.decode_source_kind == "proxy"
+    assert (video.source_logical_width_pixels, video.source_logical_height_pixels) == (
+        5120,
+        2880,
+    )
+    # A proxy that keeps the admitted raster needs no compensation.
+    same_raster = encode_native_video_demand(
+        module,
+        _request_object([layer]),
+        decode_source_resolver=resolver,
+        decode_source_facts={
+            ("asset-1", 0): _decode_facts(1280, 720),
+        },
+    )
+    assert same_raster.video.decode_source_kind == "proxy"
+    assert same_raster.video.source_logical_width_pixels is None
+    assert same_raster.video.source_logical_height_pixels is None
+
+
+def _write_downscaled_proxy(
+    source: Path,
+    target: Path,
+    *,
+    width: int,
+    height: int,
+) -> None:
+    """Re-encode one fixture at a smaller raster, like a generated proxy."""
+
+    import av
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with av.open(str(source)) as source_container:
+        source_stream = source_container.streams.video[0]
+        with av.open(str(target), mode="w", format="mp4") as target_container:
+            target_stream = target_container.add_stream("mpeg4", rate=25)
+            target_stream.width = width
+            target_stream.height = height
+            target_stream.pix_fmt = "yuv420p"
+            for index, frame in enumerate(
+                source_container.decode(source_stream)
+            ):
+                scaled = frame.reformat(
+                    width=width,
+                    height=height,
+                    format="yuv420p",
+                )
+                scaled.pts = index
+                scaled.time_base = Fraction(1, 25)
+                for packet in target_stream.encode(scaled):
+                    target_container.mux(packet)
+            for packet in target_stream.encode():
+                target_container.mux(packet)
+
+
+def _content_bbox(
+    payload: bytes,
+    width: int,
+    height: int,
+) -> tuple[int, int, int, int]:
+    """Inclusive bounding box of the pixels that differ from the black canvas."""
+
+    min_x, min_y, max_x, max_y = width, height, -1, -1
+    for y in range(height):
+        for x in range(width):
+            offset = (y * width + x) * 3
+            if payload[offset : offset + 3] == b"\x00\x00\x00":
+                continue
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+    assert max_x >= 0 and max_y >= 0, "the composition produced no visible content"
+    return (min_x, min_y, max_x, max_y)
+
+
+def _native_video(
+    module: object,
+    path: Path,
+    *,
+    logical_raster: tuple[int, int] | None = None,
+    decode_source_kind: str = "original",
+    canvas: tuple[int, int] = (160, 96),
+) -> object:
+    return module.NativeExecutionWindowVideo(
+        clip_id="clip-1",
+        asset_id="asset-1",
+        stream_id="stream-1",
+        media_path=str(path),
+        container_stream_index=0,
+        binding_kind="video",
+        media_revision=1,
+        canvas_width_pixels=canvas[0],
+        canvas_height_pixels=canvas[1],
+        canvas_pixel_aspect_num=1,
+        canvas_pixel_aspect_den=1,
+        decode_source_kind=decode_source_kind,
+        source_logical_width_pixels=(
+            None if logical_raster is None else logical_raster[0]
+        ),
+        source_logical_height_pixels=(
+            None if logical_raster is None else logical_raster[1]
+        ),
+    )
+
+
+def _run_composed(
+    executor: object,
+    module: object,
+    video: object,
+    *,
+    serial: int,
+    canvas: tuple[int, int] = (160, 96),
+) -> bytes:
+    """Submit one single-layer demand and return its composed canvas RGB24."""
+
+    seconds = Fraction(5, 25)
+    layer = module.NativeVideoLayerDemand(
+        video,
+        source_num=seconds.numerator,
+        source_den=seconds.denominator,
+        sample_num=seconds.numerator,
+        sample_den=seconds.denominator,
+        source_pixel_aspect_num=1,
+        source_pixel_aspect_den=1,
+        source_frame=5,
+    )
+    demand = module.NativeVideoDemand(
+        [layer],
+        generation=1,
+        timeline_id="timeline-1",
+        program_num=seconds.numerator,
+        program_den=seconds.denominator,
+    )
+    ready = executor.submit(demand, serial)
+    deliveries = [] if ready is None else [ready]
+    while not any(
+        delivery.kind == "finished" and delivery.serial == serial
+        for delivery in deliveries
+    ):
+        delivery = executor.run_next()
+        if delivery is None:
+            break
+        deliveries.append(delivery)
+    frame = None
+    for delivery in deliveries:
+        if delivery.kind == "error":
+            raise AssertionError(f"{delivery.code}: {delivery.message}")
+        if delivery.kind == "frame":
+            frame = bytes(delivery.payload)
+    assert frame is not None, "a demand must deliver one frame"
+    assert len(frame) == canvas[0] * canvas[1] * 3
+    return frame
+
+
+@native_required
+def test_proxy_raster_keeps_the_program_display_geometry(
+    tmp_path: Path,
+) -> None:
+    """Original and proxy must occupy the same Program rectangle.
+
+    The fixture is a full-frame picture, so the composed canvas is fully covered
+    by the source rectangle. A 1/2 proxy that decodes at the same Program
+    geometry must cover the same rectangle at equal Clip transform, and only a
+    missing admitted raster may reproduce the reported "small picture" defect.
+    """
+
+    module = load_native_module()
+    proxy_path = tmp_path / "proxy_80x48.mp4"
+    _write_downscaled_proxy(FIXTURE, proxy_path, width=80, height=48)
+    executor = module.NativeVideoExecutor(1, 1)
+    try:
+        original = _run_composed(
+            executor,
+            module,
+            _native_video(module, FIXTURE),
+            serial=1,
+        )
+        proxy = _run_composed(
+            executor,
+            module,
+            _native_video(
+                module,
+                proxy_path,
+                logical_raster=(160, 96),
+                decode_source_kind="proxy",
+            ),
+            serial=2,
+        )
+        uncompensated = _run_composed(
+            executor,
+            module,
+            _native_video(
+                module,
+                proxy_path,
+                decode_source_kind="proxy",
+            ),
+            serial=3,
+        )
+    finally:
+        executor.close()
+    assert _content_bbox(original, 160, 96) == (0, 0, 159, 95)
+    assert _content_bbox(proxy, 160, 96) == (0, 0, 159, 95)
+    # Without the admitted raster the proxy would be shown at its own raster
+    # size in the canvas centre: the defect this test exists for.
+    assert _content_bbox(uncompensated, 160, 96) == (40, 24, 119, 71)
 
 
 @native_required

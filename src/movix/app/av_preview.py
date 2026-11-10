@@ -1231,6 +1231,7 @@ class AVPreviewCoordinator:
         if frame not in self._video_frames:
             self._video_frames.append(frame)
             self._video_arrival_serial += 1
+        self._record_decode_source_fallbacks(frame)
         self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
         self._video_frames = self._video_frames[-self._MAX_BUFFERED_VIDEO_FRAMES:]
         pending = self._video_request_pending
@@ -1259,6 +1260,21 @@ class AVPreviewCoordinator:
             else:
                 self._maybe_start_monotonic()
         return self._state
+
+    def _record_decode_source_fallbacks(self, frame: AVPreviewFrame) -> None:
+        """Attach the bounded "proxy was not usable" fact to the run.
+
+        A fallback is already a typed runtime decision of the decode-source
+        resolver; this only surfaces it once in the existing diagnostic code
+        vocabulary (deduplicated, never a per-frame log). The exact reason and
+        the physical binding of *this* delivery stay on
+        ``frame.decode_sources``.
+        """
+
+        for source in frame.decode_sources:
+            if source.fallback_reason is not None:
+                self._append_diagnostic("video_decode_original_fallback")
+                return
 
     def _observe_preview_decode(
         self,
