@@ -4212,6 +4212,122 @@ class _WorkspaceCommandProjectionOwner:
                 return None
             return _target_from_snapshot(projection.snapshot), projection
 
+    def advance_playhead_and_projection(
+        self,
+        *,
+        tab_id: EntityId,
+        session_id: EntityId,
+        runtime_id: EntityId,
+        runtime_generation: int,
+        playhead: Time,
+    ) -> tuple[WorkspaceCommandTarget, _TabProjection, bool] | None:
+        """Advance one live tab's playhead and return the projection it names.
+
+        One accepted Program position is one command-state instant: the
+        playhead advance, the command target, the Timeline envelope, the
+        canvas selection and the Clip overlay all describe that instant, so
+        they must all come from one coherent read. Reading a projection first
+        to learn the current playhead and reading another one after the
+        advance evaluated the whole command matrix twice per accepted frame,
+        threw the first result away, and observed every tab's Project twice
+        more than any consumer needed.
+
+        Whether the position advanced comes from this owner's interaction
+        record, which is already the single playhead authority of the command
+        projection; deciding that needs no Project observation. The one
+        coherent read below is the same read every other projection consumer
+        performs, so the returned projection is the published state of exactly
+        the requested position instead of a second, separately derived one.
+
+        Returns ``None`` for a tab that is not live with the requested
+        identity, in which case no playhead is advanced. The third element
+        reports whether this call advanced the playhead: a caller that only
+        publishes a changed instant must not publish when it did not.
+        """
+
+        if not isinstance(playhead, Time):
+            raise TypeError("playhead must be a Time")
+        with self._lock:
+            advanced = self._advance_playhead_record(
+                tab_id=tab_id,
+                session_id=session_id,
+                runtime_id=runtime_id,
+                runtime_generation=runtime_generation,
+                playhead=playhead,
+            )
+            if advanced is None:
+                return None
+            state, projections = self._coherent_workspace()
+            tab = next(
+                (item for item in state.tabs if item.tab_id == tab_id), None
+            )
+            if (
+                tab is None
+                or tab.session_id != session_id
+                or tab.runtime_id != runtime_id
+                or tab.runtime_generation != runtime_generation
+            ):
+                return None
+            projection = projections.get(tab_id)
+            if projection is None:
+                return None
+            return _target_from_snapshot(projection.snapshot), projection, advanced
+
+    def _advance_playhead_record(
+        self,
+        *,
+        tab_id: EntityId,
+        session_id: EntityId,
+        runtime_id: EntityId,
+        runtime_generation: int,
+        playhead: Time,
+    ) -> bool | None:
+        """Advance one live tab's interaction playhead without a Project read.
+
+        This is the same live-tab gate and the same playhead-only update a
+        ``update_interaction(playhead=...)`` call performs, with one
+        difference that keeps a display-rate path from reading twice: it is
+        given the position the caller already accepted, so it can apply the
+        advance directly instead of re-reading the projection to compare. The
+        interaction revision still advances exactly once per changed position
+        and never for a repeated one, so every existing freshness rule
+        (gestures, frozen correlations, command availability) is unchanged.
+
+        Returns ``None`` when the tab is not live with the requested identity,
+        ``False`` when the playhead already named this position, and ``True``
+        when this call advanced it.
+        """
+
+        state = self._workspace.observe()
+        self._drop_retired({tab.tab_id for tab in state.tabs})
+        tab = next((item for item in state.tabs if item.tab_id == tab_id), None)
+        if (
+            tab is None
+            or tab.session_id != session_id
+            or tab.runtime_id != runtime_id
+            or tab.runtime_generation != runtime_generation
+        ):
+            return None
+        record = self._ensure_interaction(state, tab)
+        if record.playhead == playhead:
+            return False
+        runtime_revision = self._workspace._advance_runtime_revision(
+            tab_id=record.context.tab_id,
+            session_id=record.context.session_id,
+            runtime_id=record.context.runtime_id,
+            runtime_generation=record.context.runtime_generation,
+            expected_runtime_revision=record.context.runtime_revision,
+        )
+        self._interactions[tab_id] = _InteractionRecord(
+            replace(
+                record.context,
+                runtime_revision=runtime_revision,
+                theme_light_active=self._theme_light_active,
+            ),
+            playhead,
+        )
+        return True
+
     def capture_timeline_drag(
         self,
         *,

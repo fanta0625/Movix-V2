@@ -751,40 +751,50 @@ def test_advancing_playhead_classifies_each_position_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Program playback publishes each position from one paired read.
+    """Program playback publishes each position from one accepted read.
 
-    The command target is a field of the projected snapshot, so deriving both
-    through separate entry points read (and republished) the whole coherent
-    command workspace twice for the same instant, four times per accepted
-    position on the playhead path. The playhead must still advance
-    continuously, must still end on the last accepted Program position, and
-    every published instant must carry the target and projection it was read
-    from instead of re-deriving them inside the publisher.
+    One accepted Program position is one command-state instant: advancing the
+    playhead, the command target, the Timeline envelope, the canvas selection
+    and the Clip overlay all describe it. Reading a projection to compare the
+    playhead, updating the interaction and reading another projection evaluated
+    the whole coherent command workspace twice per position and observed every
+    tab's Project three more times than any consumer needed. The playhead must
+    still advance continuously, must still end on the last accepted Program
+    position, and each published instant must carry the projection it was read
+    from instead of re-deriving it inside the publisher.
     """
 
     from movix.ui.qt.product_shell import WorkspaceWindow
 
     positions: list[int] = []
-    paired: list[tuple[int, int]] = []
-    publishes: list[tuple[bool, bool]] = []
+    advances: list[tuple[bool, bool, int | None]] = []
+    publishes: list[tuple[bool, bool, int | None]] = []
     original_transport = WorkspaceWindow._accept_preview_transport_position
-    original_pair = WorkspaceWindow._target_and_projection_for_tab
+    original_advance = WorkspaceWindow._advance_playhead_and_projection_for_tab
     original_publish = WorkspaceWindow._publish_timeline_render
 
     def counted_transport(self, observation):
         positions.append(1)
         return original_transport(self, observation)
 
-    def counted_pair(self, tab):
-        result = original_pair(self, tab)
-        paired.append((1, 0 if result is None else 1))
+    def counted_advance(self, tab, playhead):
+        result = original_advance(self, tab, playhead)
+        advances.append(
+            (
+                result is not None,
+                False if result is None else result[2],
+                None if result is None else id(result[1]),
+            )
+        )
         return result
 
     def counted_publish(self, runtime, tab, **kwargs):
+        projection = kwargs.get("projection")
         publishes.append(
             (
                 kwargs.get("target") is not None,
-                kwargs.get("projection") is not None,
+                projection is not None,
+                None if projection is None else id(projection),
             )
         )
         return original_publish(self, runtime, tab, **kwargs)
@@ -795,7 +805,7 @@ def test_advancing_playhead_classifies_each_position_once(
         WorkspaceWindow, "_accept_preview_transport_position", counted_transport
     )
     monkeypatch.setattr(
-        WorkspaceWindow, "_target_and_projection_for_tab", counted_pair
+        WorkspaceWindow, "_advance_playhead_and_projection_for_tab", counted_advance
     )
     monkeypatch.setattr(
         WorkspaceWindow, "_publish_timeline_render", counted_publish
@@ -811,7 +821,7 @@ def test_advancing_playhead_classifies_each_position_once(
         )
         start = timeline.playhead()
         positions.clear()
-        paired.clear()
+        advances.clear()
         publishes.clear()
         preview.click_play()
         driver.wait_for(
@@ -826,19 +836,25 @@ def test_advancing_playhead_classifies_each_position_once(
         )
         accepted = len(positions)
         assert accepted >= 20
-        # One paired read gates the position and one publishes it. A follow
-        # pan may re-route the same accepted position once more after the
-        # Timeline scrolls, so the bound is three per accepted position rather
-        # than two; deriving the target and the projection separately would
-        # take this path away entirely (no paired read at all).
-        assert len(paired) <= 3 * accepted
-        assert all(found for _calls, found in paired)
-        assert len(paired) >= accepted
-        # Every published instant carried both values it was read from.
-        assert publishes
+        # One advance read per accepted position, plus at most one re-route of
+        # the same position when a follow pan moves the Timeline viewport.
+        # Re-introducing a projection read before the advance would exceed it.
+        assert len(advances) <= 2 * accepted
+        assert all(found for found, _advanced, _identity in advances)
+        advanced_calls = [entry for entry in advances if entry[1]]
+        assert len(advanced_calls) >= accepted - 2
+        # Only an advanced position publishes an envelope, every published
+        # envelope carried the projection it was read from, and the envelope
+        # consumed exactly that projection instead of deriving another one.
         routed = [entry for entry in publishes if entry[1]]
         assert routed
-        assert all(with_target for with_target, _ in routed)
+        assert all(with_target for with_target, _routed, _identity in routed)
+        advanced_identities = {
+            identity for _found, _advanced, identity in advanced_calls
+        }
+        assert advanced_identities
+        assert all(identity in advanced_identities for _t, _r, identity in routed)
+        assert len(routed) >= len(advanced_calls)
         advanced = timeline.playhead()
         assert advanced > start
         final_position = preview.position()
@@ -848,6 +864,99 @@ def test_advancing_playhead_classifies_each_position_once(
             2 * frame.frame_duration.to_fraction()
         )
         assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_accepted_position_publishes_one_coherent_instant_to_every_consumer(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Envelope, canvas selection and Clip overlay describe one instant.
+
+    One accepted Program position is one command-state instant: the Timeline
+    envelope, the canvas selection and the Clip overlay all consume the same
+    projection read for it, including the Project it carries. Their published
+    values must therefore agree on the Project revision and on the Clip-local
+    instant derived from that position, even though they reach three panels.
+    """
+
+    from movix.app import project_session as session_module
+    from movix.ui.qt import WorkspaceWindow
+    from tests.ui.test_qt_frame_size_pixels import (
+        _CLIP_ID,
+        _SAMPLE_TIME,
+        _open as _open_frame_size,
+        _project as _frame_size_project,
+    )
+
+    project_file = _frame_size_project(tmp_path)
+    window = WorkspaceWindow()
+    driver = WorkspaceDriver(window, application=qt_application)
+    observed_in_publish: list[int] = []
+    observations: list[int] = []
+    original_observe = session_module.ProjectSession.observe
+    original_publish = WorkspaceWindow._publish_timeline_render
+
+    def counted_observe(self):
+        observations.append(1)
+        return original_observe(self)
+
+    def counted_publish(self, runtime, tab, **kwargs):
+        if kwargs.get("projection") is None:
+            return original_publish(self, runtime, tab, **kwargs)
+        del observations[:]
+        result = original_publish(self, runtime, tab, **kwargs)
+        observed_in_publish.append(len(observations))
+        return result
+
+    monkeypatch.setattr(
+        session_module.ProjectSession, "observe", counted_observe
+    )
+    monkeypatch.setattr(
+        WorkspaceWindow, "_publish_timeline_render", counted_publish
+    )
+    try:
+        preview = _open_frame_size(window, driver, project_file)
+        preview.seek_to_time(_SAMPLE_TIME)
+        driver.wait_for(
+            lambda: preview.composition_projection() is not None
+            and preview.composition_projection().local_time == _SAMPLE_TIME,
+            description="the bound Clip editor to reach the accepted instant",
+            timeout_ms=30_000,
+        )
+        timeline = driver.timeline()
+        envelope = timeline.root._accepted_render_envelope
+        assert envelope is not None
+        canvas = preview.canvas_selection_projection()
+        assert canvas is not None
+        session = _current_session(window)
+        observation = session.observe()
+        revision = observation.state.project_revision
+        assert envelope.project_revision == revision
+        assert canvas.project_revision == revision
+        project = observation.project
+        assert canvas.objects
+        assert [item.projection.clip_id for item in canvas.objects] == [_CLIP_ID]
+        clip = project.timeline.get_clip(_CLIP_ID)
+        for item in canvas.objects:
+            assert item.local_time == _SAMPLE_TIME - clip.timeline_range.start
+            assert item.projection.local_time == item.local_time
+            assert item.projection.project_revision == revision
+        composition = preview.composition_projection()
+        assert composition is not None
+        assert composition.clip_id == _CLIP_ID
+        assert composition.project_revision == revision
+        assert composition.local_time == _SAMPLE_TIME - (
+            clip.timeline_range.start
+        )
+        # One envelope publish of an accepted position observes the session
+        # zero times: the envelope, the canvas selection and the Clip overlay
+        # consume the Project of the projection they were handed. Reading it
+        # again for any of them shows up here as a non-zero count.
+        assert observed_in_publish
+        assert set(observed_in_publish) == {0}
     finally:
         _dispose(window, qt_application)
 

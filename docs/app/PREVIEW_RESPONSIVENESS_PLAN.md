@@ -1414,3 +1414,115 @@ history/dirty/revision、Recovery、Export、Diagnostics、媒体绑定与代理
   `_preview_picture_surface.py`、`program_picture.qml` 与 `test_qt_preview_picture_surface.py`
   存档，仅供复审对照）、`reports/*.json`（全部原始样本）。清理条件：整个目录可删除；删除后
   由同一脚本按同参数重建。
+
+## 播放头与命令投影：一次接受位置一次 coherent 读取（2026-11-16 交付）
+
+本轮只削减 GUI 应用侧**已确认的重复工作**：同一个已接受 Program 位置在命令投影链上被
+读取、派生和发布多次。不恢复 GPU 呈现原型、不做零拷贝，也不改解码器、compositor、
+音频主时钟、Preview generation/stale、Project schema 与 Project 语义。
+
+### 测量协议与扰动
+
+沿用上一轮的低开销统计采样（0.75 ms 间隔读取 GUI 线程 Python 栈，leaf/inclusive），
+外加每个边界调用的计数与独占计时。固定协议：真实 `WorkspaceWindow`、最大化窗口
+（2560×1392 逻辑，DPR 1.5，Preview 画布 1485×836 物理）、手动固定档位（不用自动）、
+同一工程/Program/画布/DPR、2 s 预热 + 5–6 s 连续播放、每样本独立进程、A/B 交替、
+样本顺序固定、全部样本保留、记录外部 CPU 负载（3–33 %，未按结果筛选）。
+
+两个 workload：15×2 s 同源纯视频（1920×1080 工程画布，`preview_25fps.mp4`）与
+12×2 s 真实带音轨素材（`av_sync_preview.mp4`，160×96、25 fps、32 s，音频主时钟驱动）。
+“前”变体是**在同一进程内重放被删除的调用序列**（探针专用，不改产品路径）；它的
+`ProjectSession.observe` 计数 4.132 次/接受帧与本轮改动前的独立测量（4.13）一致，
+因此重放是等工作量而不是“只是更慢”。
+
+计数器扰动：同一 A/B 在 `--count-calls 0` 下重跑，after 24.58/24.83 ms、before
+27.32/27.96 ms（中位 24.71 / 27.64），与带计数器的 23.72 / 27.58 只差 0.6–0.9 ms，
+且差值方向与量级不变。采样器本身仍只作为 leaf/inclusive 份额证据，不当作毫秒。
+
+### 一帧被接受的 Program 位置在 GUI 线程实际做了什么（修复前）
+
+```text
+_route_preview_playhead
+  ├ tab_target_and_projection → _coherent_workspace       矩阵#1 + 每标签 observe
+  ├ update_interaction        → _refresh_tab_interaction  再次 observe（仅比对/写入）
+  └ tab_target_and_projection → _coherent_workspace       矩阵#2 + 每标签 observe（重新发布）
+       └ _publish_timeline_render
+            ├ publish_selection                          （envelope 构建，0.12 ms）
+            ├ _refresh_canvas_selection_editor → _project_for_tab   再一次 observe
+            └ _sync_clip_compositing_instant  → _project_for_tab / _playhead_for_tab
+```
+
+修复前每接受帧（最大化、完整档、n=151）：`ProjectSession.observe` **4.13 次**
+（7.49 ms，其中规范 snapshot 派生 5.19 ms）、`_coherent_workspace` **2.11 次**
+（6.60 ms）、命令矩阵 `_publish_tab` x `_target_state` **2.11 / 249 次**（3.59 ms）、
+`_refresh_canvas_selection_editor` 1.90 ms（几乎全部是那一次多余 observe）、
+`_route_preview_playhead` inclusive **11.61 ms（GUI 帧的 ~40 %）**。同一 published
+state 被重复 observe 的比例为 623/624（1.00），即“工程一个字节都没变，却重复读取和
+规范序列化”。
+
+### 唯一实施增量：一次接受位置一次 coherent 读取
+
+- **命令 owner**（`movix.app.workspace_commands`）新增私有入口
+  `advance_playhead_and_projection(...) -> (target, projection, advanced) | None`：
+  先用 owner 自己的 interaction 记录（`_InteractionRecord.playhead`，本来就是该投影的
+  唯一播放头权威）做一次轻量 live-tab 判定，必要时按既有语义把 runtime revision 推进
+  一次，然后做**一次** `_coherent_workspace()`（与其它消费者完全相同的那次读取），
+  返回该位置的 target 与 projection。位置未变化时返回 `advanced=False`，不推进、不发布。
+- **shell**（`movix.ui.qt`）的 `_route_preview_playhead` 先跑完既有 gate（header intent、
+  modal/IME、Timeline 手势、action menu）再读取：被阻塞的帧不再为了丢弃结果而评估整张
+  命令矩阵；未阻塞的帧用上面这一次读取，并把同一个 projection 交给
+  `_publish_timeline_render`、`_refresh_canvas_selection_editor` 与
+  `_sync_clip_compositing_instant`。画布选择与 Clip 叠加不再各自 `_project_for_tab`
+  （各一次 observe）；Clip 叠加的 Clip-local 时刻直接取 envelope 的 `playhead`，
+  不再经 `_playhead_for_tab`（`snapshot_for` + `tab_projection` 两次 coherent 读取）。
+
+完整输入依赖键与失效：位置（`_InteractionRecord.playhead`，位置变化才推进
+runtime revision）、tab/session/runtime/runtime_generation 身份、Project revision 与
+selection（随 `_coherent_workspace` 的每次读取重新派生），以及 envelope 发布前的
+renderer epoch/generation。编辑、Undo/Redo、Save/Save As、切标签、关闭都在原位置发布
+新的 session state，因此下一次读取自然得到新 Project —— **没有引入缓存**：复用范围仅限
+一次调用栈内的一个 `_TabProjection` 对象，没有容量、生命周期或跨 turn 保留，也没有第二份
+freshness oracle。`stale`/identity 不匹配返回 `None`（零发布），异常仍按原样向上抛出
+（不发布、保留 pending 位置）。
+
+### 前后对照（同协议、交替、全部样本保留）
+
+| 组 | 变体 | n | GUI CPU ms/接受帧 | 接受 fps | 接受间隔 p95 | 最长无新帧 | GUI 单核占用 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 纯视频 完整 | 前 | 4 | 26.70–28.66（中位 27.58） | 25.15–25.18 | 43–60 ms | ≤ 0.066 s | 0.671–0.721 |
+| 纯视频 完整 | 后 | 4 | **22.87–24.27（中位 23.72）** | 24.96–25.16 | 53–55 ms | ≤ 0.096 s | **0.575–0.606** |
+| 纯视频 1/2 | 前 | 2 | 25.56–25.97（25.77） | 25.16–25.17 | 41 ms | ≤ 0.057 s | 0.643–0.653 |
+| 纯视频 1/2 | 后 | 2 | **21.42–21.63（21.52）** | 25.16–25.17 | 41 ms | ≤ 0.057 s | **0.539–0.544** |
+| 带音轨 完整 | 前 | 3 | 24.93–26.29（25.05） | 25.16–25.20 | 59–61 ms | ≤ 0.066 s | 0.627–0.662 |
+| 带音轨 完整 | 后 | 3 | **21.45–22.69（21.95）** | 25.18–25.21 | 53–55 ms | ≤ 0.062 s | **0.541–0.572** |
+| 纯视频（无计数器对照） | 前 / 后 | 2 / 2 | 27.32–27.96 / 24.58–24.83 | 25.2–25.3 / 25.0–25.2 | 43–59 / 42 ms | ≤ 0.065 / 0.095 s | 0.688–0.709 / 0.615–0.625 |
+
+- 每接受帧调用数（中位）：`ProjectSession.observe` **4.13 → 1.13**、
+  `_coherent_workspace` **2.11 → 1.12**、命令矩阵 `_publish_tab` **2.11 → 1.12**
+  （`_target_state` 249 → 132，即一张矩阵）、`_coherent_workspace` 内观察重复率
+  1.00 → 仍为“每次读取一次”（重复的是**必须**的读取，不再有同 turn 重复）。
+- 独占成本（ms/接受帧，中位）：`ProjectSession.observe` 7.49 → 2.11、
+  `_coherent_workspace` 6.60 → 3.47、`_publish_tab` 2.47 → 1.30、
+  `_publish_timeline_render` 2.81 → 1.04、`_refresh_canvas_selection_editor`
+  1.90 → 0.14、`_route_preview_playhead` 11.61 → 4.4。
+- 接受的 fps 在 25 fps 素材上本来就由时钟决定（±0.2），因此 fps 不是本轮指标；
+  可读的是 GUI 单核占用 0.66–0.72 → 0.54–0.61 与每帧成本 −3.3 至 −4.0 ms。
+- 带音轨组的播放推进与墙钟一致（5.0 s / 5 s 窗口、126 帧），buffering/underrun/
+  audio epoch 由既有音频链路拥有，本轮未改；`Project`/history/dirty/revision 在所有
+  自动用例里逐值不变。
+
+### 仍未覆盖 / 下一瓶颈（本轮未实施）
+
+- 采样器把 Qt/C++ 派发与空闲合并（leaf 落在 `probe:pump`），**物理 present、DWM、
+  GPU 执行、物理声音均为 NOT-MEASURED**；本机 DPR/窗口几何只代表这台机器。
+- 追加诊断（同一真实工程、Timeline 放大到 16 px/s 触发 75 %→35 % follow）显示**另一簇**
+  重复读取比本轮更大：每接受位置 `router.snapshot()` 5.8 次、`snapshot_for()` 4.3 次，
+  来源是 `_publish_qt_interaction`（132 次/3 s）、`_project_actions`（103 次）与
+  `_dispatch_timeline_viewport_command` / `_accept_timeline_viewport_proposal`
+  （一次 viewport 命令读 2 次 coherent：`snapshot()` + `tab_projection()`）。该场景
+  45 个接受位置/3 s（15 fps）下 `observe` 达 14.7 次/位置，是 follow 平移期间的下一项
+  候选，本轮按“只实施一项已确认收益最大的重复工作”的边界保持未改。
+- 临时证据（可重建、不入库，`tests/.tmp/preview-gui-projection-dedup-20261116/`）：
+  `probe.py`（采样器 + 边界计数 + before 重放）、`run_ab.py`（交替 A/B）、
+  `observe_callers.py`（follow 场景调用来源归因）、`reports/*.json`（全部原始样本）、
+  `nc/`（三组负向变异前的源码副本）。清理条件：整个目录可删除，按同参数重建。

@@ -408,6 +408,7 @@ from movix.app.workspace_commands import (
     CommandReasonCode,
     InsertCommandPayload,
     place_payload_from_drop_plan,
+    _TabProjection,
     _WorkspaceDiagnosticCorrelation,
     _clip_mute_audio_targets,
     _workspace_caught_error_text,
@@ -6434,7 +6435,7 @@ class WorkspaceWindow(QMainWindow):
         runtime: _TabRuntime,
         tab: ProjectTabState,
         *,
-        tab_projection: object | None = None,
+        tab_projection: _TabProjection | None = None,
     ) -> None:
         """Project the canvas's hittable video objects and the selection.
 
@@ -6446,8 +6447,11 @@ class WorkspaceWindow(QMainWindow):
         reclaims the session-only draft.
 
         A caller that already derived this exact tab projection (the Timeline
-        envelope publish that follows a Program position) passes it in instead
-        of rebuilding the same accepted projection a second time per frame.
+        envelope publish that follows a Program position) passes it in, and its
+        own accepted session observation supplies the Project: re-reading the
+        session would observe the same published state again and could describe
+        a different revision than the projection being projected. The tab state
+        is only needed by the caller that has no projection yet.
         """
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
@@ -6464,9 +6468,8 @@ class WorkspaceWindow(QMainWindow):
         if tab_projection is None:
             runtime.preview_panel.set_canvas_selection_projection(None)
             return
-        try:
-            project = self._project_for_tab(tab)
-        except RuntimeError:
+        project = tab_projection.session.project
+        if project is None:
             runtime.preview_panel.set_canvas_selection_projection(None)
             return
         selection = tab_projection.interaction.selection
@@ -6480,7 +6483,7 @@ class WorkspaceWindow(QMainWindow):
                     None if selection is None else selection.primary_clip_id
                 ),
                 program_time=tab_projection.playhead,
-                project_revision=tab.project_revision,
+                project_revision=tab_projection.snapshot.project_revision,
             )
         )
 
@@ -10779,6 +10782,14 @@ class WorkspaceWindow(QMainWindow):
         intent, modal/IME owner, Timeline gesture or action menu) records the
         latest accepted position as pending instead of dropping it, so a pause
         or EOS during the gate is caught up once the gate clears.
+
+        One accepted position is one command-state instant. A gated position is
+        only recorded, so the gates run before the projection read: a blocked
+        frame must not evaluate the command matrix (or publish a projection)
+        just to discard the result. The ungated path then advances the playhead
+        and reads the projection once, and that one projection carries the
+        position, the selection and the Project into every consumer of this
+        turn (Timeline envelope, canvas selection, Clip overlay).
         """
 
         def _block() -> bool:
@@ -10805,11 +10816,6 @@ class WorkspaceWindow(QMainWindow):
         ):
             runtime.pending_program_playhead = None
             return False
-        read = self._target_and_projection_for_tab(tab)
-        if read is None:
-            runtime.pending_program_playhead = None
-            return False
-        target, projection = read
         if observation.playback_status is PlaybackStatus.ERROR:
             if not runtime.preview_runtime.is_pending_admission:
                 # A genuine failed/blocked seek keeps the last stable Program
@@ -10844,21 +10850,26 @@ class WorkspaceWindow(QMainWindow):
             # An open action menu freezes the interaction for its pending
             # intent; a settled seek/pause is still allowed through.
             return _block()
-        if projection.playhead != observation.video_time:
-            try:
-                self._command_router.update_interaction(
-                    target=target,
-                    playhead=observation.video_time,
-                )
-            except (RuntimeError, ValueError):
-                return False
-            # The interaction update advanced the runtime revision, so the
-            # exact target and projection that publish this instant are re-read
-            # together once: the pre-update pair no longer names it.
-            refreshed = self._target_and_projection_for_tab(tab)
-            if refreshed is None:
-                return False
-            target, projection = refreshed
+        # The gates above own the interaction, so the one coherent read of this
+        # accepted position happens here, after them: it advances the playhead
+        # (exactly once per changed position) and publishes the projection that
+        # names that position. The envelope, the canvas selection and the Clip
+        # overlay of this turn all consume this same projection, so the Project
+        # of this instant is observed once instead of once per consumer.
+        try:
+            advanced = self._advance_playhead_and_projection_for_tab(
+                tab, observation.video_time
+            )
+        except (RuntimeError, ValueError):
+            # A rejected advance (retired tab, incoherent read) publishes
+            # nothing and keeps the last pending position, exactly like a
+            # rejected interaction update.
+            return False
+        if advanced is None:
+            runtime.pending_program_playhead = None
+            return False
+        target, projection, playhead_advanced = advanced
+        if playhead_advanced:
             # The canvas object view is instant scoped (Clip activity, Crop and
             # animated Transform), so publishing the envelope for the new
             # Program position also republishes it and reclaims any gesture that
@@ -11509,27 +11520,32 @@ class WorkspaceWindow(QMainWindow):
             snapshot.selection_correlation,
         )
 
-    def _target_and_projection_for_tab(
+    def _advance_playhead_and_projection_for_tab(
         self,
         tab: ProjectTabState,
-    ) -> tuple[WorkspaceCommandTarget, object] | None:
-        """Read one tab's exact command target and projection in one pass.
+        playhead: Time,
+    ) -> tuple[WorkspaceCommandTarget, _TabProjection, bool] | None:
+        """Advance this tab's playhead and read the projection that names it.
 
-        The command target is a field of the projected snapshot, so deriving
-        both through separate entry points reads (and republishes) the whole
-        coherent command workspace twice for the same instant. The Timeline
-        playhead path only needs this one tab, once per accepted frame.
+        The command target is a field of the projected snapshot, and a changed
+        Program position makes a new instant of both. Deriving the projection to
+        compare the playhead, updating the interaction and deriving it again
+        read (and republished) the whole coherent command workspace twice for
+        the same instant. The command owner now advances the position from its
+        own interaction record and reads once, so this path reads the Project of
+        one accepted position once and hands that same projection to the
+        Timeline envelope, the canvas selection and the Clip overlay.
+
+        Returns ``None`` when this tab is no longer live with this identity.
         """
 
-        try:
-            return self._command_router._projection.tab_target_and_projection(
-                tab_id=tab.tab_id,
-                session_id=tab.session_id,
-                runtime_id=tab.runtime_id,
-                runtime_generation=tab.runtime_generation,
-            )
-        except (RuntimeError, ValueError):
-            return None
+        return self._command_router._projection.advance_playhead_and_projection(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+            playhead=playhead,
+        )
 
     def _publish_qt_interaction(self) -> None:
         if not hasattr(self, "_interaction_observer"):
@@ -11779,13 +11795,19 @@ class WorkspaceWindow(QMainWindow):
         # one Clip-local instant, so the accepted Program position reaches it
         # with the same envelope. Only the instant is republished: the numeric,
         # effect and keyframe panels keep their state and typed drafts.
-        self._sync_clip_compositing_instant(runtime, tab)
+        self._sync_clip_compositing_instant(
+            runtime,
+            project=project,
+            playhead=projection.playhead,
+        )
         return True
 
     def _sync_clip_compositing_instant(
         self,
         runtime: _TabRuntime,
-        tab: ProjectTabState,
+        *,
+        project: object,
+        playhead: Time,
     ) -> None:
         """Publish the accepted Program instant to the bound Clip overlay.
 
@@ -11794,6 +11816,11 @@ class WorkspaceWindow(QMainWindow):
         binding, another tab, or a Clip that no longer resolves is left alone
         instead of guessing a time, and an unaccepted Program position never
         reaches here because this path only runs for an accepted envelope.
+
+        The envelope's own accepted Project and Program position are passed in
+        rather than read again: they describe exactly the instant being
+        published, and re-reading them costs another session observation per
+        accepted frame.
         """
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
@@ -11802,10 +11829,8 @@ class WorkspaceWindow(QMainWindow):
         if projection is None:
             return
         try:
-            project = self._project_for_tab(tab)
             clip = project.timeline.get_clip(projection.clip_id)
-            playhead = self._playhead_for_tab(tab)
-        except (RuntimeError, CoreError, AttributeError):
+        except (CoreError, AttributeError):
             return
         runtime.preview_panel.set_clip_compositing_local_time(
             clip_local_time(clip.timeline_range, playhead)

@@ -4044,3 +4044,240 @@ def _stale_target(target) -> WorkspaceCommandTarget:
         target.focus_epoch,
         target.selection_correlation + "-stale",
     )
+
+
+def test_advance_playhead_reads_the_workspace_once_per_position(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One accepted Program position costs one coherent read and one publish.
+
+    The playhead path used to read a projection to compare the position, update
+    the interaction and read another projection. Both reads evaluated the whole
+    command matrix and observed every tab's Project, and the first result was
+    thrown away. The single entry point must advance the position from the
+    owner's own interaction record, publish exactly one projection for the new
+    position, advance nothing when the position repeats, and publish nothing at
+    all for a tab that is no longer live.
+    """
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "advance.movix")
+    target = router.snapshot().current_target
+    owner = router._projection
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    reads: list[int] = []
+    publishes: list[int] = []
+    observations: list[int] = []
+    revisions: list[int] = []
+    original_read = type(owner)._coherent_workspace
+    original_publish = type(owner)._publish_tab
+    original_observe = type(session).observe
+    original_advance = Workspace._advance_runtime_revision
+
+    def counted_read(self):
+        reads.append(1)
+        return original_read(self)
+
+    def counted_publish(self, *args, **kwargs):
+        publishes.append(1)
+        return original_publish(self, *args, **kwargs)
+
+    def counted_observe(self):
+        observations.append(1)
+        return original_observe(self)
+
+    def counted_advance(self, **kwargs):
+        revisions.append(1)
+        return original_advance(self, **kwargs)
+
+    monkeypatch.setattr(type(owner), "_coherent_workspace", counted_read)
+    monkeypatch.setattr(type(owner), "_publish_tab", counted_publish)
+    monkeypatch.setattr(type(session), "observe", counted_observe)
+    monkeypatch.setattr(Workspace, "_advance_runtime_revision", counted_advance)
+
+    accepted = owner.advance_playhead_and_projection(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+        playhead=Time.seconds(3),
+    )
+    assert accepted is not None
+    position_target, projection, advanced = accepted
+    assert advanced is True
+    assert (len(reads), len(publishes), len(observations), len(revisions)) == (
+        1,
+        1,
+        1,
+        1,
+    )
+    assert projection.playhead == Time.seconds(3)
+    # The returned target and projection describe the same publication.
+    assert projection.snapshot.tab_id == position_target.tab_id
+    assert projection.snapshot.runtime_revision == (
+        position_target.expected_runtime_revision
+    )
+    assert projection.snapshot.command_revision == (
+        position_target.expected_command_revision
+    )
+    # The Project carried inside the projection is the revision the projection
+    # names, which is what lets its other consumers (Timeline envelope, canvas
+    # selection, Clip overlay) read one snapshot instead of one each.
+    assert projection.session.state.project_revision == (
+        projection.snapshot.project_revision
+    )
+    assert projection.session.editing.version.project_revision == (
+        projection.snapshot.project_revision
+    )
+    first_command_revision = projection.snapshot.command_revision
+
+    # The same position again advances nothing and publishes no new state.
+    repeated = owner.advance_playhead_and_projection(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+        playhead=Time.seconds(3),
+    )
+    assert repeated is not None
+    _, repeated_projection, repeated_advanced = repeated
+    assert repeated_advanced is False
+    assert (len(reads), len(publishes), len(observations), len(revisions)) == (
+        2,
+        2,
+        2,
+        1,
+    )
+    assert repeated_projection.snapshot.command_revision == first_command_revision
+    assert repeated_projection.playhead == Time.seconds(3)
+
+    # A retried position still advances the interaction revision by one.
+    moved = owner.advance_playhead_and_projection(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+        playhead=Time.seconds(4),
+    )
+    assert moved is not None
+    moved_target, moved_projection, moved_advanced = moved
+    assert moved_advanced is True
+    assert len(revisions) == 2
+    assert moved_projection.playhead == Time.seconds(4)
+    assert moved_target.expected_runtime_revision > (
+        position_target.expected_runtime_revision
+    )
+
+    # A retired identity returns nothing and reads no Project at all.
+    assert (
+        owner.advance_playhead_and_projection(
+            tab_id=target.tab_id,
+            session_id="session-not-live",
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+            playhead=Time.seconds(5),
+        )
+        is None
+    )
+    assert (len(reads), len(observations), len(revisions)) == (3, 3, 2)
+    with pytest.raises(TypeError):
+        owner.advance_playhead_and_projection(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+            playhead=0,  # type: ignore[arg-type]
+        )
+
+
+def test_advance_playhead_projection_follows_edits_undo_and_redo(
+    tmp_path: Path,
+) -> None:
+    """A reused projection is never a stale one: edits invalidate it.
+
+    The position and the Project are independent inputs of the command
+    projection. Advancing to an unchanged position after an edit, an Undo or a
+    Redo must still return the current Project and a projection published from
+    that revision, while reporting that the position itself did not advance.
+    """
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _open_compiled(router, tmp_path / "freshness.movix")
+    target = router.snapshot().current_target
+    owner = router._projection
+
+    def advance(playhead: Time):
+        return owner.advance_playhead_and_projection(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+            playhead=playhead,
+        )
+
+    def dispatch(command_id: CommandId, payload=None):
+        snapshot = router.snapshot()
+        return router.dispatch(
+            WorkspaceCommandInvocation(
+                f"{command_id.value}-{snapshot.current_target.expected_project_revision}",
+                command_id,
+                snapshot.workspace_revision,
+                target=snapshot.current_target,
+                payload=payload,
+            )
+        )
+
+    initial = advance(Time.seconds(1))
+    assert initial is not None
+    _, initial_projection, initial_advanced = initial
+    assert initial_advanced is True
+    original_settings = initial_projection.session.project.sequence.program_settings
+
+    committed = dispatch(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _settings(1_280))
+    assert committed.project_edit_result.status is ProjectEditStatus.COMMITTED
+    after_edit = advance(Time.seconds(1))
+    assert after_edit is not None
+    _, edited_projection, edited_advanced = after_edit
+    assert edited_advanced is False
+    assert edited_projection.session.project.sequence.program_settings == _settings(
+        1_280
+    )
+    assert edited_projection.snapshot.project_revision > (
+        initial_projection.snapshot.project_revision
+    )
+    assert edited_projection.session.state.project_revision == (
+        edited_projection.snapshot.project_revision
+    )
+
+    undone = dispatch(CommandId.EDIT_UNDO)
+    assert undone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    after_undo = advance(Time.seconds(2))
+    assert after_undo is not None
+    _, undone_projection, undone_advanced = after_undo
+    assert undone_advanced is True
+    assert (
+        undone_projection.session.project.sequence.program_settings
+        == original_settings
+    )
+    assert undone_projection.snapshot.project_revision > (
+        initial_projection.snapshot.project_revision
+    )
+
+    redone = dispatch(CommandId.EDIT_REDO)
+    assert redone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    after_redo = advance(Time.seconds(2))
+    assert after_redo is not None
+    _, redone_projection, redone_advanced = after_redo
+    assert redone_advanced is False
+    assert redone_projection.session.project.sequence.program_settings == _settings(
+        1_280
+    )
+    assert redone_projection.snapshot.project_revision > (
+        undone_projection.snapshot.project_revision
+    )
