@@ -346,18 +346,38 @@ class MediaImportReviewDialog(QDialog):
                     error=_ReviewError("media_probe_failed"),
                     exception=error,
                 )
-            item.status = outcome.status
-            item.probe = outcome.probe
-            item.baseline = outcome.baseline
-            item.error = outcome.error
-            if outcome.status is _ReviewStatus.SUCCESS:
-                item.selected_stream_ids = self._recommended_stream_ids(
-                    outcome.probe
-                )
-                self._classify_existing_asset(item)
-            self._observe_probe_outcome(item, outcome)
-            item.future = None
-            self._rebuild_tree()
+            try:
+                item.status = outcome.status
+                item.probe = outcome.probe
+                item.baseline = outcome.baseline
+                item.error = outcome.error
+                if outcome.status is _ReviewStatus.SUCCESS:
+                    item.selected_stream_ids = self._recommended_stream_ids(
+                        outcome.probe
+                    )
+                    self._classify_existing_asset(item)
+                self._observe_probe_outcome(item, outcome)
+            except Exception as error:  # pragma: no cover - UI boundary
+                # A completed probe must always leave CHECKING.  Classification
+                # and diagnostics are consumers of the probe, so an unexpected
+                # failure there is reported as a retryable review failure
+                # instead of leaving the row in its initial pending state.
+                item.status = _ReviewStatus.FAILED
+                item.error = _ReviewError("media_probe_failed")
+                try:
+                    self._observe_probe_outcome(
+                        item,
+                        _ProbeOutcome(
+                            _ReviewStatus.FAILED,
+                            error=item.error,
+                            exception=error,
+                        ),
+                    )
+                except Exception:  # pragma: no cover - observer boundary
+                    pass
+            finally:
+                item.future = None
+                self._rebuild_tree()
 
         if self._probes_pending():
             pending = True

@@ -694,6 +694,40 @@ def test_review_retry_rechecks_failed_file(
         dialog.close()
 
 
+def test_review_post_probe_failure_reaches_retryable_terminal_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "classification-failure.mp4"
+    path.write_bytes(b"media")
+    probe = make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+
+    def probe_media(*args, **kwargs):
+        return probe
+
+    def fail_classification(self, item):
+        raise RuntimeError("classification failed")
+
+    monkeypatch.setattr(review_module, "probe_local_media", probe_media)
+    monkeypatch.setattr(
+        MediaImportReviewDialog,
+        "_classify_existing_asset",
+        fail_classification,
+    )
+    dialog = _show_dialog(path)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        item = dialog._items[0]
+        assert item.status.value == "failed"
+        assert item.future is None
+        assert item.error is not None
+        assert item.error.code == "media_probe_failed"
+        assert dialog._retry.isEnabled()
+        assert "0/1" not in dialog._summary.text()
+    finally:
+        dialog.close()
+
+
 def test_review_rechecks_changed_file_and_waits_for_cancellation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
