@@ -1053,3 +1053,364 @@ python tests/tools/preview_frame_copy_audit/main.py --phases playback,proxy `
   可删除后由同一命令重建）。
 - 证据边界：offscreen 组合 + 真实算子/解码；采样节拍包含 harness 自己的事件循环泵送，
   不是物理 present；DPI/RHI/GPU、物理声音与用户机器均未测。
+
+## 撤回：Program 画面的 Qt Quick 纹理呈现原型（2026-11-14 原型，2026-11-15 撤回）
+
+**结论：该原型未被接受，已整体撤回。** Program 画面恢复为 2026-11-13 之前已验收的 CPU
+呈现路径：已接受帧 → `QImage`（零复制包裹交付缓冲）→ `QPixmap.fromImage` → 平滑重采样到
+画布物理像素 → 覆盖层 `paintEvent` 合成构图框/Crop/Mask/选框/辅助线/占位。
+
+- **撤回范围**：唯一 Qt Quick 画面表面（`QQmlComponent` + `setContent`）及其 QML 背板、
+  `TEXTURE_UPLOAD` 账本阶段（恢复 `QPIXMAP_CONVERSION` 与 `DISPLAY_SCALE`）、
+  `panel_picture_image` 保留量（恢复 `panel_source_pixmap`/`panel_scaled_pixmap`）、
+  失败闩存码与 `picture_failure` 诊断 token、对应 i18n 文案与 `.qm`、只服务原型的
+  测试与性能探针钩子（`panel_picture_publish` 等恢复为 `panel_source_pixmap`/
+  `panel_scale`）。`src/` 已无 `createTextureFromImage`/`QQuickWidget` 呈现链，
+  不保留 A/B 开关、fallback 或第二 renderer。
+- **撤回理由（真实最大化几何、READY 代理、同素材同协议）**：GUI CPU 每接受帧
+  28.3 ms（CPU 基线）→ 37.4 ms（原型），接受帧率 25.2 → 21.2–24.2 fps，即 +9.1 ms/帧、
+  −2.5–4 fps 的净回归。成本不来自上传或场景图：把画面表面从树里去掉就回到基线；
+  在**基线上挂一个空白 `QQuickWidget`**（无 QML、无纹理、无画面）同样复现 +6–7 ms/帧，
+  且随窗口面积增长、与画布面积/栅格字节/是否换帧无关，因此是该宿主控件类自身的每帧开销。
+  它能消除的 CPU 工作（`QPixmap.fromImage` 2.2 ms + 覆盖层合入 1.06 ms）小于它带来的
+  宿主成本，所以没有任何档位出现收益。原型的清除/场景图释放用例在本机崩溃或失败，
+  生命周期缺陷也未关闭。
+- **保留的可行性结论**（本次调查仍然成立，供将来判断，不构成实现授权）：①被删除的
+  GUI 线程工作在本机可呈现的几何上只有 0.4–1.4 ms/帧，量级与一次 CPU→GPU 上传相同；
+  ②`createTextureFromImage` 的 53–90 µs 只是提交，真实传输在
+  `beforeRendering → afterRendering` 里且不是 GPU 执行时间；③要得到正收益必须先解释并
+  消除那个与画面无关的宿主成本，或改成 GPU 纹理共享（原生纹理互操作），后者本轮不做；
+  ④CPU 缓冲共享（`NATIVE_DELIVERY`）与呈现宿主是两条独立层次，互不能替代。
+- **重新开放判据**：①宿主成本被 native 级剖析拆清并消除；②清除/场景图释放的生命周期
+  有可重复的自动证据；③在真实几何与真实 30 fps 素材上给出正收益。三者缺一不推进。
+
+## Preview 成本归因：解码、CPU 合成、GUI 与呈现（2026-11-15 调查）
+
+本轮只调查与测量，不实施呈现链改造。它回答“一帧节目画面的成本究竟在哪”，并据此决定
+下一项优化；`§34`/`§37` 的既有验收边界、接受规则与呈现链语义都不变。所有读数都来自
+产品自身代码路径（真实 `NativeVideoExecutor`、真实 Qt 桥、真实 `WorkspaceWindow`），
+探针只在任务临时目录内包裹既有函数或读取既有计数器。
+
+### 环境、素材与协议（测量前固定）
+
+| 项 | 值 |
+| --- | --- |
+| 机器 | Windows，AMD64 Family 25 Model 33，6 核/12 线程，32 GB |
+| 桌面 | P275MV 2560×1440 逻辑，DPR 1.5（3840×2088 物理），160 Hz |
+| 本机可呈现的最大画布 | 最大化窗口 2560×1392 逻辑 → Preview 画布 **1485×836 物理**（990×557 逻辑） |
+| 工程画布 | 1920×1080（探针自建 30 s 连续节目，25 fps，15 段 2 s 同源 Clip） |
+| 素材 | 本轮 GUI A/B 用 `preview_25fps.mp4`（2 s、25 fps、纯视频，仓库 fixture）；worker 分项另用 3840×2088 / 30 fps / 241 s 的真实录屏 + 已验证 READY 代理 1280×696（GOP 15） |
+| 档位 | 手动固定 `完整`/`1/2`/`1/4`，从不使用 `自动`（避免换档混淆） |
+| 冻结协议 | 每样本独立进程；2 s 预热 + 6 s 连续测量；两树交替、样本顺序固定、全部样本保留；有效门限 = 接受 ≥ 20 帧、最长接受间隔 ≤ 600 ms、位置前进 ≥ 窗口 80 % |
+
+`preview_25fps.mp4` 是纯视频：本轮的关键路径成本与是否带音轨无关（见下文“GUI 记账”），
+因此没有单列带音轨 A/B；带音轨的 cadence 结论仍由 §29–§32 拥有。
+
+### 一帧节目画面的实际调用链与线程
+
+```text
+GUI 线程   5 ms pump 定时器 → AVPreviewCoordinator.pump → _sync_visual → 解析 Program demand
+           → 向网格/邮箱发布不可变 PreviewRequest（最新覆盖旧的），不在 GUI 线程编码原生 demand
+解码线程   _PreviewVideoDecodeThread：解析解码源（代理校验/stat）→ 编码 NativeVideoDemand
+           → executor.submit → 排空 run_next → real_media._build_qt_frame（RGB24→QImage，零复制包裹）
+           → 信号到 GUI
+Rust worker decode_task：逐层 decode(send/receive) → swscale YUV→RGB24(+tier 缩放) → RGB24 打包
+           → 入 GOP 帧缓存 → 共享 compositor（effects/grade/LUT/transform/采样/blend/量化）→ 交付
+GUI 线程   accept_video_frame（generation/serial/stale 判定）→ 面板发布 → CPU pixmap 转换与缩放
+GUI 线程   → 覆盖层 paintEvent → 平台后备存储 blit
+物理 present  NOT-MEASURED（无 PresentMon/ETW）
+```
+
+可重叠 / 串行（实测）：H.264 解码跑在解码器自己的 frame+slice 线程上，可与 worker 的
+convert/pack/compose **重叠**（低档位上“暴露的”解码只有 0.1–0.3 ms，而同一文件单帧解码
+CPU 约 5 ms）；convert → pack → 缓存入账 → compose 在**唯一** worker 线程上严格串行；
+交付后 Python 桥在解码线程；接受、状态发布、覆盖层绘制与整窗绘制全部在 **GUI 线程**。
+
+### 分项成本 I：worker（每交付帧 p50 ms，30 fps 节拍顺序播放，工程画布 1920×1080）
+
+代理回答（用户 READY 之后的真实路径，源 1280×696）：
+
+| 档位 | 交付栅格 | convert | pack | compose | GOP 缓存克隆 | 暴露的解码+排队 | worker 合计 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 完整 | 1920×1080 | 0.25 | 0.12 | **6.07** | 0.21 | 0.34 | 7.00 |
+| 1/2 | 960×540 | 0.95 | 0.02 | 2.13 | 0.05 | 0.11 | 3.28 |
+| 1/4 | 480×270 | 0.47 | 0.01 | 1.41 | 0.03 | 0.06 | 2.03 |
+
+原始媒体回答（代理尚未就绪的窗口期，源 3840×2088）：
+
+| 档位 | 层栅格 | convert | pack | compose | GOP 缓存克隆 | 暴露的解码+排队 | worker 合计 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 完整 | 3840×2088 | 3.58 | 4.73 | 5.46 | **7.27** | 13.3 | **34.57** |
+| 1/2 | 1920×1044 | **12.05** | 0.38 | 2.23 | 0.46 | 1.5 | 16.60 |
+| 1/4 | 960×522 | 4.22 | 0.07 | 0.90 | 0.20 | 0.32 | 5.84 |
+
+口径与归因规则：
+
+- executor 的 `stage_decode_nanos` 只覆盖 `avcodec_receive_frame`；本构建的
+  frame+slice 线程把真正的解码放在 `avcodec_send_packet`，因此该计数器对本素材恒为
+  0.00–0.01 ms，**不能**当作解码成本。真正的解码要么被重叠掉（低档位），要么出现在
+  “暴露的解码+排队”一列。
+- “GOP 缓存克隆”不是独立计数器，而是**实测差值**：同一 demand 重复提交时 `cache_hits`
+  路径只做 `payload.clone()` + compose，用它与 miss 帧的差值给出克隆等价成本（完整档
+  24 MB → 7.27 ms，1/2 档 6 MB → 0.46 ms，代理完整档 2.7 MB → 0.21 ms）。`store()`/`lookup()`
+  都克隆整幅 payload，且不在任何 stage 计数器之内。
+- `convert` 与档位的关系不是单调的：4K 源 `完整`档（不缩放）3.58 ms，`1/2` 档
+  （3840→1920 双线性）12.05 ms，`1/4` 档 4.22 ms。swscale 的 1/2 下采样是这一轮
+  最大的单点异常值。
+- `compose` 与**输出**栅格成正比、与源栅格基本无关（1920×1080 ≈ 6–7 ms、960×540 ≈ 2.1–2.8、
+  480×270 ≈ 1.0–1.8，另有约 1.2 ms 固定开销）；它是代理路径上最大的单项。
+
+### 分项成本 II：效果、校色与叠层（同一画布，每交付帧 p50 ms）
+
+| 场景 | 档位 | 层栅格 | compose | 相对基线增量 |
+| --- | --- | --- | --- | --- |
+| 单层、无效果（代理） | 完整 | 1280×696 | 6.07 | — |
+| 单层 + 模糊 r=12 源像素 | 完整 | 1280×696 | 27.12 | **+21.1** |
+| 两层（4K + 小 PiP） | 完整 | 3840×2088 + 320×180 | 17.55 | **+11.5** |
+| 单层 + 基础校色（+0.5 EV / 对比 1.1 / 饱和 1.1） | 完整 | 1280×696 | 100.07 | **+94.0** |
+| 同上校色 | 1/2 | 640×348 | 26.40 | +20.3 |
+| 同上校色 | 1/4 | 320×174 | 7.32 | +1.2 |
+| 4K 源 + 校色 | 1/2 | 1920×1044 | 229.19 | ∝ 层栅格像素 |
+| 4K 源 + 模糊 | 1/2 | 1920×1044 | 49.79 | ∝ 层栅格像素 |
+
+用公共 `movix.media.compose_program_canvas_layers` 做的隔离内核复核（无解码、无 Qt；
+含一次产品路径不付的 `bytes()` 拷贝，绝对值偏高，增量一致）：1 层 8.41 ms、+模糊 33.91、
++校色 161.33、2 层 41.15。结论：**校色与模糊是按层栅格像素计的标量 f64 内核**
+（校色约 110–170 ns/像素，每个像素最多 9 次 `powf`），两层则丢掉单层快路径进入 f64
+累加器路径并额外付出整幅分配与量化成本。也就是说：只要 Clip 上有基础校色，Preview 在
+完整档就是秒级、1/2 档约 4 fps——这不是解码或 GUI 问题，是**下一个真实瓶颈候选**
+（`movix_native` compositor owner，不属于本计划本轮实施范围）。
+
+### 分项成本 III：`raster_scale` 到底减少了什么
+
+| 阶段 | 是否随档位下降 | 证据 |
+| --- | --- | --- |
+| 容器 I/O（`av_read_frame`） | 否 | 0.01–0.15 ms，各档一致 |
+| H.264 解码 | **否，始终全分辨率解码** | `set_output_scale` 只改 swscale 输出与合成栅格；解码帧恒为 coded 栅格 |
+| YUV→RGB24（swscale） | 是，但非单调 | 4K 源：完整 3.58 / 1/2 12.05 / 1/4 4.22 ms |
+| RGB24 打包（`to_vec`） | 是（∝ 层栅格） | 24 MB→4.73、6 MB→0.38、1.5 MB→0.07 |
+| GOP 缓存克隆 | 是（∝ 层栅格） | 7.27 → 0.46 → 0.20 |
+| 效果 / 校色 / LUT | 是（∝ 层栅格像素） | 校色 100.1 → 26.4 → 7.3（代理层栅格） |
+| 模糊半径 | 半径按 `preview_scale` 同比缩放，**视觉强度不变** | 契约行为，成本仍 ∝ 层栅格 |
+| Transform / 采样 / blend / 量化 | 是（∝ 画布栅格） | compose 6.07 → 2.13 → 1.41 |
+| 交付 → QImage 包裹 | 是（∝ 交付栅格） | 0.25 → 0.10 → 0.06 |
+| GUI 图像转换 / 缩放（`QPIXMAP_CONVERSION`+`DISPLAY_SCALE`） | 是（∝ 画布物理像素） | 见分项 IV 的逐边界读数 |
+
+### 分项成本 IV：GUI 线程与呈现（A/B，最大化窗口，画布 1485×836 物理）
+
+树：`CPU 基线` = 已恢复的 CPU pixmap 呈现路径，`原原型` = 已撤回的 Qt Quick 纹理路径。
+同一素材、同一工程、同一档位、同一几何、交替运行；下表是 2026-11-15 那一轮的读数。
+
+| 单元 | n | 接受帧 fps | GUI CPU ms/接受帧 | GUI 单核占用 |
+| --- | --- | --- | --- | --- |
+| CPU 基线 完整 | 8 | 24.66–25.17 | 26.71–28.94（中位 28.30） | 0.659–0.719 |
+| 原原型 完整 | 8 | **21.20–24.21** | 33.71–39.86（中位 37.43） | 0.801–0.856 |
+| CPU 基线 1/2 | 2 | 25.00–25.05 | 23.65–24.58 | 0.592–0.615 |
+| 原原型 1/2 | 2 | 23.55–23.83 | 35.07–35.32 | 0.832–0.836 |
+| CPU 基线 1/4 | 2 | 24.79–24.99 | 27.81–29.05 | 0.695–0.720 |
+| 原原型 1/4 | 2 | 24.65–25.13 | 33.32–34.84 | 0.837–0.859 |
+| CPU 基线 完整（最小窗口 483×272 画布） | 2 | 25.16 | 25.77–26.01 | 0.645–0.648 |
+| 原原型 完整（最小窗口） | 2 | 25.14–25.31 | 31.04–31.15 | 0.780–0.788 |
+
+逐边界读数（最大化 / 完整档，中位）：
+
+| 边界 | 原原型 | CPU 基线 |
+| --- | --- | --- |
+| 面板发布新画面 / 交给画面表面 | 0.10 | — |
+| `QPixmap.fromImage` + `SmoothTransformation`（2 次调用/帧） | — | **2.20** |
+| 覆盖层 `paintEvent`（含旧路径的 pixmap 合入） | 0.15 | 1.06 |
+| `updatePaintNode`（`createTextureFromImage` 提交，GUI 线程） | 0.10 | — |
+| `beforeRendering→afterRendering`（场景图 + 提交，GUI 线程） | 1.34–1.50 | — |
+| `QQuickWidget.paintEvent` | 0.001 | — |
+| 账本保留量 | 画面图像 6.22 MB | `panel_source_pixmap`+`panel_scaled_pixmap` 13.25 MB |
+| 空闲（暂停）GUI CPU | 2.7 ms/s | 2.7 ms/s |
+
+**宿主成本是净回归的来源**（隔离实验，全部同几何、同协议，`原原型` 树内）：
+
+| 变体 | GUI CPU ms/帧 | fps |
+| --- | --- | --- |
+| 完全没有 Quick 画面表面（呈现边界失败一次，走既有失败语义） | 26.90–29.39 | 25.16 |
+| 画面表面在首帧后隐藏（不上传、不渲染） | 33.66–36.60 | 23.85–24.83 |
+| 保留表面但不再发布任何画面 | 35.18–35.48 | 23.89–24.31 |
+| 只发布 1×1 画面（上传几乎为零） | 34.25 | 24.31 |
+| 正常 | 33.71–39.86 | 21.20–24.21 |
+| **CPU 基线 + 一个空白 `QQuickWidget` 子控件（无 QML、无纹理、无画面）** | **34.15–36.61** | **22.82–23.27** |
+| CPU 基线，正常 | 26.71–28.94 | 24.66–25.17 |
+| CPU 基线，不再发布任何画面 | 27.52–28.25 | 25.16 |
+
+这张表是撤回决定的依据：把 Quick 画面表面从树里拿掉就回到基线水平；而在**基线上挂一个
+什么都不画的空 `QQuickWidget`** 就能复现出同样多的成本，因此 +6–7 ms/帧不是上传准备、
+格式转换、纹理创建/mipmap 或场景图回调（那些合计只有 1.3–1.6 ms，且把画面完全停掉也不
+消失），而是**这个控件类本身在每一帧都要付的宿主成本**。它具体落在 Qt 的哪个调用里
+**NOT-MEASURED**（`paintEvent` 只有 0.001 ms，成本在 Quick 自己的事件/后备存储路径内，
+需要 native 级剖析才能再分）。可观测旁证：成本随窗口面积增长（最小窗口 +5.2 ms、
+最大化窗口 +6.8 ms），与画布面积、栅格字节、是否换帧无关。
+
+### 分项成本 V：seek 与投机合成
+
+- 离散 seek（4K 原始媒体、单关键帧；每次新 generation）p50 **123–139 ms**，三个档位相同
+  ——seek 成本由 GOP 结构与解码决定，与档位无关。
+- 前向 +4 s 跳转：原始 4K 约 **0.75–0.96 s**（≈0.2 s / 跳转秒）；同一跳转在 READY 代理
+  （GOP 15）上 **10.6–11.8 ms**。
+- 真实 Workspace 里 `frames_composed / 接受帧` = **2.8–3.6（完整）/ 5.0–5.4（1/2）/
+  5.6–5.7（1/4）**：worker 每交付一帧要合成 3–6 幅画面（有界前瞻与切点预热）。完整档
+  6.8 ms × 3.5 ≈ **24 ms worker CPU / 交付帧**。它在另一线程上，因此不是当前的关键路径，
+  但一旦合成或效果变贵，这条放大链会先撞预算。
+
+### 归因结论
+
+1. **代理就绪后的关键路径是 GUI 线程，不是解码，也不是 CPU 合成。** 最大化窗口下
+   GUI 线程每帧 28.3 ms（CPU 基线），worker 每交付帧只有 7.0 ms（另有 3.5 倍投机合成，
+   见分项 V）；25 fps 时 GUI 已占 0.66–0.72 核。
+2. **GUI 成本里只有 1–3 ms 是画面呈现**：`QPixmap.fromImage` 2.2 + 覆盖层合入 1.06；
+   而且在基线里把整段画面工作停掉后 GUI 总量不变（标签重绘本来每帧都要发生）。其余约
+   25 ms 是播放驱动的**应用侧每帧记账**，它不是窗口面积的函数（最小窗口 26.2 ms、
+   最大化 27.5–28.3 ms）。下一节的采样器把这 25 ms 拆开。
+3. **GPU 呈现原型在真实几何上是净回归**（+9.1 ms/帧、−2.5–4 fps，成本来自宿主控件本身），
+   已按上节撤回。
+4. **解码只在代理未就绪的窗口期成为成本**，且那是**全栅格内存带宽**问题（4K convert 3.58 +
+   pack 4.73 + 缓存克隆 7.27 + 暴露解码 13.3 = 34.6 ms/帧），不是“软解极限”。代理就绪后，
+   暴露的解码+排队只有 0.1–0.34 ms/帧。
+5. **校色与模糊是目前最贵的真实算子**（校色 110–170 ns/层栅格像素），属于 `movix_native`
+   compositor owner，是下一项独立候选。
+
+## GUI 每帧观察的重复 snapshot 派生（2026-11-15 交付）
+
+### 采样器与测量扰动
+
+cProfile 会把同一个窗口的总时长从约 28 ms/帧抬到 85 ms/帧，只能读调用关系，不能读毫秒。
+本次改用**低开销统计采样**：一个后台线程按 0.75 ms 间隔用 `sys._current_frames()` 读取
+GUI 线程的 Python 栈，按样本计数聚合
+
+- **leaf**（每样本最内层 Python 帧，作为独占成本的近似），
+- **inclusive**（该样本栈里出现过的每一帧）。
+
+叶子落在探针自身（`probe:pump`）的样本就是“GUI 线程正在 Qt/C++ 事件派发里，或根本没有
+Python 帧在跑”，这一桶把 Qt 内部工作与空闲合在一起，因此它**不能**再被细分，也不能被当作
+Qt CPU 时间。每样本另用 `time.thread_time()` 记录 GUI 线程 CPU，用于把样本份额与 CPU 占用
+对齐：本轮 GUI CPU 占墙钟 0.50–0.58，而 `probe:pump` 份额 40–57 %，即 **GUI 线程的 CPU 时间
+几乎全部花在 Python 应用侧**，Qt/C++ 与绘制占很小部分。
+
+测量扰动：同一 `reuse` 代码态交替跑 2 个“无采样器”与 2 个“有采样器”样本，得到
+52.5 / 46.4 / 60.4 / 38.7 ms 每接受帧——**采样器的方向与量级完全落在本机外部负载造成的
+run-to-run 噪声之内**（本机采样期间 `Win32_Processor.LoadPercentage` 63–86 %），因此不能
+宣称“采样器无扰动”，只能宣称“扰动低于本机噪声”。也正因为绝对毫秒不稳定，本节的**主证据
+是调用数、派生次数与 CPU 份额**（与负载无关），墙钟毫秒只作旁证。
+
+### 一帧被接受的 Program 位置在 GUI 线程做了什么
+
+```text
+GUI 线程  QTimer(5 ms) → AVPreviewCoordinator.pump → display_state → _on_controller_state_observed
+          → _deliver_transport_position  (QTimer.singleShot(0) 合并)
+          → _flush_transport_position → ProductShell._accept_preview_transport_position
+          → _route_preview_playhead
+              ├─ CommandRouter.tab_target_and_projection → _coherent_workspace()
+              │     → ProjectSession.observe()（每标签每次一个）          ← snapshot 派生
+              ├─ update_interaction → _refresh_tab_interaction → _coherent_workspace()
+              │     → ProjectSession.observe()                            ← snapshot 派生
+              ├─ 重新 tab_target_and_projection（interaction revision 已变）
+              │     → _coherent_workspace() → ProjectSession.observe()    ← snapshot 派生
+              └─ _publish_timeline_render(target, projection)
+                    ├─ render_owner.publish_selection(...) → QML envelope
+                    ├─ _refresh_canvas_selection_editor → _project_for_tab()
+                    │     → ProjectSession.observe()                      ← snapshot 派生
+                    └─ _sync_clip_compositing_instant → …
+```
+
+采样（最大化窗口、手动 `完整`、`preview_25fps.mp4`、6 s 连续播放；**撤回前的代码态**，
+即下面 `derive` 变体）给出的 inclusive 份额：
+`_flush_transport_position` 52.5 %、`ProjectSession.observe` 48.4 %、
+`_coherent_workspace`/`tab_target_and_projection` 24.7 %、`_refresh_tab_interaction` 12.3 %、
+`_publish_timeline_render` 15.4 %、`_refresh_canvas_selection_editor` 11.8 %、
+`_project_for_tab` 11.8 %。画面路径本身很小：覆盖层 `_paint_canvas` 0.58 %、
+`_publish_display_cost` 0.84 %、`_scale_preview_pixmap` 0.31 %、`set_av_preview_state` 0.42 %。
+
+调用数（同一代码态，`--count-calls`）：
+
+| 单元 | 每接受帧调用 | 来源（次数/接受帧） |
+| --- | --- | --- |
+| `ProjectSession.observe()` | 8.85 | `_coherent_workspace` 4.6、`_refresh_tab_interaction` 2.1、`_project_for_tab` 2.1 |
+| 规范 snapshot 派生 | **17.69** | `observe()` 8.85 + `ProjectSessionObservation.__post_init__` 8.85 |
+
+也就是说：**播放时工程内容一个字节都没变，GUI 线程却每接受帧把整份工程序列化 17.7 次。**
+
+### 一次派生的真实独占成本（纯 Python，无 Qt/解码）
+
+同一 15 Clip / 1 Track 工程（规范字节 18 925 B）：
+
+| 单元 | p50 | p95 |
+| --- | --- | --- |
+| `Project.validate()` | 0.417 ms | 1.125 ms |
+| semantic document 构造 | 0.123 ms | 0.284 ms |
+| `json.dumps`（sort_keys/紧凑分隔符） | 0.341 ms | 0.720 ms |
+| `sha256` | 0.010 ms | 0.083 ms |
+| `create_project_semantic_snapshot`（含上面全部） | **0.882 ms** | 2.630 ms |
+| `Project._clone_for_edit()` | 0.0004 ms | 0.0019 ms |
+
+因此一次 `observe()` 在撤回前是 0.88（`observe` 派生）+ 0.42（guard 的 `validate`）+
+0.88（guard 再派生）= **2.18 ms**，每接受帧 8.85 次 ≈ **19 ms**，与采样份额（约 48 % ×
+40–50 ms/帧）一致。
+
+### 唯一实施增量：观察复用已发布 state 的规范 snapshot
+
+`ProjectSession` 在发布每个 state 时已经为该 exact Project 派生过一次规范 snapshot
+（`_PublishedSessionState.semantic_snapshot`，`dirty`、退出摘要与恢复捕获都消费它）。
+`observe()` 与 `_observation_from_state()` 之前又对交付的 clone 重新派生一次，然后交给
+`ProjectSessionObservation.__post_init__` 再派生并比较——同一份不可变的工程值被序列化了
+两次。本次改为：
+
+- `observe()` 不再内联构造，改用唯一私有构造入口 `_observation_from_state()`；
+- 该入口把 `state.semantic_snapshot` 交给 observation，不再对 clone 重新派生；
+- **guard 完全保留**：`__post_init__` 仍从交付的 `project` 重新派生并逐字节比较，因此
+  “snapshot 描述这个 Project”这条一致性仍是**被验证**的（不是假设），并顺带把
+  “published state 的 snapshot 与 project 一致”变成可检测的不变量。
+
+依赖键与失效条件：本次没有引入缓存，只使用了 state 自身的字段。任何 publish（编辑/Undo/Redo、
+Save/Save As 的 baseline 与 status 变化、Close）都会产生**新的 state 对象**并带上该次提交
+派生出的 snapshot，因此没有第二份新鲜度权威、没有容量上限、没有跨标签或跨工程泄漏，
+也不需要人工失效点。`Project` 的交付语义不变（每次仍是独立 clone，消费方可读不可写）。
+
+不变量（逐值不变）：接受规则/generation/serial/stale/exact、像素与呈现路径、Project schema、
+history/dirty/revision、Recovery、Export、Diagnostics、媒体绑定与代理 provenance。
+本次没有新增导入、没有新增公共 API、没有新增第二 owner。
+
+### 前后对照（同机、同协议、交替、全部样本保留）
+
+“前”是探针在同一进程内**重放撤回前的构造**（`derive`），其余代码完全相同，因此两半的差值
+只来自这一处构造。`快照 CPU 份额` 取 leaf `create_project_semantic_snapshot` 的样本占比，
+它与外部负载无关；毫秒与 fps 受本机 63–86 % 外部负载影响，只作旁证。
+
+| 样本对 | 树 | GUI CPU ms/接受帧 | 快照 CPU 份额 | 接受 fps | 接受间隔 p95 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | derive / reuse | 53.93 / 50.09 | 34.55 % / 20.56 % | 10.3 / 11.3 | 170 / 210 ms |
+| 2 | derive / reuse | 57.58 / 40.70 | 33.26 % / 20.01 % | 9.0 / 14.3 | 257 / 120 ms |
+| 3 | derive / reuse | 46.88 / 43.50 | 34.26 % / 22.74 % | 10.6 / 12.4 | 205 / 128 ms |
+| 4 | derive / reuse | 49.82 / 44.74 | 35.16 % / 23.06 % | 11.5 / 11.0 | 155 / 150 ms |
+| 中位 | derive / reuse | 51.9 / 44.1（−15 %） | **34.3 % / 21.6 %（−12.7 pp）** | 10.5 / 11.8 | 187 / 139 ms |
+| `1/2` 档对照 | derive / reuse | 49.28 / 35.74 | 33.69 % / 21.47 % | 10.8 / 13.3 | 244 / 130 ms |
+
+- 每接受帧的规范 snapshot 派生 **17.69 → 9.39**（`--count-calls` 前后各测一次），即目标
+  重复工作减半；每次 `observe()` 的墙钟 2.18 → 1.30 ms（同一探针内 48.89 → 33.89 ms/接受帧）。
+- 剩余 9.39 次/帧是 observation guard 自己的验证，以及 8.85 次/帧的 `observe()` 调用本身
+  （其中 4.6 次来自 `_coherent_workspace`）。两者都不在本轮改动范围内：前者是必须保留的
+  校验，后者属于命令读取的 freshness 语义。
+- 最长无新帧间隔（含首尾）：derive 0.276/0.423/0.278/0.267 s，
+  reuse 0.284/0.364/0.214/0.234 s；尾部没有系统性回归，样本对 2 的 0.364 s 出现在该对
+  最重的外部负载（86 %）下。
+- **机器状态提示**：同一 `git archive HEAD` CPU 基线树在 2026-11-15 那一轮是 26.7–28.9 ms/帧、
+  24.7–25.2 fps，在本轮重测是 46.9–54.0 ms/帧、10.3–11.5 fps（采样期间外部负载 63–86 %）。
+  两轮绝对数字**不可横比**，只有同轮交替的差值可以读。
+
+### 未测边界
+
+- **NOT-MEASURED**：物理 present / swap interval / DWM、GPU 执行、物理声音；Qt/C++ 侧那部分
+  GUI 时间（叶子落在 `probe:pump` 的样本把 Qt 派发与空闲合在一起）。
+- 本轮 GUI A/B 使用固定 25 fps、纯视频 fixture；带音轨工程的 cadence 不在本轮（快照成本与
+  音轨数量无关，但未实测），真实 30 fps 素材的 GUI 数字仍是按每帧成本外推。
+- 采样器自身扰动低于本机噪声，未能给出独立上界。
+- 临时证据（可重建、不入库，位于 `tests/.tmp/preview-cpu-gui-cost-20261115/`）：
+  `gui_stack_sampler.py`（采样器 + 调用计数 + `derive` 重放）、`run_ab.py`（交替 A/B）、
+  `snapshot_cost_split.py`（纯 Python 分项）、`withdrawn-prototype/`（撤回的
+  `_preview_picture_surface.py`、`program_picture.qml` 与 `test_qt_preview_picture_surface.py`
+  存档，仅供复审对照）、`reports/*.json`（全部原始样本）。清理条件：整个目录可删除；删除后
+  由同一脚本按同参数重建。

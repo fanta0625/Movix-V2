@@ -790,13 +790,7 @@ class ProjectSession:
             if terminal is None:
                 raise AssertionError("terminal ProjectSession observation is missing")
             return terminal
-        project = _clone_project(state.project)
-        return ProjectSessionObservation(
-            state=_state_projection(state, self._session_id),
-            project=project,
-            semantic_snapshot=_project_snapshot(project),
-            editing=_editing_observation(_editing_state(state, self._session_id)),
-        )
+        return _observation_from_state(state, self._session_id)
 
     def _observe_exit(self) -> _ProjectSessionExitObservation:
         """Project-free immutable projection for Workspace lifecycle admission."""
@@ -2230,11 +2224,26 @@ def _observation_from_state(
     state: _PublishedSessionState,
     session_id: EntityId,
 ) -> ProjectSessionObservation:
+    """Project one published session state into an immutable observation.
+
+    The Project handed to the consumer is a fresh clone, so no consumer can
+    mutate the session's own tree through an observation. The canonical
+    semantic snapshot is the one the session already derived when it published
+    exactly this Project: re-deriving it here would repeat a full Project
+    serialization for a value that cannot differ, and the playhead path reads
+    this observation once per command consumer per accepted frame.
+
+    The observation's own guard still re-derives the snapshot of the delivered
+    Project and compares it with this one, so the pair stays *verified* rather
+    than assumed: a state whose snapshot did not describe its Project would
+    raise there instead of being reported.
+    """
+
     project = _clone_project(state.project)
     return ProjectSessionObservation(
         _state_projection(state, session_id),
         project,
-        _project_snapshot(project),
+        state.semantic_snapshot,
         _editing_observation(_editing_state(state, session_id)),
     )
 

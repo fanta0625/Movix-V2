@@ -12,6 +12,9 @@ from __future__ import annotations
 from fractions import Fraction
 from pathlib import Path
 
+import pytest
+
+import movix.app.project_session as session_module
 from movix.app.project_session import (
     DocumentSourceKind,
     ProjectSessionOperationStatus,
@@ -330,6 +333,118 @@ def test_official_session_save_and_save_as_round_trip(tmp_path) -> None:
     )
     assert save_as_target.exists()
     assert session.observe().state.is_dirty is False
+
+
+def test_one_observation_derives_the_canonical_snapshot_once(
+    monkeypatch,
+) -> None:
+    """One observation verifies its Project/snapshot pair exactly once.
+
+    ``ProjectSession.observe()`` is the command read the Program playhead takes
+    once per consumer per accepted frame, so whatever it derives is paid at
+    display rate. The session already derived the canonical snapshot when it
+    published this exact Project; an observation must therefore derive the
+    snapshot once (its own verification) instead of twice (verification plus a
+    second derivation for the clone it delivers).
+    """
+
+    session = _stage(_project())
+    derivations: list[Project] = []
+    original = session_module._project_snapshot
+
+    def counted(project):
+        derivations.append(project)
+        return original(project)
+
+    monkeypatch.setattr(session_module, "_project_snapshot", counted)
+
+    observation = session.observe()
+
+    assert len(derivations) == 1
+    # The delivered snapshot still describes the delivered Project.
+    assert observation.semantic_snapshot == create_project_semantic_snapshot(
+        observation.project
+    )
+
+    # Negative control: the withdrawn construction derived the snapshot of the
+    # clone it delivered and then handed that value to a constructor that
+    # verifies it again, so the same counter read two derivations per
+    # observation. Replaying it here proves the assertion above can fail.
+    derivations.clear()
+    delivered = session_module._clone_project(observation.project)
+    replayed = session_module.ProjectSessionObservation(
+        observation.state,
+        delivered,
+        session_module._project_snapshot(delivered),
+        observation.editing,
+    )
+    assert len(derivations) == 2
+    assert replayed.semantic_snapshot == observation.semantic_snapshot
+
+
+def test_every_published_state_carries_its_own_canonical_snapshot() -> None:
+    """Edits, Undo and persistence transitions keep the pair coherent.
+
+    Reusing the published snapshot is only correct while that snapshot follows
+    every published Project. This walks the real editing port and asserts the
+    delivered snapshot is the canonical snapshot of the delivered Project after
+    each transition, that a committed edit changes it, and that Undo returns to
+    the saved baseline.
+    """
+
+    session = _stage(_project())
+
+    def observed():
+        observation = session.observe()
+        assert observation.semantic_snapshot == (
+            create_project_semantic_snapshot(observation.project)
+        )
+        return observation
+
+    clean = observed()
+    assert clean.state.is_dirty is False
+
+    assert session.editing.execute(_place_request(session)).status is (
+        ProjectEditStatus.COMMITTED
+    )
+    placed = observed()
+    assert placed.semantic_snapshot != clean.semantic_snapshot
+    assert placed.state.is_dirty is True
+    assert placed.project.timeline.get_clip("clip-1").id == "clip-1"
+
+    assert session.editing.undo(
+        expected=session.editing.observe().version
+    ).status is ProjectEditStatus.COMMITTED
+    undone = observed()
+    # Undo returns to the saved content, so the published snapshot is the saved
+    # one again and the dirty projection follows it, not a stale cache.
+    assert undone.semantic_snapshot == clean.semantic_snapshot
+    assert undone.state.is_dirty is False
+
+
+def test_an_observation_rejects_a_snapshot_that_does_not_describe_it() -> None:
+    """The observation guard still proves the pair it reports.
+
+    Reusing the session's published snapshot must not turn that guard into an
+    assumption: a delivered Project whose canonical snapshot differs from the
+    reported one is still rejected.
+    """
+
+    session = _stage(_project())
+    before = session.observe()
+    assert session.editing.execute(_place_request(session)).status is (
+        ProjectEditStatus.COMMITTED
+    )
+    after = session.observe()
+    assert after.semantic_snapshot != before.semantic_snapshot
+
+    with pytest.raises(ValueError, match="semantic_snapshot must match"):
+        session_module.ProjectSessionObservation(
+            after.state,
+            session_module._clone_project(after.project),
+            before.semantic_snapshot,
+            after.editing,
+        )
 
 
 def test_q1a_plan_flows_through_official_coordinator_and_session() -> None:
