@@ -1279,6 +1279,14 @@ Replace this exact file?
         <source>Media verification could not be published; retry it from the Media Panel.</source>
         <translation>素材校验结果无法写入；请在素材面板重试。</translation>
     </message>
+    <message>
+        <source>That media no longer exists in this project.</source>
+        <translation>该素材已不在本工程中。</translation>
+    </message>
+    <message>
+        <source>This media has no confirmed video or audio Stream, so the Source Monitor cannot open it. Confirm or reselect its Streams first.</source>
+        <translation>该素材没有已确认的视频或音频流，源监视器无法打开它。请先确认或重新选择其流。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -2455,6 +2463,10 @@ Replace this exact file?
         <translation>追加到时间线</translation>
     </message>
     <message>
+        <source>Double-click or press Enter to open in the Source Monitor</source>
+        <translation>双击或按 Enter 在源监视器中打开</translation>
+    </message>
+    <message>
         <source>Verifying media</source>
         <translation>正在完整校验素材</translation>
     </message>
@@ -2704,6 +2716,12 @@ Replace this exact file?
     <message><source>Previous presentation frame</source><translation>上一呈现帧</translation></message>
     <message><source>Play source media</source><translation>播放源媒体</translation></message>
     <message><source>Pause source media</source><translation>暂停源媒体</translation></message>
+    <message><source>Stop and go to source start</source><translation>停止并回到素材起点</translation></message>
+    <message><source>Source media name</source><translation>素材名称</translation></message>
+    <message><source>Untitled media</source><translation>未命名素材</translation></message>
+    <message><source>Retry source media</source><translation>重试源媒体</translation></message>
+    <message><source>Clear In point</source><translation>清除入点</translation></message>
+    <message><source>Clear Out point</source><translation>清除出点</translation></message>
     <message><source>Next presentation frame</source><translation>下一呈现帧</translation></message>
     <message><source>Audio-only media; frame stepping is disabled.</source><translation>仅音频媒体；逐帧导航已禁用。</translation></message>
     <message><source>Frame stepping unavailable for audio-only media</source><translation>仅音频媒体无法逐帧导航</translation></message>

@@ -355,3 +355,69 @@ def test_source_range_full_source_and_error_paths() -> None:
     session.clear_range("unknown", "unknown")
     assert session.range_count == 0
 
+
+
+def test_source_range_clear_single_endpoint_keeps_the_other_mark() -> None:
+    full = SourceRange.from_points(
+        Time(2, 1),
+        Time(6, 1),
+        source_start=Time(1, 1),
+        source_end=Time(9, 1),
+    )
+
+    cleared_in = full.cleared_in()
+    assert cleared_in.in_time == Time(1, 1)
+    assert cleared_in.out_time == Time(6, 1)
+    assert cleared_in.is_set is True
+
+    cleared_out = full.cleared_out()
+    assert cleared_out.in_time == Time(2, 1)
+    assert cleared_out.out_time == Time(9, 1)
+
+    # Idempotent at the boundary and a no-op for an unset range.
+    assert cleared_in.cleared_in() is cleared_in
+    assert cleared_out.cleared_out() is cleared_out
+    unset = SourceRange.unset(source_start=Time(1, 1), source_end=Time(9, 1))
+    assert unset.cleared_in() is unset
+    assert unset.cleared_out() is unset
+
+    # Without a provable source end the Out endpoint must not be invented.
+    unknown_end = SourceRange.from_points(Time(2, 1), Time(6, 1))
+    with pytest.raises(ValueError, match="source_end"):
+        unknown_end.cleared_out()
+
+    # Clearing an endpoint never moves a transport position and never breaks
+    # the In < Out invariant.
+    assert cleared_in.in_time < cleared_in.out_time
+    assert cleared_out.in_time < cleared_out.out_time
+
+
+def test_source_range_session_clears_one_endpoint_at_a_time() -> None:
+    session = SourceRangeSession()
+    session.set_range(
+        "asset-1",
+        "stream-v1",
+        SourceRange.from_points(
+            Time(2, 1),
+            Time(6, 1),
+            source_start=Time(1, 1),
+            source_end=Time(9, 1),
+        ),
+    )
+
+    updated_in = session.clear_in_point("asset-1", "stream-v1")
+    assert updated_in is not None
+    assert updated_in.in_time == Time(1, 1)
+    assert updated_in.out_time == Time(6, 1)
+    stored = session.get_range("asset-1", "stream-v1")
+    assert stored is not None and stored.in_time == Time(1, 1)
+
+    updated_out = session.clear_out_point("asset-1", "stream-v1")
+    assert updated_out is not None
+    assert updated_out.in_time == Time(1, 1)
+    assert updated_out.out_time == Time(9, 1)
+
+    # An unset range has no endpoint to clear.
+    session.clear_range("asset-1", "stream-v1")
+    assert session.clear_in_point("asset-1", "stream-v1") is None
+    assert session.clear_out_point("asset-1", "stream-v1") is None

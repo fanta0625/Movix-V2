@@ -220,6 +220,8 @@ class _MediaPanelSortDirection(str, Enum):
 
 def _card_content(
     projection: _MediaPanelAssetProjection,
+    *,
+    open_hint: str = "",
 ) -> _MediaCardContent:
     """Map one frozen projection onto grid card presentation input."""
 
@@ -233,12 +235,15 @@ def _card_content(
         thumbnail_artifact=projection.thumbnail_artifact,
         display_aspect_ratio=projection.display_aspect_ratio,
         accessible_text=_accessible_row_text(projection),
-        tooltip=_card_tooltip(projection),
+        tooltip=_card_tooltip(projection, open_hint),
         is_favorite=projection.is_favorite,
     )
 
 
-def _card_tooltip(projection: _MediaPanelAssetProjection) -> str:
+def _card_tooltip(
+    projection: _MediaPanelAssetProjection,
+    open_hint: str = "",
+) -> str:
     """Hover detail for one Asset card.
 
     The Media Panel has no persistent detail area; this is the only place the
@@ -262,6 +267,10 @@ def _card_tooltip(projection: _MediaPanelAssetProjection) -> str:
         escaped = escape(value)
         if escaped and escaped not in rows:
             rows.append(escaped)
+    if open_hint:
+        hint = escape(open_hint)
+        if hint not in rows:
+            rows.append(hint)
     return "<p>" + "<br>".join(rows) + "</p>"
 
 
@@ -1264,8 +1273,14 @@ class _WorkspaceMediaPanel(QWidget):
     ) -> None:
         self._projections = projections
         self._scope_asset_count = scope_asset_count
+        open_hint = self.tr(
+            "Double-click or press Enter to open in the Source Monitor"
+        )
         self._asset_view.set_contents(
-            tuple(_card_content(projection) for projection in projections),
+            tuple(
+                _card_content(projection, open_hint=open_hint)
+                for projection in projections
+            ),
             selected_asset_id=selected_asset_id,
             selected_asset_ids=selected_asset_ids,
         )

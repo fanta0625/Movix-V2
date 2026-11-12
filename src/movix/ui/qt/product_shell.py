@@ -1235,6 +1235,10 @@ class _TabRuntime:
     # history, dirty or revision change.
     sequential_append_main_track_id: str | None = None
     last_content_end: Time | None = None
+    # Session-only: the Program Monitor was playing when control was handed to
+    # the Source Monitor. Leaving Source restores exactly that transport state
+    # (the Program position itself is never changed by Source playback).
+    program_play_intent_suspended: bool = False
     audio_mix_panel: _AudioMixPanel | None = None
     # Per-tab loudness analysis: the session-only owner holds identity,
     # staleness and the explicit normalization offer; the port owns the worker
@@ -1841,9 +1845,16 @@ class WorkspaceWindow(QMainWindow):
         self,
         runtime: _TabRuntime,
         asset_id: str,
-    ) -> None:
+    ) -> bool:
+        """Open one Media Panel Asset in the tab's Source Monitor.
+
+        Returns whether the Asset became the Source. A refused open always
+        reports its reason where the activation started, so no caller has to
+        guess why the panel stayed empty.
+        """
+
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
-            return
+            return False
         session_owner = self._workspace.get_project_session(
             tab_id=runtime.tab_id,
             session_id=runtime.session_id,
@@ -1851,20 +1862,146 @@ class WorkspaceWindow(QMainWindow):
         session = session_owner.observe()
         project = session.project
         if project is None or runtime.source_runtime is None:
-            return
+            return False
         asset = next(
             (value for value in project.assets if value.id == asset_id),
             None,
         )
         if asset is None:
-            return
+            self._report_source_open_failure(
+                runtime,
+                self.tr("That media no longer exists in this project."),
+            )
+            return False
         confirmed = [s for s in asset.streams if s.id in asset.confirmed_stream_ids]
         videos = [s for s in confirmed if isinstance(s, VideoStream)]
         audios = [s for s in confirmed if isinstance(s, AudioStream)]
         chosen = videos[0] if videos else (audios[0] if audios else None)
-        if chosen is not None:
-            runtime.source_runtime.load_asset_stream(asset, chosen)
-            runtime.workspace_layout.show_source_monitor()
+        if chosen is None:
+            # An image, an unsupported container or an Asset whose Streams are
+            # not confirmed has nothing the Source Monitor can observe; say so
+            # instead of leaving the panel silently empty.
+            self._report_source_open_failure(
+                runtime,
+                self.tr(
+                    "This media has no confirmed video or audio Stream, so the "
+                    "Source Monitor cannot open it. Confirm or reselect its "
+                    "Streams first."
+                ),
+            )
+            return False
+        self._remember_program_transport_for_source(runtime)
+        runtime.source_runtime.load_asset_stream(asset, chosen)
+        runtime.workspace_layout.show_source_monitor()
+        return True
+
+    def _report_source_open_failure(
+        self,
+        runtime: _TabRuntime,
+        message: str,
+    ) -> None:
+        """Report one refused Source open where the user started it."""
+
+        self.statusBar().showMessage(message)
+        panel = (
+            None
+            if runtime.media_panel_runtime is None
+            else runtime.media_panel_runtime.panel
+        )
+        if panel is not None:
+            panel.show_feedback(message)
+
+    def _remember_program_transport_for_source(
+        self, runtime: _TabRuntime
+    ) -> None:
+        """Remember whether Program was playing when Source took over.
+
+        Source playback pauses Program through the playback arbiter, so the
+        original intent must survive any number of Source asset switches until
+        the user returns to Program. It is per-tab, session-only, and never
+        changes the Program position or the Project.
+        """
+
+        if runtime.program_play_intent_suspended:
+            return
+        preview = runtime.preview_runtime
+        if preview is None or preview.is_closed:
+            runtime.program_play_intent_suspended = False
+            return
+        try:
+            runtime.program_play_intent_suspended = bool(
+                preview.observe_preview().requested_playing
+            )
+        except RuntimeError:
+            runtime.program_play_intent_suspended = False
+
+    def _on_monitor_segment_changed(
+        self, runtime: _TabRuntime, segment: str
+    ) -> None:
+        """Release Source work when the user returns to the Program Monitor."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if segment != "program":
+            return
+        self._leave_source_monitor(runtime, restore_program_transport=True)
+
+    def _leave_source_monitor(
+        self,
+        runtime: _TabRuntime,
+        *,
+        restore_program_transport: bool,
+    ) -> None:
+        """Close the Source Monitor view and hand the program back.
+
+        Leaving the view is not a transport action (``PM-REQ-007``): it only
+        cancels the admissions and decode work started from the hidden panel, so
+        an explicitly playing Source keeps playing until the user or the
+        arbiter stops it. The Program Monitor keeps its own accepted Timeline
+        frame; only its own previous play intent is restored, and only when the
+        user closed Source by hand. A successful placement returns to the
+        Timeline for inspection instead of starting playback again.
+        """
+
+        source_runtime = runtime.source_runtime
+        if source_runtime is not None:
+            source_runtime.handle_source_monitor_hidden()
+        resume = runtime.program_play_intent_suspended
+        runtime.program_play_intent_suspended = False
+        if not restore_program_transport or not resume:
+            return
+        preview = runtime.preview_runtime
+        if preview is None or preview.is_closed:
+            return
+        try:
+            if preview.observe_preview().requested_playing:
+                return
+        except RuntimeError:
+            return
+        if preview.is_blocked or preview.is_pending_admission:
+            return
+        # The Preview runtime's own transport entry is the same one the Render
+        # Router uses, so the restored play intent stays with the Program
+        # owner; re-publishing its observation keeps command state coherent
+        # without routing a synthetic user command through the focus gate.
+        try:
+            observation, error = preview.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+        except RuntimeError:
+            return
+        if error is not None:
+            return
+        self._accept_preview_runtime_observation(observation)
+        self._refresh_playhead_follow_after_transport(
+            runtime, CommandId.PLAYBACK_TOGGLE
+        )
+
+    def _return_to_program_after_placement(self, runtime: _TabRuntime) -> None:
+        """Show the Timeline result in the Program Monitor after one placement."""
+
+        runtime.program_play_intent_suspended = False
+        if runtime.workspace_layout.active_monitor_segment() == "program":
+            return
+        runtime.workspace_layout.show_program_monitor()
 
     def _append_media_asset(
         self,
@@ -1893,7 +2030,9 @@ class WorkspaceWindow(QMainWindow):
         if source_runtime is None or panel is None:
             return
         panel.clear_feedback()
-        self._open_source_monitor(runtime, asset_id)
+        if not self._open_source_monitor(runtime, asset_id):
+            # The refused open already reported its own reason.
+            return
         asset = source_runtime.current_asset
         if asset is None or asset.id != asset_id:
             panel.show_feedback(
@@ -5125,6 +5264,11 @@ class WorkspaceWindow(QMainWindow):
         )
         workspace_layout.timeline_tool_pressed.connect(
             lambda key, owned=runtime: self._prepare_timeline_tool(owned, key)
+        )
+        workspace_layout.monitor_segment_changed.connect(
+            lambda segment, owned=runtime: self._on_monitor_segment_changed(
+                owned, segment
+            )
         )
         transition_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_transition_request(
@@ -12650,6 +12794,7 @@ class WorkspaceWindow(QMainWindow):
 
             runtime.timeline._focus_input()
             source_runtime.refresh_project(session.observe().project)
+            self._return_to_program_after_placement(runtime)
         else:
             self._report_media_card_append(runtime)
         return result
@@ -12831,6 +12976,7 @@ class WorkspaceWindow(QMainWindow):
 
             runtime.timeline._focus_input()
             source_runtime.refresh_project(session.observe().project)
+            self._return_to_program_after_placement(runtime)
         return result
 
     def _dispatch_overwrite(
@@ -13003,6 +13149,7 @@ class WorkspaceWindow(QMainWindow):
 
             runtime.timeline._focus_input()
             source_runtime.refresh_project(session.observe().project)
+            self._return_to_program_after_placement(runtime)
         return result
 
     def _media_drop_window_facts(self) -> tuple[int | None, int | None, int | None]:

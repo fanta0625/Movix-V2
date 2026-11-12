@@ -9617,6 +9617,12 @@ class SourceMonitorDriver(QtSemanticDriver):
             description="Source Pause button",
         )
 
+    def click_stop(self) -> None:
+        self._click_widget(
+            self._button("movix-source-stop"),
+            description="Source Stop button",
+        )
+
     def step_next_frame(self) -> None:
         self._click_widget(
             self._button("movix-source-next-frame"),
@@ -9646,6 +9652,33 @@ class SourceMonitorDriver(QtSemanticDriver):
             self._button("movix-source-clear-range"),
             description="Source Clear Range button",
         )
+
+    def clear_in(self) -> None:
+        self._click_widget(
+            self._button("movix-source-clear-in"),
+            description="Source Clear In button",
+        )
+
+    def clear_out(self) -> None:
+        self._click_widget(
+            self._button("movix-source-clear-out"),
+            description="Source Clear Out button",
+        )
+
+    def click_retry(self) -> None:
+        button = self._button("movix-source-retry")
+        if not button.isVisible():
+            raise AssertionError("Source Retry button is not offered")
+        self._click_widget(button, description="Source Retry button")
+
+    def retry_button(self) -> Any:
+        return self._button("movix-source-retry")
+
+    def media_name_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-media-name")
+        return label.text()
 
     def append_button(self) -> Any:
         return self._button("movix-source-append")

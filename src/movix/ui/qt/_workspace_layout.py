@@ -154,6 +154,11 @@ class _WorkspaceLayout(QObject):
     # keyboard into the Timeline before the entry dispatches, so history,
     # viewport, edit and mode entries all follow one rule.
     timeline_tool_pressed = Signal(str)
+    # The single-player monitor cell switched between Source and Program. The
+    # shell uses it to release the Source admissions/decode work started from
+    # the now hidden panel and to restore the Program play intent that Source
+    # playback had interrupted.
+    monitor_segment_changed = Signal(str)
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -1767,14 +1772,20 @@ class _WorkspaceLayout(QObject):
         return self._source_panel
 
     def show_source_monitor(self) -> None:
+        changed = self._active_monitor_segment != "source"
         self._active_monitor_segment = "source"
         self._set_active_rail_section("source")
         self._refresh_monitor_layout()
+        if changed:
+            self.monitor_segment_changed.emit("source")
 
     def show_program_monitor(self) -> None:
+        changed = self._active_monitor_segment != "program"
         self._active_monitor_segment = "program"
         self._set_active_rail_section("program")
         self._refresh_monitor_layout()
+        if changed:
+            self.monitor_segment_changed.emit("program")
 
     def active_monitor_segment(self) -> str:
         if self._monitors_side_by_side:

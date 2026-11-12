@@ -129,6 +129,8 @@ def test_empty_sequence_overwrite_semantic(qt_application: object, tmp_path: Pat
             lambda: len(timeline.rendered_card_keys()) == 1,
             description="overwrite committed one composite card",
         )
+        # The committed result is shown on the Timeline / Program Monitor.
+        assert driver.active_monitor_segment() == "program"
 
         card_keys = timeline.rendered_card_keys()
         envelope = timeline.root._input_envelope()

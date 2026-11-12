@@ -487,6 +487,48 @@ def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallba
             )
             == "源范围与记录范围时长不同"
         )
+        # Source Monitor completion: media name, transport Stop, endpoint
+        # clears and the media-recovery entry.
+        assert (
+            QCoreApplication.translate(context, "Source media name")
+            == "素材名称"
+        )
+        assert (
+            QCoreApplication.translate(context, "Untitled media")
+            == "未命名素材"
+        )
+        assert (
+            QCoreApplication.translate(
+                context, "Stop and go to source start"
+            )
+            == "停止并回到素材起点"
+        )
+        assert (
+            QCoreApplication.translate(context, "Clear In point")
+            == "清除入点"
+        )
+        assert (
+            QCoreApplication.translate(context, "Clear Out point")
+            == "清除出点"
+        )
+        assert (
+            QCoreApplication.translate(context, "Retry source media")
+            == "重试源媒体"
+        )
+        assert (
+            QCoreApplication.translate(
+                "_WorkspaceMediaPanel",
+                "Double-click or press Enter to open in the Source Monitor",
+            )
+            == "双击或按 Enter 在源监视器中打开"
+        )
+        assert (
+            QCoreApplication.translate(
+                "WorkspaceWindow",
+                "That media no longer exists in this project.",
+            )
+            == "该素材已不在本工程中。"
+        )
     finally:
         owner.close()
 

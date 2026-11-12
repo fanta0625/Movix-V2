@@ -68,10 +68,13 @@ class _WorkspaceIcon(Enum):
     REMOVE = "remove"
     PLAY = "play"
     PAUSE = "pause"
+    STOP = "stop"
     PREV_FRAME = "prev_frame"
     NEXT_FRAME = "next_frame"
     MARK_IN = "mark_in"
     MARK_OUT = "mark_out"
+    CLEAR_IN = "clear_in"
+    CLEAR_OUT = "clear_out"
     RETRY = "retry"
     MUTE = "mute"
     SOLO = "solo"
@@ -327,6 +330,10 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
         painter.drawLine(QPointF(11.0, 4.5), QPointF(11.0, 13.5))
         return
 
+    if kind is _WorkspaceIcon.STOP:
+        painter.drawRoundedRect(QRectF(5.5, 5.5, 7.0, 7.0), 1.5, 1.5)
+        return
+
     if kind is _WorkspaceIcon.PREV_FRAME:
         painter.drawLine(QPointF(4.0, 4.5), QPointF(4.0, 13.5))
         painter.drawPolygon(
@@ -365,6 +372,22 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
                 [QPointF(9.5, 6.5), QPointF(5.0, 9.0), QPointF(9.5, 11.5)]
             )
         )
+        return
+
+    if kind is _WorkspaceIcon.CLEAR_IN:
+        painter.drawLine(QPointF(3.0, 3.0), QPointF(6.0, 3.0))
+        painter.drawLine(QPointF(3.0, 3.0), QPointF(3.0, 15.0))
+        painter.drawLine(QPointF(3.0, 15.0), QPointF(6.0, 15.0))
+        painter.drawLine(QPointF(9.5, 6.5), QPointF(14.5, 11.5))
+        painter.drawLine(QPointF(14.5, 6.5), QPointF(9.5, 11.5))
+        return
+
+    if kind is _WorkspaceIcon.CLEAR_OUT:
+        painter.drawLine(QPointF(15.0, 3.0), QPointF(12.0, 3.0))
+        painter.drawLine(QPointF(15.0, 3.0), QPointF(15.0, 15.0))
+        painter.drawLine(QPointF(15.0, 15.0), QPointF(12.0, 15.0))
+        painter.drawLine(QPointF(3.5, 6.5), QPointF(8.5, 11.5))
+        painter.drawLine(QPointF(8.5, 6.5), QPointF(3.5, 11.5))
         return
 
     if kind is _WorkspaceIcon.RETRY:

@@ -210,6 +210,48 @@ class SourceRange:
             presentation_offset=self.presentation_offset,
         )
 
+    def cleared_in(self) -> SourceRange:
+        """Return the range with In reset to the source presentation start.
+
+        Clearing one endpoint never unsets the other: the remaining Out stays
+        exactly where the user put it, and no transport position moves
+        (PM-REQ-042/PM-REQ-046). An unset range is returned unchanged because
+        there is no endpoint to clear.
+        """
+        if self.in_time is None or self.out_time is None:
+            return self
+        if self.in_time == self.source_start:
+            return self
+        return SourceRange(
+            in_time=self.source_start,
+            out_time=self.out_time,
+            source_start=self.source_start,
+            source_end=self.source_end,
+            presentation_offset=self.presentation_offset,
+        )
+
+    def cleared_out(self) -> SourceRange:
+        """Return the range with Out reset to the source presentation end.
+
+        Requires a known ``source_end``; a media stream without a provable end
+        keeps its current Out rather than inventing one.
+        """
+        if self.in_time is None or self.out_time is None:
+            return self
+        if self.source_end is None:
+            raise ValueError(
+                "Cannot clear the Out point without a known source_end"
+            )
+        if self.out_time == self.source_end:
+            return self
+        return SourceRange(
+            in_time=self.in_time,
+            out_time=self.source_end,
+            source_start=self.source_start,
+            source_end=self.source_end,
+            presentation_offset=self.presentation_offset,
+        )
+
     def clear(self) -> SourceRange:
         """Return an unset SourceRange preserving source boundary metadata."""
         return SourceRange.unset(
@@ -320,6 +362,34 @@ class SourceRangeSession:
             )
 
         updated = current.with_out_time(out_time)
+        self._ranges[key] = updated
+        return updated
+
+    def clear_in_point(
+        self, asset_id: str, stream_id: str
+    ) -> SourceRange | None:
+        """Reset only the In endpoint of one stored range to the source start.
+
+        Returns the updated range, or ``None`` when no set range exists (a
+        range is either fully set or unset, so there is nothing to clear).
+        """
+        key = (str(asset_id), str(stream_id))
+        current = self._ranges.get(key)
+        if current is None or not current.is_set:
+            return None
+        updated = current.cleared_in()
+        self._ranges[key] = updated
+        return updated
+
+    def clear_out_point(
+        self, asset_id: str, stream_id: str
+    ) -> SourceRange | None:
+        """Reset only the Out endpoint of one stored range to the source end."""
+        key = (str(asset_id), str(stream_id))
+        current = self._ranges.get(key)
+        if current is None or not current.is_set:
+            return None
+        updated = current.cleared_out()
         self._ranges[key] = updated
         return updated
 

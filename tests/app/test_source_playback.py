@@ -422,3 +422,46 @@ def test_source_playback_coordinator_input_validation() -> None:
         coordinator.update_scrub("not-time")  # type: ignore
     coordinator.release_scrub()
 
+
+
+def test_source_playback_coordinator_stop_returns_to_source_start() -> None:
+    clock = FakePlaybackClock(Time.zero())
+    audio = FakeAudioDevice()
+    navigator = _sample_navigator(offset=Time(2, 1), duration=Time(5, 1))
+    arbiter = PlaybackExclusionArbiter()
+    coordinator = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-1",
+        navigator=navigator,
+        clock=clock,
+        audio_device=audio,
+        exclusion_port=arbiter,
+    )
+
+    coordinator.seek(Time(4, 1))
+    generation_before = coordinator.generation
+    coordinator.play()
+    clock.advance(Time(1, 2))
+    coordinator.pump()
+    assert coordinator.state.position > Time.zero()
+
+    # Stop is PM-REQ-003 "Go to Source Start": playback halts, the position
+    # returns to the source presentation start and the state stays PAUSED.
+    stopped = coordinator.stop()
+    assert stopped.playback_status is PlaybackStatus.PAUSED
+    assert stopped.requested_playing is False
+    assert stopped.is_playing is False
+    assert stopped.position == navigator.source_start
+    assert stopped.is_source_end is False
+    assert stopped.frame_index == 0
+    assert coordinator.generation > generation_before
+    assert arbiter.active_target is None
+
+    # A stop while already stopped is idempotent and never starts playback.
+    again = coordinator.stop()
+    assert again.position == navigator.source_start
+    assert again.playback_status is PlaybackStatus.PAUSED
+
+    coordinator.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        coordinator.stop()

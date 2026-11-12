@@ -207,6 +207,8 @@ def test_empty_sequence_insert_semantic(qt_application: object, tmp_path: Path) 
             description="insert committed one composite card",
         )
         assert len(timeline.rendered_card_keys()) == 1
+        # The committed result is shown on the Timeline / Program Monitor.
+        assert driver.active_monitor_segment() == "program"
 
         # New card's video clip is selected
         card_keys = timeline.rendered_card_keys()

@@ -712,3 +712,110 @@ def test_source_patch_projection_exposes_ordered_audio_selection(
     projection = adapter.target_patch_projection
     assert projection.audio_patch_enabled is False
     assert projection.audio_selected_stream_ids == ()
+
+
+def test_source_monitor_adapter_projects_asset_name_and_clears_on_unload(
+    qapp: QApplication,
+) -> None:
+    nav = _sample_video_navigator()
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+
+    loaded = adapter.load_source(
+        coord,
+        media_status=SourceMediaStatus.MATCH,
+        asset_name="Beach panorama.mp4",
+    )
+    assert loaded.asset_name == "Beach panorama.mp4"
+    assert adapter.projection.asset_name == "Beach panorama.mp4"
+
+    # A media-metadata rename updates the presented name without reloading the
+    # coordinator, so the position and range stay exactly where they are.
+    adapter.seek(Time(1, 2))
+    position = adapter.projection.position
+    adapter.set_asset_name("Beach panorama (renamed)")
+    assert adapter.projection.asset_name == "Beach panorama (renamed)"
+    assert adapter.projection.position == position
+
+    unloaded = adapter.unload_source()
+    assert unloaded.asset_name is None
+    adapter.close()
+
+
+def test_source_monitor_adapter_stop_returns_to_source_start(
+    qapp: QApplication,
+) -> None:
+    clock = FakePlaybackClock(Time.zero())
+    nav = _sample_video_navigator(offset=Time(1, 1), duration=Time(4, 1))
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+        clock=clock,
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+
+    adapter.seek(Time(3, 1))
+    adapter.play()
+    assert adapter.projection.is_playing is True
+
+    stopped = adapter.stop()
+    assert stopped.is_playing is False
+    assert stopped.position == nav.source_start
+    assert adapter.projection.position == nav.source_start
+    # The pump timer must not keep running after a stop.
+    assert adapter._timer.isActive() is False
+    adapter.close()
+
+
+def test_source_monitor_adapter_clears_in_and_out_separately(
+    qapp: QApplication,
+) -> None:
+    nav = _sample_video_navigator(offset=Time(1, 1), duration=Time(8, 1))
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+    )
+    session = SourceRangeSession()
+    adapter = SourceMonitorAdapter(coordinator=coord, range_session=session)
+
+    adapter.seek(Time(3, 1))
+    adapter.mark_in()
+    adapter.seek(Time(6, 1))
+    adapter.mark_out()
+    marked = adapter.projection.source_range
+    assert marked is not None
+    assert marked.in_time == Time(3, 1)
+    assert marked.out_time == Time(6, 1)
+
+    position_before = adapter.projection.position
+    cleared_in = adapter.clear_in()
+    assert cleared_in.source_range is not None
+    assert cleared_in.source_range.in_time == nav.source_start
+    assert cleared_in.source_range.out_time == Time(6, 1)
+    # Clearing a mark never moves the Source position (PM-REQ-046).
+    assert cleared_in.position == position_before
+
+    cleared_out = adapter.clear_out()
+    assert cleared_out.source_range is not None
+    assert cleared_out.source_range.in_time == nav.source_start
+    assert cleared_out.source_range.out_time == nav.source_end
+    assert cleared_out.position == position_before
+    # The session cache follows the same endpoint edits.
+    stored = session.get_range("asset-1", "stream-v1")
+    assert stored is not None and stored.out_time == nav.source_end
+
+    # Clearing both is still the explicit unset state.
+    unset = adapter.clear_range()
+    assert unset.source_range is not None
+    assert unset.source_range.is_set is False
+    assert session.get_range("asset-1", "stream-v1") is None
+
+    # Clearing an endpoint without a set range is a no-op.
+    assert adapter.clear_in().source_range is not None
+    adapter.close()

@@ -98,7 +98,7 @@ from movix.media import (
 )
 from movix.media.source_pts import SourcePtsNavigator
 
-from ._workspace_media_panel import _status_for_asset
+from ._workspace_media_panel import _asset_display_name, _status_for_asset
 from .real_media import local_media_path_from_target
 from .source_monitor_adapter import (
     SourceMediaStatus,
@@ -488,10 +488,15 @@ class _WorkspaceSourceRuntime(QObject):
         self._panel.scrub_updated.connect(self._on_scrub_updated)
         self._panel.step_next_requested.connect(self._on_step_requested)
         self._panel.step_prev_requested.connect(self._on_step_requested)
+        # Connected after ``SourceMonitorPanel.attach_adapter`` already routed
+        # Stop to ``SourceMonitorAdapter.stop``, so this only asks the existing
+        # decode path for the picture the relocated position now denotes.
+        self._panel.stop_requested.connect(self._on_stop_requested)
         self._adapter.projection_changed.connect(self._on_projection_changed)
         self._adapter.viewed_stream_changed.connect(
             self._on_viewed_audio_stream_changed
         )
+        self._panel.retry_requested.connect(self.retry_source_media)
 
         # Register Source pause callback with the mutual playback exclusion arbiter
         self._playback_arbiter.register_source(self._on_arbiter_pause)
@@ -541,6 +546,15 @@ class _WorkspaceSourceRuntime(QObject):
         self.cancel_insert_admission()
         self.cancel_overwrite_admission()
         self.cancel_drop_admission()
+        if self._coordinator is not None:
+            # The previous Asset/Stream source is replaced, not kept alive: its
+            # transport state, timer and decoder references must not outlive the
+            # switch to another source (PM-REQ-049, PM-REQ-085).
+            try:
+                self._coordinator.close()
+            except Exception:
+                pass
+            self._coordinator = None
         self._current_asset = asset
         self._current_stream = stream
         if isinstance(stream, AudioStream):
@@ -582,6 +596,7 @@ class _WorkspaceSourceRuntime(QObject):
         self._adapter.load_source(
             self._coordinator,
             media_status=status,
+            asset_name=_asset_display_name(asset),
         )
 
         # 5. Dispatch initial frame decode if video
@@ -614,6 +629,7 @@ class _WorkspaceSourceRuntime(QObject):
                 self._clear_missing_source()
                 return
             self._current_asset = fresh
+            self._adapter.set_asset_name(_asset_display_name(fresh))
         self.refresh_target_patch()
 
     def _clear_missing_source(self) -> None:
@@ -1867,6 +1883,23 @@ class _WorkspaceSourceRuntime(QObject):
         ):
             self._dispatch_decode_request(self._coordinator.state.position)
 
+    def _on_stop_requested(self) -> None:
+        """Request the Source start picture after ``Stop`` (PM-REQ-003).
+
+        ``SourceMonitorAdapter.stop`` already moved the coordinator to
+        ``navigator.source_start`` and kept it strictly PAUSED; the paused
+        projection never asks for a frame, so without this the panel would keep
+        showing the picture of the abandoned position. The request uses the
+        existing decode path and the post-Stop generation, so a late frame from
+        the previous generation is rejected by ``accept_video_frame``.
+        """
+
+        if (
+            isinstance(self._current_stream, VideoStream)
+            and self._coordinator is not None
+        ):
+            self._dispatch_decode_request(self._coordinator.state.position)
+
     def _on_projection_changed(self, projection: SourceMonitorProjection) -> None:
         if (
             projection.is_playing
@@ -2108,6 +2141,46 @@ class _WorkspaceSourceRuntime(QObject):
             self.cancel_overwrite_admission()
             self.cancel_drop_admission()
             self._adapter.handle_tab_switch_away()
+
+    def handle_source_monitor_hidden(self) -> None:
+        """Release the Source Monitor view when the user returns to Program.
+
+        Which monitor is visible is not a transport state (only playback itself
+        is mutually exclusive, ``OPEN-057``), so this never pauses or seeks the
+        Source. It cancels the admissions that were started from the now hidden
+        panel and drops their queued results, plus any in-flight decode work;
+        the session-only position, In/Out range, patch targets and an active
+        Source playback are kept until the user or the arbiter stops it.
+        """
+        if self._closed:
+            return
+        self.cancel_append_admission()
+        self.cancel_insert_admission()
+        self.cancel_overwrite_admission()
+        self.cancel_drop_admission()
+        self._cancel_all_decode_tasks()
+        if self._panel is not None:
+            self._panel.set_append_pending(False)
+            self._panel.set_insert_pending(False)
+            self._panel.set_overwrite_pending(False)
+
+    def retry_source_media(self) -> None:
+        """Retry a failed Source media or decode state.
+
+        The panel's retry intent is already wired to ``SourceMonitorAdapter``
+        (which clears a transport error); this runtime half re-asks the owner.
+        Media observation stays the only authority for ``offline``/``changed``
+        and the decoder the only authority for ``decode failure``, so a retry
+        re-requests owner observation and then samples the current source
+        position once for video. Nothing here touches Project/history.
+        """
+        if self._closed:
+            return
+        asset = self._current_asset
+        if asset is not None:
+            self._request_observation(asset)
+            self.refresh_target_patch()
+            self._ensure_initial_frame()
 
     def handle_tab_switch_back(self) -> None:
         """Handle returning to this tab: remains strictly PAUSED per PM-REQ-085."""

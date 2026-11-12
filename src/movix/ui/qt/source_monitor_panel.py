@@ -48,6 +48,7 @@ from movix.app.source_playback import SourcePlaybackCoordinator
 from movix.app.source_range import SourceRange
 from movix.core import Time
 
+from ._media_panel_grid import _ElidedTextLabel
 from ._source_audio_selection import SourceAudioSelectionControl
 from ._source_control_strip import _SourceControlStrip
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
@@ -87,10 +88,12 @@ class SourceMonitorPanel(QWidget):
     - Media status badge with stable projections for match, unverified, offline,
       changed, unbound, unsupported, binding mismatch, and decode failure.
     - Video stage surface with placeholders for audio-only, source end, and errors.
-    - Presentation timecode readouts and In/Out range duration display.
-    - Transport buttons: Play, Pause, Previous Frame, Next Frame, Mark In, Mark Out, Clear Range.
+    - Media name, presentation timecode readouts and In/Out range duration display.
+    - Transport buttons: Play, Pause, Stop (Go to Source Start), Previous Frame,
+      Next Frame, Mark In, Mark Out, Clear In, Clear Out, Clear Range.
     - Frame-step buttons are strictly disabled for audio-only media with clear hint.
     - Play button is strictly disabled for blocked media states (offline, changed, etc.).
+    - A visible Retry entry for failed media/decode states only.
     - Scrub slider for continuous silent scrubbing with range visualization.
     - Discrete seek via slider key steps or direct jumps.
     - Uses existing Qt i18n without second translator owners.
@@ -100,6 +103,7 @@ class SourceMonitorPanel(QWidget):
 
     play_requested = Signal()
     pause_requested = Signal()
+    stop_requested = Signal()
     seek_requested = Signal(object)
     scrub_started = Signal()
     scrub_updated = Signal(object)
@@ -108,6 +112,8 @@ class SourceMonitorPanel(QWidget):
     step_prev_requested = Signal()
     mark_in_requested = Signal()
     mark_out_requested = Signal()
+    clear_in_requested = Signal()
+    clear_out_requested = Signal()
     clear_range_requested = Signal()
     append_requested = Signal()
     insert_requested = Signal()
@@ -148,15 +154,26 @@ class SourceMonitorPanel(QWidget):
         root_layout.setContentsMargins(6, 6, 6, 6)
         root_layout.setSpacing(4)
 
-        # 1. Header row: Media Badge, Range display, Feedback Hint
+        # 1. Header row: Media name, Media Badge, Range display, Feedback Hint
         header_layout = QGridLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
 
+        self._media_name_label = _ElidedTextLabel(self)
+        self._media_name_label.setObjectName("movix-source-media-name")
+        self._media_name_label.setAccessibleName(self.tr("Source media name"))
+        self._media_name_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._media_name_label.setFullText(
+            self.tr("No media loaded in Source Monitor")
+        )
+        header_layout.addWidget(self._media_name_label, 0, 0)
+
         self._media_badge = QLabel(self)
         self._media_badge.setObjectName("movix-source-media-badge")
         self._media_badge.setAccessibleName(self.tr("Media status"))
-        header_layout.addWidget(self._media_badge, 0, 0)
+        header_layout.addWidget(self._media_badge, 0, 1)
 
         self._range_label = QLabel(self)
         self._range_label.setObjectName("movix-source-range-display")
@@ -165,8 +182,24 @@ class SourceMonitorPanel(QWidget):
         self._range_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
-        header_layout.addWidget(self._range_label, 0, 1)
-        header_layout.setColumnStretch(1, 1)
+        header_layout.addWidget(self._range_label, 0, 2)
+        header_layout.setColumnStretch(2, 1)
+
+        # A visible recovery entry for a failed source media/decode state. It is
+        # hidden for healthy media so it never suggests a problem that is not
+        # there; the chosen recovery (re-observe, then decode again) stays with
+        # the Source runtime owner.
+        self._retry_button = QPushButton(self)
+        self._retry_button.setObjectName("movix-source-retry")
+        self._retry_button.setAccessibleName(self.tr("Retry source media"))
+        self._retry_button.setToolTip(self.tr("Retry source media"))
+        self._retry_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._retry_button, _WorkspaceIcon.RETRY
+        )
+        self._retry_button.clicked.connect(self.retry_requested)
+        self._retry_button.setVisible(False)
+        header_layout.addWidget(self._retry_button, 0, 3)
 
         self._hint_label = QLabel(self)
         self._hint_label.setObjectName("movix-source-hint")
@@ -176,7 +209,7 @@ class SourceMonitorPanel(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self._hint_label.setVisible(False)
-        header_layout.addWidget(self._hint_label, 1, 0, 1, 2)
+        header_layout.addWidget(self._hint_label, 1, 0, 1, 4)
 
         self._audio_hint_label = QLabel(self)
         self._audio_hint_label.setObjectName("movix-source-audio-hint")
@@ -185,7 +218,7 @@ class SourceMonitorPanel(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self._audio_hint_label.setVisible(False)
-        header_layout.addWidget(self._audio_hint_label, 2, 0, 1, 2)
+        header_layout.addWidget(self._audio_hint_label, 2, 0, 1, 4)
 
         root_layout.addLayout(header_layout)
 
@@ -286,12 +319,34 @@ class SourceMonitorPanel(QWidget):
         self._mark_out_button.clicked.connect(self.mark_out_requested)
         transport_layout.addWidget(self._mark_out_button, 0, 1)
 
+        self._clear_in_button = QPushButton(self)
+        self._clear_in_button.setObjectName("movix-source-clear-in")
+        self._clear_in_button.setAccessibleName(self.tr("Clear In point"))
+        self._clear_in_button.setToolTip(self.tr("Clear In point"))
+        self._clear_in_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._clear_in_button, _WorkspaceIcon.CLEAR_IN
+        )
+        self._clear_in_button.clicked.connect(self.clear_in_requested)
+        transport_layout.addWidget(self._clear_in_button, 0, 2)
+
+        self._clear_out_button = QPushButton(self)
+        self._clear_out_button.setObjectName("movix-source-clear-out")
+        self._clear_out_button.setAccessibleName(self.tr("Clear Out point"))
+        self._clear_out_button.setToolTip(self.tr("Clear Out point"))
+        self._clear_out_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._clear_out_button, _WorkspaceIcon.CLEAR_OUT
+        )
+        self._clear_out_button.clicked.connect(self.clear_out_requested)
+        transport_layout.addWidget(self._clear_out_button, 0, 3)
+
         self._clear_range_button = QPushButton(self.tr("Clear Range"), self)
         self._clear_range_button.setObjectName("movix-source-clear-range")
         self._clear_range_button.setAccessibleName(self.tr("Clear In and Out range"))
         self._clear_range_button.setToolTip(self.tr("Clear In and Out range"))
         self._clear_range_button.clicked.connect(self.clear_range_requested)
-        transport_layout.addWidget(self._clear_range_button, 0, 2, 1, 2)
+        transport_layout.addWidget(self._clear_range_button, 0, 4)
 
         self._append_button = QPushButton(self.tr("Append"), self)
         self._append_button.setObjectName("movix-source-append")
@@ -358,6 +413,19 @@ class SourceMonitorPanel(QWidget):
         self._pause_button.clicked.connect(self.pause_requested)
         transport_layout.addWidget(self._pause_button, 2, 2)
 
+        self._stop_button = QPushButton(self)
+        self._stop_button.setObjectName("movix-source-stop")
+        self._stop_button.setAccessibleName(
+            self.tr("Stop and go to source start")
+        )
+        self._stop_button.setToolTip(self.tr("Stop and go to source start"))
+        self._stop_button.setFixedWidth(36)
+        self._configure_source_icon_button(
+            self._stop_button, _WorkspaceIcon.STOP
+        )
+        self._stop_button.clicked.connect(self.stop_requested)
+        transport_layout.addWidget(self._stop_button, 2, 3)
+
         self._next_frame_button = QPushButton(self)
         self._next_frame_button.setObjectName("movix-source-next-frame")
         self._next_frame_button.setAccessibleName(self.tr("Next presentation frame"))
@@ -367,7 +435,7 @@ class SourceMonitorPanel(QWidget):
             self._next_frame_button, _WorkspaceIcon.NEXT_FRAME
         )
         self._next_frame_button.clicked.connect(self.step_next_requested)
-        transport_layout.addWidget(self._next_frame_button, 2, 3)
+        transport_layout.addWidget(self._next_frame_button, 2, 4)
 
         root_layout.addWidget(self._transport)
 
@@ -490,6 +558,7 @@ class SourceMonitorPanel(QWidget):
     def _layout_actions(self) -> None:
         range_buttons = (
             self._mark_in_button, self._mark_out_button,
+            self._clear_in_button, self._clear_out_button,
             self._clear_range_button,
         )
         placement_buttons = (
@@ -497,7 +566,7 @@ class SourceMonitorPanel(QWidget):
         )
         play_buttons = (
             self._prev_frame_button, self._play_button,
-            self._pause_button, self._next_frame_button,
+            self._pause_button, self._stop_button, self._next_frame_button,
         )
         buttons = (*range_buttons, *placement_buttons, *play_buttons)
         layout = self._transport_layout
@@ -509,23 +578,27 @@ class SourceMonitorPanel(QWidget):
         self._transport_compact = compact
         for button in buttons:
             layout.removeWidget(button)
-        for column in range(11):
+        for column in range(12):
             layout.setColumnStretch(column, 0)
         if compact:
-            order = (*range_buttons, *play_buttons, *placement_buttons)
-            for column, button in enumerate((*range_buttons, *play_buttons)):
+            # Three narrow rows keep every control reachable at the documented
+            # Source pane minimum width instead of clipping a single long row.
+            for column, button in enumerate(range_buttons):
                 layout.addWidget(button, 0, column)
-            layout.addWidget(self._append_button, 1, 0, 1, 2)
-            layout.addWidget(self._insert_button, 1, 2, 1, 2)
-            layout.addWidget(self._overwrite_button, 1, 4, 1, 3)
-            layout.setColumnStretch(2, 1)
+            for column, button in enumerate(play_buttons):
+                layout.addWidget(button, 1, column)
+            layout.setColumnStretch(5, 1)
+            layout.addWidget(self._append_button, 2, 0, 1, 1)
+            layout.addWidget(self._insert_button, 2, 1, 1, 1)
+            layout.addWidget(self._overwrite_button, 2, 2, 1, 2)
+            order = (*range_buttons, *play_buttons, *placement_buttons)
         else:
             order = buttons
             grouped_buttons = (*range_buttons, *placement_buttons)
             for column, button in enumerate(grouped_buttons):
                 layout.addWidget(button, 0, column)
-            layout.setColumnStretch(6, 1)
-            for column, button in enumerate(play_buttons, start=7):
+            layout.setColumnStretch(8, 1)
+            for column, button in enumerate(play_buttons, start=9):
                 layout.addWidget(button, 0, column)
         for first, second in zip(order, order[1:]):
             QWidget.setTabOrder(first, second)
@@ -582,7 +655,10 @@ class SourceMonitorPanel(QWidget):
         self.step_prev_requested.connect(adapter.step_previous)
         self.mark_in_requested.connect(adapter.mark_in)
         self.mark_out_requested.connect(adapter.mark_out)
+        self.clear_in_requested.connect(adapter.clear_in)
+        self.clear_out_requested.connect(adapter.clear_out)
         self.clear_range_requested.connect(adapter.clear_range)
+        self.stop_requested.connect(adapter.stop)
         self.retry_requested.connect(adapter.retry)
         self.patch_toggled.connect(adapter.set_source_patch)
         self.patch_target_changed.connect(adapter.set_patch_target)
@@ -618,7 +694,10 @@ class SourceMonitorPanel(QWidget):
             self.step_prev_requested.disconnect(adapter.step_previous)
             self.mark_in_requested.disconnect(adapter.mark_in)
             self.mark_out_requested.disconnect(adapter.mark_out)
+            self.clear_in_requested.disconnect(adapter.clear_in)
+            self.clear_out_requested.disconnect(adapter.clear_out)
             self.clear_range_requested.disconnect(adapter.clear_range)
+            self.stop_requested.disconnect(adapter.stop)
             self.retry_requested.disconnect(adapter.retry)
             self.patch_toggled.disconnect(adapter.set_source_patch)
             self.patch_target_changed.disconnect(adapter.set_patch_target)
@@ -651,8 +730,17 @@ class SourceMonitorPanel(QWidget):
         self._empty_label.setVisible(False)
         self._scrub_slider.setEnabled(True)
 
+        self._media_name_label.setFullText(
+            projection.asset_name
+            if projection.asset_name
+            else self.tr("Untitled media")
+        )
+
         # Media status badge
         self._update_media_badge(projection.media_status)
+        self._retry_button.setVisible(
+            projection.media_status in BLOCKED_MEDIA_STATUSES
+        )
 
         # Audio-only and frame-stepping restrictions
         if projection.is_audio_only:
@@ -698,11 +786,14 @@ class SourceMonitorPanel(QWidget):
             not projection.is_playing and not is_blocked and not projection.is_empty
         )
         self._pause_button.setEnabled(projection.is_playing)
+        self._stop_button.setEnabled(not is_blocked and not projection.is_empty)
         self._mark_in_button.setEnabled(True)
         self._mark_out_button.setEnabled(True)
         has_active_range = (
             projection.source_range is not None and projection.source_range.is_set
         )
+        self._clear_in_button.setEnabled(has_active_range)
+        self._clear_out_button.setEnabled(has_active_range)
         self._clear_range_button.setEnabled(has_active_range)
 
         can_append = bool(
@@ -1108,6 +1199,11 @@ class SourceMonitorPanel(QWidget):
         self._stage_info_label.setText(self.tr("No media loaded in Source Monitor"))
         self._stage_info_label.setVisible(True)
 
+        self._media_name_label.setFullText(
+            self.tr("No media loaded in Source Monitor")
+        )
+        self._retry_button.setVisible(False)
+
         self._media_badge.setText(self.tr("No Media"))
         self._media_badge.setProperty("status", "empty")
         self._media_badge.style().unpolish(self._media_badge)
@@ -1124,10 +1220,13 @@ class SourceMonitorPanel(QWidget):
 
         self._play_button.setEnabled(False)
         self._pause_button.setEnabled(False)
+        self._stop_button.setEnabled(False)
         self._prev_frame_button.setEnabled(False)
         self._next_frame_button.setEnabled(False)
         self._mark_in_button.setEnabled(False)
         self._mark_out_button.setEnabled(False)
+        self._clear_in_button.setEnabled(False)
+        self._clear_out_button.setEnabled(False)
         self._clear_range_button.setEnabled(False)
         self._append_ready = False
         self._append_button.setEnabled(False)
@@ -1352,4 +1451,5 @@ class SourceMonitorPanel(QWidget):
             source_range=None,
             status_hint=None,
             diagnostics=(),
+            asset_name=None,
         )

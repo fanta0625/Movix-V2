@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from movix.app.playback import PlaybackStatus
 from movix.app.playback_fakes import FakePlaybackClock
@@ -742,3 +742,186 @@ def test_source_monitor_panel_zh_cn_translation(qapp: QApplication) -> None:
         panel.close()
     finally:
         owner.close()
+
+
+def test_source_monitor_panel_media_name_stop_and_endpoint_clears(
+    qapp: QApplication,
+) -> None:
+    panel = SourceMonitorPanel()
+    panel.resize(420, 320)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+
+    nav = _video_navigator(offset=Time(1, 1), duration=Time(9, 1))
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+        clock=FakePlaybackClock(Time.zero()),
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+    panel.attach_adapter(adapter)
+    adapter.load_source(
+        coord,
+        media_status=SourceMediaStatus.MATCH,
+        asset_name="Harbour take 3.mp4",
+    )
+    driver.process_events()
+
+    # The media name is presented next to the source timecode/status.
+    assert driver.media_name_text() == "Harbour take 3.mp4"
+
+    # Stop returns to the source start and never plays on its own.
+    adapter.seek(Time(4, 1))
+    adapter.play()
+    driver.process_events()
+    assert driver.is_playing() is True
+    driver.click_stop()
+    driver.process_events()
+    assert driver.is_playing() is False
+    assert driver.position() == nav.source_start
+
+    # Endpoint clears are only offered when a range exists.
+    assert driver._button("movix-source-clear-in").isEnabled() is False
+    assert driver._button("movix-source-clear-out").isEnabled() is False
+    driver.mark_in()
+    adapter.seek(Time(6, 1))
+    driver.mark_out()
+    driver.process_events()
+    assert driver._button("movix-source-clear-in").isEnabled() is True
+    assert driver._button("movix-source-clear-out").isEnabled() is True
+
+    driver.clear_in()
+    driver.process_events()
+    assert driver.source_range().in_time == nav.source_start
+    assert driver.source_range().out_time == Time(6, 1)
+
+    driver.clear_out()
+    driver.process_events()
+    assert driver.source_range().out_time == nav.source_end
+
+    driver.clear_range()
+    driver.process_events()
+    assert driver.source_range().is_set is False
+    assert "Range: Unset" in driver.range_display_text()
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()
+
+
+def test_source_monitor_panel_offers_retry_only_for_failed_media(
+    qapp: QApplication,
+) -> None:
+    panel = SourceMonitorPanel()
+    panel.resize(420, 320)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+
+    nav = _video_navigator()
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+    panel.attach_adapter(adapter)
+    driver.process_events()
+
+    # Healthy media never offers a retry entry.
+    assert driver.retry_button().isVisible() is False
+
+    requested: list[int] = []
+    panel.retry_requested.connect(lambda: requested.append(1))
+
+    adapter.set_media_status(SourceMediaStatus.OFFLINE)
+    driver.process_events()
+    assert driver.retry_button().isVisible() is True
+    driver.click_retry()
+    driver.process_events()
+    assert requested == [1]
+
+    adapter.set_media_status(SourceMediaStatus.DECODE_FAILURE)
+    driver.process_events()
+    assert driver.retry_button().isVisible() is True
+
+    adapter.set_media_status(SourceMediaStatus.MATCH)
+    driver.process_events()
+    assert driver.retry_button().isVisible() is False
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()
+
+
+def test_source_monitor_panel_empty_state_resets_new_controls(
+    qapp: QApplication,
+) -> None:
+    panel = SourceMonitorPanel()
+    panel.resize(420, 320)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+    driver.process_events()
+
+    assert driver.media_name_text() == "No media loaded in Source Monitor"
+    assert driver.retry_button().isVisible() is False
+    assert driver._button("movix-source-stop").isEnabled() is False
+    assert driver._button("movix-source-clear-in").isEnabled() is False
+    assert driver._button("movix-source-clear-out").isEnabled() is False
+
+    panel.close()
+
+
+def test_source_monitor_panel_survives_the_documented_minimum_width(
+    qapp: QApplication,
+) -> None:
+    """Every transport control stays reachable at the Source pane minimum."""
+
+    from movix.ui.qt._workspace_layout import _WorkspaceLayout
+
+    panel = SourceMonitorPanel()
+    panel.resize(_WorkspaceLayout._SOURCE_MINIMUM_WIDTH, 320)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+    nav = _video_navigator()
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+    panel.attach_adapter(adapter)
+    driver.process_events()
+
+    for object_name in (
+        "movix-source-mark-in",
+        "movix-source-mark-out",
+        "movix-source-clear-in",
+        "movix-source-clear-out",
+        "movix-source-clear-range",
+        "movix-source-append",
+        "movix-source-insert",
+        "movix-source-overwrite",
+        "movix-source-prev-frame",
+        "movix-source-play",
+        "movix-source-pause",
+        "movix-source-stop",
+        "movix-source-next-frame",
+    ):
+        button = driver._button(object_name)
+        assert button.isVisible() is True, object_name
+        assert button.width() > 0, object_name
+    # The action rows must fit inside the monitor cell rather than being
+    # clipped by the enclosing splitter. The single-player composition shows
+    # the Source Monitor at the full Program cell width, whose minimum is the
+    # layout's Program minimum.
+    transport = panel.findChild(QWidget, "movix-source-transport")
+    assert (
+        transport.minimumSizeHint().width()
+        <= _WorkspaceLayout._PROGRAM_MINIMUM_WIDTH
+    )
+    assert panel.minimumSizeHint().width() <= _WorkspaceLayout._PROGRAM_MINIMUM_WIDTH
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()

@@ -2200,6 +2200,15 @@ QFrame#movix-source-stage {
     border-radius: 4px;
 }
 
+QLabel#movix-source-media-name {
+    background: transparent;
+    border: none;
+    color: {{text_primary}};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 4px;
+}
+
 QLabel#movix-source-media-badge {
     background: transparent;
     border: none;
@@ -2321,10 +2330,14 @@ QComboBox#movix-source-patch-audio-view {
 
 QPushButton#movix-source-play,
 QPushButton#movix-source-pause,
+QPushButton#movix-source-stop,
 QPushButton#movix-source-prev-frame,
 QPushButton#movix-source-next-frame,
 QPushButton#movix-source-mark-in,
 QPushButton#movix-source-mark-out,
+QPushButton#movix-source-clear-in,
+QPushButton#movix-source-clear-out,
+QPushButton#movix-source-retry,
 QPushButton#movix-source-clear-range {
     background: transparent;
     border: 1px solid transparent;
@@ -2336,10 +2349,14 @@ QPushButton#movix-source-clear-range {
 
 QPushButton#movix-source-play:enabled:hover,
 QPushButton#movix-source-pause:enabled:hover,
+QPushButton#movix-source-stop:enabled:hover,
 QPushButton#movix-source-prev-frame:enabled:hover,
 QPushButton#movix-source-next-frame:enabled:hover,
 QPushButton#movix-source-mark-in:enabled:hover,
 QPushButton#movix-source-mark-out:enabled:hover,
+QPushButton#movix-source-clear-in:enabled:hover,
+QPushButton#movix-source-clear-out:enabled:hover,
+QPushButton#movix-source-retry:enabled:hover,
 QPushButton#movix-source-clear-range:enabled:hover {
     background: {{hover_overlay}};
     color: {{text_primary}};

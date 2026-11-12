@@ -94,6 +94,7 @@ class SourceMonitorProjection:
     diagnostics: tuple[str, ...] = ()
     target_patch: "SourcePatchProjection | None" = None
     color_warning: str | None = None
+    asset_name: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.is_empty, bool):
@@ -122,6 +123,8 @@ class SourceMonitorProjection:
             self.target_patch, SourcePatchProjection
         ):
             raise TypeError("target_patch must be a SourcePatchProjection or None")
+        if self.asset_name is not None and not isinstance(self.asset_name, str):
+            raise TypeError("asset_name must be a str or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,6 +372,7 @@ class SourceMonitorAdapter(QObject):
         self._current_frame: Any | None = None
         self._status_hint: str | None = None
         self._color_warning: str | None = None
+        self._asset_name: str | None = None
         self._is_closed = False
 
         self._timer = QTimer(self)
@@ -438,12 +442,15 @@ class SourceMonitorAdapter(QObject):
         *,
         media_status: str = SourceMediaStatus.MATCH,
         source_range: SourceRange | None = None,
+        asset_name: str | None = None,
     ) -> SourceMonitorProjection:
         """Load a new source coordinator and update the observable projection."""
         if self._is_closed:
             raise RuntimeError("Cannot load source into a closed SourceMonitorAdapter")
         if not isinstance(coordinator, SourcePlaybackCoordinator):
             raise TypeError("coordinator must be a SourcePlaybackCoordinator")
+        if asset_name is not None and not isinstance(asset_name, str):
+            raise TypeError("asset_name must be a str or None")
 
         if self._coordinator is not None and self._coordinator.state.is_playing:
             self._coordinator.pause()
@@ -452,6 +459,7 @@ class SourceMonitorAdapter(QObject):
         self._source_epoch += 1
         self._coordinator = coordinator
         self._media_status = media_status
+        self._asset_name = asset_name
         self._current_frame = None
         self.frame_ready.emit(None)
         self._status_hint = None
@@ -481,6 +489,7 @@ class SourceMonitorAdapter(QObject):
         self._media_status = SourceMediaStatus.EMPTY
         self._current_range = None
         self._current_frame = None
+        self._asset_name = None
         self.frame_ready.emit(None)
         self._status_hint = None
 
@@ -555,6 +564,15 @@ class SourceMonitorAdapter(QObject):
         else:
             self._timer.stop()
 
+        return self._publish_projection()
+
+    def stop(self) -> SourceMonitorProjection:
+        """Stop playback and return to the source start; strictly PAUSED."""
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        self._timer.stop()
+        self._coordinator.stop()
         return self._publish_projection()
 
     def seek(self, target: Time) -> SourceMonitorProjection:
@@ -695,6 +713,51 @@ class SourceMonitorAdapter(QObject):
             self._range_session.clear_range(
                 self._coordinator.asset_id, self._coordinator.stream_id
             )
+        self._status_hint = None
+        return self._publish_projection()
+
+    def clear_in(self) -> SourceMonitorProjection:
+        """Reset only the In mark to the source presentation start.
+
+        The Out mark and the current Source position are untouched
+        (PM-REQ-042/PM-REQ-046).
+        """
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        if self._current_range is not None and self._current_range.is_set:
+            self._current_range = self._current_range.cleared_in()
+            if self._range_session is not None:
+                self._range_session.set_range(
+                    self._coordinator.asset_id,
+                    self._coordinator.stream_id,
+                    self._current_range,
+                )
+        self._status_hint = None
+        return self._publish_projection()
+
+    def clear_out(self) -> SourceMonitorProjection:
+        """Reset only the Out mark to the source presentation end.
+
+        The In mark and the current Source position are untouched
+        (PM-REQ-042/PM-REQ-046).
+        """
+        if self._is_closed or self._coordinator is None:
+            return self._projection
+
+        if self._current_range is not None and self._current_range.is_set:
+            try:
+                self._current_range = self._current_range.cleared_out()
+            except ValueError:
+                # No provable source end: the existing Out is kept rather than
+                # inventing a boundary (PM-REQ-045).
+                return self._publish_projection()
+            if self._range_session is not None:
+                self._range_session.set_range(
+                    self._coordinator.asset_id,
+                    self._coordinator.stream_id,
+                    self._current_range,
+                )
         self._status_hint = None
         return self._publish_projection()
 
@@ -1070,6 +1133,7 @@ class SourceMonitorAdapter(QObject):
                 status_hint=self._status_hint,
                 diagnostics=(),
                 color_warning=self._color_warning,
+                asset_name=None,
             )
 
         c_state = self._coordinator.state
@@ -1095,7 +1159,18 @@ class SourceMonitorAdapter(QObject):
             diagnostics=c_state.diagnostics,
             target_patch=self._compute_patch_projection(),
             color_warning=self._color_warning,
+            asset_name=self._asset_name,
         )
+
+    def set_asset_name(self, name: str | None) -> None:
+        """Publish the presented media name for the loaded source."""
+
+        if name is not None and not isinstance(name, str):
+            raise TypeError("name must be a str or None")
+        if self._asset_name == name:
+            return
+        self._asset_name = name
+        self._publish_projection()
 
     def set_color_warning(self, code: str | None) -> None:
         """Publish the persistent restricted-source color warning code.

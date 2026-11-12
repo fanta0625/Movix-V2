@@ -184,6 +184,11 @@ def test_asset_card_tooltip_and_recheck_are_runtime_only(
     assert projection.stream_identity_summary in tooltip
     assert projection.status_text in tooltip
     assert projection.recovery_text in tooltip
+    # The discoverable open affordance is part of the same hover detail.
+    assert (
+        "Double-click or press Enter to open in the Source Monitor"
+        in tooltip
+    )
     reselect_button = panel.findChild(
         QToolButton,
         "movix-media-panel-reselect-streams",

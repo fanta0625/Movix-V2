@@ -252,6 +252,23 @@ class SourcePlaybackCoordinator:
             return self.pause()
         return self.play()
 
+    def stop(self) -> SourcePlaybackState:
+        """Stop playback and return to the source presentation start.
+
+        Enforces PM-REQ-003 ``Go to Source Start``:
+        - Halts playback and releases the audio device and Program exclusion.
+        - Relocates the Source position to ``navigator.source_start`` and
+          strictly remains PAUSED; it never starts playback.
+        - Never moves the Program playhead or touches the Sequence.
+        """
+        if self._playback_status is PlaybackStatus.CLOSED:
+            raise RuntimeError("Cannot stop a closed SourcePlaybackCoordinator")
+        if self._playback_status is PlaybackStatus.ERROR:
+            return self.state
+
+        self.pause()
+        return self.seek(self._navigator.source_start)
+
     def seek(self, target: Time) -> SourcePlaybackState:
         """Perform discrete seek to target presentation time.
 

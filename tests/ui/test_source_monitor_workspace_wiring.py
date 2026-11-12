@@ -13,12 +13,15 @@ Tests full integration of Source Monitor into WorkspaceWindow:
 from __future__ import annotations
 
 from fractions import Fraction
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from movix.app.playback import PlaybackStatus
@@ -58,6 +61,38 @@ def _copy_fixture(name: str, tmp_path: Path) -> Path:
 def _prepare_project(tmp_path: Path, name: str = "linked_av_project.movix.json") -> Path:
     _copy_fixture("av_multistream.mp4", tmp_path)
     return _copy_fixture(name, tmp_path)
+
+
+def _prepare_single_stream_project(tmp_path: Path) -> Path:
+    """Single-video/audio Project with a persisted main Media Track."""
+
+    _copy_fixture("av_sync_preview.mp4", tmp_path)
+    source = (_FIXTURES / "av_sync_preview_project.movix.json").resolve()
+    data = json.loads(source.read_text(encoding="utf-8"))
+    if data["sequence"].get("main_media_track_id") is None:
+        data["sequence"]["main_media_track_id"] = next(
+            track["id"]
+            for track in data["timeline"]["tracks"]
+            if track.get("kind") == "media"
+        )
+    target = tmp_path / "single_stream_project.movix.json"
+    target.write_text(json.dumps(data), encoding="utf-8")
+    return target
+
+
+def _make_missing_media_project(
+    tmp_path: Path, name: str = "missing_media_project.movix.json"
+) -> Path:
+    """A valid Project whose single Asset points at a not-yet-existing file."""
+
+    data = json.loads(
+        (_FIXTURES / "audio_only_project.movix.json").read_text(encoding="utf-8")
+    )
+    for asset in data["assets"]:
+        asset["uri"] = "later_restored.mp4"
+    target = tmp_path / name
+    target.write_text(json.dumps(data), encoding="utf-8")
+    return target
 
 
 def test_media_panel_activate_source_monitor_double_click_and_enter(
@@ -556,3 +591,466 @@ def test_source_frame_conversion_follows_core_display_transform() -> None:
         assert (rotated.width(), rotated.height()) == (height, width)
     finally:
         container.close()
+
+
+def runtime_timer_stopped(window: WorkspaceWindow) -> bool:
+    """True when the current tab's Source pump timer is not running."""
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.source_runtime is not None
+    return runtime.source_runtime.adapter._timer.isActive() is False
+
+
+def _dispose_dirty_window(window: WorkspaceWindow, qapp: QApplication) -> None:
+    """Tear down a dirty tab without driving the modal Exit dialog."""
+
+    window.hide()
+    window.deleteLater()
+    qapp.processEvents()
+
+
+def _frame_digest(frame: object | None) -> str | None:
+    """Identify one presented Source picture by its decoded RGB bytes."""
+
+    if frame is None:
+        return None
+    if frame.format() != QImage.Format.Format_RGB888:
+        frame = frame.convertToFormat(QImage.Format.Format_RGB888)
+    return hashlib.sha256(frame.constBits().tobytes()).hexdigest()
+
+
+def _open_project(
+    qapp: QApplication, project_file: Path
+) -> tuple[WorkspaceWindow, WorkspaceDriver]:
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+    driver = WorkspaceDriver(window, application=qapp)
+    driver.process_events()
+    assert window.open_project(project_file) is not None
+    driver.process_events()
+    return window, driver
+
+
+def _current_session(window: WorkspaceWindow):
+    runtime = window._current_runtime()
+    assert runtime is not None
+    return window.workspace.get_project_session(
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
+    )
+
+
+def test_source_monitor_names_the_asset_and_limits_audio_only_media(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    _copy_fixture("av_sync_preview.mp4", tmp_path)
+    project_file = _copy_fixture("audio_only_project.movix.json", tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.press_enter_on_asset(asset_id)
+    driver.process_events()
+
+    source = driver.source_monitor()
+    source.wait_for_media_settled()
+    assert source.is_empty() is False
+    assert source.media_name_text() == "A/V fixture audio stream"
+    assert source.is_audio_only() is True
+    assert source.can_step() is False
+    assert source.duration() > Time.zero()
+    # Frame stepping is explicitly unavailable rather than faked from samples.
+    assert source._button("movix-source-next-frame").isEnabled() is False
+    assert source._button("movix-source-prev-frame").isEnabled() is False
+    assert "frame stepping is disabled" in source.audio_hint_text()
+
+    window.close()
+    driver.process_events()
+
+
+def test_source_transport_stop_keeps_the_timeline_playhead(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    project_file = _prepare_project(tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    timeline_playhead = driver.timeline().playhead()
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+
+    source = driver.source_monitor()
+    source.wait_for_media_settled()
+    assert source.can_step() is True
+
+    source.step_next_frame()
+    driver.process_events()
+    stepped = source.position()
+    assert stepped > Time.zero()
+
+    source.click_play()
+    source.wait_for_playing(True)
+    source.click_pause()
+    source.wait_for_playing(False)
+
+    source.click_stop()
+    driver.process_events()
+    assert source.position() == Time.zero()
+    assert source.is_playing() is False
+    # The Source playhead and the Timeline playhead are independent owners.
+    assert driver.timeline().playhead() == timeline_playhead
+
+    window.close()
+    driver.process_events()
+
+
+@pytest.mark.skipif(not _PYAV_AVAILABLE, reason="PyAV is not installed")
+def test_source_stop_requests_the_source_start_frame(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """Stop must request the picture at ``source_start`` through the real path.
+
+    Regression evidence: stepping to 1/25 s did commit a decode, but clicking
+    Stop only moved the position back to 0 and published a PAUSED projection,
+    so the panel kept the abandoned frame. This drives the real Workspace
+    controls, waits for the start picture to actually arrive, and checks the
+    position, the picture identity and the strict PAUSED state.
+    """
+
+    _copy_fixture("preview_25fps.mp4", tmp_path)
+    project_file = _copy_fixture("preview_project.movix.json", tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    timeline_playhead = driver.timeline().playhead()
+
+    media = driver.media_panel()
+    media.double_click_asset(media.root.projections[0].asset_id)
+    driver.process_events()
+
+    source = driver.source_monitor()
+    source.wait_for_media_settled()
+    assert source.can_step() is True
+    driver.wait_for(
+        lambda: _frame_digest(source.root.current_frame) is not None,
+        description="Source start frame to be decoded",
+        observe=lambda: _frame_digest(source.root.current_frame),
+        timeout_ms=20_000,
+    )
+    start_frame = _frame_digest(source.root.current_frame)
+    assert source.position() == Time.zero()
+
+    source.step_next_frame()
+    driver.process_events()
+    assert source.position() > Time.zero()
+    driver.wait_for(
+        lambda: _frame_digest(source.root.current_frame) != start_frame,
+        description="the stepped frame to replace the start frame",
+        observe=lambda: _frame_digest(source.root.current_frame),
+        timeout_ms=20_000,
+    )
+    stepped_frame = _frame_digest(source.root.current_frame)
+    assert stepped_frame != start_frame
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.source_runtime is not None
+    coordinator = runtime.source_runtime.coordinator
+    assert coordinator is not None
+    stale_generation = coordinator.generation
+    stepped_image = source.root.current_frame
+
+    source.click_stop()
+    driver.process_events()
+    assert source.position() == Time.zero()
+    assert source.is_playing() is False
+
+    driver.wait_for(
+        lambda: _frame_digest(source.root.current_frame) == start_frame,
+        description="Source Stop to request the source start frame",
+        observe=lambda: _frame_digest(source.root.current_frame),
+        timeout_ms=20_000,
+    )
+    # The presented picture is the start picture, not the abandoned one.
+    assert _frame_digest(source.root.current_frame) == start_frame
+    assert _frame_digest(source.root.current_frame) != stepped_frame
+    # A late delivery of the abandoned picture keeps its pre-Stop generation and
+    # is rejected by the existing stale guard instead of overriding the start.
+    adapter = runtime.source_runtime.adapter
+    assert (
+        adapter.accept_video_frame(
+            stale_generation,
+            stepped_image,
+            asset_id=coordinator.asset_id,
+            stream_id=coordinator.stream_id,
+            source_epoch=adapter.source_epoch,
+        )
+        is False
+    )
+    assert _frame_digest(source.root.current_frame) == start_frame
+    # Stop stays strictly PAUSED and never moves the Timeline playhead.
+    assert source.position() == Time.zero()
+    assert source.is_playing() is False
+    assert driver.timeline().playhead() == timeline_playhead
+
+    window.close()
+    driver.process_events()
+
+
+def test_switching_source_assets_drops_old_range_and_frames(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    project_file = _prepare_project(tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    media = driver.media_panel()
+    projections = media.root.projections
+    assert len(projections) >= 2
+    first_id = projections[0].asset_id
+    second_id = next(
+        projection.asset_id
+        for projection in projections
+        if projection.asset_id != first_id
+    )
+
+    media.double_click_asset(first_id)
+    driver.process_events()
+    source = driver.source_monitor()
+    source.wait_for_media_settled()
+    source.step_next_frame()
+    source.mark_in()
+    source.step_next_frame()
+    source.mark_out()
+    source.click_play()
+    source.wait_for_playing(True)
+    first_range = source.source_range()
+    assert first_range is not None and first_range.is_set is True
+
+    media.double_click_asset(second_id)
+    driver.process_events()
+    assert source.projection.asset_id == second_id
+    # The previous source's transport is torn down with its Asset/Stream.
+    assert source.is_playing() is False
+    assert runtime_timer_stopped(window) is True
+    # A different Asset/Stream combination never inherits the previous range.
+    assert source.source_range() is not None
+    assert source.source_range().is_set is False
+    assert source.position() == Time.zero()
+
+    # Returning to the first combination restores its own session range
+    # (PM-REQ-049 / OPEN-058) and never the second Asset's.
+    media.double_click_asset(first_id)
+    driver.process_events()
+    restored = source.source_range()
+    assert restored is not None and restored.is_set is True
+    assert restored.in_time == first_range.in_time
+    assert restored.out_time == first_range.out_time
+
+    window.close()
+    driver.process_events()
+
+
+def test_returning_to_program_restores_program_playback(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    _copy_fixture("preview_25fps.mp4", tmp_path)
+    project_file = _copy_fixture("preview_project.movix.json", tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.source_runtime is not None
+
+    preview = driver.preview()
+    driver.wait_for(
+        lambda: preview.root.play_enabled,
+        description="Program Play control to become enabled",
+        timeout_ms=10_000,
+    )
+    preview.click_play()
+    driver.wait_for(
+        lambda: preview.transport_state()["requested_playing"] is True,
+        description="Program Monitor to start playing",
+        timeout_ms=10_000,
+    )
+
+    # Opening media hands the monitor to Source but never moves the Program
+    # position or its play intent.
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+    source = driver.source_monitor()
+    assert driver.active_monitor_segment() == "source"
+    assert preview.transport_state()["requested_playing"] is True
+
+    # Source playback takes the monitor over and pauses Program.
+    source.click_play()
+    source.wait_for_playing(True)
+    assert preview.transport_state()["requested_playing"] is False
+
+    # Closing the Source Monitor (the accepted single-player switch back to
+    # Program) restores the Program play intent; the playback arbiter then
+    # pauses Source exactly as it does for any Program playback, so only one
+    # monitor is playing.
+    driver.switch_monitor_segment("program")
+    driver.process_events()
+    assert runtime.source_runtime.append_admission_is_pending() is False
+    assert runtime.source_runtime.insert_admission_is_pending() is False
+    assert runtime.source_runtime.overwrite_admission_is_pending() is False
+    driver.wait_for(
+        lambda: preview.transport_state()["requested_playing"] is True,
+        description="Program Monitor playback to be restored",
+        timeout_ms=10_000,
+    )
+    source.wait_for_playing(False)
+    assert runtime.source_runtime.adapter._timer.isActive() is False
+
+    # Repeated open/close cycles leave no pending work behind.
+    for _ in range(3):
+        media.double_click_asset(asset_id)
+        driver.process_events()
+        driver.switch_monitor_segment("program")
+        driver.process_events()
+    assert runtime.source_runtime._active_tasks == set()
+    assert runtime.source_runtime.adapter._timer.isActive() is False
+
+    window.close()
+    driver.process_events()
+
+
+def test_append_returns_to_program_and_commits_one_history_entry(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    project_file = _prepare_single_stream_project(tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    session_owner = _current_session(window)
+    before = session_owner.observe()
+    revision_before = before.state.project_revision
+    undo_before = before.editing.history.entry_count
+    timeline = driver.timeline()
+    cards_before = len(timeline.rendered_card_keys())
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+
+    source = driver.source_monitor()
+    source.wait_for_media_settled()
+    driver.wait_for(
+        source.patch_is_ready,
+        description="Source patch to become ready",
+        timeout_ms=10_000,
+    )
+    source.step_next_frame()
+    source.mark_in()
+    source.step_next_frame()
+    source.mark_out()
+    driver.process_events()
+    source.wait_for(
+        source.can_append,
+        description="Append to become available",
+        timeout_ms=10_000,
+    )
+    source.click_append()
+    driver.wait_for(
+        lambda: len(timeline.rendered_card_keys()) == cards_before + 1,
+        description="Append to commit one Timeline card",
+        timeout_ms=20_000,
+    )
+    driver.process_events()
+
+    after = session_owner.observe()
+    assert after.state.is_dirty is True
+    assert after.editing.history.entry_count == undo_before + 1
+    # The result is shown on the Timeline / Program Monitor, not left in Source.
+    assert driver.active_monitor_segment() == "program"
+    assert source.is_playing() is False
+
+    # The committed placement is the ordinary reversible Project transaction.
+    timeline.click_undo()
+    driver.wait_for(
+        lambda: len(timeline.rendered_card_keys()) == cards_before,
+        description="Undo to remove the appended card",
+        timeout_ms=10_000,
+    )
+    timeline.click_redo()
+    driver.wait_for(
+        lambda: len(timeline.rendered_card_keys()) == cards_before + 1,
+        description="Redo to restore the appended card",
+        timeout_ms=10_000,
+    )
+
+    # The tab is dirty, so it is disposed instead of driving the Exit dialog.
+    _dispose_dirty_window(window, qapp)
+
+
+def test_missing_source_media_reports_offline_and_retry_recovers(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    project_file = _make_missing_media_project(tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+    source = driver.source_monitor()
+
+    # The media file does not exist: the Source Monitor reports an explicit
+    # offline failure with a visible retry entry, never a permanent loading.
+    source.wait_for_media_status("offline", timeout_ms=20_000)
+    assert "Media Offline" in source.stage_text()
+    assert source.retry_button().isVisible() is True
+    assert source.can_append() is False
+
+    session_owner = _current_session(window)
+    revision = session_owner.observe().state.project_revision
+
+    # Retry while the media is still unavailable keeps the same typed failure.
+    source.click_retry()
+    source.wait_for_media_status("offline", timeout_ms=20_000)
+    assert source.retry_button().isVisible() is True
+
+    # Once the media is restored, Retry re-observes the same Asset and the
+    # panel leaves the failure state without touching the Project.
+    (tmp_path / "later_restored.mp4").write_bytes(
+        (_FIXTURES / "av_sync_preview.mp4").read_bytes()
+    )
+    source.click_retry()
+    source.wait_for(
+        lambda: source.media_status() not in {"offline", "empty"},
+        description="Source media to recover after Retry",
+        timeout_ms=20_000,
+    )
+    assert source.retry_button().isVisible() is False
+    assert source.media_name_text() == "A/V fixture audio stream"
+    assert session_owner.observe().state.project_revision == revision
+    assert session_owner.observe().state.is_dirty is False
+
+    window.close()
+    driver.process_events()
+
+
+def test_activating_a_vanished_media_card_reports_the_refusal(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    project_file = _prepare_project(tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.media_panel_runtime is not None
+    media = runtime.media_panel_runtime.panel
+
+    # A card can outlive its Asset when the Project changes between the
+    # projection and the activation. The Source Monitor reports that instead of
+    # silently staying on its empty state.
+    media.asset_activated.emit("asset-that-no-longer-exists")
+    driver.process_events()
+    assert "no longer exists" in media.feedback_text()
+    assert driver.source_monitor().is_empty() is True
+
+    window.close()
+    driver.process_events()

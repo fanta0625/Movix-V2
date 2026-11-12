@@ -76,12 +76,13 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-001`：Source Monitor 只观察当前标签明确选择的 Asset 与其已确认 Stream；没有明确 Asset 时显示可解释空状态，不从 Timeline selection 猜测。用户明确激活 Asset 时，若存在多个已确认视频 Stream，默认选择其已确认 VideoStream 集合中的第一个；音频-only 或无法确定合法对象时按有效契约提供明确选择或空状态，不得扩展为任意物理流推断。
 - `PM-REQ-002`：Source position 使用精确 source presentation time，并与 Program playhead、Timeline time、Clip local time 和媒体内嵌 timecode metadata 明确区分。
 - `PM-REQ-003`：Source Monitor 拥有独立的 Play、Pause、Resume、Toggle、Go to Source Start、seek/scrub、Previous/Next Frame、timecode 与 Source In/Out；也可以处于明确“未设置范围”状态。任一 Source transport/range动作都不创建Clip、不移动Program playhead。
-- `PM-REQ-004`：Source Monitor 必须区分 online/offline、match/changed/unverified、unbound/binding mismatch 与 decode failure；unverified 始终有持续、非仅颜色的标识。
+- `PM-REQ-004`：Source Monitor 必须区分 online/offline、match/changed/unverified、unbound/binding mismatch 与 decode failure；unverified 始终有持续、非仅颜色的标识。面板持续显示当前 Asset 的可识别名称、当前源位置与总时长；失败状态（缺失、不可解码、无已确认可观察分量）必须有明确占位与可见的 Retry，Retry 只重新观察/重新取帧同一 Asset，不进入永久 Loading，也不修改 Project。
 - `PM-REQ-005`：Program Monitor 只观察当前标签当前 Sequence、多轨合成后的最终节目画面和声音、Program playhead 及节目状态；不读取 Source position/range 作为节目真相。
 - `PM-REQ-006`：Program Monitor 使用持久 Sequence Canvas 与节目设置；设置缺失或无法解释时明确阻塞，不按当前窗口、素材方向或 Export Panel 临时选择猜测。
 - `PM-REQ-007`：宽窗口中Source与Program并列；窄窗口使用清楚命名的Source/Program响应式切换，不把控件压缩到不可用。切换视图后两个Monitor各自的选择、位置、range、transport、错误和稳定结果继续保留。
 - `PM-REQ-008`：两个 Monitor 可以同时保留各自选择、稳定位置、range、画面与错误；一个 Monitor 的 seek、range 或 Retry 不重置另一个 Monitor。
 - `PM-REQ-009`：启动Source或Program播放时，另一个Monitor立即停声并暂停在最近稳定位置；只有目标Monitor可以发声。两个Monitor仍独立保留各自位置、range、稳定画面和错误，行为服从已锁定的`OPEN-057`。
+- `PM-REQ-009A`：视图从 Source 切回 Program 不是 transport 动作（`PM-REQ-007`），但它必须恢复 Program 被 Source 播放中断前的播放意图：Program 位置不变，原本在播放的 Program 继续播放，并由 `OPEN-057` 使 Source 立即暂停，不会有两个 Monitor 同时发声。成功的 Source→Timeline 交接把视图交回 Program/Timeline 供核对结果，不自动开始播放。
 - `PM-REQ-010`：transport 命令必须有明确 Monitor 目标。Monitor 内按钮天然指向自身；全局快捷键只在当前标签中由有效 Monitor 焦点或显式目标解释，文本输入/modal 优先，目标不明时拒绝并说明，不默认控制 Program。
 
 ## 4. Program transport 与一致导航
@@ -129,7 +130,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 
 ## 7. Source range 与受控 Timeline 交接
 
-- `PM-REQ-042`：Source Monitor 提供 Set In、Set Out、Clear Range，并持续显示 In、Out、范围时长和当前 position 与范围的关系；无范围时明确显示未设置。
+- `PM-REQ-042`：Source Monitor 提供 Set In、Set Out、Clear In、Clear Out 与 Clear Range，并持续显示 In、Out、范围时长和当前 position 与范围的关系；无范围时明确显示未设置。Clear In 只把 In 重置到当前 source start，Clear Out 只把 Out 重置到当前 source end（无已知 end 时保留原值），两者都保留另一端与当前位置，只有 Clear Range 回到明确无范围。
 - `PM-REQ-043`：Source range 使用精确 source presentation time；不得以 slider 像素、显示帧序号、媒体内嵌 timecode 字符串或 float 秒保存会话选择。
 - `PM-REQ-044`：有效 range 必须非空且满足 `In < Out`。设置导致相等或反序时拒绝该端点变化并保留原范围，说明可用修正；不自动交换用户意图。
 - `PM-REQ-045`：In/Out 必须在当前已确认参与分量的可解释 source presentation 边界内；Set In/Out 越界时拒绝该端点修改、保留原 range 并明确反馈，不能静默裁剪成另一段素材。
