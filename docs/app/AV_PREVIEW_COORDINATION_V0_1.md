@@ -1950,3 +1950,85 @@ native/audio backend、代理目录为空（`auto` 正在生成）：
   “显示旧画面更快”不是 seek 提速：同一目标在代理未可用时仍要付长 GOP 补解（120 s 约
   12.4 s、105 s 约 10.4 s），本批只消除这段等待里的闪黑与误导文案；用户报告的“代理已
   READY 但大窗口 1/2 档仍频繁加载”仍未被本批关闭。
+
+## 39. Accepted后继：代理失败重试、回退 provenance 与重复 READY 的有界身份（2026-11-16 交付）
+
+产品锚点：`PM-REQ-019`、`PM-REQ-024`、`PM-REQ-028A`/`028B`/`028C`。本节只补齐“代理生成
+失败/回退/重复就绪通知”三类既有路径的可见性与有界性；不新增解码路线、状态 owner、时钟、
+定时器、lease、兼容字段或第二产品路径，不改变代理触发策略、验证强度、解码超时、同步阈值、
+质量档位、Project/history/dirty/revision/Recovery/Export，也不改变 Program/Timeline 的
+既有播放头与 A/V 主时钟语义。
+
+### 39.1 实测缺口（修复前）
+
+- 代理生成失败只有 Media Panel 行徽标（`Proxy generation failed, using original media`），
+  没有任何重试入口；用户只能改变代理模式或重新观察素材才可能再次请求。
+- 回退原始媒体的 typed 事实（`decision`/`fallback_reason`/`decode_source_identity`）只存在于
+  `AVPreviewFrame.decode_sources` 与内部策略反馈，Preview 诊断读出里看不到，用户与诊断文本
+  无法区分“代理生成中/失败/不可用而回退”与“本来就没有代理”。
+- 同一次 refresh 仍在飞时再次收到同一 `(Asset, proxy 制品)` 的 READY 会再提交一次，等于取消并
+  重启正在回答当前画面的那次解码；请求数与解码工作量因此不再由 demand 决定。
+
+### 39.2 决定
+
+- **失败可重试，仍只有一个请求入口**：Media Panel 代理菜单新增 `Retry proxy generation`
+  （`movix-media-panel-proxy-retry`）。它只在当前选择里存在 typed `failed` 状态的 Asset、且该
+  标签对该 Asset 的模式不是 `off` 时可点；激活后逐 Asset 调既有
+  `ProxyPolicyOwner.request_for(..., reason=ProxyTriggerReason.USER_RETRY)`，由既有
+  scheduler/resolver/owner 重新生成与验证。`user_retry` 是既有闭合 reason 集新增的 typed
+  token，只作诊断原因，不改变触发阈值；`off` 保持“只解码原始媒体”，不提供隐藏重试。
+- **回退带 typed provenance**：`_av_diagnostics_text` 逐层追加
+  `decode_source=<asset>:<original|proxy>`、`decision=`、`fallback=<typed reason>` 与
+  `decode_source_identity=`，token 直接取既有 `DecodeSourceDecision`/`DecodeFallbackReason`；
+  诊断文本是内部观察，按既有规则不翻译。`_av_diagnostics_projection` 在可见读出尾部追加
+  同一来源的短投影（`source=<asset>:<kind>(<fallback>)`）。
+- **诊断身份包含已接受画面**：诊断读出新增逐帧 provenance，所以 `diagnostics_key` 纳入
+  `state.frame`；同一 demand 的原始/代理换源即使时钟与请求逐值相同也会重新发布读出。
+- **重复 READY 按贡献有界**：守卫记录属于**当前 demand**（`_proxy_refresh_demand`），并按
+  贡献 Asset 各存一项 `asset_id → 该 Asset 最近一次 READY 的 proxy_revision`
+  （`_proxy_refresh_issued`），不是整个 demand 共用一个槽位。任一贡献的同一
+  `(Asset, proxy_revision)` 重发 READY 在 refresh 仍未回答时不再提交；同一 demand 上
+  A→B→A→B 交错通知也不会互相顶替。记录上限就是该 demand 的贡献数（同一 Asset 的新
+  `proxy_revision` 覆盖旧项），demand 变化、`ERROR`/`CLOSED` 或关闭标签整体清空，画面已来自
+  某 Asset 的代理时只清该 Asset 的项，因此不同 `proxy_revision`（重新生成的代理）、其他
+  Asset 或后续 demand 的真实换源不受影响。
+
+### 39.3 证据（真实 Workspace + 语义 Driver，offscreen）
+
+- `tests/ui/test_qt_proxy_policy_semantic.py::test_a_failed_proxy_is_retried_from_the_media_panel`：
+  第一次 encode 失败 → 行 `proxy_failed`；诊断读出含
+  `decode_source=asset-uhd:original`、`decision=original_fallback`、`fallback=proxy_failed`；
+  真实菜单动作 → 第二次 encode → `proxy_ready` → 已接受帧来源变 `proxy`；全程无 seek、无切档、
+  无重新导入，Project 语义快照/history/revision/dirty 逐值不变。
+- `tests/ui/test_qt_proxy_policy_semantic.py::test_a_repeated_ready_does_not_restart_the_refresh_it_already_asked_for`：
+  解码 port 停驻时重复 READY 仍只有 1 次 refresh；关闭标签后守卫与 runtime 状态一起清空。
+- `tests/ui/test_qt_proxy_policy_semantic.py::test_interleaved_ready_of_two_contributions_does_not_resubmit`：
+  双轨重叠的两条贡献同时在 demand 中，解码 port 停驻后 A→B→A→B 逐条交错重发 READY 不增加
+  refresh（仍为每个贡献各 1 次）；同 Asset 的新 proxy revision 仍触发一次刷新；切到下一帧
+  （demand 变化）时记录整体释放，关闭标签后记录为空，Project 语义快照/history/revision/dirty
+  逐值不变。
+- `tests/app/test_proxy_policy_owner.py::test_a_failed_generation_is_retried_with_its_own_typed_reason`
+  与 `::test_retry_is_refused_when_the_policy_is_off`：失败终态、重试 typed reason 与 `off` 拒绝。
+- 文案：`tests/ui/test_qt_translation.py`（`重试生成代理`、失败提示、`user_retry` 原因）、
+  `tests/ui/test_qt_ui_text_consistency.py`（catalogue 可达性与 `.qm` 一致）。
+- 既有承重证据不变：`tests/ui/test_qt_preview_seek_feedback_semantic.py`、
+  `tests/ui/test_qt_preview_stable_frame_semantic.py`、`tests/ui/test_qt_preview_proxy_source.py`、
+  `tests/ui/test_qt_preview_demand_mailbox.py`。
+
+### 39.4 负向对照（同一代码态，逐一撤销后回归失败，随后已恢复）
+
+| 撤销 | 失败证据 |
+| --- | --- |
+| 移除 scheduler READY listener | `test_a_finished_proxy_re_answers_the_frame_on_screen` 与重试用例超时，最后观察到 `('original',)` |
+| 把 `request_refreshed` 换回普通 `request()` | `test_a_ready_proxy_takes_over_only_the_clip_it_belongs_to` 的 refresh 计数为 0 |
+| 删除 `_proxy_refresh_issued` 守卫 | 重复 READY 用例的 refresh 由 1 变 3 |
+| 把按贡献的记录退回单槽位（整个 demand 只记最后一个 Asset） | 双贡献交错用例的 refresh 由 2 变 6（每个交错通知各取消并重启一次在途解码） |
+| 把保留画面徽标固定为 `frame` | `test_a_blocked_paused_seek_keeps_the_last_picture_and_says_so`、`test_a_scrub_picture_stays_temporary_until_its_exact_frame_arrives` 失败 |
+| 跳过失败终态发布（scheduler `_finish_failed` 不发状态） | 行永久停在 `Generating proxy media`，120 s 超时 |
+
+### 39.5 边界
+
+全部为本机 offscreen 接受节奏与真实媒体解码结果，不是物理 present、DPI/RHI、GPU、物理声音或
+严格性能证据（`DEFERRED`）。“保留旧画面”不是 seek 提速；“代理 READY 自动接管”不是解码性能
+提升。代理侧的策略与生成边界见
+[优化计划 §19.9](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#199-代理失败重试与回退-provenance2026-11-16-交付)。

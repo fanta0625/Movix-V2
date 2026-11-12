@@ -6154,6 +6154,10 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>Unclassified</source><translation>未分类</translation></message>
     <message><source>{scope} · {count} assets</source><translation>{scope} · {count} 个素材</translation></message>
     <message><source>{scope} · {visible} of {total} assets</source><translation>{scope} · {visible}/{total} 个素材</translation></message>
+    <message><source>Retry proxy generation</source><translation>重试生成代理</translation></message>
+    <message><source>Generate the proxy again for the selected media after a failed attempt</source><translation>代理生成失败后，为所选素材重新生成代理</translation></message>
+    <message><source>Retry from the proxy menu to generate it again</source><translation>可从代理菜单重试生成</translation></message>
+    <message><source>Proxy generation was retried by the user</source><translation>用户已重试生成代理</translation></message>
 </context>
 <context>
     <name>MediaBinNameDialog</name>

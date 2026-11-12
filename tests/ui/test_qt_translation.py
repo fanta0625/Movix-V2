@@ -1700,6 +1700,19 @@ def test_media_organization_and_import_feedback_use_runtime_catalogue(
         assert button.text() == "列表视图"
         locate = panel.findChild(QToolButton, "movix-media-panel-locate-import")
         assert locate.text() == "定位本次导入素材"
+        # The retry entry of the proxy menu is a real translated action, and the
+        # failed row points the user at it instead of leaving them stuck.
+        retry = panel.findChild(QAction, "movix-media-panel-proxy-retry")
+        assert retry is not None
+        assert retry.text() == "重试生成代理"
+        assert retry.toolTip().startswith("代理生成失败后")
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel",
+            "Retry from the proxy menu to generate it again",
+        ) == "可从代理菜单重试生成"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Proxy generation was retried by the user"
+        ) == "用户已重试生成代理"
         assert QCoreApplication.translate(
             "MediaImportReviewDialog",
             "Imported {added}; reused {reused}; excluded {excluded}.",

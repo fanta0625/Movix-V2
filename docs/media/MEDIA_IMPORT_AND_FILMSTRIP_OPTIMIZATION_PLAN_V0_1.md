@@ -1627,3 +1627,28 @@ present、DPI、RHI、声音或目标设备性能门。
   （`PPC-REQ-071`–`PPC-REQ-079`），本轮只交付每 Asset 的策略、生成、验证、来源切换与共享/关闭语义；
 - 物理窗口/DPI/RHI、严格 present、真实声音与目标设备性能门仍 `DEFERRED`；
 - 代理文件格式未扩展：仍为 H.264 8-bit 4:2:0 MP4、短 GOP。
+
+### 19.9 代理失败重试与回退 provenance（2026-11-16 交付）
+
+- **用户结果**：代理生成失败不再只是一个徽标。该素材被选中时，Media Panel 的代理菜单里有
+  `Retry proxy generation`，失败行 tooltip 指向该入口；重试成功的代理仍经既有 resolver 逐项
+  验证后才被 Preview/Timeline 使用，失败仍静默回退原始媒体（`Export` 始终原始媒体）。
+- **Owner 不变**：动作只调既有 `ProxyPolicyOwner.request_for(..., reason=USER_RETRY)`；
+  `movix.app.ProxyGenerationScheduler` 仍是唯一队列，`ProxyMediaOwner` 仍是唯一制品/配额/
+  验证 owner，`RuntimeDecodeSourceResolver` 仍是唯一来源裁决者。新增的
+  `ProxyTriggerReason.USER_RETRY`（`user_retry`）只是既有闭合 reason 集里一个 typed 诊断
+  token，不改变导入预判、播放反馈、触发阈值、输出规格、验证强度或质量档位。
+- **可达性**：入口只在“当前选择存在 typed `failed` 且该标签该 Asset 的模式不是 `off`”时可点；
+  `auto` 与 `force` 都可以重试，`off` 明确不提供隐藏重试（只解码原始媒体）。retry 不写
+  Project/history/dirty/revision/Recovery/Export，也不删除既有代理制品。
+- **回退 provenance**：回退原始媒体的 typed `decision`/`fallback_reason`/物理来源身份已投影到
+  Preview 诊断读出（见 [A/V Preview §39](../../app/AV_PREVIEW_COORDINATION_V0_1.md#39-accepted后继代理失败重试回退-provenance-与重复-ready-的有界身份2026-11-16-交付)），
+  因此“代理生成中/失败/不可用而回退”与“本来就没有代理”在诊断上可区分。
+- **证据**：`tests/app/test_proxy_policy_owner.py`（失败终态 + typed `user_retry` + `off` 拒绝）、
+  `tests/ui/test_qt_proxy_policy_semantic.py::test_a_failed_proxy_is_retried_from_the_media_panel`
+  （真实 Workspace：失败 → 行状态/诊断 provenance → 真实菜单动作 → 第二次 encode → READY →
+  预览换源，全程 Project 逐值不变）、`tests/ui/test_qt_translation.py`（中文文案）。
+- **负向对照**：跳过 scheduler 失败终态发布后，行永久停在 `Generating proxy media`（120 s 超时）；
+  移除 READY listener 后重试用例无法换源；其余对照见 A/V Preview §39.4。
+- **边界**：真实耗时仍是单机单次结果；多 Stream 按 Stream 代理、批量任务中心、缓存清理 UI、
+  代理格式扩展、物理窗口/DPI/RHI 与严格性能门不变（`DEFERRED`）。

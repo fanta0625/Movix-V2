@@ -351,8 +351,11 @@ class _WorkspacePreviewRuntime(QObject):
     background_decode_paused_changed = Signal(bool)
     # One proxy generation status change that can change this tab's physical
     # decode source, delivered from the generation worker to this owner's
-    # thread before the Preview re-resolves its current demand.
-    _proxy_work_ready = Signal(str)
+    # thread before the Preview re-resolves its current demand. The published
+    # proxy revision travels with it so a *different* verified artefact is a
+    # real decode-source change while a repeated notification of the same one
+    # is not.
+    _proxy_work_ready = Signal(str, object)
 
     def __init__(
         self,
@@ -408,6 +411,11 @@ class _WorkspacePreviewRuntime(QObject):
             if scheduler is not None:
                 self._proxy_scheduler_listener = self._proxy_work_changed
                 scheduler.add_status_listener(self._proxy_scheduler_listener)
+        # One bounded READY guard of the *current* demand: at most one entry per
+        # contributing Asset (its last published proxy revision), and the whole
+        # record is dropped when the demand changes or the label ends.
+        self._proxy_refresh_demand: object | None = None
+        self._proxy_refresh_issued: dict[str, str | None] = {}
         self._decode_source_facts: dict[
             tuple[str, int], DecodeStreamFacts
         ] = {}
@@ -628,6 +636,7 @@ class _WorkspacePreviewRuntime(QObject):
             return
         self._maybe_resolve_scrub(state)
         self._sync_background_pauses()
+        self._clear_proxy_refresh_issue(state)
         video_time = getattr(state, "video_time", None)
         if video_time is not None:
             if self._last_transport_position is None:
@@ -638,6 +647,35 @@ class _WorkspacePreviewRuntime(QObject):
                 self._last_transport_position = video_time
                 self._deliver_transport_position()
         self._forward_observation()
+
+    def _clear_proxy_refresh_issue(self, state: object) -> None:
+        """Drop the proxy refresh guard entries that are no longer current.
+
+        The guard only suppresses a repeated READY of the same artefact while
+        the refresh it caused is still the current, unanswered demand. It is
+        recorded per *contributing Asset* of that demand (never one shared
+        slot, which interleaved READYs of two layers would bypass), so a new
+        demand or a terminal transport state drops the whole record, and a
+        picture that now decodes one Asset from its proxy drops only that
+        Asset's entry. A later generation (or a retried one) is therefore never
+        blocked by an earlier notification.
+        """
+
+        demand = self._proxy_refresh_demand
+        if demand is None:
+            return
+        request = getattr(state, "video_request", None)
+        status = getattr(state, "playback_status", None)
+        if (
+            request != demand
+            or status in (PlaybackStatus.ERROR, PlaybackStatus.CLOSED)
+        ):
+            self._proxy_refresh_demand = None
+            self._proxy_refresh_issued.clear()
+            return
+        for asset_id in tuple(self._proxy_refresh_issued):
+            if self._presented_from_proxy(state, asset_id):
+                self._proxy_refresh_issued.pop(asset_id, None)
 
     def _deliver_transport_position(self) -> None:
         """Schedule one coalesced route of the accepted Program position.
@@ -1376,6 +1414,8 @@ class _WorkspacePreviewRuntime(QObject):
         else:
             self._closed = True
             self._retired_admission = None
+            self._proxy_refresh_demand = None
+            self._proxy_refresh_issued.clear()
             self._detach_proxy_policy_listener()
         finally:
             if (
@@ -1911,10 +1951,17 @@ class _WorkspacePreviewRuntime(QObject):
         asset_id = getattr(status, "asset_id", None)
         if not isinstance(asset_id, str) or not asset_id:
             return
-        self._proxy_work_ready.emit(asset_id)
+        self._proxy_work_ready.emit(
+            asset_id,
+            getattr(status, "proxy_revision", None),
+        )
 
-    @Slot(str)
-    def _refresh_decode_source_after_proxy_ready(self, asset_id: str) -> None:
+    @Slot(str, object)
+    def _refresh_decode_source_after_proxy_ready(
+        self,
+        asset_id: str,
+        proxy_revision: object,
+    ) -> None:
         """Re-resolve this tab's demand after one of *its* proxies became usable.
 
         The same Program demand is re-submitted against the current answer of
@@ -1950,10 +1997,30 @@ class _WorkspacePreviewRuntime(QObject):
             # The picture on screen already came from this Asset's proxy, so
             # this notification is not a decode-source change for this tab.
             return
+        revision = proxy_revision if isinstance(proxy_revision, str) else None
+        if self._proxy_refresh_demand != request:
+            # A demand owns its own record: the guard never spans demands, so a
+            # value-identical re-submission shares it and a real new demand
+            # starts empty. This also bounds the record to one entry per
+            # contributing Asset of that demand.
+            self._proxy_refresh_demand = request
+            self._proxy_refresh_issued.clear()
+        if (
+            asset_id in self._proxy_refresh_issued
+            and self._proxy_refresh_issued[asset_id] == revision
+        ):
+            # A repeated READY of the *same* verified artefact for this
+            # contribution is a status projection, not a new file. The refresh
+            # it already caused is still in flight, so re-submitting would
+            # cancel and restart the very decode that answers the current
+            # frame; interleaved READYs of two layers can no longer displace
+            # each other's record.
+            return
         try:
             state = coordinator.refresh_decode_source()
         except (RuntimeError, TypeError, ValueError):
             return
+        self._proxy_refresh_issued[asset_id] = revision
         controller = self._controller
         if controller is not None:
             controller.display_state(state)

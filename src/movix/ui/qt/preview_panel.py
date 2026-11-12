@@ -6987,6 +6987,11 @@ class ReferencePreviewPanel(QWidget):
             state.device_state,
             state.error,
             state.video_request,
+            # The diagnostics text names the physical file each layer decoded
+            # (original or proxy) and its typed fallback reason, so a new
+            # accepted picture of the same demand is a different readout even
+            # when every clock, transport and request field is unchanged.
+            state.frame,
             state.dropped_video_frames,
             state.late_video_frames,
             state.skipped_video_demands,
@@ -8300,7 +8305,54 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
                     + ("none" if caption is None else caption.cue_id),
                 )
             )
-    return "  |  ".join(lines)
+    return "  |  ".join(lines + list(_decode_source_lines(state)))
+
+
+def _decode_source_lines(state: AVPreviewState) -> tuple[str, ...]:
+    """Typed decode provenance of the picture the state carries.
+
+    A fallback to the original media is never silent: the accepted frame names
+    the physical file it decoded (``original``/``proxy``), the resolver's typed
+    decision for that demand, and why the proxy was not used
+    (``fallback_reason``). These are internal diagnostic tokens, so they stay
+    untranslated like every other diagnostics field.
+    """
+
+    frame = state.frame
+    if frame is None:
+        return ()
+    lines: list[str] = []
+    for source in frame.decode_sources:
+        decision = "none" if source.decision is None else source.decision.value
+        fallback = (
+            "none"
+            if source.fallback_reason is None
+            else source.fallback_reason.value
+        )
+        lines.append(
+            f"decode_source={source.asset_id}:{source.kind.value}"
+            f" decision={decision} fallback={fallback}"
+        )
+        if source.decode_source_identity:
+            lines.append(
+                f"decode_source_identity={source.decode_source_identity}"
+            )
+    return tuple(lines)
+
+
+def _decode_source_projection(state: AVPreviewState) -> str:
+    """One-line decode provenance for the diagnostics readout."""
+
+    frame = state.frame
+    if frame is None or not frame.decode_sources:
+        return ""
+    parts = []
+    for source in frame.decode_sources:
+        part = f"{source.asset_id}:{source.kind.value}"
+        if source.fallback_reason is not None:
+            part += f"({source.fallback_reason.value})"
+        parts.append(part)
+    return "source=" + ",".join(parts)
 
 
 def _diagnostics_text(state: PreviewState) -> str:
@@ -8478,16 +8530,19 @@ def _diagnostics_projection(state: PreviewState) -> str:
 
 
 def _av_diagnostics_projection(state: AVPreviewState) -> str:
+    source = _decode_source_projection(state)
     if state.error is not None:
-        return (
+        base = (
             f"failure={state.error.kind.value}/{state.error.code}"
             f" | timeline_time={_format_time(state.position)}"
         )
-    return (
-        f"transport={state.playback_status.value}"
-        f" | visual={state.visual_status.value}"
-        f" | timeline_time={_format_time(state.position)}"
-    )
+    else:
+        base = (
+            f"transport={state.playback_status.value}"
+            f" | visual={state.visual_status.value}"
+            f" | timeline_time={_format_time(state.position)}"
+        )
+    return base if not source else base + " | " + source
 
 
 def _duration_frame_count(duration: Time, edit_rate: FrameRate) -> int:

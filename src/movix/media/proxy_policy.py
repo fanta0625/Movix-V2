@@ -102,6 +102,9 @@ class ProxyTriggerReason(str, Enum):
     LIGHTWEIGHT_SOURCE = "lightweight_source"
     USER_FORCE = "user_force"
     USER_OFF = "user_off"
+    # A retry of a generation that already failed. It is a distinct typed
+    # reason so diagnostics never claim the user switched the policy mode.
+    USER_RETRY = "user_retry"
     SUSTAINED_OVER_BUDGET = "sustained_over_budget"
     SLOW_SEEK = "slow_seek"
 

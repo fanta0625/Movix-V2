@@ -61,7 +61,7 @@ from movix.app.runtime_decode_source import (
     RuntimeDecodeSourceResolver,
     decode_stream_facts,
 )
-from movix.media.proxy_policy import ProxyMode
+from movix.media.proxy_policy import ProxyMode, ProxyTriggerReason
 from movix.core import (
     Asset,
     AudioElement,
@@ -364,6 +364,10 @@ class _WorkspaceMediaPanel(QWidget):
     # session-only per-label, per-Asset preference; nothing here writes Project
     # state and Export never reads it.
     proxy_mode_requested = Signal(object, str)
+    # Explicit retry of *failed* generation for the current selection. It only
+    # re-asks the one policy owner; the scheduler, the resolver and the proxy
+    # artefact keep their existing owners and the original media stays usable.
+    proxy_retry_requested = Signal(object)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -930,6 +934,27 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._proxy_mode_button.setEnabled(False)
         self._proxy_modes: dict[str, str] = {}
+        # One explicit retry entry inside the same menu. It is only reachable
+        # while the selection really has a failed generation this label may
+        # ask for again; a queued, generating or verified proxy has no retry.
+        self._proxy_retry_action = QAction(
+            self.tr("Retry proxy generation"),
+            self._proxy_mode_menu,
+        )
+        self._proxy_retry_action.setObjectName(
+            "movix-media-panel-proxy-retry"
+        )
+        retry_hint = self.tr(
+            "Generate the proxy again for the selected media after a failed "
+            "attempt"
+        )
+        self._proxy_retry_action.setToolTip(retry_hint)
+        self._proxy_retry_action.setStatusTip(retry_hint)
+        self._proxy_retry_action.triggered.connect(self._emit_proxy_retry)
+        self._proxy_retry_action.setEnabled(False)
+        self._proxy_mode_menu.addSeparator()
+        self._proxy_mode_menu.addAction(self._proxy_retry_action)
+        self._proxy_retry_available = False
         for widget in (
             self._bin_create_button,
             self._bin_rename_button,
@@ -1143,6 +1168,33 @@ class _WorkspaceMediaPanel(QWidget):
             return
         self.proxy_mode_requested.emit(asset_ids, mode)
 
+    def _emit_proxy_retry(self) -> None:
+        asset_ids = tuple(self._asset_view.selected_asset_ids)
+        if not asset_ids:
+            return
+        self.proxy_retry_requested.emit(asset_ids)
+
+    def set_proxy_retry_available(self, available: bool) -> None:
+        """Project whether the selection offers an explicit retry.
+
+        The runtime decides it from the typed scheduler status and this label's
+        session mode; the widget never inspects media facts itself. An
+        unchanged projection is a no-op because the Media Panel re-publishes
+        its rows on every refresh.
+        """
+
+        if not isinstance(available, bool):
+            raise TypeError("available must be a bool")
+        if available == self._proxy_retry_available:
+            return
+        self._proxy_retry_available = available
+        self._refresh_proxy_mode_projection()
+
+    def proxy_retry_enabled(self) -> bool:
+        """Whether the retry entry of the proxy menu is reachable."""
+
+        return self._proxy_retry_action.isEnabled()
+
     def set_proxy_modes(self, modes: object) -> None:
         """Project the session proxy mode of the current selection.
 
@@ -1185,6 +1237,10 @@ class _WorkspaceMediaPanel(QWidget):
             action.blockSignals(True)
             action.setChecked(value == mode)
             action.blockSignals(False)
+        self._proxy_retry_action.setEnabled(
+            self._proxy_retry_available
+            and bool(self._asset_view.selected_asset_ids)
+        )
 
     @property
     def projections(self) -> tuple[_MediaPanelAssetProjection, ...]:
@@ -1658,6 +1714,9 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self.panel.favorites_only_changed.connect(self.set_favorites_only)
         self.panel.bin_scope_changed.connect(self.set_bin_scope)
         self.panel.proxy_mode_requested.connect(self._proxy_mode_requested)
+        self.panel.proxy_retry_requested.connect(
+            self._proxy_retry_requested
+        )
         self.panel.asset_view.selection_set_changed.connect(
             self.set_selected_assets
         )
@@ -2223,7 +2282,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._refresh_rows_for_project(self._project)
 
     def _publish_proxy_modes(self) -> None:
-        """Project the session proxy mode of the current selection."""
+        """Project the session proxy mode and retry entry of the selection."""
 
         policy = self._proxy_policy
         if policy is None:
@@ -2233,6 +2292,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             for asset_id in self._selected_asset_ids
         }
         self.panel.set_proxy_modes(modes)
+        self.panel.set_proxy_retry_available(self._proxy_retry_available())
 
     def _proxy_status_for(self, asset: Asset) -> ProxyWorkStatus | None:
         if self._proxy_scheduler is None:
@@ -2240,6 +2300,64 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         return self._proxy_status.get(asset.id) or self._proxy_scheduler.status(
             asset.id
         )
+
+    def _proxy_retry_available(self) -> bool:
+        """Whether the selection holds a failed generation this label wants.
+
+        Only a typed ``failed`` status of this label's own selection qualifies:
+        a queued, generating or verified proxy has nothing to retry, and an
+        ``off`` mode never asks again (the user chose the original media). The
+        original media stays the decode source while the retry runs.
+        """
+
+        policy = self._proxy_policy
+        if policy is None or self._proxy_scheduler is None:
+            return False
+        assets = {asset.id: asset for asset in self._project.assets}
+        for asset_id in self._selected_asset_ids:
+            asset = assets.get(asset_id)
+            if asset is None:
+                continue
+            if policy.mode_for(self._tab_id, asset.id) is ProxyMode.OFF:
+                continue
+            status = self._proxy_status_for(asset)
+            if status is not None and status.state is ProxyWorkState.FAILED:
+                return True
+        return False
+
+    def _proxy_retry_requested(self, asset_ids: object) -> None:
+        """Re-ask the one policy owner for a failed generation (explicit retry).
+
+        This is the user action behind the Media Panel menu entry. It re-issues
+        the same source through the existing policy/scheduler path with a
+        distinct typed reason, so the request is neither a second owner nor a
+        policy-mode change; a rejected or unencodable source simply keeps its
+        failed state and the original media remains the decode source.
+        """
+
+        policy = self._proxy_policy
+        if policy is None or self._closed:
+            return
+        assets = {asset.id: asset for asset in self._project.assets}
+        retried = False
+        for asset_id in tuple(asset_ids or ()):
+            asset = assets.get(asset_id)
+            if asset is None:
+                continue
+            status = self._proxy_status_for(asset)
+            if status is None or status.state is not ProxyWorkState.FAILED:
+                continue
+            context = self._proxy_context_for(asset)
+            if context is None:
+                continue
+            policy.request_for(
+                context,
+                reason=ProxyTriggerReason.USER_RETRY,
+            )
+            retried = True
+        if retried:
+            self._publish_proxy_modes()
+            self._refresh_rows_for_project(self._project)
 
     def _request_proxy_for_member(self, asset: Asset) -> None:
         """Predict one observed source and queue a proxy when policy wants one.
@@ -3278,6 +3396,7 @@ _PROXY_TRIGGER_HINTS = {
     "user_off": "Proxy mode set to Off",
     "sustained_over_budget": "Original decode is sustained over the frame budget",
     "slow_seek": "Seeking the original media is sustained slow",
+    "user_retry": "Proxy generation was retried by the user",
 }
 
 
@@ -3362,6 +3481,7 @@ def _proxy_state_label(
                 item
                 for item in (
                     _tr("Editing, Preview and Export are unaffected"),
+                    _tr("Retry from the proxy menu to generate it again"),
                     reason,
                 )
                 if item

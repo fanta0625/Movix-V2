@@ -9227,6 +9227,32 @@ class MediaPanelDriver(QtSemanticDriver):
         action.trigger()
         self.process_events()
 
+    def proxy_retry_action(self) -> Any:
+        """The explicit retry entry of the real Media Panel proxy menu."""
+
+        from PySide6.QtGui import QAction
+
+        action = self.root.findChild(
+            QAction, "movix-media-panel-proxy-retry"
+        )
+        if action is None:
+            raise AssertionError("Media Panel has no proxy retry entry")
+        return action
+
+    def proxy_retry_enabled(self) -> bool:
+        """True while the selection offers an explicit proxy retry."""
+
+        return bool(self.proxy_retry_action().isEnabled())
+
+    def click_proxy_retry(self) -> None:
+        """Activate the retry entry exactly as the proxy menu would."""
+
+        action = self.proxy_retry_action()
+        if not action.isEnabled():
+            raise AssertionError("Media Panel proxy retry entry is disabled")
+        action.trigger()
+        self.process_events()
+
     def ctrl_click_asset(self, asset_id: str) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

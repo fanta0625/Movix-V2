@@ -276,7 +276,12 @@ def _resolve(window, asset_id: str, media_path: Path, mode: ProxyMode):
     )
 
 
-def _context(media_path: Path, scope: str) -> ProxySourceContext:
+def _context(
+    media_path: Path,
+    scope: str,
+    *,
+    asset_id: str = "asset-small",
+) -> ProxySourceContext:
     """The proxy context one label holds for the shared media file."""
 
     from movix.app.proxy_policy import proxy_context_from_stream_facts
@@ -284,8 +289,8 @@ def _context(media_path: Path, scope: str) -> ProxySourceContext:
 
     from tests.ui.test_qt_timeline_filmstrip_proxy_semantic import _observe
 
-    observation = _observe(media_path, asset_id="asset-small")
-    facts = decode_stream_facts(observation, asset_id="asset-small")[0]
+    observation = _observe(media_path, asset_id=asset_id)
+    facts = decode_stream_facts(observation, asset_id=asset_id)[0]
     return proxy_context_from_stream_facts(
         scope=scope,
         target=media_path,
@@ -335,6 +340,10 @@ def _preview_frame_sources(window) -> tuple[str, ...]:
     return tuple(source.kind.value for source in state.frame.decode_sources)
 
 
+def _preview_panel(window):
+    return window._current_runtime().preview_runtime.panel
+
+
 def _preview_frame_assets(window) -> tuple[str, ...]:
     """Assets of the contributions the monitor currently presents."""
 
@@ -373,12 +382,16 @@ def _current_scope(window) -> str:
 def _two_clip_project(
     tmp_path: Path,
     clips: tuple[tuple[str, Path], ...],
+    *,
+    overlapping: bool = False,
 ) -> Path:
-    """One Program whose Clips play one after another, in order.
+    """One Program with either sequential or simultaneous Clips.
 
-    The Program therefore *observes* every Asset while the playhead is only on
-    the first one, which is exactly the shape a decode-source notification has
-    to respect.
+    Sequential (default): the Program *observes* every Asset while the playhead
+    is only on the first one, which is exactly the shape a decode-source
+    notification has to respect. ``overlapping`` puts every Clip on its own
+    MEDIA track at the Program start instead, so the current demand carries all
+    of them at once (the interleaved-READY shape).
     """
 
     from movix.core import TrackKind
@@ -428,9 +441,21 @@ def _two_clip_project(
         edit_rate=first_rate,
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    track_ids = (
+        tuple(f"v{index + 1}" for index in range(len(probes)))
+        if overlapping
+        else ("v1",)
+    )
+    for track_id in track_ids:
+        editor.add_track(
+            track_id=track_id,
+            name=track_id.upper(),
+            kind=TrackKind.MEDIA,
+        )
     cursor = Time.zero()
-    for asset_id, media_path, target, location, probe in probes:
+    for index, (asset_id, media_path, target, location, probe) in enumerate(
+        probes
+    ):
         observation = observe_media_target(
             asset_id,
             target,
@@ -459,14 +484,15 @@ def _two_clip_project(
         duration = stream.duration
         if duration is None or duration > Time.seconds(1):
             duration = Time.seconds(1)
+        target_track = track_ids[index] if overlapping else "v1"
         editor.insert_clip(
-            "v1",
+            target_track,
             video_clip(
                 f"clip-{asset_id}",
                 asset_id,
                 stream.id,
                 duration=duration,
-                timeline_start=cursor,
+                timeline_start=Time.zero() if overlapping else cursor,
             ),
         )
         cursor = cursor + duration
@@ -929,3 +955,431 @@ def test_two_labels_share_one_encode_and_off_keeps_the_shared_job(
                 window.close()
             finally:
                 qt_application.processEvents()
+
+
+def test_a_failed_proxy_is_retried_from_the_media_panel(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    """A failed generation is a retryable state, not a dead end.
+
+    The Media Panel entry re-asks the one policy owner with its own typed
+    reason; the second attempt reaches READY, Preview takes the proxy over
+    without any seek, and neither attempt touched the Project.
+    """
+
+    from movix.media import (
+        PROXY_GENERATION_ENCODE_FAILED,
+        ProxyGenerationError,
+        generate_proxy_media,
+    )
+
+    attempts: list = []
+
+    def flaky_encoder(plan, cancel) -> None:
+        attempts.append(plan)
+        if len(attempts) == 1:
+            raise ProxyGenerationError(PROXY_GENERATION_ENCODE_FAILED)
+        generate_proxy_media(plan, cancel_event=cancel)
+
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    project_path = _project(tmp_path, media_path, asset_id="asset-uhd")
+    window = None
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            project_path,
+            encoder=flaky_encoder,
+        )
+        driver.wait_for(
+            lambda: _row(window, "asset-uhd").status_token == "proxy_failed",
+            description="the first generation to fail visibly",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        # The original media answered the demand while the generation ran and
+        # still does after the failure.
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("original",),
+            description="accepted Preview frame decoded from the original",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        # Falling back to the original media is never silent: the diagnostics
+        # readout carries the typed provenance and the reason the proxy was not
+        # used.
+        diagnostics = _preview_panel(window).diagnostics_text
+        assert "decode_source=asset-uhd:original" in diagnostics
+        assert "fallback=proxy_failed" in diagnostics
+        assert "decision=original_fallback" in diagnostics
+        media = driver.media_panel()
+        media.select_asset("asset-uhd")
+        driver.wait_for(
+            media.proxy_retry_enabled,
+            description="the Media Panel retry entry to become reachable",
+            observe=media.proxy_retry_enabled,
+        )
+        before = _project_state(window)
+
+        media.click_proxy_retry()
+        driver.wait_for(
+            lambda: _row(window, "asset-uhd").status_token == "proxy_ready",
+            description="the retried generation to become ready",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        # No seek, no mode change, no re-import: the finished proxy re-answers.
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("proxy",),
+            description="accepted Preview frame re-answered from the proxy",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        assert len(attempts) == 2
+        policy = window.workspace.proxy_policy
+        snapshot = policy.snapshot(_current_scope(window), "asset-uhd")
+        assert snapshot.requested_reason == "user_retry"
+        diagnostics = _preview_panel(window).diagnostics_text
+        assert "decode_source=asset-uhd:proxy" in diagnostics
+        assert "fallback=none" in diagnostics
+        # A verified proxy has nothing left to retry.
+        driver.wait_for(
+            lambda: media.proxy_retry_enabled() is False,
+            description="the retry entry to close after READY",
+            observe=media.proxy_retry_enabled,
+        )
+        assert _project_state(window) == before
+    finally:
+        if window is not None:
+            _close(window, qt_application)
+
+
+def test_a_repeated_ready_does_not_restart_the_refresh_it_already_asked_for(
+    qt_application,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """A second READY of the same artefact during the refresh is not new work.
+
+    The refresh itself is deliberately parked at the decode port in this case,
+    so the picture cannot arrive from the proxy in between: the only thing that
+    can keep the refresh count at one is the tab's own demand identity. The
+    suppressed request is one-shot and bounded to that demand, so closing the
+    label drops it instead of leaving a pending refresh behind.
+    """
+
+    from threading import Event
+
+    from movix.app.proxy_policy import ProxyTriggerReason
+
+    started = Event()
+    release = Event()
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    project_path = _project(tmp_path, media_path, asset_id="asset-uhd")
+    window = None
+    window_closed = False
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            project_path,
+            encoder=_gated_encoder(started, release),
+        )
+        driver.wait_for(
+            started.is_set,
+            description="the proxy generation to start",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("original",),
+            description="accepted Preview frame decoded from the original",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        adapter = window._current_runtime().preview_runtime._video_decoder
+        submitted: list = []
+
+        def parked(request):
+            submitted.append(request)
+
+        monkeypatch.setattr(adapter, "request_refreshed", parked)
+        release.set()
+        driver.wait_for(
+            lambda: len(submitted) == 1,
+            description="the finished proxy to re-ask the current demand once",
+            observe=lambda: len(submitted),
+            timeout_ms=120_000,
+        )
+        policy = window.workspace.proxy_policy
+        context = _context(
+            media_path,
+            _current_scope(window),
+            asset_id="asset-uhd",
+        )
+        # The scheduler republishes READY whenever a consumer re-asks for the
+        # same verified artefact: a status projection, not a new file.
+        policy.request_for(
+            context,
+            reason=ProxyTriggerReason.USER_FORCE,
+        )
+        policy.request_for(
+            context,
+            reason=ProxyTriggerReason.USER_FORCE,
+        )
+        _deliver_queued_notifications(qt_application)
+        driver.process_events()
+        assert len(submitted) == 1
+        assert _preview_frame_sources(window) == ("original",)
+
+        # The guard is bounded to this tab and this demand: the parked refresh
+        # is the only one this label may leave behind, and closing the label
+        # drops it together with the rest of the runtime state.
+        preview_runtime = window._current_runtime().preview_runtime
+        assert "asset-uhd" in preview_runtime._proxy_refresh_issued
+        assert window.close_current() is True
+        driver.process_events()
+        assert preview_runtime._proxy_refresh_issued == {}
+        window_closed = True
+    finally:
+        release.set()
+        if window is not None and not window_closed:
+            _close(window, qt_application)
+
+
+def _runtime_frame_sources(runtime) -> tuple[str, ...]:
+    """Physical decode sources of one (possibly inactive) label's picture."""
+
+    state = runtime.preview_runtime.panel.av_state
+    if state is None or state.frame is None:
+        return ()
+    return tuple(source.kind.value for source in state.frame.decode_sources)
+
+
+def test_a_ready_proxy_reaches_the_label_that_switched_away(
+    qt_application,
+    tmp_path: Path,
+) -> None:
+    """A READY while another label is current still answers this label's frame.
+
+    Both labels observe the same source, so they share one encode. Switching to
+    the second label must not detach the first one's READY listener: the
+    inactive label re-answers its own current demand, and neither label needs a
+    seek, a policy change or a re-import.
+    """
+
+    from threading import Event
+
+    started = Event()
+    release = Event()
+    media_path = _write_nonstandard_uhd_fixture(
+        tmp_path / "screen-recording-3840x2088.mp4"
+    )
+    first_project = _project(tmp_path, media_path, asset_id="asset-uhd")
+    # Same directory, so the Project's media locator still resolves to the same
+    # file: this case is about one shared source observed by two labels.
+    second_project = tmp_path / "asset-uhd-copy.movix"
+    second_project.write_bytes(first_project.read_bytes())
+    window = None
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            first_project,
+            encoder=_gated_encoder(started, release),
+        )
+        driver.wait_for(
+            started.is_set,
+            description="the shared proxy generation to start",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        first_tab_id = _current_scope(window)
+        first_runtime = window._tabs_by_id[first_tab_id]
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("original",),
+            description="the first label's original-media picture",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+
+        assert window.open_project(second_project) is not None
+        driver.wait_for(
+            lambda: len(window.workspace.observe().tabs) == 2,
+            description="the second label to open",
+        )
+        assert _current_scope(window) != first_tab_id
+        release.set()
+        driver.wait_for(
+            lambda: _row(window, "asset-uhd").status_token == "proxy_ready",
+            description="the shared proxy to become ready",
+            observe=lambda: _row(window, "asset-uhd").status_text,
+            timeout_ms=120_000,
+        )
+        # The current label takes its picture, and so does the inactive one:
+        # each label answers its own demand from its own runtime.
+        driver.wait_for(
+            lambda: _preview_frame_sources(window) == ("proxy",),
+            description="the current label's proxy picture",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        driver.wait_for(
+            lambda: _runtime_frame_sources(first_runtime) == ("proxy",),
+            description="the inactive label's proxy picture",
+            observe=lambda: _runtime_frame_sources(first_runtime),
+            timeout_ms=60_000,
+        )
+        assert window.workspace.proxy_generation_scheduler.diagnostics()[
+            "completed"
+        ] == 1
+    finally:
+        release.set()
+        if window is not None:
+            try:
+                window.close()
+            finally:
+                qt_application.processEvents()
+
+
+def test_interleaved_ready_of_two_contributions_does_not_resubmit(
+    qt_application,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """A→B→A→B READY of one demand issues one refresh per contribution.
+
+    The guard belongs to the *current demand* and records one entry per
+    contributing Asset (its last published proxy revision). With a single shared
+    slot the alternating notifications of two layers would each look new, and
+    the in-flight refresh (parked at the decode port here) would be cancelled
+    and restarted on every notification.
+    """
+
+    from dataclasses import replace
+    from threading import Event
+
+    from movix.app import ProxyGenerationRequest
+    from movix.app.proxy_policy import ProxyTriggerReason
+
+    started = Event()
+    release = Event()
+    media_a = _write_nonstandard_uhd_fixture(tmp_path / "a-3840x2088.mp4")
+    media_b = _write_nonstandard_uhd_fixture(tmp_path / "b-3840x2088.mp4")
+    project_path = _two_clip_project(
+        tmp_path,
+        (("asset-a", media_a), ("asset-b", media_b)),
+        overlapping=True,
+    )
+    window = None
+    window_closed = False
+    try:
+        window, driver = _open_workspace(
+            qt_application,
+            project_path,
+            encoder=_gated_encoder(started, release),
+        )
+        driver.wait_for(
+            started.is_set,
+            description="the proxy generation to start",
+            observe=lambda: _row(window, "asset-a").status_text,
+            timeout_ms=120_000,
+        )
+        driver.wait_for(
+            lambda: set(_preview_frame_assets(window))
+            == {"asset-a", "asset-b"},
+            description="a demand carrying both contributions",
+            observe=lambda: _preview_frame_assets(window),
+            timeout_ms=60_000,
+        )
+        driver.wait_for(
+            lambda: set(_preview_frame_sources(window)) == {"original"},
+            description="both layers decoded from their original media",
+            observe=lambda: _preview_frame_sources(window),
+            timeout_ms=60_000,
+        )
+        adapter = window._current_runtime().preview_runtime._video_decoder
+        submitted: list = []
+
+        def parked(request):
+            submitted.append(request)
+
+        monkeypatch.setattr(adapter, "request_refreshed", parked)
+        scope = _current_scope(window)
+        policy = window.workspace.proxy_policy
+        contexts = {
+            asset_id: _context(media_path, scope, asset_id=asset_id)
+            for asset_id, media_path in (
+                ("asset-a", media_a),
+                ("asset-b", media_b),
+            )
+        }
+        before = _project_state(window)
+        release.set()
+        driver.wait_for(
+            lambda: len(submitted) == 2,
+            description="one refresh per finished contribution",
+            observe=lambda: len(submitted),
+            timeout_ms=120_000,
+        )
+
+        # A→B→A→B READY of the same two verified artefacts, delivered one at a
+        # time so the interleaving really passes through the guard.
+        for asset_id in ("asset-a", "asset-b", "asset-a", "asset-b"):
+            policy.request_for(
+                contexts[asset_id],
+                reason=ProxyTriggerReason.USER_FORCE,
+            )
+            _deliver_queued_notifications(qt_application)
+        driver.process_events()
+        assert len(submitted) == 2
+
+        # A different proxy revision of a contribution is real new work.
+        scheduler = window.workspace.proxy_generation_scheduler
+        alternate = replace(
+            contexts["asset-a"].spec_plan().spec,
+            gop_frames=1,
+        )
+        scheduler.request(
+            ProxyGenerationRequest(
+                scope=scope,
+                asset_id="asset-a",
+                original_path=media_a,
+                media_revision=contexts["asset-a"].media_revision,
+                spec=alternate,
+                trigger=ProxyTriggerReason.USER_FORCE.value,
+            )
+        )
+        driver.wait_for(
+            lambda: len(submitted) == 3,
+            description="a new proxy revision to re-answer the demand",
+            observe=lambda: len(submitted),
+            timeout_ms=120_000,
+        )
+
+        # The record belongs to this demand; closing the label drops it too.
+        preview_runtime = window._current_runtime().preview_runtime
+        assert preview_runtime._proxy_refresh_demand is not None
+        driver.preview().click_next_frame()
+        driver.wait_for(
+            lambda: preview_runtime._proxy_refresh_demand is None,
+            description="the guard record to be released by the new demand",
+            observe=lambda: (
+                preview_runtime._proxy_refresh_demand,
+                preview_runtime._proxy_refresh_issued,
+            ),
+        )
+        assert preview_runtime._proxy_refresh_issued == {}
+        assert _project_state(window) == before
+
+        assert window.close_current() is True
+        driver.process_events()
+        assert preview_runtime._proxy_refresh_demand is None
+        assert preview_runtime._proxy_refresh_issued == {}
+        window_closed = True
+    finally:
+        release.set()
+        if window is not None and not window_closed:
+            _close(window, qt_application)

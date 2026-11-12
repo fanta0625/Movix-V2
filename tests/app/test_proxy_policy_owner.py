@@ -308,3 +308,63 @@ def test_policy_types_are_typed(tmp_path: Path) -> None:
             context=_context(tmp_path, scope="tab-1"),
         )
     assert policy.epoch >= 0
+
+
+def test_a_failed_generation_is_retried_with_its_own_typed_reason(
+    tmp_path: Path,
+) -> None:
+    """A failure is terminal for that attempt, never for the Asset.
+
+    The Media Panel retry re-asks the same source through the same policy entry,
+    so the second attempt must be a new request with its own typed reason while
+    the artefact stays failed until it really verifies.
+    """
+
+    from movix.media import PROXY_GENERATION_ENCODE_FAILED, ProxyGenerationError
+
+    class _FlakyEncoder(_Encoder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.failures = 1
+
+        def __call__(self, plan: ProxyGenerationPlan, cancel: Event) -> None:
+            if self.failures:
+                self.failures -= 1
+                self.calls.append(plan)
+                raise ProxyGenerationError(PROXY_GENERATION_ENCODE_FAILED)
+            super().__call__(plan, cancel)
+
+    policy, encoder = _policy(tmp_path, encoder=_FlakyEncoder())
+    context = _context(tmp_path)
+    policy.note_source(context)
+    failed = policy.scheduler.status("asset-1")
+    assert failed.state is ProxyWorkState.FAILED
+    assert failed.failure == PROXY_GENERATION_ENCODE_FAILED
+    assert policy.snapshot("tab-1", "asset-1").requested_reason == (
+        "spatial_load"
+    )
+
+    status = policy.request_for(context, reason=ProxyTriggerReason.USER_RETRY)
+    assert status is not None
+    # The retry is a new attempt of the same binding, not a replayed failure.
+    assert status.state in (
+        ProxyWorkState.QUEUED,
+        ProxyWorkState.GENERATING,
+    )
+    assert status.trigger == "user_retry"
+    assert policy.scheduler.status("asset-1").state is ProxyWorkState.READY
+    assert len(encoder.calls) == 2
+    assert policy.snapshot("tab-1", "asset-1").requested_reason == "user_retry"
+
+
+def test_retry_is_refused_when_the_policy_is_off(tmp_path: Path) -> None:
+    """``off`` keeps the original media; it is never a hidden retry route."""
+
+    policy, encoder = _policy(tmp_path)
+    context = _context(tmp_path)
+    policy.set_mode("tab-1", "asset-1", ProxyMode.OFF, context=context)
+    assert (
+        policy.request_for(context, reason=ProxyTriggerReason.USER_RETRY)
+        is None
+    )
+    assert encoder.calls == []
