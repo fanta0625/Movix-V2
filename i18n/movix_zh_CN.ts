@@ -6862,5 +6862,20 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Auto · %1</source>
         <translation>自动 · %1</translation>
     </message>
+    <message><source>Program position input status</source><translation>节目位置输入状态</translation></message>
+    <message><source>Negative positions are normalized to the program start.</source><translation>负位置会规范到节目起点。</translation></message>
+    <message><source>Enter a timecode as HH:MM:SS:FF, MM:SS:FF or SS:FF.</source><translation>请输入时间码 HH:MM:SS:FF、MM:SS:FF 或 SS:FF。</translation></message>
+    <message><source>The frame field is outside the current edit rate.</source><translation>帧字段超出当前编辑帧率。</translation></message>
+    <message><source>The frame field must be between 0 and {0} at the current edit rate.</source><translation>帧字段必须在 0 到 {0} 之间（按当前编辑帧率）。</translation></message>
+    <message><source>Minutes and seconds must be less than 60.</source><translation>分和秒必须小于 60。</translation></message>
+    <message><source>That timecode is outside the addressable range.</source><translation>该时间码超出可表示范围。</translation></message>
+    <message><source>That timecode does not land exactly on the current frame grid.</source><translation>该时间码无法精确落在当前帧网格上。</translation></message>
+    <message><source>Drop-frame timecode is not supported yet.</source><translation>暂不支持丢帧时间码。</translation></message>
+    <message><source>That position label cannot be used.</source><translation>该位置文本无法使用。</translation></message>
+</context>
+<context>
+    <name>_TimecodeField</name>
+    <message><source>Program position timecode</source><translation>节目位置时间码</translation></message>
+    <message><source>Type HH:MM:SS:FF (or MM:SS:FF, SS:FF) and press Enter to move the Program position. Editing, selecting and moving the cursor never move it, and a rejected label keeps the current position.</source><translation>输入 HH:MM:SS:FF（或 MM:SS:FF、SS:FF）后按回车移动节目位置。编辑、选择或移动光标不会移动位置，被拒绝的文本会保留当前位置。</translation></message>
 </context>
 </TS>

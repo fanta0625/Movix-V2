@@ -1105,16 +1105,36 @@ def test_source_transfer_summary_presents_the_program_record_time(
         timeout_ms=10_000,
     )
 
-    # A Program seek moves the record readout to the new accepted position.
+    # The Source position readout keeps the exact source presentation format and
+    # is untouched by a Program seek: the two monitors never share a position.
+    source_readout_before = source.timecode_text()
+
+    # A Program seek moves the record readout to the new accepted position, in
+    # the professional timecode of the current Sequence edit rate
+    # (PM-REQ-050/051); the source presentation readout keeps its own exact
+    # presentation format.
     preview.seek_to_time(Time(1, 1))
     driver.process_events()
     driver.wait_for(
-        lambda: "00:01.000" in label.text(),
+        lambda: "00:00:01:00" in label.text(),
         description="Source record readout to follow the Program position",
         observe=label.text,
         timeout_ms=10_000,
     )
-    assert "Record at" in label.text()
+    assert label.text() == "Record at 00:00:01:00"
+    assert source.timecode_text() == source_readout_before
+    assert "/ 00:02.000" in source.timecode_text()
+    # The frame field belongs to the Sequence edit rate, not to 30/1.
+    preview.seek_to_time(
+        Time.seconds(1) + Time.frames(1, preview.root._edit_rate)
+    )
+    driver.process_events()
+    driver.wait_for(
+        lambda: "00:00:01:01" in label.text(),
+        description="Source record readout to follow the next Program frame",
+        observe=label.text,
+        timeout_ms=10_000,
+    )
 
     # The readout is presentation only: no Project mutation is implied.
     after = session_owner.observe()

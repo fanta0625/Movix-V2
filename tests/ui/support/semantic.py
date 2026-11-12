@@ -6822,6 +6822,73 @@ class PreviewDriver(QtSemanticDriver):
         label = self.find_child(QLabel, "movix-preview-timecode")
         return label.text()
 
+    def timecode_field(self) -> Any:
+        """The real Program position input control."""
+
+        from PySide6.QtWidgets import QLineEdit
+
+        field = self.find_child(QLineEdit, "movix-preview-timecode-input")
+        if not field.isEnabled():
+            raise AssertionError("the Program position input is disabled")
+        return field
+
+    def timecode_field_text(self) -> str:
+        """What the user has typed and not committed yet."""
+
+        return self.timecode_field().text()
+
+    def focus_timecode_field(self) -> None:
+        from PySide6.QtCore import Qt
+
+        field = self.timecode_field()
+        self._reveal_monitor()
+        field.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.process_events()
+
+    def type_timecode(self, text: str) -> None:
+        """Type into the position input without committing it."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        field = self.timecode_field()
+        self.focus_timecode_field()
+        QTest.keyClick(field, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(field, text)
+        self.process_events()
+
+    def press_in_timecode_field(self, key: Any, modifier: Any = None) -> None:
+        """Press one real key while the position input owns the keyboard."""
+
+        from PySide6.QtTest import QTest
+
+        field = self.timecode_field()
+        self.focus_timecode_field()
+        if modifier is None:
+            QTest.keyClick(field, key)
+        else:
+            QTest.keyClick(field, key, modifier)
+        self.process_events()
+
+    def submit_timecode(self) -> None:
+        """Commit the typed label through the field's own Enter path."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        field = self.timecode_field()
+        self.focus_timecode_field()
+        QTest.keyClick(field, Qt.Key.Key_Return)
+        self.process_events()
+
+    def timecode_feedback_text(self) -> str:
+        """The visible reason of the last submitted position label."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-timecode-feedback")
+        return label.text() if label.isVisible() else ""
+
     def program_duration(self) -> Any:
         """The Program length the transport projects, as an exact ``Time``."""
 

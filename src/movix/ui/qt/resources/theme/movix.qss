@@ -2131,6 +2131,31 @@ QLabel#movix-preview-timecode {
     padding: 0 2px;
 }
 
+/* The position input shares the transport row height and the readout font, so
+   adding it never grows the transport strip or the panel's minimum size. */
+QLineEdit#movix-preview-timecode-input {
+    background: {{elevated_surface}};
+    border: 1px solid {{border}};
+    border-radius: 3px;
+    color: {{text_primary}};
+    font-family: "Cascadia Mono", "Consolas", "Courier New";
+    font-size: 11px;
+    min-height: 18px;
+    max-height: 18px;
+    padding: 0 4px;
+    selection-background-color: {{selection}};
+}
+
+QLineEdit#movix-preview-timecode-input:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QLabel#movix-preview-timecode-feedback {
+    color: {{warning}};
+    font-size: 11px;
+    padding: 0 2px;
+}
+
 QLabel#movix-status-error {
     color: {{error}};
 }

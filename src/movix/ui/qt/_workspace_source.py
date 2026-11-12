@@ -546,6 +546,10 @@ class _WorkspaceSourceRuntime(QObject):
         self._project = project
         self._project_path = project_path
         self._panel = panel
+        # The Program record time readout is a Sequence time, so the panel
+        # labels it with the current Sequence edit rate instead of assuming
+        # 30/1 (PM-REQ-051/058).
+        panel.set_program_edit_rate(project.sequence.program_settings.edit_rate)
         self._session = session
         self._audio_device_factory = audio_device_factory or (
             lambda: QtAudioDeviceAdapter(
@@ -789,6 +793,9 @@ class _WorkspaceSourceRuntime(QObject):
         if self._closed:
             return
         self._project = project
+        self._panel.set_program_edit_rate(
+            project.sequence.program_settings.edit_rate
+        )
         if self._current_asset is not None:
             fresh = next(
                 (asset for asset in project.assets if asset.id == self._current_asset.id),

@@ -146,6 +146,16 @@ from movix.ui._compositing_editor import (
     visible_quad_display,
 )
 from movix.ui._numeric_text import _fraction_text, _parse_fraction
+from movix.ui._timecode import (
+    TIMECODE_PROBLEM_DROP_FRAME_UNSUPPORTED,
+    TIMECODE_PROBLEM_FIELD_OUT_OF_RANGE,
+    TIMECODE_PROBLEM_FRAME_OUT_OF_RANGE,
+    TIMECODE_PROBLEM_INVALID_TEXT,
+    TIMECODE_PROBLEM_NOT_EXACT,
+    TIMECODE_PROBLEM_OUT_OF_RANGE,
+    _format_timecode,
+    _timecode_label_rate,
+)
 from movix.ui._keyframe_editor import (
     ANIMATABLE_PARAMETERS,
     ClipKeyframeProjection,
@@ -167,6 +177,7 @@ from ._color_panel import ClipColorPanel, ClipColorProjection, ProgramScopesPane
 from ._lut_panel import ClipLutPanel
 from movix.ui import ClipLutProjection
 from ._inspector_slider import _InspectorSliderField
+from ._timecode_field import _TimecodeField
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .semantic_theme import (
     _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME,
@@ -5826,7 +5837,7 @@ class ReferencePreviewPanel(QWidget):
         self._playhead_slider.setToolTip(self.tr("Program playhead"))
         self._playhead_slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._playhead_label = _PreviewReadout(
-            "00:00.000 / 00:00.000", self
+            "--:--:--:-- / --:--:--:--", self
         )
         self._playhead_label.setObjectName("movix-preview-timecode")
         self._playhead_label.setAlignment(
@@ -5843,6 +5854,25 @@ class ReferencePreviewPanel(QWidget):
         )
         self._playhead_slot = _ReadoutSlot(self._playhead_label, self)
 
+        # The position input is a separate control from the readout above: the
+        # readout follows every accepted position, while this field only ever
+        # holds what the user is typing (PM-REQ-051/055/057).
+        self._timecode_field = _TimecodeField(self)
+        self._timecode_field.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT - 2)
+        self._timecode_field.committed.connect(self._commit_position_timecode)
+        self._timecode_field.rejected.connect(self._reject_position_timecode)
+        self._timecode_feedback = QLabel("", self)
+        self._timecode_feedback.setObjectName("movix-preview-timecode-feedback")
+        self._timecode_feedback.setAccessibleName(
+            self.tr("Program position input status")
+        )
+        self._timecode_feedback.setWordWrap(True)
+        self._timecode_feedback.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._timecode_feedback.setVisible(False)
+
         self._transport = QWidget(self)
         self._transport.setObjectName("movix-preview-transport")
         self._transport.setAccessibleName(self.tr("Program transport"))
@@ -5857,6 +5887,7 @@ class ReferencePreviewPanel(QWidget):
         controls.addWidget(self._play_pause_button, 0, 2)
         controls.addWidget(self._retry_slot, 0, 3)
         controls.addWidget(self._playhead_slider, 0, 4)
+        controls.addWidget(self._timecode_field, 0, 6)
         controls.setColumnStretch(4, 1)
         self._transport.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
@@ -5945,6 +5976,7 @@ class ReferencePreviewPanel(QWidget):
         layout.addWidget(self._monitor_tools, 0)
         layout.addWidget(self._caption_warning_label, 0)
         layout.addWidget(self._transport, 0)
+        layout.addWidget(self._timecode_feedback, 0)
         layout.addWidget(self._record_bar_row, 0)
         layout.addWidget(self._record_controls, 0)
         self._compositing_panel = _ClipCompositingPanel(self)
@@ -6887,7 +6919,14 @@ class ReferencePreviewPanel(QWidget):
             playhead = self._av_state.position
         else:
             playhead = Time.zero() if self._state is None else self._state.playhead
-        self._playhead_label.setText(_format_transport_time(playhead, duration))
+        self._playhead_label.setText(
+            _format_transport_time(playhead, duration, edit_rate)
+        )
+        # The position input parses against the same edit rate the readout is
+        # formatted with, so a changed Sequence rate changes what a label means
+        # without any 30/1 assumption left behind (PM-REQ-058).
+        self._timecode_field.set_edit_rate(edit_rate)
+        self._timecode_field.setEnabled(True)
         self._record_bar.set_projection(
             duration=duration,
             in_time=self._record_in_time,
@@ -6921,6 +6960,9 @@ class ReferencePreviewPanel(QWidget):
         self._prev_frame_button.setEnabled(not is_closed)
         self._next_frame_button.setEnabled(not is_closed)
         self._playhead_slider.setEnabled(not is_closed)
+        self._timecode_field.setEnabled(
+            not is_closed and self._edit_rate is not None
+        )
         self._set_retry_visible(False)
 
     def set_av_preview_state(self, state: AVPreviewState) -> None:
@@ -7026,6 +7068,9 @@ class ReferencePreviewPanel(QWidget):
             self._next_frame_button.setEnabled(not is_closed)
             self._set_retry_visible(_is_retryable_av_state(state))
             self._playhead_slider.setEnabled(not is_closed)
+            self._timecode_field.setEnabled(
+                not is_closed and self._edit_rate is not None
+            )
         self._play_pause_button.setEnabled(not is_closed and not is_error)
         quality_key = (state.preview_quality, state.preview_raster_scale)
         if projections.get("quality") != quality_key:
@@ -7420,21 +7465,25 @@ class ReferencePreviewPanel(QWidget):
                 self._prev_frame_button, self._next_frame_button,
                 self._play_pause_button, self._retry_slot,
                 self._playhead_slider, self._playhead_slot,
+                self._timecode_field,
             )
         )
-        required = sum(widths) + 5 * _PREVIEW_TRANSPORT_GAP
+        required = sum(widths) + 6 * _PREVIEW_TRANSPORT_GAP
         compact = self._transport.width() < required
         if compact == self._transport_compact:
             return
         self._transport_compact = compact
         self._transport_grid.removeWidget(self._playhead_slot)
+        self._transport_grid.removeWidget(self._timecode_field)
         if compact:
             self._transport_grid.addWidget(
                 self._playhead_slot, 1, 0, 1, 6,
                 Qt.AlignmentFlag.AlignRight,
             )
+            self._transport_grid.addWidget(self._timecode_field, 1, 6)
         else:
             self._transport_grid.addWidget(self._playhead_slot, 0, 5)
+            self._transport_grid.addWidget(self._timecode_field, 0, 6)
         self._transport.setFixedHeight(
             2 * _PREVIEW_TRANSPORT_HEIGHT + _PREVIEW_TRANSPORT_GAP
             if compact else _PREVIEW_TRANSPORT_HEIGHT
@@ -7461,6 +7510,7 @@ class ReferencePreviewPanel(QWidget):
             _format_transport_time(
                 target_time,
                 self._duration,
+                self._edit_rate,
             )
         )
         self.scrub_updated.emit(target_time)
@@ -7485,7 +7535,9 @@ class ReferencePreviewPanel(QWidget):
     def _project_transport_position(self, position: Time) -> None:
         if self._seek_drag_active:
             return
-        label = _format_transport_time(position, self._duration)
+        label = _format_transport_time(
+            position, self._duration, self._edit_rate
+        )
         if self._playhead_label.text() != label:
             self._playhead_label.setText(label)
         if self._edit_rate is not None:
@@ -7494,6 +7546,66 @@ class ReferencePreviewPanel(QWidget):
                 self._playhead_slider.blockSignals(True)
                 self._playhead_slider.setValue(value)
                 self._playhead_slider.blockSignals(False)
+
+    def _commit_position_timecode(
+        self,
+        at: object,
+        normalized_from_negative: bool,
+    ) -> None:
+        """Seek to one accepted position label (``PM-REQ-054``/``055``).
+
+        The label was already parsed by the single timecode owner at the current
+        edit rate, so this panel only turns the accepted exact ``Time`` into the
+        transport seek intent it already had: one intent per commit, never per
+        keystroke, and never a Project/history mutation.
+        """
+
+        if not isinstance(at, Time):
+            raise TypeError("at must be a Time")
+        self._set_timecode_feedback(
+            self.tr("Negative positions are normalized to the program start.")
+            if normalized_from_negative
+            else ""
+        )
+        self.seek_requested.emit(at)
+
+    def _reject_position_timecode(self, problem: str) -> None:
+        """Report one rejected label and keep the accepted position."""
+
+        self._set_timecode_feedback(self._timecode_problem_text(problem))
+
+    def _timecode_problem_text(self, problem: str) -> str:
+        """One closed rejection token as the user-facing reason."""
+
+        if problem == TIMECODE_PROBLEM_INVALID_TEXT:
+            return self.tr(
+                "Enter a timecode as HH:MM:SS:FF, MM:SS:FF or SS:FF."
+            )
+        if problem == TIMECODE_PROBLEM_FRAME_OUT_OF_RANGE:
+            rate = self._edit_rate
+            if rate is None:
+                return self.tr(
+                    "The frame field is outside the current edit rate."
+                )
+            return self.tr(
+                "The frame field must be between 0 and {0} at the current "
+                "edit rate."
+            ).format(_timecode_label_rate(rate) - 1)
+        if problem == TIMECODE_PROBLEM_FIELD_OUT_OF_RANGE:
+            return self.tr("Minutes and seconds must be less than 60.")
+        if problem == TIMECODE_PROBLEM_OUT_OF_RANGE:
+            return self.tr("That timecode is outside the addressable range.")
+        if problem == TIMECODE_PROBLEM_NOT_EXACT:
+            return self.tr(
+                "That timecode does not land exactly on the current frame grid."
+            )
+        if problem == TIMECODE_PROBLEM_DROP_FRAME_UNSUPPORTED:
+            return self.tr("Drop-frame timecode is not supported yet.")
+        return self.tr("That position label cannot be used.")
+
+    def _set_timecode_feedback(self, text: str) -> None:
+        self._timecode_feedback.setText(text)
+        self._timecode_feedback.setVisible(bool(text))
 
     def _qt_frame_matches_state(self, state: PreviewState) -> bool:
         frame = self._qt_frame
@@ -8576,8 +8688,26 @@ def _format_time(time: Time) -> str:
     return f"{sign}{hour_prefix}{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 
-def _format_transport_time(playhead: Time, duration: Time) -> str:
-    return f"{_format_time(playhead)} / {_format_time(duration)}"
+def _format_transport_time(
+    playhead: Time,
+    duration: Time,
+    edit_rate: FrameRate | None,
+) -> str:
+    """Render the Program position/duration as ``HH:MM:SS:FF`` labels.
+
+    The frame field is owned by the current Sequence edit rate, so a different
+    rate (or a future drop-frame mode) changes the label instead of being
+    formatted as if it were ``30/1`` (``PM-REQ-051``/``058``). Without a
+    configured rate the readout stays an explicit placeholder rather than
+    inventing a frame grid.
+    """
+
+    if edit_rate is None:
+        return "--:--:--:-- / --:--:--:--"
+    return (
+        f"{_format_timecode(playhead, edit_rate)}"
+        f" / {_format_timecode(duration, edit_rate)}"
+    )
 
 
 def _format_record_range(in_time: Time | None, out_time: Time | None) -> str:

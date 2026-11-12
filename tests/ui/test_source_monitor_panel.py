@@ -724,10 +724,12 @@ def test_source_monitor_panel_zh_cn_translation(qapp: QApplication) -> None:
         driver.process_events()
         assert "当前位置在范围内" in driver.range_display_text()
 
-        # The Program record readout is presented through the same catalogue.
+        # The Program record readout is presented through the same catalogue,
+        # as a professional timecode of the current Sequence edit rate.
+        panel.set_program_edit_rate(FrameRate(25, 1))
         panel.set_record_time(Time(1, 1))
         driver.process_events()
-        assert "记录点 00:01.000" in panel.findChild(
+        assert "记录点 00:00:01:00" in panel.findChild(
             QLabel, "movix-source-record-time"
         ).text()
 
@@ -1057,14 +1059,39 @@ def test_source_monitor_panel_presents_the_program_record_time(
     # Nothing to transfer yet: the readout stays out of the way.
     assert label.isVisible() is False
 
+    # Without a Sequence edit rate the Program position has no legal
+    # professional label, so the readout stays hidden instead of borrowing the
+    # source presentation format (PM-REQ-051/058).
     panel.set_record_time(Time(3, 1))
     driver.process_events()
+    assert label.isVisible() is False
+
+    panel.set_program_edit_rate(FrameRate(25, 1))
+    driver.process_events()
     assert label.isVisible() is True
-    assert label.text() == "Record at 00:03.000"
+    assert label.text() == "Record at 00:00:03:00"
 
     panel.set_record_time(Time(7, 1))
     driver.process_events()
-    assert label.text() == "Record at 00:07.000"
+    assert label.text() == "Record at 00:00:07:00"
+
+    # The frame field follows the current Sequence edit rate, not 30/1.
+    panel.set_program_edit_rate(FrameRate(30, 1))
+    driver.process_events()
+    assert label.text() == "Record at 00:00:07:00"
+    panel.set_program_edit_rate(FrameRate(24, 1))
+    driver.process_events()
+    assert label.text() == "Record at 00:00:07:00"
+    panel.set_record_time(Time(169, 24))
+    driver.process_events()
+    assert label.text() == "Record at 00:00:07:01"
+    panel.set_program_edit_rate(FrameRate(25, 1))
+    driver.process_events()
+    assert label.text() == "Record at 00:00:07:01"
+    # A whole second is a whole second at every rate.
+    panel.set_record_time(Time(7, 1))
+    driver.process_events()
+    assert label.text() == "Record at 00:00:07:00"
 
     # Unloading the source hides the readout again.
     adapter.unload_source()

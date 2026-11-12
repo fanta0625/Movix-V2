@@ -46,7 +46,8 @@ except ModuleNotFoundError as error:
 
 from movix.app.source_playback import SourcePlaybackCoordinator
 from movix.app.source_range import SourceRange
-from movix.core import Time
+from movix.core import FrameRate, Time
+from movix.ui._timecode import _format_timecode
 
 from ._media_panel_grid import _ElidedTextLabel
 from ._source_audio_selection import SourceAudioSelectionControl
@@ -140,6 +141,7 @@ class SourceMonitorPanel(QWidget):
         self._current_frame: Any | None = None
         self._is_scrubbing = False
         self._record_time: Time | None = None
+        self._program_edit_rate: FrameRate | None = None
         self._adapter: SourceMonitorAdapter | None = None
         self._target_buttons: dict[str, QPushButton] = {}
         self._target_option_signature: tuple[object, ...] = ()
@@ -171,16 +173,35 @@ class SourceMonitorPanel(QWidget):
         self._record_time = at
         self._render_record_time()
 
+    def set_program_edit_rate(self, edit_rate: FrameRate | None) -> None:
+        """Configure the rate the Program record time is labelled with.
+
+        A Program position is a Sequence time, so its professional readout is
+        ``HH:MM:SS:FF`` at the *current* Sequence edit rate (``PM-REQ-051``/
+        ``058``). Without a configured rate the record readout stays hidden
+        instead of borrowing the source presentation format or assuming 30/1.
+        """
+
+        if edit_rate is not None and not isinstance(edit_rate, FrameRate):
+            raise TypeError("edit_rate must be a FrameRate or None")
+        if self._program_edit_rate == edit_rate:
+            return
+        self._program_edit_rate = edit_rate
+        self._render_record_time()
+
     def _render_record_time(self) -> None:
         projection = self._current_projection
         if (
             self._record_time is None
+            or self._program_edit_rate is None
             or projection is None
             or projection.is_empty
         ):
             self._record_time_label.setVisible(False)
             return
-        text = self.tr("Record at {0}").format(_format_time(self._record_time))
+        text = self.tr("Record at {0}").format(
+            _format_timecode(self._record_time, self._program_edit_rate)
+        )
         if self._record_time_label.text() != text:
             self._record_time_label.setText(text)
         self._record_time_label.setVisible(True)

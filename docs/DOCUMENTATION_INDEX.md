@@ -187,6 +187,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | --- | --- |
 | [2026-10-21 Clip 复制 / 粘贴 / 副本](../tests/manual_smoke/2026-10-21-clip-copy-paste.md) | Timeline Clip Copy / Paste / Duplicate 的自动证据范围（Core/editing/Router/真实 Workspace/真实 Export/i18n）、未覆盖边界与正式入口人工验收清单 |
 | [2026-10-29 Lottie 渲染选型](../tests/manual_smoke/2026-10-29-lottie-renderer-selection.md) | 动态贴纸受控渲染接口选型的实测证据：当前 Git 版 `dotlottie-rs` 的版本/构建/接口复核、与生产 `thorvg-sys` 路线的同条件逐字节比较、引擎静默忽略特性的更正、并发崩溃矩阵、受控边界（`file-io` 可关断性）与未覆盖边界 |
+| [2026-11-12 Program timecode 读数与位置输入](../tests/manual_smoke/2026-11-12-source-monitor-timecode.md) | `PM-REQ-051`/`052`/`054`/`055`/`057`/`058` 的自动证据范围（唯一 timecode owner 的纯值、真实 Program Monitor 控件、真实 Workspace 语义 Driver、Source 记录时间与 source 读数边界、i18n）、媒体内嵌 timecode 与 drop-frame 的未实现边界，以及物理窗口 `DEFERRED` 复验清单 |
 | [2026-10-31 Timeline Clip 交互与显示对照图](../tests/manual_smoke/2026-10-31-timeline-clip-interaction/README.md) | 特效合法/拒绝落点、转场普通/选中/拖动、复合 Clip 音量线的真实 Workspace 改造前后截图（HEAD `9e9e143` 源码快照 vs 当前工作树，同一窗口/缩放/裁切）与复现脚本；offscreen 不替代物理窗口/DPI/声音证据 |
 | [2026-11-04 新片段画布适配与显式完整显示/铺满](../tests/manual_smoke/2026-11-04-frame-size-fit/README.md) | 同一真实 160×96 素材在空 Timeline 落地的真实 Workspace 对照：改造前 `scale = 1`（原尺寸居中）与改造后自动 `45/4` 完整显示、显式铺满画布 `12`、再回到完整显示，含复现脚本与证据边界 |
 | [2026-11-03 统一转场块](../tests/manual_smoke/2026-11-03-transition-block/README.md) | 参考“叠化”块作为三种转场统一呈现与交互标准的真实 Workspace 证据：真实素材缩略图、默认视野与 1× 视野、选中/主体拖动/边缘拖动/拒绝原因截图，以及拖入→选中→主体移动→边缘改时长→Undo 的自动证据 |

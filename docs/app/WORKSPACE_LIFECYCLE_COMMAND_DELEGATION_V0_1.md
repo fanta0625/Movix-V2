@@ -3437,6 +3437,81 @@ coordinator、第二音频设备 owner 或独立 transport 真相。§28.20/§28
   `QT_QPA_PLATFORM=windows` 真实窗口回归代替观察，证据与未覆盖项见
   [验收记录](../../tests/manual_smoke/2026-11-12-source-monitor-closure.md)。
 
+### 28.23 Program timecode 读数与位置输入（2026-11-12）
+
+本增量只补齐 `PM-REQ-051`/`052`/`054`/`055`/`057`/`058` 的可观察行为。owner 不变：唯一
+`AVPreviewCoordinator`/`_WorkspacePreviewRuntime` 仍是 Program position 与 seek 的唯一
+transport 真相，Program Monitor 只投影已接受位置并发出既有 `seek_requested` intent；
+Source 侧仍是同一 `SourcePlaybackCoordinator`/`SourceRangeSession`，没有第二个 transport、
+第二 timecode owner、第二 seek coordinator 或第二快捷键路由。
+
+- **唯一 timecode owner**：新增私有 `movix.ui._timecode`（`_format_timecode`/
+  `_parse_timecode`/`_timecode_label_rate`），是 `HH:MM:SS:FF` 的唯一格式化与解析实现。
+  它以 `Time` + 当前 `FrameRate` 为输入，不使用 float，也不改写已接受的 `Time`。
+  Program Monitor 读数、Program 位置输入与 Source 面板的 Program 记录时间共用它。
+  帧字段始终是当前 edit rate 的帧计数（`Time.frames(n, rate)` 与其标签逐值往返）；
+  秒字段使用当前 rate 的最小整数秒栅格（`30` 对 `30/1` 与 `30000/1001`、`24` 对
+  `24000/1001`、`60` 对 `60000/1001`），即分数帧率的标准 non-drop 标注。drop-frame
+  标注（`;` 与跳号）**未实现**：没有 Accepted Contract 定义该规则，因此 `;` 输入被
+  结构化拒绝（`drop_frame_unsupported`），显示侧不伪造跳号；未来 drop-frame 模式在此
+  module 内扩展 label rate 与解析规则，逻辑位置仍是同一个 `Time`（`PM-REQ-058`）。
+- **Program 读数（`PM-REQ-051`）**：`ReferencePreviewPanel` 的既有
+  `movix-preview-timecode` 读数由 `MM:SS.mmm` 改为 `HH:MM:SS:FF / HH:MM:SS:FF`
+  （位置 / 节目时长），文本来自已接受的 `AVPreviewState.position` 与当前
+  `configure_timeline` 的 edit rate；播放、暂停、seek、逐帧、EOS、空工程都只重排同一
+  标签，不引入第二个位置来源。未配置 edit rate 时显示 `--:--:--:--` 占位而不是假设
+  `30/1`。
+- **Program 位置输入（`PM-REQ-054`/`055`/`057`）**：transport 行新增独立输入控件
+  `movix-preview-timecode-input`（私有 `_TimecodeField`）与反馈标签
+  `movix-preview-timecode-feedback`。接受 `HH:MM:SS:FF`、`MM:SS:FF`、`SS:FF`（末字段
+  始终是帧）；帧字段按当前 edit rate 校验，分/秒必须 < 60，小时字段受格式 24 小时
+  上界约束。负值按 `PM-REQ-055` 规范到 `0` 并给出可见反馈。非法文本、非法帧、越界字段、
+  drop-frame 标注与（防御性）不在当前时间网格上的结果都被拒绝并保持原 Program 位置。
+  **Enter 是唯一提交边界**：编辑、选择、光标移动、失焦、切标签都不触发 seek，未提交
+  文本随标签保留（`PM-REQ-053`/`057`）；Escape 丢弃候选且零 intent。提交只走既有
+  `seek_requested` → `_dispatch_preview_seek` 链路，因此没有 Project/history/dirty/
+  revision 副作用，`PM-REQ-054` 的「EOS 之后位置不扩展节目」仍由协调器既有对齐/clamp
+  规则决定：超 EOS 的合法标签停在 EOS，读数显示已接受位置。
+- **快捷键归属（`PM-REQ-057`）**：输入框是普通 `QLineEdit`，既有
+  `_focus_scope` 把焦点升为 `FocusScope.TEXT_INPUT`，因此 `PLAYBACK_TOGGLE` 等
+  `FocusScope.PREVIEW` 命令在编辑期间不可用（`TEXT_INPUT_ACTIVE`）；空格、方向键、
+  Ctrl+A 都留给文本。输入框不新增快捷键、不安装事件过滤器，也不改动命令路由。
+- **Source 读数（`PM-REQ-052`）**：主读数仍是精确 source presentation time
+  （`HH:MM:SS.mmm / duration`，session 位置与范围语义不变）。Source 面板的 Program 记录
+  时间（`PM-REQ-050`）改为同一 `HH:MM:SS:FF` 标签，rate 由
+  `_WorkspaceSourceRuntime` 从当前 Project 的 `program_settings.edit_rate` 在创建与
+  `refresh_project` 时推给面板；未配置 rate 时该读数隐藏，不借用 source presentation
+  格式。**媒体内嵌 timecode metadata 附加读数未实现**：当前 `movix.media` 的公开观察面
+  （`MediaProbe`/`ProbedVideoStream`/`AssetObservedMedia`）不携带容器/Stream 的 timecode
+  tag，也没有 Accepted Contract 规定其读取、失效与呈现规则；补齐它需要新增公开 media
+  观察 API（本轮明确禁止）。因此产品继续只显示逻辑 source position，不伪造
+  timecode，该边界记入 [验收记录](../../tests/manual_smoke/2026-11-12-source-monitor-timecode.md)。
+- **布局与呈现**：输入框与反馈标签沿用既有 QSS token（`movix-preview-timecode-input`
+  与 `movix-preview-timecode-feedback`），在 transport 行内固定为行高，因此不增加
+  Monitor 最小尺寸；行宽不足时与读数一起折到第二行的既有 compact 规则。
+- **记录在案的边界**：`_WorkspacePreviewRuntime._seek` 在「本标签从未配置过节目」时仍
+  以 `FrameRate(30, 1)` 作对齐兜底；该路径只影响一次尚无 edit rate 的 seek，永不参与
+  读数或解析（面板在无 rate 时禁用输入），因此 `PM-REQ-058` 的「不得写死 30fps」在
+  显示与输入侧成立，该兜底保留但被记录。
+- **非目标**：Preview/GPU/rendering 路径、`SourcePlaybackCoordinator` 语义、Source 位置
+  输入（Product 未要求）、Mark In/Out 与 Append/Insert/Overwrite/Record time 语义、
+  Project schema/公共 API/依赖、drop-frame 规则、媒体 timecode metadata 观察。
+- **验证**：`tests/ui/test_timecode.py`（0/帧/秒/分钟/小时/EOS 与 24/25/50/60/
+  `24000/1001`/`30000/1001`/`60000/1001` 的逐帧往返，全部拒绝 token，负值规范化）、
+  `tests/ui/test_qt_preview_timecode.py`（读数跟随 edit rate 与非零 rate 变化、单次
+  commit 恰好一次 seek、编辑/光标/选择不 seek、Escape、负值反馈、非法文本/帧/字段/
+  越界的拒绝与文本保留、无 rate 与 CLOSED 时禁用、zh_CN）、
+  `tests/ui/test_qt_program_timecode_semantic.py`（真实 Workspace 的读数同步、提交一次
+  seek 且 Project/history/revision/dirty 逐项不变、编辑期 `TEXT_INPUT_ACTIVE` 门控、
+  拒绝与负值、超 EOS 收敛到 EOS、切标签/关标签保留各自文本与读数）、
+  `tests/ui/test_source_monitor_panel.py` 与 `tests/ui/test_source_monitor_workspace_wiring.py`
+  （Source 记录时间 timecode 与 source 读数互不影响）、
+  `tests/ui/test_qt_ui_text_consistency.py`/`test_qt_translation.py`（catalogue 12 条新文案
+  与 `.qm` 重建 2391 条 0 unfinished）、`tests/ui/test_qt_preview.py`（读数为帧标签而非
+  毫秒标签的既有断言更新），以及 `tests/ui/test_qt_workspace_layout_geometry.py`
+  （输入框在 transport 行内，不越界、不抬高最小窗口）。物理窗口的焦点/hover/IME、
+  DPI、真实 timecode 视觉体验与 drop-frame/媒体 timecode 模式仍 `DEFERRED`。
+
 ## 29. 复合 Clip / Element 的命令、放置计划与分离菜单（`OPEN-087`，技术契约已收口）
 
 本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md) 与 [Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) 收口为 `movix.app` 的意图解析、放置计划与命令语义。状态：**设计草稿；技术契约收口未成立（2026-09-19 复审）**。多视频 Element 合法性见 [Core §15.11 待决项 P1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)；字幕能力边界见 [Program §27.4](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。Rendering/命中/菜单投影见 [Timeline Rendering Architecture §12](../architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)。

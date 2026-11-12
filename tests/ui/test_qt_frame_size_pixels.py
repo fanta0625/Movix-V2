@@ -360,6 +360,21 @@ def _all_corners_covered(samples: Any) -> bool:
     )
 
 
+def _accepted_at(preview: Any, at: Time) -> bool:
+    """Whether the accepted Program picture is the demanded instant.
+
+    A superseded picture keeps its own Program time, so a corner that merely is
+    not black can still belong to the previous demand (the fixture flashes
+    white on a whole second).
+    """
+
+    frame = preview.root.qt_av_frame
+    return (
+        frame is not None
+        and frame.request.timeline_time == at
+    )
+
+
 def test_rotated_fill_covers_every_canvas_corner_in_preview_and_export(
     qt_application: object,
     tmp_path: Path,
@@ -389,10 +404,11 @@ def test_rotated_fill_covers_every_canvas_corner_in_preview_and_export(
         )
         preview.seek_to_time(_SOLID_TIME)
         driver.wait_for(
-            lambda: _all_corners_covered(_corner_samples(preview)),
+            lambda: _accepted_at(preview, _SOLID_TIME)
+            and _all_corners_covered(_corner_samples(preview)),
             description=(
-                "accepted Program frame showing the rotated picture at every "
-                "canvas corner"
+                "accepted Program frame at the solid instant showing the "
+                "rotated picture at every canvas corner"
             ),
             observe=lambda: _corner_samples(preview),
             timeout_ms=30_000,
