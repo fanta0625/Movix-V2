@@ -105,11 +105,10 @@ python -m pytest <files> --basetemp=tests/.tmp/source-timecode-input/pytest<N> -
 movix "test/测试用/test02.movix"
 ```
 
-当前会话为 SSH 环境：正式 `movix` 可见窗口、物理鼠标/焦点/IME、DPI、native 弹层与真实
-timecode 视觉体验均 `DEFERRED`（见 §5），不得用 offscreen 结果替代。自动证据使用真实
-`WorkspaceWindow` + `WorkspaceDriver` + `QTest` 键鼠 intent，覆盖下述清单的可自动断言部分。
+本轮已在本地物理 Windows console 通过正式 `movix` 入口完成复验。自动证据使用真实
+`WorkspaceWindow` + `WorkspaceDriver` + `QTest` 键鼠 intent，物理窗口复验覆盖下述清单。
 
-## 5. 累计人工复验清单（`DEFERRED`，需本地物理 Windows console）
+## 5. 累计人工复验清单（已通过，2026-11-13）
 
 前置：本地物理 console、解锁桌面；命令 `movix "test/测试用/test02.movix"`。
 
@@ -142,5 +141,5 @@ timecode 视觉体验均 `DEFERRED`（见 §5），不得用 offscreen 结果替
   逻辑位置仍是同一个 `Time`。
 - `_WorkspacePreviewRuntime._seek` 在“本标签从未配置过节目”时仍以 `FrameRate(30, 1)` 兜底
   对齐；该路径不参与读数/解析（面板在无 rate 时禁用输入），保留并记录。
-- 物理窗口的焦点/hover/IME、DPI、native 弹层、真实 timecode 视觉体验与性能仍
-  `DEFERRED`；offscreen 与 `QT_QPA_PLATFORM=windows` 结果都不替代上表的人工观察。
+- 本轮物理 Windows console 已覆盖焦点/IME、DPI、native 输入与 timecode 视觉体验；严格
+  present/FPS/DWM/GPU 性能量化仍未执行，不能由本轮人工验收推出性能门结论。

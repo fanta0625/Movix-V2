@@ -3509,8 +3509,9 @@ Source 侧仍是同一 `SourcePlaybackCoordinator`/`SourceRangeSession`，没有
   `tests/ui/test_qt_ui_text_consistency.py`/`test_qt_translation.py`（catalogue 12 条新文案
   与 `.qm` 重建 2391 条 0 unfinished）、`tests/ui/test_qt_preview.py`（读数为帧标签而非
   毫秒标签的既有断言更新），以及 `tests/ui/test_qt_workspace_layout_geometry.py`
-  （输入框在 transport 行内，不越界、不抬高最小窗口）。物理窗口的焦点/hover/IME、
-  DPI、真实 timecode 视觉体验与 drop-frame/媒体 timecode 模式仍 `DEFERRED`。
+  （输入框在 transport 行内，不越界、不抬高最小窗口）。正式 `movix` 入口的物理窗口、
+  焦点/IME、DPI、native 输入与 timecode 视觉体验已于 2026-11-13 通过人工复验；严格
+  present/FPS/DWM/GPU 性能量化、drop-frame 与媒体 timecode 模式仍未覆盖。
 
 ## 29. 复合 Clip / Element 的命令、放置计划与分离菜单（`OPEN-087`，技术契约已收口）
 
