@@ -69,6 +69,11 @@ class SourceAudioSelectionControl(QWidget):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self._view_combo.currentIndexChanged.connect(self._on_view_changed)
+        # ``activated`` also fires when the user picks the item that is already
+        # shown. Without it a Source whose first audio stream is preselected could
+        # never be made the viewed/edited stream, and its sound would stay
+        # unreachable without picking another stream first.
+        self._view_combo.activated.connect(self._on_view_changed)
         layout.addWidget(self._view_combo)
 
         selection = QWidget(self)

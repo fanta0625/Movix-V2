@@ -9962,10 +9962,26 @@ class SourceMonitorDriver(QtSemanticDriver):
                 f"viewed audio stream {stream_id!r} is not an available option"
             )
         combo.setFocus()
-        QTest.keyClick(combo, Qt.Key.Key_Home)
-        for _ in range(target_index):
-            QTest.keyClick(combo, Qt.Key.Key_Down)
-        QTest.keyClick(combo, Qt.Key.Key_Return)
+        # Open the real popup and click the item, so picking the item that is
+        # already displayed still produces the user intent (a keyboard step to
+        # the same index would emit nothing) and no widget value is set
+        # directly.
+        QTest.keyClick(combo, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+        self.process_events()
+        view = combo.view()
+        if not view.isVisible():
+            raise AssertionError("viewed audio stream selector popup did not open")
+        item = view.visualRect(view.model().index(target_index, 0))
+        if item.isNull() or item.isEmpty():
+            raise AssertionError(
+                f"viewed audio stream option {stream_id!r} has no clickable item"
+            )
+        QTest.mouseClick(
+            view.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            item.center(),
+        )
         self.process_events()
 
     def toggle_patch_audio_stream(self, stream_id: str) -> None:

@@ -3368,6 +3368,28 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 - **交接收尾**：Append/Insert/Overwrite 成功后仍是一次 Router commit / 一次 Undo（既有 `_resume_append`/`_resume_insert`/`_resume_overwrite`），随后把视图交回 Program 供核对结果，不自动开始播放（清除上述恢复意图）。Source 的 position/range 与 patch target 仍是同一 Asset + Stream 的 session 状态。
 - **验证**：`tests/app/test_source_playback.py`（Stop 语义）、`tests/app/test_source_range.py`（端点清除与 session 缓存）、`tests/ui/test_source_monitor_adapter.py`、`tests/ui/test_source_monitor_panel.py`（名称、Stop、端点清除、Retry 可见性与最小宽度布局）、`tests/ui/test_source_monitor_workspace_wiring.py`（名称/audio-only 限制、Stop 与 playhead 隔离、切换素材的 range/帧隔离、返回 Program 的恢复与释放、Append 提交＋Undo/Redo＋回到 Program、缺失媒体的 Retry 恢复、过期卡片拒绝）、`tests/ui/test_qt_translation.py` 与 `tests/ui/test_qt_media_panel.py`（i18n 与可发现打开提示）。正式 Windows 物理窗口/声音体验仍按 `DEFERRED` 处理，offscreen 通过不替代该证据。
 
+### 28.21 Source Monitor 基础音频播放（2026-11-12）
+
+本次只在既有 Source owner 内补齐声音，不新增播放器、渲染路线、第二 Source 播放 owner 或通用音频框架，也不复用 Program 的完整播放状态机。唯一 owner 链：
+
+```text
+SourceMonitorPanel intent -> SourceMonitorAdapter（timer/pump/投影）
+    -> SourcePlaybackCoordinator（唯一 Source transport owner：position、
+       generation/device epoch、refill 决定、互斥通知）
+    -> take_audio_window() -> _WorkspaceSourceRuntime 音频 decode 线程
+       -> movix.media source-independent decode 入口
+    -> accept_audio_segment() -> 既有 QtAudioDeviceAdapter（唯一音频设备边界）
+```
+
+- **所听即所见（PM-REQ-060）**：一次 Source run 使用**一个**时间依据。监视音频存在时（`SourcePlaybackCoordinator(audio_stream=..., audio_device_factory=...)`）使用 `PlaybackClockKind.AUDIO_DEVICE`：`pump()` 只用设备 `processed_duration` 的增量推进 position，视频帧与 timecode 因此跟随实际听到的源时间；没有监视音频（无音轨、多音轨歧义、无绑定/采样率、纯视频）才使用 `MONOTONIC`。设备 `processed_duration` 只以已消费高水位推进位置：普通回退被钳制（`source_audio_clock_regression_clamped`），回退后恢复不会重复累计（200→100→200→250 ms 只前进 200 再 250 ms）；显式 `discontinuity` 是新的设备时钟零点（`source_audio_clock_discontinuity`），冻结位置并把基线重锚到报告值，不伪造进度。`MonotonicPlaybackClock` 的 wall clock 只作 stall 看门用界限，**不是**第二个 position 真相，也不存在第二个 timer。
+- **音轨选择沿用既有语义**：显式加载的 AudioStream 即监视流；否则使用 `SourceAvailability` 对 AUDIO 分量的既有解析（唯一确认音轨或 Q1-A 已选 viewed/ordered 音轨）。多个确认音轨且无选择时保持静音，与 `TE-REQ-021A` 的「不猜测」一致，不新增选轨 UI；选择另一 Stream 仍是明确 Source 事务（`PM-REQ-060`）。
+- **有界 refill**：`SourceAudioWindow` 携带 `asset_id`/`stream_id`/`generation`/`device_epoch`/`request_id`、presentation 窗口、media-local 窗口与绝对 output frame 区间；协调器每次只开放一个未完成窗口（`take_audio_window` 只给一次），低于阈值才请求下一个。`SourceAudioSegment` 必须与当前未完成窗口逐值相等，且在任何设备写入与请求槽变更**之前**整窗校验：首块从 `output_start_frame` 开始、逐块绝对帧连续、末块恰至 `output_end_frame`、block 的 generation/device epoch 匹配、payload 长度与帧数一致。短返回、超长、偏移起点、中间断裂与身份不符各自映射既有 `playback_buffer_discontinuity`/`playback_buffer_payload_invalid`/`playback_buffer_identity_mismatch` typed 失败，拒绝时零写入、不留下半写入窗口；旧 generation/epoch/request 的结果仍只是丢弃（不可能继续出声，也不能覆盖当前请求）。
+- **静音而不是假失败**：监视音频内容之外（音轨比画面短、offset 之后/之前）由协调器写入显式静音 block，输出网格仍连续，transport 抵达画面自身的 `source_end`；不得用静音掩盖 decode 失败。
+- **设备所有权与生命周期**：设备 session 只在 `play()` 打开（`reset` 到当前 position 的绝对帧锚点，`_device_epoch+1`）；`output_spec` 读取或 `reset` 失败时该端口尚未成为会话设备，仍必须被 `close()` 释放（重复 Retry 不累积端口/QAudioSink），首个 PCM 到齐后 `start`；`pause`/`seek`/`Start Scrub`/`stop`/EOS/`close`/切标签/换素材/关闭工程都 `stop`+`close` 并丢弃在途窗口——暂停或离开后不再消费、不保留设备，迟到 decode 不会复活旧声音（`PM-REQ-085`、`PM-REQ-087`）。Source 与 Program 仍只经唯一 `PlaybackExclusionArbiter` 互斥，`PM-REQ-007`「切换视图不是 transport 动作」不变。
+- **失败可观察可恢复**：设备 `reset/start/write/observation` 错误、`AudioDeviceRunState.ERROR`、decode 错误与「已请求播放但设备 5 s 无任何推进」都进入 typed `PlaybackError`（`PlaybackErrorKind` 闭集），停止声音并释放设备。`SourceMonitorProjection.transport_failure`（kind + code）把该状态投影到面板：持久 hint（kind 决定本地化文案，code 只进 tooltip）与可见 Retry；Play 在失败态禁用，`Retry` 走既有 `SourceMonitorAdapter.retry` + `_WorkspaceSourceRuntime.retry_source_media`。`movix.app` 不依赖 Qt/PyAV：解码与设备接线只在既有 `_WorkspaceSourceRuntime`/`QtAudioDeviceAdapter` 边界，devices/decoder 可注入仅供测试。
+- **非目标**：波形/频谱/独立混音台/效果/变速试听、Source 专属安全区、Program 音频时钟/水位/同步阈值/代理策略、Project schema/history/dirty/revision/Recovery/Export 语义均不变。
+- **验证**：`tests/app/test_source_playback.py`（设备时钟推进、pause/seek/Stop/EOS 释放、旧 generation/epoch/request 拒绝、短音轨静音、时钟回退钳制、stall 与失败重试）；复审返修另覆盖：`output_spec`/`reset` 失败后端口被关闭且重复 Retry 每尝试恰好一个已关闭端口、整窗覆盖校验（完整/短/超长/偏移/断裂/payload/身份，拒绝前零写入）、时钟 200→100→200→250 ms 不重复累计与显式 discontinuity 重锚；`tests/ui/test_source_monitor_audio_semantic.py`（真实 Workspace 控件 + 可观测 sink：视频音轨与纯音频 PCM、暂停停止消费/恢复继续、scrub seek 后旧会话关闭与新位置样本、Stop 后回起点与无残留、Source/Program 互斥、切标签/关标签释放、设备与解码失败的可见 Retry、重复失败开设备的资源释放、真实共享解码 backend 的出音）；`tests/ui/test_source_monitor_adapter.py`、`tests/ui/test_source_monitor_panel.py`、`tests/ui/test_qt_ui_text_consistency.py`（投影与 zh_CN 文案）。自动 sink/PCM 证据与物理声音证据分开报告，物理音箱仍 `DEFERRED`。
+
 ## 29. 复合 Clip / Element 的命令、放置计划与分离菜单（`OPEN-087`，技术契约已收口）
 
 本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md) 与 [Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) 收口为 `movix.app` 的意图解析、放置计划与命令语义。状态：**设计草稿；技术契约收口未成立（2026-09-19 复审）**。多视频 Element 合法性见 [Core §15.11 待决项 P1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)；字幕能力边界见 [Program §27.4](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。Rendering/命中/菜单投影见 [Timeline Rendering Architecture §12](../architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)。

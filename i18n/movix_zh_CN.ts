@@ -2720,6 +2720,10 @@ Replace this exact file?
     <message><source>Source media name</source><translation>素材名称</translation></message>
     <message><source>Untitled media</source><translation>未命名素材</translation></message>
     <message><source>Retry source media</source><translation>重试源媒体</translation></message>
+    <message><source>Audio playback unavailable: the audio device failed</source><translation>音频播放不可用：音频设备失败</translation></message>
+    <message><source>Audio playback unavailable: the audio source could not be decoded</source><translation>音频播放不可用：音频源无法解码</translation></message>
+    <message><source>Audio playback unavailable</source><translation>音频播放不可用</translation></message>
+    <message><source>Playback unavailable</source><translation>播放不可用</translation></message>
     <message><source>Clear In point</source><translation>清除入点</translation></message>
     <message><source>Clear Out point</source><translation>清除出点</translation></message>
     <message><source>Next presentation frame</source><translation>下一呈现帧</translation></message>

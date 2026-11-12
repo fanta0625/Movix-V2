@@ -35,6 +35,8 @@ except ModuleNotFoundError as error:
 from movix.app import AppendCommandPayload, InsertCommandPayload, OverwriteCommandPayload
 from movix.app.placement import plan_source_placement_request
 from movix.app.playback import (
+    PCMBlock,
+    PlaybackErrorKind,
     PlaybackStatus,
 )
 from movix.app.playback_exclusion import (
@@ -43,6 +45,8 @@ from movix.app.playback_exclusion import (
 )
 from movix.app.record_range import RecordPointPlan, RecordRange, plan_record_points
 from movix.app.source_playback import (
+    SourceAudioSegment,
+    SourceAudioWindow,
     SourcePlaybackCoordinator,
     SourcePlaybackState,
 )
@@ -94,11 +98,14 @@ from movix.media import (
     MediaObservationRequest,
     MediaObservationScope,
     MediaUriKind,
+    PyAVAudioDecodeRequest,
+    decode_audio_with_pyav,
     resolve_color_readiness,
 )
 from movix.media.source_pts import SourcePtsNavigator
 
 from ._workspace_media_panel import _asset_display_name, _status_for_asset
+from .audio_playback import QtAudioDeviceAdapter
 from .real_media import local_media_path_from_target
 from .source_monitor_adapter import (
     SourceMediaStatus,
@@ -106,6 +113,12 @@ from .source_monitor_adapter import (
     SourceMonitorProjection,
 )
 from .source_monitor_panel import SourceMonitorPanel
+
+_SOURCE_AUDIO_BLOCK_TARGET = Time(1, 50)
+"""Decode block granularity of one Source audio window (20 ms)."""
+
+_SOURCE_AUDIO_BUFFER = Time(1, 5)
+"""Source device ring target: above one accepted window, below its cap."""
 
 
 class _SourceObservationSignals(QObject):
@@ -183,6 +196,116 @@ class DropAdmissionToken:
     source_context_revision: int
     target_track_id: str | None
     at: Time
+
+
+@dataclass(frozen=True, slots=True)
+class SourceAudioDecodeFacts:
+    """Frozen media facts of the one monitored audio stream of this Source.
+
+    They are captured when the Source is loaded, so a later decode can never
+    read a different path/binding/rate and silently answer for another stream.
+    """
+
+    asset_id: str
+    stream_id: str
+    media_path: Path
+    binding: ContainerStreamBinding
+    presentation_offset: Time
+    sample_rate: int
+
+
+@dataclass(frozen=True, slots=True)
+class SourceAudioDecodeRequest:
+    """One bounded decode of the frozen monitored audio stream."""
+
+    facts: SourceAudioDecodeFacts
+    window: SourceAudioWindow
+    output_spec: Any
+
+
+@dataclass(frozen=True, slots=True)
+class SourceAudioDecodeResult:
+    """Frozen decode result carrying its original request and PCM blocks."""
+
+    request: SourceAudioDecodeRequest
+    segment: SourceAudioSegment
+
+
+class _SourceAudioDecodeSignals(QObject):
+    result_ready = Signal(object)
+    failed = Signal(object, object)
+    finished = Signal()
+
+
+class _SourceAudioDecodeTask(QRunnable):
+    """Background task decoding one bounded window of the Source audio track."""
+
+    def __init__(
+        self,
+        request: SourceAudioDecodeRequest,
+        decoder: Callable[[Any], Any],
+    ) -> None:
+        super().__init__()
+        self.setAutoDelete(False)
+        self.request = request
+        self.signals = _SourceAudioDecodeSignals()
+        self.cancelled = Event()
+        self._decoder = decoder
+
+    @Slot()
+    def run(self) -> None:
+        if self.cancelled.is_set():
+            self.signals.finished.emit()
+            return
+        try:
+            segment = _decode_source_audio(self.request, self._decoder)
+            if not self.cancelled.is_set():
+                self.signals.result_ready.emit(
+                    SourceAudioDecodeResult(
+                        request=self.request,
+                        segment=segment,
+                    )
+                )
+        except Exception as error:
+            if not self.cancelled.is_set():
+                self.signals.failed.emit(self.request, error)
+        finally:
+            self.signals.finished.emit()
+
+
+def _decode_source_audio(
+    request: SourceAudioDecodeRequest,
+    decoder: Callable[[Any], Any],
+) -> SourceAudioSegment:
+    """Decode one window through the shared source-independent audio entry."""
+    facts = request.facts
+    window = request.window
+    if not facts.media_path.is_file():
+        raise FileNotFoundError(f"Media file not found: {facts.media_path}")
+    decode_request = PyAVAudioDecodeRequest(
+        media_path=facts.media_path,
+        timeline_range=window.timeline_range,
+        source_range=window.source_range,
+        binding=facts.binding,
+        physical_first_presentation_time=facts.presentation_offset,
+        source_sample_rate=facts.sample_rate,
+        output_spec=request.output_spec,
+        block_target=_SOURCE_AUDIO_BLOCK_TARGET,
+    )
+    segment = decoder(decode_request)
+    blocks = tuple(
+        PCMBlock(
+            generation=window.generation,
+            device_epoch=window.device_epoch,
+            output_start_frame=int(block.output_start_frame),
+            output_end_frame=int(block.output_end_frame),
+            payload=bytes(block.payload),
+        )
+        for block in tuple(getattr(segment, "blocks", ()))
+    )
+    if not blocks:
+        raise ValueError("the source audio decoder returned no PCM")
+    return SourceAudioSegment(window=window, blocks=blocks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -411,6 +534,8 @@ class _WorkspaceSourceRuntime(QObject):
         observation_owner: MediaObservationOwner,
         session: object,
         range_session: SourceRangeSession | None = None,
+        audio_device_factory: Callable[[], object] | None = None,
+        audio_decoder: Callable[[Any], Any] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -422,6 +547,14 @@ class _WorkspaceSourceRuntime(QObject):
         self._project_path = project_path
         self._panel = panel
         self._session = session
+        self._audio_device_factory = audio_device_factory or (
+            lambda: QtAudioDeviceAdapter(
+                requested_buffer_duration=_SOURCE_AUDIO_BUFFER
+            )
+        )
+        self._audio_decoder = audio_decoder or decode_audio_with_pyav
+        self._audio_facts: SourceAudioDecodeFacts | None = None
+        self._audio_device: object | None = None
         self._range_session = (
             range_session if range_session is not None else SourceRangeSession()
         )
@@ -483,7 +616,11 @@ class _WorkspaceSourceRuntime(QObject):
         self._thread_pool.setMaxThreadCount(1)
         self._active_tasks: set[_SourceVideoDecodeTask] = set()
 
-        # Connect adapter intent requests to frame decoding and mutual exclusion
+        # Source audio owns its decode thread so a video frame decode can never
+        # starve the refill that keeps the device fed.
+        self._audio_thread_pool = QThreadPool(self)
+        self._audio_thread_pool.setMaxThreadCount(1)
+        self._active_audio_tasks: set[_SourceAudioDecodeTask] = set()
         self._panel.seek_requested.connect(self._on_seek_requested)
         self._panel.scrub_updated.connect(self._on_scrub_updated)
         self._panel.step_next_requested.connect(self._on_step_requested)
@@ -533,6 +670,31 @@ class _WorkspaceSourceRuntime(QObject):
             if self._coordinator.state.is_playing:
                 self._adapter.pause()
 
+    def _create_source_audio_device(self) -> object:
+        """Create one device session and track it for Qt resource release."""
+        self._release_detached_audio_devices()
+        device = self._audio_device_factory()
+        self._audio_device = device
+        return device
+
+    def _release_detached_audio_devices(self) -> None:
+        """Drop Qt resources of sessions the coordinator already closed."""
+        current = (
+            None
+            if self._coordinator is None
+            else self._coordinator.audio_device
+        )
+        device = self._audio_device
+        if device is None or device is current:
+            return
+        self._audio_device = None
+        delete = getattr(device, "deleteLater", None)
+        if callable(delete):
+            try:
+                delete()
+            except Exception:
+                pass
+
     def load_asset_stream(
         self,
         asset: Asset,
@@ -555,6 +717,7 @@ class _WorkspaceSourceRuntime(QObject):
             except Exception:
                 pass
             self._coordinator = None
+            self._release_detached_audio_devices()
         self._current_asset = asset
         self._current_stream = stream
         if isinstance(stream, AudioStream):
@@ -563,6 +726,7 @@ class _WorkspaceSourceRuntime(QObject):
             # separate and are never changed here.
             self._target_patch.set_viewed_audio_stream(asset.id, stream.id)
         self._cancel_all_decode_tasks()
+        self._cancel_all_audio_tasks()
 
         # 1. Request owner-issued media observation
         self._request_observation(asset)
@@ -585,10 +749,18 @@ class _WorkspaceSourceRuntime(QObject):
             raise TypeError(f"Unsupported stream type: {type(stream).__name__}")
 
         # 3. Build SourcePlaybackCoordinator with exclusion arbiter
+        audio_stream, facts = self._resolve_monitored_audio(asset, stream)
+        self._audio_facts = facts
         self._coordinator = SourcePlaybackCoordinator(
             asset_id=asset.id,
             stream_id=stream.id,
             navigator=navigator,
+            audio_device_factory=(
+                None
+                if audio_stream is None
+                else self._create_source_audio_device
+            ),
+            audio_stream=audio_stream,
             exclusion_port=self._playback_arbiter,
         )
 
@@ -657,12 +829,15 @@ class _WorkspaceSourceRuntime(QObject):
         self._current_observation_failure = None
         self._current_observation_checking = False
         self._cancel_all_decode_tasks()
+        self._cancel_all_audio_tasks()
         if self._coordinator is not None:
             try:
                 self._coordinator.close()
             except Exception:
                 pass
             self._coordinator = None
+            self._release_detached_audio_devices()
+        self._audio_facts = None
         self._adapter.unload_source()
         if removed_id is not None:
             self._range_session.invalidate_for_asset(
@@ -1907,6 +2082,12 @@ class _WorkspaceSourceRuntime(QObject):
             and self._coordinator is not None
         ):
             self._dispatch_decode_request(projection.position)
+        if projection.is_playing:
+            self._pump_source_audio()
+        else:
+            # A paused/ended/failed run owns no device session; release the Qt
+            # resources of a session the coordinator already closed.
+            self._release_detached_audio_devices()
 
     def _on_viewed_audio_stream_changed(self, stream_id: str) -> None:
         """Retarget the Source edit target after a Q1-A view action.
@@ -1935,6 +2116,114 @@ class _WorkspaceSourceRuntime(QObject):
         if stream is None:
             return
         self.load_asset_stream(asset, stream)
+
+    def _resolve_monitored_audio(
+        self,
+        asset: Asset,
+        stream: VideoStream | AudioStream,
+    ) -> tuple[AudioStream | None, SourceAudioDecodeFacts | None]:
+        """Resolve the one audio stream this Source run monitors.
+
+        This reuses the existing source-component resolution instead of adding a
+        second stream-selection rule: an explicitly loaded audio stream is the
+        monitored stream, otherwise the Asset's single or explicitly selected
+        AUDIO component is. Several confirmed audio streams without a pick stay
+        silent, exactly as the placement default never guesses (TE-REQ-021A).
+        """
+        if isinstance(stream, AudioStream):
+            audio: AudioStream | None = stream
+        else:
+            availability = self._build_availability(asset)
+            component = availability.component_for(PatchComponent.AUDIO)
+            resolved = (
+                None if component is None else component.resolved_stream_id
+            )
+            audio = next(
+                (
+                    item
+                    for item in asset.streams
+                    if item.id == resolved and isinstance(item, AudioStream)
+                ),
+                None,
+            )
+        if audio is None or audio.binding is None or audio.sample_rate is None:
+            return None, None
+        try:
+            media_path = local_media_path_from_target(
+                asset.semantic_media_target
+            )
+        except Exception:
+            return None, None
+        facts = SourceAudioDecodeFacts(
+            asset_id=asset.id,
+            stream_id=audio.id,
+            media_path=media_path,
+            binding=audio.binding,
+            presentation_offset=audio.presentation_offset,
+            sample_rate=audio.sample_rate,
+        )
+        return audio, facts
+
+    def _pump_source_audio(self) -> None:
+        """Dispatch the one audio window the Source transport asks for."""
+        if self._closed or self._coordinator is None:
+            return
+        facts = self._audio_facts
+        window = self._coordinator.take_audio_window()
+        if window is None or facts is None:
+            self._release_detached_audio_devices()
+            return
+        device = self._coordinator.audio_device
+        if device is None:
+            return
+        request = SourceAudioDecodeRequest(
+            facts=facts,
+            window=window,
+            output_spec=device.output_spec,
+        )
+        task = _SourceAudioDecodeTask(request, self._audio_decoder)
+        task.signals.result_ready.connect(self._on_audio_decode_result_ready)
+        task.signals.failed.connect(self._on_audio_decode_failed)
+        task.signals.finished.connect(
+            lambda: self._active_audio_tasks.discard(task)
+        )
+        self._active_audio_tasks.add(task)
+        self._audio_thread_pool.start(task)
+
+    @Slot(object)
+    def _on_audio_decode_result_ready(self, result: object) -> None:
+        """Hand one decoded window to the transport that requested it."""
+        if self._closed or self._coordinator is None:
+            return
+        try:
+            self._coordinator.accept_audio_segment(result.segment)
+        except Exception:
+            return
+        self._release_detached_audio_devices()
+
+    @Slot(object, object)
+    def _on_audio_decode_failed(
+        self,
+        request: object,
+        error: BaseException,
+    ) -> None:
+        """Project one failed audio decode as a typed, retryable failure."""
+        if self._closed or self._coordinator is None:
+            return
+        code = getattr(error, "code", None)
+        if not isinstance(code, str) or not code:
+            code = "source_audio_decode_failed"
+        self._coordinator.report_audio_failure(
+            request.window,
+            PlaybackErrorKind.MEDIA,
+            code,
+            self._decode_failure_detail(error),
+        )
+
+    def _cancel_all_audio_tasks(self) -> None:
+        for task in tuple(self._active_audio_tasks):
+            task.cancelled.set()
+        self._active_audio_tasks.clear()
 
     def _dispatch_decode_request(self, position: Time) -> None:
         if (
@@ -2140,7 +2429,9 @@ class _WorkspaceSourceRuntime(QObject):
             self.cancel_insert_admission()
             self.cancel_overwrite_admission()
             self.cancel_drop_admission()
+            self._cancel_all_audio_tasks()
             self._adapter.handle_tab_switch_away()
+            self._release_detached_audio_devices()
 
     def handle_source_monitor_hidden(self) -> None:
         """Release the Source Monitor view when the user returns to Program.
@@ -2181,6 +2472,7 @@ class _WorkspaceSourceRuntime(QObject):
             self._request_observation(asset)
             self.refresh_target_patch()
             self._ensure_initial_frame()
+        self._release_detached_audio_devices()
 
     def handle_tab_switch_back(self) -> None:
         """Handle returning to this tab: remains strictly PAUSED per PM-REQ-085."""
@@ -2223,7 +2515,17 @@ class _WorkspaceSourceRuntime(QObject):
         self._current_observation = None
         self._current_observation_failure = None
         self._cancel_all_decode_tasks()
+        self._cancel_all_audio_tasks()
         self._thread_pool.waitForDone(-1)
+        self._audio_thread_pool.waitForDone(-1)
+        if self._coordinator is not None:
+            try:
+                self._coordinator.close()
+            except Exception:
+                pass
+            self._coordinator = None
+        self._release_detached_audio_devices()
+        self._audio_facts = None
         self._playback_arbiter.unregister_source()
         self._target_patch.clear_all()
         self._adapter.close()

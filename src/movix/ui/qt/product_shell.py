@@ -1347,6 +1347,8 @@ class WorkspaceWindow(QMainWindow):
         _cover_frame_store: CoverFrameStore | None = None,
         _media_audition_device_factory: Callable[[QObject], object] | None = None,
         _media_audition_decoder: Callable[[object], object] | None = None,
+        _source_audio_device_factory: Callable[[], object] | None = None,
+        _source_audio_decoder: Callable[[object], object] | None = None,
         _delivery_owner: DeliveryTaskOwner | None = None,
         _delivery_preset_store: DeliveryPresetStore | None = None,
         _timeline_filmstrip_cache_directory: Path | None = None,
@@ -1443,6 +1445,8 @@ class WorkspaceWindow(QMainWindow):
         )
         self._media_audition_device_factory = _media_audition_device_factory
         self._media_audition_decoder = _media_audition_decoder
+        self._source_audio_device_factory = _source_audio_device_factory
+        self._source_audio_decoder = _source_audio_decoder
         self._voiceover_admissions: dict[str, _VoiceoverAdmissionToken] = {}
         self._voiceover_executor = ThreadPoolExecutor(
             max_workers=1,
@@ -4926,6 +4930,8 @@ class WorkspaceWindow(QMainWindow):
             playback_arbiter=playback_arbiter,
             observation_owner=self._workspace.media_observation_owner,
             session=session_owner,
+            audio_device_factory=self._source_audio_device_factory,
+            audio_decoder=self._source_audio_decoder,
             parent=page,
         )
         # The Media Track target is commanded session state: republish the

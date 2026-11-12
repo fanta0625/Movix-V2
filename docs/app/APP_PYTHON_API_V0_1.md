@@ -86,6 +86,7 @@ Owner module：`movix.app.workspace`。
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | `movix.app.record_range` | `RecordPointPlan`, `RecordRange`, `RecordRangeBlocker`, `RecordRangeBlockerCode`, `RecordRangeSession`, `plan_record_points` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28.11，`tests/app/test_record_range.py`，`tests/ui/test_qt_source_record_inout_semantic.py` |
+| `movix.app.source_playback` | `SourceAudioSegment`, `SourceAudioWindow`, `SourcePlaybackCoordinator`, `SourcePlaybackState` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28.20、§28.21、[A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md) §6、§11，`tests/app/test_source_playback.py`、`tests/ui/test_source_monitor_audio_semantic.py` |
 
 Record range 与三点/四点计划都是当前标签 session-only 值，不进入 Project JSON、history、dirty 或 revision；`RecordRangeSession` 由每个 Workspace 标签的 Program preview runtime 唯一拥有，`plan_record_points` 保持纯计算职责。
 

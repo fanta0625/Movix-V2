@@ -73,6 +73,25 @@ BLOCKED_MEDIA_STATUSES = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class SourceTransportFailure:
+    """Stable identity of the failure that stopped the current Source run.
+
+    The kind selects the localized user copy; the code is diagnostic only
+    and is never translated. Both come from the coordinator's typed
+    ``PlaybackError`` so the panel never parses a message.
+    """
+
+    kind: str
+    code: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, str) or not self.kind:
+            raise ValueError("kind must be a non-empty string")
+        if not isinstance(self.code, str) or not self.code:
+            raise ValueError("code must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
 class SourceMonitorProjection:
     """Immutable observable projection of Source Monitor state for Qt presentation."""
 
@@ -95,6 +114,7 @@ class SourceMonitorProjection:
     target_patch: "SourcePatchProjection | None" = None
     color_warning: str | None = None
     asset_name: str | None = None
+    transport_failure: "SourceTransportFailure | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.is_empty, bool):
@@ -125,6 +145,12 @@ class SourceMonitorProjection:
             raise TypeError("target_patch must be a SourcePatchProjection or None")
         if self.asset_name is not None and not isinstance(self.asset_name, str):
             raise TypeError("asset_name must be a str or None")
+        if self.transport_failure is not None and not isinstance(
+            self.transport_failure, SourceTransportFailure
+        ):
+            raise TypeError(
+                "transport_failure must be a SourceTransportFailure or None"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1134,6 +1160,7 @@ class SourceMonitorAdapter(QObject):
                 diagnostics=(),
                 color_warning=self._color_warning,
                 asset_name=None,
+                transport_failure=None,
             )
 
         c_state = self._coordinator.state
@@ -1160,7 +1187,17 @@ class SourceMonitorAdapter(QObject):
             target_patch=self._compute_patch_projection(),
             color_warning=self._color_warning,
             asset_name=self._asset_name,
+            transport_failure=self._transport_failure(c_state),
         )
+
+    @staticmethod
+    def _transport_failure(
+        state: SourcePlaybackState,
+    ) -> SourceTransportFailure | None:
+        error = state.error
+        if error is None:
+            return None
+        return SourceTransportFailure(error.kind.value, error.code)
 
     def set_asset_name(self, name: str | None) -> None:
         """Publish the presented media name for the loaded source."""

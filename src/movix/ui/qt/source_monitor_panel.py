@@ -58,6 +58,7 @@ from .source_monitor_adapter import (
     SourceMonitorAdapter,
     SourceMonitorProjection,
     SourcePatchProjection,
+    SourceTransportFailure,
 )
 
 
@@ -740,6 +741,15 @@ class SourceMonitorPanel(QWidget):
         self._update_media_badge(projection.media_status)
         self._retry_button.setVisible(
             projection.media_status in BLOCKED_MEDIA_STATUSES
+            or projection.transport_failure is not None
+        )
+        self._retry_button.setToolTip(
+            self.tr("Retry source media")
+            if projection.transport_failure is None
+            else "{0}\n{1}".format(
+                self.tr("Retry source media"),
+                projection.transport_failure.code,
+            )
         )
 
         # Audio-only and frame-stepping restrictions
@@ -772,6 +782,10 @@ class SourceMonitorPanel(QWidget):
         warning_parts: list[str] = []
         if projection.color_warning is not None:
             warning_parts.append(self._color_warning_text(projection.color_warning))
+        if projection.transport_failure is not None:
+            warning_parts.append(
+                self._transport_failure_text(projection.transport_failure)
+            )
         if projection.status_hint:
             warning_parts.append(self._translate_hint(projection.status_hint))
         if warning_parts:
@@ -780,13 +794,19 @@ class SourceMonitorPanel(QWidget):
         else:
             self._hint_label.setVisible(False)
 
-        # Transport buttons: Play is disabled if playing, empty, or blocked
-        is_blocked = projection.media_status in BLOCKED_MEDIA_STATUSES
+        # Transport buttons: Play is disabled if playing, empty, blocked by the
+        # media facts or stopped by a typed transport failure that must be
+        # retried explicitly (PM-REQ-079). Stop stays available: it only pauses
+        # and returns to the source start.
+        media_blocked = projection.media_status in BLOCKED_MEDIA_STATUSES
+        is_blocked = media_blocked or projection.transport_failure is not None
         self._play_button.setEnabled(
             not projection.is_playing and not is_blocked and not projection.is_empty
         )
         self._pause_button.setEnabled(projection.is_playing)
-        self._stop_button.setEnabled(not is_blocked and not projection.is_empty)
+        self._stop_button.setEnabled(
+            not media_blocked and not projection.is_empty
+        )
         self._mark_in_button.setEnabled(True)
         self._mark_out_button.setEnabled(True)
         has_active_range = (
@@ -1145,6 +1165,24 @@ class SourceMonitorPanel(QWidget):
             self._target_row_layout.removeWidget(button)
             button.deleteLater()
         self._target_buttons.clear()
+
+    def _transport_failure_text(
+        self, failure: SourceTransportFailure
+    ) -> str:
+        """Localized user copy of the typed failure that stopped playback."""
+
+        labels = {
+            "audio_device": self.tr(
+                "Audio playback unavailable: the audio device failed"
+            ),
+            "media": self.tr(
+                "Audio playback unavailable: the audio source could "
+                "not be decoded"
+            ),
+            "playback": self.tr("Audio playback unavailable"),
+            "core": self.tr("Playback unavailable"),
+        }
+        return labels.get(failure.kind, self.tr("Playback unavailable"))
 
     def _translate_hint(self, hint: str) -> str:
         hints = {
