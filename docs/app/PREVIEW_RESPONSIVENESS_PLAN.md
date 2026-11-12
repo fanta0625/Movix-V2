@@ -1520,9 +1520,225 @@ freshness oracle。`stale`/identity 不匹配返回 `None`（零发布），异�
   来源是 `_publish_qt_interaction`（132 次/3 s）、`_project_actions`（103 次）与
   `_dispatch_timeline_viewport_command` / `_accept_timeline_viewport_proposal`
   （一次 viewport 命令读 2 次 coherent：`snapshot()` + `tab_projection()`）。该场景
-  45 个接受位置/3 s（15 fps）下 `observe` 达 14.7 次/位置，是 follow 平移期间的下一项
-  候选，本轮按“只实施一项已确认收益最大的重复工作”的边界保持未改。
+  45 个接受位置/3 s（15 fps）下 `observe` 达 14.7 次/位置。按窗口切分后确认其中
+  `_publish_qt_interaction` / `_project_actions` 的多数调用属于打开与 zoom 的准备阶段，
+  真正随每一位置重复的是 viewport proposal 接受链；该链已由下一节（2026-11-17）实施，
+  命令/zoom 的一次性路径与 `_project_actions` 未改，见下一节“仍未覆盖”。
 - 临时证据（可重建、不入库，`tests/.tmp/preview-gui-projection-dedup-20261116/`）：
   `probe.py`（采样器 + 边界计数 + before 重放）、`run_ab.py`（交替 A/B）、
   `observe_callers.py`（follow 场景调用来源归因）、`reports/*.json`（全部原始样本）、
   `nc/`（三组负向变异前的源码副本）。清理条件：整个目录可删除，按同参数重建。
+
+## 播放头跟随平移的重复 coherent 读取（2026-11-17 交付）
+
+本轮只削减 `TE-REQ-039A` follow 水平平移期间 GUI 线程**已确认的重复工作**：一次
+viewport proposal 的接受链把同一步不变的命令状态读了三次并各自重算整张命令矩阵。
+不改 follow 触发/回置比例、pan 步数、pan 步长、命令可用性语义、Preview
+generation/stale、Project schema 与 Project 语义，不引入缓存或第二份 freshness oracle。
+
+### 复现协议（测量前固定）
+
+真实 `WorkspaceWindow`（offscreen、1920×1080、DPR 1.0、Timeline inner 1376×376），
+`horizontal_scale = 16`（= 1600 px/s，由真实 Zoom In 工具按钮到达），2 s 预热 + 4 s
+测量窗口，每样本独立进程。workload 都由仓库 fixture 生成：单样本 A/B 用 15×2 s 同源
+纯视频（30 s 节目，`preview_25fps.mp4`，1920×1080 工程画布、25 fps edit rate），配对
+重放用 40×2 s 同源纯视频（80 s，同一素材）与 40×2 s 真实带音轨素材
+（`av_sync_preview.mp4`，160×96、25 fps、32 s 源、音频主时钟驱动）。记录工程、媒体、
+窗口几何、DPR、时间密度、固定 Manual 预览档位、预热与测量窗口，全部样本保留，并记录
+外部 CPU 负载（起始 2.5–34.2 %，未按结果筛选）。
+
+指标分母区分三类事件：`routed_positions`（`_accept_preview_transport_position` 路由
+的已接受 Program 位置）、`accepted_frames`（面板 `set_av_preview_frame` 接受的真实
+视频帧）、`follow_animations`（新启动的 pan）与 accepted proposal（`_accept_timeline_viewport`
+返回 True 的 pan 步）。GUI 成本用 `time.thread_time()` 包住测量窗口；同一协议下对
+“人为加 200 次 `_coherent_workspace()`”做校准，GUI CPU 增量与单独计时的读取成本一致
+（−15 % 以内），因此该时钟在 Qt 事件循环内可用于分项对照。
+
+### 归因：一个位置在 follow 期间实际做了什么（修复前）
+
+```text
+_advance_playhead_follow（Python adapter QTimer，16 ms）
+└ _emit_viewport_proposal → shell._accept_timeline_viewport
+   ├ router._accept_timeline_viewport_proposal
+   │  ├ snapshot()          ← coherent #1（2 × Workspace.observe + 1 × 每标签
+   │  │                        ProjectSession.observe + 整张命令矩阵）
+   │  ├ tab_projection()    ← coherent #2（同上，再算一次整张矩阵）
+   │  └ _workspace.observe()
+   └ _apply_timeline_viewport_proposal
+      ├ _workspace.observe()
+      ├ _target_for_tab → snapshot_for()  ← coherent #3（同上，再算一次整张矩阵）
+      └ publish_viewport → _set_render_envelope → QML keyed rows
+```
+
+一次 pan 是 8 步，因此**一次 follow 平移重算 24 次整张命令矩阵**（8 × 3），而
+Project、selection、playhead 与 interaction 在这 8 步内都没有变化：proposal 只移动
+presentation offset。纯视频 30 s 工程（15×2 s）、4 s 窗口（84 个接受位置 / 8 次 pan / 61 个
+accepted proposal）实测：每接受位置 `_coherent_workspace` **3.39 次**、
+`ProjectSession.observe` **3.43 次**、`_publish_tab` 3.39 次、`_target_state`
+**400 次**（= 3.39 × 118）；`_accept_timeline_viewport` inclusive **16.91 ms/位置**
+（≈ 23 ms/步），其中 `router._accept_timeline_viewport_proposal` 7.99、`_apply` 8.90、
+`_target_for_tab` 4.11 ms/位置。
+
+窗口切分后确认上一节记录的另一簇调用里，`_publish_qt_interaction` 与
+`_project_actions` 在测量窗口内只有 1–4 次（其余属于打开工程与 28 次 zoom 按钮的
+准备阶段），因此**按每位置重复**的成本集中在上述接受链，而不是命令发布本身。
+
+### 实施增量：一次 proposal 一次 coherent 读取 + 发布前轻量复核
+
+- **命令 owner**（`movix.app.workspace_commands`）新增私有入口
+  `_WorkspaceCommandProjectionOwner.accept_timeline_viewport_proposal(proposal, require_focus=…)`：
+  一次 `_coherent_workspace()` 同时给出当前标签的 command target 与该 instant 的
+  projection，并用这一份读取评估**完全相同的** current-tab / tab READY / session READY /
+  focus / modal / IME / drag 门；返回 `(target, projection) | None`。
+- `WorkspaceCommandRouter._accept_timeline_viewport_proposal` 改为薄委托（保留
+  `require_focus` 类型校验、proposal 结构校验与 `None` 语义），只有 shell 一个 caller。
+- **接受→发布的新鲜度防线**（`confirm_timeline_viewport_projection`）：命令 owner 在
+  `_PublishedTabProjection` 中记录这次投影是由哪些输入派生出的（interaction 记录、
+  Preview/Export observation、应用级 modal 位与已发布 revision）；shell 在真正
+  `publish_viewport` 之前用同一把 owner 锁复核这些输入是否仍是当前值，并重新
+  `Workspace.observe()` 比对 tab/session/runtime identity、tab/session/project/runtime
+  revision、current-tab、tab READY 与 workspace ACTIVE，返回被确认的那次 observe 供
+  publish 使用。任何编辑、Undo/Redo、切标签/关闭、session/runtime 替换、focus epoch 或
+  selection correlation 变化、modal 变化、Preview/Export observation 更换或同一标签的
+  再一次发布都会让 proposal 返回 `False` 且零发布。
+- **shell**（`movix.ui.qt`）的 `_accept_timeline_viewport` 把接受返回的同一个 projection
+  传给 `_apply_timeline_viewport_proposal(projection=…)`；`projection is None` 分支
+  （拖动绑定 `binding.vertical_scroll_target()` 与 `_execute_timeline_viewport_effect`
+  命令路径）仍用原 `_target_for_tab` 完整比对，行为不变。
+- **回归**：`tests/app/test_workspace_commands.py` 的
+  `test_timeline_viewport_acceptance_reads_one_coherent_instant`（每 proposal 一次
+  coherent 读取）与
+  `test_timeline_viewport_publish_rejects_change_after_accept`（accept 后注入
+  interaction 变化、同标签再发布、真实编辑与切标签，全部拒绝且无 Project/history/dirty
+  副作用）；`tests/ui/test_qt_timeline_playhead_transport_semantic.py` 的
+  `test_follow_pan_step_accepts_one_coherent_instant`（真实播放中每接受 pan 步恰好一次
+  coherent 读取）与
+  `test_follow_pan_publishes_nothing_after_a_later_state_change`（真实 follow 步在 accept
+  与 publish 之间打开 modal，envelope、viewport revision、offset 与 Project 全部不变）。
+  两个新鲜度用例在把复核改成恒真时都会失败，已做负向变异验证。
+
+修复后的调用链：
+
+```text
+_advance_playhead_follow（Python adapter QTimer，16 ms）
+└ _emit_viewport_proposal → shell._accept_timeline_viewport
+   ├ owner.accept_timeline_viewport_proposal
+   │  └ _coherent_workspace()   ← coherent #1：target 与全部门来自这一次读取
+   └ _apply_timeline_viewport_proposal(projection=…)
+      ├ confirm_timeline_viewport_projection
+      │  ├ 1 × 普通 Workspace.observe()（非 coherent、无 ProjectSession.observe、
+      │  │  无命令矩阵）＋ tab/session/runtime 修订与 identity 比对
+      │  └ 零额外 coherent 读取：已发布 projection 的输入身份仍为当前值才放行
+      └ publish_viewport → _set_render_envelope → QML keyed rows
+```
+
+保留的输入依赖键与失效语义逐项不变：proposal 的
+tab/session/runtime/generation、`base_viewport_revision`、`renderer_epoch`、
+`render_generation`、`WorkspaceStatus`/`current_tab_id`/tab READY/session READY、
+modal/IME/text-focus/drag 门、workspace ACTIVE 与 `viewport_acceptance_open`。读取
+失败、identity 不匹配、stale、revoke、拖拽中、非 current-tab 仍返回 `None` 并零发布，
+异常仍向上抛出。**没有缓存，也不依赖“同一同步调用栈不会变化”**：accept 只复用一次
+coherent 读取的结果，publish 前仍以 owner 锁内的轻量复核确认该 projection 未被后来的
+编辑、interaction 变化或新发布取代，最坏答案是“这一步不发布”，由 16 ms 后的下一步重新
+accept。编辑/Undo/Redo/切标签/关闭既在下一次读取可见，也在 accept→publish 之间被拦下。
+
+### 前后对照（同机、同协议、全部样本保留）
+
+跨进程 A/B 的“前”变体由 `--tree tree-before/src`（`3285f0a` 的 `src` 归档）插入
+`sys.path` 头部，“后”变体不插入任何树；每个样本报告都写入实际导入的
+`movix.__file__`，只有它落在对应树时才计入。早先版本的 runner 对**两个**变体都传了
+`--tree`，因此 `reports/tree-*.json` 与 `reports/cpu-video-*.json` 里标为 “after” 的
+样本实际加载的仍是旧树（`movix_file` 全部指向 `tree-before/src`）；这些样本原样保留但
+**只作为同样的旧树在两个位置上的噪声参照，不构成前后对照**，其对应的 A/C 表已作废。
+下面 A/B/C 使用修正后的变体绑定与 `movix_file` 核对。
+
+**A. 纯视频 30 s（15×2 s），归档 `src` 树前后（独立进程，3 对交替，n = 每 4 s 窗口）**
+
+| 构建 | 组 | n | GUI CPU ms/位置 | 窗内 GUI CPU | 位置/4 s | 接受帧/4 s | 接受 fps | 帧间隔 p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 本轮终态（含发布前复核，`cpu3`） | 前 | 3 | 27.83–29.44（中位 29.09） | 2.67–2.80 s | 94–96 | 95–99 | 23.81–24.81 | 52.9–66.3 ms |
+| 本轮终态（含发布前复核，`cpu3`） | 后 | 3 | **26.52–27.46（中位 26.67）** | 2.63–2.72 s | **99** | **99–100** | **24.76–25.05** | 47.2–54.1 ms |
+| 复核前（`cpu2`，仅作方向参照） | 前 | 3 | 29.62–31.42（中位 30.09） | 2.83–2.92 s | 93–96 | 96–97 | 23.92–24.29 | 59.8–66.0 ms |
+| 复核前（`cpu2`，仅作方向参照） | 后 | 3 | **25.22–28.75（中位 27.66）** | 2.55–2.88 s | **100–101** | **99–101** | **24.75–25.23** | **47.4–51.7 ms** |
+
+两轮 3 对样本里 GUI CPU 区间都不重叠（终态轮 26.52–27.46 对 27.83–29.44，中位 −8.3 %），
+后组每 4 s 多交付 3–5 % 位置，接受帧间隔 p95 中位由 56.8 ms 降到 48.4 ms（区间仍有
+重叠，不单独宣称）；发布前复核的额外成本是一次普通 `Workspace.observe()`（单次 p50
+0.009 ms），不影响该量级。
+
+**跨进程样本的限制**：同一台机器在不同相位再取 2 对（`cpu4`：前 23.04–23.76、后
+20.78–26.36 ms/位置，两组都交付 98–100 个位置）方向不稳定，说明本协议下“逐位置 GUI
+CPU”在机器相位变化时不可分辨，只有同相位内的 3 对与同进程配对可比。**因此不把 A 表
+当作稳定的绝对收益，收益判据是 D 的结构削减与 B 的同进程配对。**
+
+**B. 同进程配对（把被删除的读取按旧顺序重放，奇偶窗口交替）**
+
+| 样本 | workload | 后（ms/位置） | 重放（ms/位置） | coherent/位置 后 → 重放 | 重放读取成本 |
+| --- | --- | --- | --- | --- | --- |
+| `pair2-video`（6+6×4 s） | 纯视频 | **26.76–28.54** | 29.61–34.24 | 1.71–1.74 → 2.80–3.16 | 5.1–6.0 ms/位置 |
+| `pair2-av`（6+6×4 s） | 带音轨 | **44.74–51.84** | 54.03–64.27 | 1.70–1.86 → 3.11–3.55 | 7.2–8.9 ms/位置 |
+| `il4-video`（4+4×4 s，复现） | 纯视频 | **30.12–32.57** | 37.87–39.74 | 1.66–1.75 → 3.02–3.14 | 6.4–6.8 ms/位置 |
+
+配对窗口消除跨进程方差，三组样本都非重叠；`il4` 的绝对水平高于 `pair2`（本次会话
+机器状态不同），但同一进程内重放窗口始终更贵，方向可复现。重放只按旧顺序补回被删除的
+两次 coherent 读取（acceptance 的第二次读取与 apply 的 `_target_for_tab`），因此它复现
+的是被删除的工作量而不是夸大它。
+
+**C. 带音轨 80 s，归档 `src` 树前后（独立进程，3 对交替，音频主时钟驱动；`cpu2`，复核前构建）**
+
+| 组 | n | GUI CPU ms/位置 | 窗内 GUI CPU | 位置/4 s | 接受帧/4 s | 接受 fps | 帧间隔 p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 前 | 3 | 58.11–68.88（中位 66.41） | 3.31–3.45 s | 49–57 | 56–63 | 13.8–15.7 | 127–172 ms |
+| 后 | 3 | **47.34–53.02（中位 49.56）** | 3.17–3.23 s | **61–67** | **66–72** | **16.5–18.0** | **107–130 ms** |
+
+GUI CPU 区间不重叠（后组最大值 53.02 < 前组最小值 58.11），中位 −25 %；窗内 CPU 也略降
+（中位 3.17 s 对 3.38 s），同时把每 4 s 的位置由 49–57 提到 61–67、接受帧由 56–63 提到
+66–72。音频主时钟下被删掉的读取不再占用 GUI，节省的时间重新投回 transport
+observation，所以“每位置更便宜”与“同一窗口交付更多”同时出现。帧间隔 p95 两组在此
+样本量下仍有重叠（130.5 对 127.5 ms），不宣称该单项收益。外部负载按样本记录、未筛选（起始 2.5–34.2 %，其中 `av-before-2`
+起始 34.2 %）。
+
+**D. 结构计数（同一协议、带调用计数器的一对样本，纯视频）**：每接受位置
+`_coherent_workspace` **3.39 → 1.83**、`ProjectSession.observe` **3.43 → 1.86**、
+`_publish_tab` **3.39 → 1.83**、`_target_state` **400 → 216**；每个 accepted proposal 的
+coherent 读取 **3.26 → 1.00**（旧树 `snapshot` 68 + `snapshot_for` 68 + `tab_projection`
+63 → 新树 64 次 proposal 各一次）、`_accept_timeline_viewport` inclusive
+**23.3 → 11.2 ms/步**、`_apply` **12.2 → 6.2 ms/步**，`_target_for_tab` 由
+**61 次/4 s**（全部来自 viewport apply）降到 **0 次/4 s**（窗口内剩余 2 次来自
+`_dispatch_preview_command` 与 `_prune_deleted_selection`，与本路径无关）。同一对样本里
+旧树交付 84 个位置、新树 100 个（GUI CPU 2.984 s / 35.53 ms 位置 对 2.828 s /
+28.28 ms 位置），说明被删掉的读取落在播放推进的关键路径上。加了发布前复核后在同一
+协议复测（`counted-after2`，101 位置 / 8 次 pan / 70 个 accepted proposal）：每接受位置
+`_coherent_workspace` 1.87、每 accepted proposal 仍是 **1.00** 次 coherent 读取、
+`_target_state` 221/位置，`Workspace.observe` 6.59/位置（其中接受链的 0.69/位置 正是
+每一次 apply 复核的**一次普通 observe**），`_accept_timeline_viewport` 8.84 ms/步、
+`_apply` 5.35 ms/步 —— 复核没有把被删除的读取加回来。
+
+结论：目标重复工作（每 accepted proposal 的 coherent 读取与整张命令矩阵）由 3 次降为
+1 次，并由发布前的轻量复核取代第二次完整读取——同一个 proposal 仍是 1 次 coherent
+读取 + 1 次普通 observe，且 accept 与 publish 之间的编辑、interaction、切换或再发布都会
+零发布地丢弃该步。GUI 成本的可重复证据来自同进程配对（三组口径一致，重放窗口恒更贵
+5–9 ms/位置）；跨进程 3 对在饱和相位下额外交付 3–6 % 位置并降低 p95，但在更快的机器
+相位下不可分辨，故不宣称稳定的绝对收益。样本量每变体 n = 3、每对一次交替顺序，本报告
+只给中位与区间，不宣称统计显著性；全部为 offscreen GUI 线程成本。follow 语义与
+Project/history/dirty/revision/selection/zoom 在所有自动用例里逐值不变。
+
+### 仍未覆盖 / 下一瓶颈（本轮未实施）
+
+- 采样器把 Qt/C++ 派发与空闲合并（leaf 落在 `probe:pump`），**物理 present、DWM、
+  GPU 执行、物理声音均为 NOT-MEASURED**；本机 DPR 1.0 与窗口几何只代表这台机器，
+  offscreen 结果不冒充真实窗口体验。
+- `publish_viewport` 每次 pan 步仍重建 projection 并通过 QML keyed rows 应用；pan
+  确实改变可见时间范围（ruler、filmstrip 规划），因此不属于“发布相同状态”，本轮未改。
+- 一次性的 viewport **命令**路径（`_dispatch_timeline_viewport_command` →
+  `dispatch`/`_snapshot_for_origin` → effect `consume` → `_apply`）仍会在同一次点击内
+  多次读取 coherent 状态（`_publish_qt_interaction` 2 次、`snapshot` 1 次、dispatch
+  与 origin 2 次、effect consume 3 次、apply 1 次）；它只在用户按下 zoom/Fit 时运行，
+  不是每帧路径，本轮按范围未改。`_project_actions` 每标签 `snapshot_for` 的循环同理。
+- 临时证据（可重建、不入库，`tests/.tmp/preview-follow-projection-dedup-20261117/`）：
+  `follow_probe.py`（单样本：采样器 + 边界计数 + 归档树 `--tree` 变体）、
+  `follow_ab.py`（交替独立进程 A/B，已修正为只对 before 变体插入归档树）、
+  `interleave_probe.py`（同进程配对 + 读取重放 + 时钟校准）、`read_cost.py`（单次读取
+  成本与时钟校准）、`tree-before/src`（`3285f0a` 的 `src` 归档 + 构建产物）、
+  `reports/*.json`（全部原始样本，含上述作废样本）。
+  清理条件：整个目录可删除，按同参数重建（`tree-before` 由 `git archive` 重建）。

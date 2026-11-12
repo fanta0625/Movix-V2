@@ -12008,6 +12008,7 @@ class WorkspaceWindow(QMainWindow):
         binding = runtime.drag_binding
         pointer = runtime.timeline._pointer_state
         envelope = runtime.render_owner.envelope
+        projection: _TabProjection | None = None
         if binding is not None and pointer is not None:
             # Only vertical Move scrolling can reveal the new-Track band.
             # The frozen binding owns the same focus/selection/revision gate
@@ -12022,16 +12023,18 @@ class WorkspaceWindow(QMainWindow):
                 return False
             target = binding.vertical_scroll_target()
         else:
-            target = self._command_router._accept_timeline_viewport_proposal(
+            accepted = self._command_router._accept_timeline_viewport_proposal(
                 proposal,
                 require_focus=requires_focus,
             )
-        if target is None:
-            return False
+            if accepted is None:
+                return False
+            target, projection = accepted
         return self._apply_timeline_viewport_proposal(
             runtime,
             proposal,
             target=target,
+            projection=projection,
         )
 
     def _publish_timeline_selection(
@@ -15045,29 +15048,51 @@ class WorkspaceWindow(QMainWindow):
         proposal: object,
         *,
         target: WorkspaceCommandTarget,
+        projection: _TabProjection | None = None,
     ) -> bool:
+        """Publish one accepted viewport proposal, or nothing if it went stale.
+
+        ``projection`` is the exact projection an acceptance read in this event
+        handler; it is re-confirmed against the live command state below, so an
+        edit, tab/session/runtime change, interaction or selection change or a
+        newer publication between the acceptance and this publish drops the
+        proposal with zero side effects instead of applying a stale offset. It
+        costs one plain ``Workspace.observe()`` instead of a second coherent
+        read of the whole command matrix.
+        """
+
         if not isinstance(proposal, _TimelineViewportProposal):
             return False
         if not self._runtime_matches_target(runtime, target):
             return False
-        state = self._workspace.observe()
-        if state.status is not WorkspaceStatus.ACTIVE:
-            return False
-        if state.current_tab_id != target.tab_id:
-            return False
-        tab = next(
-            (item for item in state.tabs if item.tab_id == target.tab_id),
-            None,
-        )
-        if tab is None or tab.status is not ProjectTabStatus.READY:
-            return False
         if not runtime.viewport_acceptance_open:
             return False
-        try:
-            if self._target_for_tab(tab) != target:
+        if projection is None:
+            state = self._workspace.observe()
+            if state.status is not WorkspaceStatus.ACTIVE:
                 return False
-        except (RuntimeError, ValueError):
-            return False
+            if state.current_tab_id != target.tab_id:
+                return False
+            tab = next(
+                (item for item in state.tabs if item.tab_id == target.tab_id),
+                None,
+            )
+            if tab is None or tab.status is not ProjectTabStatus.READY:
+                return False
+            try:
+                if self._target_for_tab(tab) != target:
+                    return False
+            except (RuntimeError, ValueError):
+                return False
+        else:
+            router = self._command_router
+            confirmed = router._confirm_timeline_viewport_projection(
+                target=target,
+                projection=projection,
+            )
+            if confirmed is None:
+                return False
+            state = confirmed
         if (
             proposal.tab_id,
             proposal.session_id,

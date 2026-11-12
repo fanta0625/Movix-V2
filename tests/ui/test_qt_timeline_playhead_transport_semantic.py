@@ -320,6 +320,183 @@ def test_program_playback_pans_viewport_when_playhead_crosses_75_percent(
         _dispose(window, qt_application)
 
 
+def test_follow_pan_step_accepts_one_coherent_instant(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each follow pan step validates against one coherent command read.
+
+    ``TE-REQ-039A`` pans with a bounded sequence of exact viewport proposals,
+    so the acceptance runs at ~16 ms cadence while the playhead keeps
+    advancing. Every step must still be gated on the current accepted
+    tab/session/runtime/generation, the Project revision and the interaction
+    state - but reading that single unchanged instant three times (the target,
+    the gated projection and a re-derived target) rebuilt the whole command
+    matrix three times per step. One step is one coherent read, the accepted
+    envelope still carries the accepted proposal, and the Project, history,
+    dirty, revision and playhead are untouched by panning.
+    """
+
+    from movix.app import workspace_commands as command_module
+    from movix.ui.qt import WorkspaceWindow
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    reads: list[int] = []
+    steps: list[tuple[int, bool]] = []
+    original_coherent = (
+        command_module._WorkspaceCommandProjectionOwner._coherent_workspace
+    )
+    original_accept = WorkspaceWindow._accept_timeline_viewport
+
+    def counted_coherent(self):
+        reads.append(1)
+        return original_coherent(self)
+
+    def counted_accept(self, runtime, proposal):
+        before = len(reads)
+        result = original_accept(self, runtime, proposal)
+        steps.append((len(reads) - before, result))
+        return result
+
+    monkeypatch.setattr(
+        command_module._WorkspaceCommandProjectionOwner,
+        "_coherent_workspace",
+        counted_coherent,
+    )
+    monkeypatch.setattr(
+        WorkspaceWindow, "_accept_timeline_viewport", counted_accept
+    )
+    try:
+        before = _project_fingerprint(session)
+        preview = driver.preview()
+        driver.wait_for(
+            lambda: preview.root.play_enabled,
+            description="Preview Play control to become enabled",
+            timeout_ms=15_000,
+        )
+        offset_before = timeline.viewport_offset_x()
+        preview.click_play()
+        driver.wait_for(
+            lambda: len([step for step in steps if step[1]]) >= 3,
+            description="three accepted follow pan steps",
+            observe=lambda: len(steps),
+            timeout_ms=20_000,
+        )
+        preview.click_pause()
+        driver.wait_for(
+            lambda: preview.is_playing() is False,
+            description="Program playback to pause",
+        )
+        accepted_steps = [step for step in steps if step[1]]
+        assert len(accepted_steps) >= 3
+        # Every accepted pan step is one coherent command read; a rejected
+        # step publishes nothing and reads the instant at most once.
+        assert {reads_for_step for reads_for_step, ok in steps if ok} == {1}
+        assert all(reads_for_step <= 1 for reads_for_step, _ok in steps)
+        assert timeline.viewport_offset_x() > offset_before
+        assert timeline.playhead() > Time.zero()
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_follow_pan_publishes_nothing_after_a_later_state_change(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A follow pan step accepted before a state change publishes nothing.
+
+    ``TE-REQ-039A`` accepts each pan step from one coherent command read and
+    then publishes it. If the command state changes in between - here a modal
+    interaction opens in the same turn - the accepted step is stale: the
+    published envelope and the viewport revision must stay exactly where they
+    were, and Project, history and dirty must not move. The follow pan itself
+    keeps its 75% → 35% behaviour; only this one step is dropped.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    race: dict[str, object] = {}
+    original_apply = WorkspaceWindow._apply_timeline_viewport_proposal
+
+    def racing_apply(self, runtime, proposal, *, target, projection=None):
+        if (
+            projection is not None
+            and "result" not in race
+            and runtime.timeline.playhead_follow_animating
+        ):
+            render_owner = runtime.render_owner
+            race["envelope"] = render_owner.envelope
+            race["viewport_revision"] = render_owner._viewport_revision
+            race["offset"] = timeline.viewport_offset_x()
+            # The accepted step predates this change of the same command
+            # state, so its projection must no longer be published.
+            self._command_router.update_interaction(
+                target=target,
+                modal_active=True,
+            )
+            race["result"] = original_apply(
+                self,
+                runtime,
+                proposal,
+                target=target,
+                projection=projection,
+            )
+            race["envelope_after"] = render_owner.envelope
+            race["viewport_revision_after"] = render_owner._viewport_revision
+            race["offset_after"] = timeline.viewport_offset_x()
+            return race["result"]
+        return original_apply(
+            self,
+            runtime,
+            proposal,
+            target=target,
+            projection=projection,
+        )
+
+    monkeypatch.setattr(
+        WorkspaceWindow,
+        "_apply_timeline_viewport_proposal",
+        racing_apply,
+    )
+    try:
+        before = _project_fingerprint(session)
+        preview = driver.preview()
+        driver.wait_for(
+            lambda: preview.root.play_enabled,
+            description="Preview Play control to become enabled",
+            timeout_ms=15_000,
+        )
+        preview.click_play()
+        driver.wait_for(
+            lambda: "result" in race,
+            description="one follow pan step to race a state change",
+            observe=lambda: sorted(race),
+            timeout_ms=20_000,
+        )
+        paused_router = window._command_router
+        paused_router.update_interaction(
+            target=paused_router.snapshot().current_target,
+            modal_active=False,
+        )
+        preview.click_pause()
+        driver.wait_for(
+            lambda: preview.is_playing() is False,
+            description="Program playback to pause",
+        )
+        # The stale step returned False and published nothing at all.
+        assert race["result"] is False
+        assert race["envelope_after"] is race["envelope"]
+        assert race["viewport_revision_after"] == race["viewport_revision"]
+        assert race["offset_after"] == race["offset"]
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
 def test_ruler_seek_to_program_eos_and_after_eos_uses_real_state(
     qt_application: object,
     tmp_path: Path,

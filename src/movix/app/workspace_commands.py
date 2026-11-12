@@ -4023,6 +4023,14 @@ class _PublishedTabProjection:
     semantic_key: tuple[object, ...]
     command_revision: int
     projection: _TabProjection
+    # The exact inputs the published projection was derived from. A later
+    # publication re-reads these, so comparing them rejects a projection whose
+    # command states could no longer be reproduced without rebuilding the
+    # matrix (see ``confirm_timeline_viewport_projection``).
+    interaction: _InteractionRecord
+    preview: PreviewCommandObservation | None
+    export: ExportCommandObservation | None
+    modal_active: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -4172,6 +4180,138 @@ class _WorkspaceCommandProjectionOwner:
             ):
                 return None
             return projection
+
+    def accept_timeline_viewport_proposal(
+        self,
+        proposal: object,
+        *,
+        require_focus: bool,
+    ) -> tuple[WorkspaceCommandTarget, _TabProjection] | None:
+        """Accept one private viewport proposal from one coherent read.
+
+        A Timeline viewport proposal (a ``TE-REQ-039A`` follow pan step, a
+        manual scroll or a zoom) only moves the presentation offset: it
+        changes no Project, selection, playhead or interaction state. Validating
+        it nevertheless needed the current command target, the projection that
+        carries the gates and a re-derived target for the caller, and each of
+        those three consumers used to perform its own coherent read of an
+        unchanged command state - so one pan step evaluated the whole command
+        matrix three times (and a follow pan does that eight times).
+
+        This entry point derives the target and the projection of the same
+        instant from the one read every other projection consumer performs, and
+        evaluates the exact same current-tab, session, focus, modal, IME and
+        drag gates against it. Nothing is cached or reused across calls: the
+        next proposal performs its own read and sees whatever changed since, so
+        a stale, retired or blocked proposal still returns ``None`` with zero
+        side effects.
+        """
+
+        _validate_timeline_viewport_proposal(proposal)
+        with self._lock:
+            state, projections = self._coherent_workspace()
+            current_id = state.current_tab_id
+            projection = (
+                None if current_id is None else projections.get(current_id)
+            )
+            if projection is None:
+                return None
+            target = _target_from_snapshot(projection.snapshot)
+            if not _viewport_proposal_matches_target(proposal, target):
+                return None
+            tab = next(
+                (item for item in state.tabs if item.tab_id == target.tab_id),
+                None,
+            )
+            if (
+                state.status is not WorkspaceStatus.ACTIVE
+                or tab is None
+                or tab.status is not ProjectTabStatus.READY
+                or (
+                    projection.session.state.status
+                    is not ProjectSessionStatus.READY
+                )
+            ):
+                return None
+            interaction = projection.interaction
+            if (
+                interaction.modal_active
+                or interaction.ime_composing
+                or interaction.timeline_drag_active
+                or interaction.focus_scope is FocusScope.TEXT_INPUT
+                or (
+                    require_focus
+                    and interaction.focus_scope is not FocusScope.TIMELINE
+                )
+            ):
+                return None
+            return target, projection
+
+    def confirm_timeline_viewport_projection(
+        self,
+        target: WorkspaceCommandTarget,
+        projection: _TabProjection,
+    ) -> WorkspaceState | None:
+        """Re-check one accepted viewport proposal right before publishing.
+
+        The acceptance derives the target and the projection from one coherent
+        read, and the caller then publishes the viewport from that projection.
+        The two steps must not depend on "nothing can happen in the same
+        synchronous call" to avoid stale work: if an edit, a tab switch or
+        close, a session or runtime replacement, an interaction, focus or
+        selection change, an application-level modal, a Preview/Export
+        observation or any other publication of the same tab happens between
+        them, the accepted projection no longer describes the current command
+        state and the proposal must publish nothing at all.
+
+        This proves freshness without a second command matrix: the published
+        projection records the inputs it was derived from, so comparing those
+        inputs and the live tab revisions under the owner lock is enough, and
+        the only Project read is one plain ``Workspace.observe()`` - no
+        ``ProjectSession.observe``, no ``_publish_tab``. A rejected call has no
+        side effect; the next proposal performs its own coherent read again.
+
+        Returns the workspace state the projection was confirmed against, so
+        the caller publishes against the same instant it validated. Returns
+        ``None`` for anything stale, replaced or no longer current.
+        """
+
+        with self._lock:
+            tab_id = target.tab_id
+            published = self._published_tabs.get(tab_id)
+            if (
+                published is None
+                or published.projection is not projection
+                or (
+                    published.command_revision
+                    != target.expected_command_revision
+                )
+                or published.interaction is not self._interactions.get(tab_id)
+                or published.preview is not self._previews.get(tab_id)
+                or published.export is not self._exports.get(tab_id)
+                or published.modal_active != self._modal_active
+            ):
+                return None
+            state = self._workspace.observe()
+            tab = next(
+                (item for item in state.tabs if item.tab_id == tab_id),
+                None,
+            )
+            if (
+                state.status is not WorkspaceStatus.ACTIVE
+                or state.current_tab_id != tab_id
+                or tab is None
+                or tab.status is not ProjectTabStatus.READY
+                or tab.session_id != target.session_id
+                or tab.runtime_id != target.runtime_id
+                or tab.runtime_generation != target.runtime_generation
+                or tab.tab_revision != target.expected_tab_revision
+                or tab.session_revision != target.expected_session_revision
+                or tab.project_revision != target.expected_project_revision
+                or tab.runtime_revision != target.expected_runtime_revision
+            ):
+                return None
+            return state
 
     def tab_target_and_projection(
         self,
@@ -4819,6 +4959,10 @@ class _WorkspaceCommandProjectionOwner:
             key,
             revision,
             projection,
+            interaction,
+            preview,
+            export,
+            self._modal_active,
         )
         return projection
 
@@ -5625,39 +5769,45 @@ class WorkspaceCommandRouter:
         proposal: object,
         *,
         require_focus: bool = True,
-    ) -> WorkspaceCommandTarget | None:
-        """Accept a private viewport proposal without creating a shell effect."""
+    ) -> tuple[WorkspaceCommandTarget, _TabProjection] | None:
+        """Accept a private viewport proposal without creating a shell effect.
+
+        Returns the exact target and the projection it was derived from, so a
+        caller that must also name the accepted proposal does not read the same
+        unchanged command state a second and third time in one event handler.
+        """
 
         if not isinstance(require_focus, bool):
             raise TypeError("require_focus must be a bool")
-        _validate_timeline_viewport_proposal(proposal)
-        workspace_snapshot = self.snapshot()
-        target = workspace_snapshot.current_target
-        if target is None or not _viewport_proposal_matches_target(proposal, target):
-            return None
-        projection = self._projection.tab_projection(target)
-        if projection is None:
-            return None
-        state = self._workspace.observe()
-        tab = next((item for item in state.tabs if item.tab_id == target.tab_id), None)
-        if (
-            state.status is not WorkspaceStatus.ACTIVE
-            or state.current_tab_id != target.tab_id
-            or tab is None
-            or tab.status is not ProjectTabStatus.READY
-            or projection.session.state.status is not ProjectSessionStatus.READY
-        ):
-            return None
-        interaction = projection.interaction
-        if (
-            interaction.modal_active
-            or interaction.ime_composing
-            or interaction.timeline_drag_active
-            or interaction.focus_scope is FocusScope.TEXT_INPUT
-            or (require_focus and interaction.focus_scope is not FocusScope.TIMELINE)
-        ):
-            return None
-        return target
+        return self._projection.accept_timeline_viewport_proposal(
+            proposal,
+            require_focus=require_focus,
+        )
+
+    def _confirm_timeline_viewport_projection(
+        self,
+        target: WorkspaceCommandTarget,
+        projection: _TabProjection,
+    ) -> WorkspaceState | None:
+        """Confirm an accepted viewport projection is still current.
+
+        The caller publishes the viewport from ``projection`` after the
+        acceptance returned, so this re-checks that the command state the
+        projection was read from has not changed since. Returns the workspace
+        state that was confirmed, so the publish happens against the same
+        instant, or ``None`` when the proposal went stale and must publish
+        nothing. It costs one plain ``Workspace.observe()`` and never rebuilds
+        the command matrix.
+        """
+
+        if not isinstance(target, WorkspaceCommandTarget):
+            raise TypeError("target must be a WorkspaceCommandTarget")
+        if not isinstance(projection, _TabProjection):
+            raise TypeError("projection must be a _TabProjection")
+        return self._projection.confirm_timeline_viewport_projection(
+            target,
+            projection,
+        )
 
     def dispatch(self, invocation: WorkspaceCommandInvocation) -> WorkspaceCommandResult:
         if not isinstance(invocation, WorkspaceCommandInvocation):

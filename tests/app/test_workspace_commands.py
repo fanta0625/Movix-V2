@@ -1868,6 +1868,238 @@ def test_timeline_viewport_interaction_gate_has_zero_effect(
     assert router.snapshot() == blocked
 
 
+def test_timeline_viewport_acceptance_reads_one_coherent_instant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One private viewport proposal is one coherent command read.
+
+    A Timeline viewport proposal (a ``TE-REQ-039A`` follow pan step, a
+    scrollbar drag or a zoom) changes no Project, selection, playhead or
+    interaction state. Validating it used to read that unchanged state three
+    times - a workspace snapshot for the target, a second coherent read for the
+    projection that carries the gates, and a third one to re-derive the target
+    for the caller - so one follow pan evaluated the whole command matrix three
+    times. The acceptance now returns the exact target and the projection of
+    the same instant from one read, and a stale identity or a blocked
+    interaction still rejects from that same read with zero side effects.
+    """
+
+    from movix.core import TimeRange
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+        _TimelineViewportProposal,
+    )
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "viewport-one-read.movix", "Viewport one read")
+    router.update_interaction(
+        target=router.snapshot().current_target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    target = router.snapshot().current_target
+    assert target is not None
+    payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(3, 2),
+        offset=(Fraction(40, 1), Fraction(12, 1)),
+        logical_viewport_size=(Fraction(720, 1), Fraction(420, 1)),
+        normalized_dpr=Fraction(5, 4),
+        visible_time_range=TimeRange(
+            Time.seconds(Fraction(4, 10)),
+            Time.seconds(Fraction(24, 10)),
+        ),
+    )
+
+    def proposal_for(
+        *,
+        runtime_generation: int | None = None,
+    ) -> _TimelineViewportProposal:
+        return _TimelineViewportProposal(
+            payload=payload,
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=(
+                target.runtime_generation
+                if runtime_generation is None
+                else runtime_generation
+            ),
+            base_viewport_revision=0,
+            renderer_epoch=0,
+            render_generation=0,
+        )
+
+    reads: list[int] = []
+    original_coherent = (
+        command_module._WorkspaceCommandProjectionOwner._coherent_workspace
+    )
+
+    def counted_coherent(self):
+        reads.append(1)
+        return original_coherent(self)
+
+    monkeypatch.setattr(
+        command_module._WorkspaceCommandProjectionOwner,
+        "_coherent_workspace",
+        counted_coherent,
+    )
+
+    del reads[:]
+    accepted = router._accept_timeline_viewport_proposal(proposal_for())
+    assert len(reads) == 1
+    assert accepted is not None
+    accepted_target, projection = accepted
+    assert accepted_target == target
+    assert projection.snapshot.tab_id == target.tab_id
+    assert (
+        projection.snapshot.command_revision
+        == target.expected_command_revision
+    )
+    assert projection.interaction.focus_scope is FocusScope.TIMELINE
+
+    del reads[:]
+    assert (
+        router._accept_timeline_viewport_proposal(
+            proposal_for(runtime_generation=target.runtime_generation + 1)
+        )
+        is None
+    )
+    assert len(reads) == 1
+
+    router.update_interaction(target=target, modal_active=True)
+    del reads[:]
+    assert router._accept_timeline_viewport_proposal(proposal_for()) is None
+    assert len(reads) == 1
+    zoom_in = router.snapshot().state_for(CommandId.VIEW_TIMELINE_ZOOM_IN)
+    assert zoom_in.enabled is False
+
+
+def test_timeline_viewport_publish_rejects_change_after_accept(
+    tmp_path: Path,
+) -> None:
+    """An accepted viewport projection is re-confirmed before it publishes.
+
+    The acceptance and the publish are two steps of one event handler, but the
+    viewport must not assume that nothing can happen in between. An
+    interaction or focus revision change, a newer publication of the tab and a
+    real edit all invalidate the accepted projection, after which the proposal
+    publishes nothing and leaves Project, history and dirty untouched. An
+    unchanged state still confirms, and the confirmation itself reads no
+    Project beyond one plain ``Workspace.observe()``.
+    """
+
+    from movix.core import TimeRange
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+        _TimelineViewportProposal,
+    )
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create(router, tmp_path / "viewport-race.movix", "Viewport race")
+    router.update_interaction(
+        target=router.snapshot().current_target,
+        focus_scope=FocusScope.TIMELINE,
+    )
+    payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(3, 2),
+        offset=(Fraction(40, 1), Fraction(12, 1)),
+        logical_viewport_size=(Fraction(720, 1), Fraction(420, 1)),
+        normalized_dpr=Fraction(5, 4),
+        visible_time_range=TimeRange(
+            Time.seconds(Fraction(4, 10)),
+            Time.seconds(Fraction(24, 10)),
+        ),
+    )
+
+    def current_target() -> WorkspaceCommandTarget:
+        target = router.snapshot().current_target
+        assert target is not None
+        return target
+
+    def proposal(target: WorkspaceCommandTarget) -> _TimelineViewportProposal:
+        return _TimelineViewportProposal(
+            payload=payload,
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+            base_viewport_revision=0,
+            renderer_epoch=0,
+            render_generation=0,
+        )
+
+    def accept() -> tuple[WorkspaceCommandTarget, object]:
+        target = current_target()
+        accepted = router._accept_timeline_viewport_proposal(proposal(target))
+        assert accepted is not None
+        return accepted
+
+    def project_fingerprint() -> tuple[object, ...]:
+        state = workspace.observe()
+        tab = next(item for item in state.tabs if item.is_current)
+        session = workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        ).observe()
+        return (
+            state.current_tab_id,
+            session.state.project_revision,
+            session.state.is_dirty,
+            session.editing.history,
+        )
+
+    # Nothing changed between accept and publish: the projection confirms.
+    target, projection = accept()
+    before = project_fingerprint()
+    assert (
+        router._confirm_timeline_viewport_projection(target, projection)
+        is not None
+    )
+    assert project_fingerprint() == before
+
+    # An interaction revision change (a modal opening in the same turn).
+    router.update_interaction(target=target, modal_active=True)
+    assert (
+        router._confirm_timeline_viewport_projection(target, projection) is None
+    )
+    router.update_interaction(target=current_target(), modal_active=False)
+
+    # A newer publication of the same tab, even without a semantic change.
+    router.snapshot()
+    assert (
+        router._confirm_timeline_viewport_projection(target, projection) is None
+    )
+
+    # A real edit between accept and publish.
+    target, projection = accept()
+    edited_at = project_fingerprint()
+    edited = router.dispatch(
+        WorkspaceCommandInvocation(
+            "viewport-race-edit",
+            CommandId.EDIT_ADD_TRACK,
+            router.snapshot().workspace_revision,
+            target=target,
+            payload=AddTrackCommandPayload(kind=TrackKind.MEDIA, name="V3"),
+        )
+    )
+    assert edited.status is CommandResultStatus.EXECUTED
+    after_edit = project_fingerprint()
+    assert after_edit[1] != edited_at[1]
+    assert (
+        router._confirm_timeline_viewport_projection(target, projection) is None
+    )
+    assert project_fingerprint() == after_edit
+
+    # A tab switch: the accepted projection no longer names the current tab.
+    target, projection = accept()
+    _create(router, tmp_path / "viewport-race-b.movix", "Viewport race B")
+    assert (
+        router._confirm_timeline_viewport_projection(target, projection) is None
+    )
+
+
 def test_timeline_viewport_stale_target_has_zero_effect(tmp_path: Path) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
