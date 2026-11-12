@@ -1894,7 +1894,10 @@ class WorkspaceWindow(QMainWindow):
                 ),
             )
             return False
-        self._remember_program_transport_for_source(runtime)
+        observation = self._remember_program_transport_for_source(runtime)
+        runtime.source_runtime.set_record_time(
+            None if observation is None else observation.video_time
+        )
         runtime.source_runtime.load_asset_stream(asset, chosen)
         runtime.workspace_layout.show_source_monitor()
         return True
@@ -1917,27 +1920,33 @@ class WorkspaceWindow(QMainWindow):
 
     def _remember_program_transport_for_source(
         self, runtime: _TabRuntime
-    ) -> None:
+    ) -> object | None:
         """Remember whether Program was playing when Source took over.
 
         Source playback pauses Program through the playback arbiter, so the
         original intent must survive any number of Source asset switches until
         the user returns to Program. It is per-tab, session-only, and never
         changes the Program position or the Project.
+
+        The one accepted Program observation that answers this also carries the
+        record time the Source transfer summary presents (``PM-REQ-050``), so no
+        second Program read is needed; the caller returns it unchanged.
         """
 
-        if runtime.program_play_intent_suspended:
-            return
         preview = runtime.preview_runtime
         if preview is None or preview.is_closed:
             runtime.program_play_intent_suspended = False
-            return
+            return None
         try:
-            runtime.program_play_intent_suspended = bool(
-                preview.observe_preview().requested_playing
-            )
+            observation = preview.observe_preview()
         except RuntimeError:
             runtime.program_play_intent_suspended = False
+            return None
+        if not runtime.program_play_intent_suspended:
+            runtime.program_play_intent_suspended = bool(
+                observation.requested_playing
+            )
+        return observation
 
     def _on_monitor_segment_changed(
         self, runtime: _TabRuntime, segment: str
@@ -11020,6 +11029,12 @@ class WorkspaceWindow(QMainWindow):
             return False
         target, projection, playhead_advanced = advanced
         if playhead_advanced:
+            # The Source transfer summary reads the same accepted position that
+            # just advanced the Timeline playhead (``PM-REQ-050``); a Source
+            # panel that does not exist for this tab costs nothing.
+            source_runtime = runtime.source_runtime
+            if source_runtime is not None:
+                source_runtime.set_record_time(observation.video_time)
             # The canvas object view is instant scoped (Clip activity, Crop and
             # animated Transform), so publishing the envelope for the new
             # Program position also republishes it and reclaims any gesture that

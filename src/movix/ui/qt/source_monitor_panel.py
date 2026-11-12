@@ -89,13 +89,17 @@ class SourceMonitorPanel(QWidget):
     - Media status badge with stable projections for match, unverified, offline,
       changed, unbound, unsupported, binding mismatch, and decode failure.
     - Video stage surface with placeholders for audio-only, source end, and errors.
-    - Media name, presentation timecode readouts and In/Out range duration display.
+    - Media name, presentation timecode readouts and In/Out range duration display,
+      including where the current source position sits relative to the range.
+    - The Program record time a controlled Source -> Timeline transfer consumes.
     - Transport buttons: Play, Pause, Stop (Go to Source Start), Previous Frame,
       Next Frame, Mark In, Mark Out, Clear In, Clear Out, Clear Range.
-    - Frame-step buttons are strictly disabled for audio-only media with clear hint.
+    - Frame-step buttons are strictly disabled for audio-only media and for a
+      source with no presentable frames, each with a clear reason.
     - Play button is strictly disabled for blocked media states (offline, changed, etc.).
     - A visible Retry entry for failed media/decode states only.
-    - Scrub slider for continuous silent scrubbing with range visualization.
+    - Scrub slider for continuous silent scrubbing (the In/Out range itself is
+      reported by the range readout, not painted on the slider).
     - Discrete seek via slider key steps or direct jumps.
     - Uses existing Qt i18n without second translator owners.
     - Adheres to repository Theme boundary; no inline setStyleSheet.
@@ -135,6 +139,7 @@ class SourceMonitorPanel(QWidget):
         self._current_projection: SourceMonitorProjection | None = None
         self._current_frame: Any | None = None
         self._is_scrubbing = False
+        self._record_time: Time | None = None
         self._adapter: SourceMonitorAdapter | None = None
         self._target_buttons: dict[str, QPushButton] = {}
         self._target_option_signature: tuple[object, ...] = ()
@@ -149,6 +154,36 @@ class SourceMonitorPanel(QWidget):
     @property
     def current_frame(self) -> Any | None:
         return self._current_frame
+
+    def set_record_time(self, at: Time | None) -> None:
+        """Show the Program record time a controlled transfer would consume.
+
+        The value is owned by the Program transport; this panel only presents
+        the accepted position that the composition root already routed, so it
+        never becomes a second position truth and never changes Project,
+        history or the Source session range.
+        """
+
+        if at is not None and not isinstance(at, Time):
+            raise TypeError("at must be a Time instance or None")
+        if self._record_time == at:
+            return
+        self._record_time = at
+        self._render_record_time()
+
+    def _render_record_time(self) -> None:
+        projection = self._current_projection
+        if (
+            self._record_time is None
+            or projection is None
+            or projection.is_empty
+        ):
+            self._record_time_label.setVisible(False)
+            return
+        text = self.tr("Record at {0}").format(_format_time(self._record_time))
+        if self._record_time_label.text() != text:
+            self._record_time_label.setText(text)
+        self._record_time_label.setVisible(True)
 
     def _setup_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -220,6 +255,22 @@ class SourceMonitorPanel(QWidget):
         )
         self._audio_hint_label.setVisible(False)
         header_layout.addWidget(self._audio_hint_label, 2, 0, 1, 4)
+
+        # The Program record time a controlled Source -> Timeline transfer
+        # consumes (PM-REQ-050). It is a readout of the Program owner's
+        # accepted position, never a second transport truth: the composition
+        # root pushes it from the same accepted observation that advances the
+        # Timeline playhead, and no Source action changes it.
+        self._record_time_label = QLabel(self)
+        self._record_time_label.setObjectName("movix-source-record-time")
+        self._record_time_label.setAccessibleName(
+            self.tr("Program record time")
+        )
+        self._record_time_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._record_time_label.setVisible(False)
+        header_layout.addWidget(self._record_time_label, 3, 0, 1, 4)
 
         root_layout.addLayout(header_layout)
 
@@ -752,7 +803,10 @@ class SourceMonitorPanel(QWidget):
             )
         )
 
-        # Audio-only and frame-stepping restrictions
+        # Audio-only and frame-stepping restrictions. ``can_step`` is the
+        # coordinator's own verdict (a video Stream with resolved presentation
+        # frames), so a source without presentable frames disables the same two
+        # controls instead of offering a step that would be refused.
         if projection.is_audio_only:
             self._audio_hint_label.setText(
                 self.tr("Audio-only media; frame stepping is disabled.")
@@ -768,14 +822,19 @@ class SourceMonitorPanel(QWidget):
             )
         else:
             self._audio_hint_label.setVisible(False)
-            self._prev_frame_button.setEnabled(True)
-            self._next_frame_button.setEnabled(True)
-            self._prev_frame_button.setToolTip(
-                self.tr("Previous presentation frame")
-            )
-            self._next_frame_button.setToolTip(
-                self.tr("Next presentation frame")
-            )
+            self._prev_frame_button.setEnabled(projection.can_step)
+            self._next_frame_button.setEnabled(projection.can_step)
+            if projection.can_step:
+                previous_tip = self.tr("Previous presentation frame")
+                next_tip = self.tr("Next presentation frame")
+            else:
+                no_frames = self.tr(
+                    "This source has no presentable frames to step through"
+                )
+                previous_tip = no_frames
+                next_tip = no_frames
+            self._prev_frame_button.setToolTip(previous_tip)
+            self._next_frame_button.setToolTip(next_tip)
 
         # Status feedback / Range rejection hint plus the persistent
         # restricted-source color warning.
@@ -833,7 +892,8 @@ class SourceMonitorPanel(QWidget):
         tc_text = f"{_format_time(projection.position)} / {_format_time(projection.duration)}"
         self._timecode_label.setText(tc_text)
 
-        # Range In/Out readouts
+        # Range In/Out readouts, including where the current source position
+        # sits relative to the marked range (PM-REQ-042).
         if has_active_range and projection.source_range is not None:
             rng = projection.source_range
             in_str = _format_time(rng.in_time) if rng.in_time is not None else "--"
@@ -841,7 +901,15 @@ class SourceMonitorPanel(QWidget):
             dur_str = _format_time(rng.duration) if rng.duration is not None else "--"
             in_lbl = self.tr("In")
             out_lbl = self.tr("Out")
-            self._range_label.setText(f"{in_lbl}: {in_str}  {out_lbl}: {out_str}  ({dur_str})")
+            relation = (
+                self.tr("Position in range")
+                if rng.contains(projection.position)
+                else self.tr("Position outside range")
+            )
+            bounds = (
+                f"{in_lbl}: {in_str}  {out_lbl}: {out_str}  ({dur_str})"
+            )
+            self._range_label.setText(f"{bounds} · {relation}")
         else:
             self._range_label.setText(self.tr("Range: Unset"))
 
@@ -860,7 +928,8 @@ class SourceMonitorPanel(QWidget):
         # Central stage content
         self._update_stage_content(projection)
 
-        # Source patch / track target section
+        # Program record time readout and Source patch / track target section
+        self._render_record_time()
         self._update_patch_section(projection.target_patch)
 
     def _on_target_combo_changed(self, component: str, index: int) -> None:
@@ -1249,6 +1318,7 @@ class SourceMonitorPanel(QWidget):
 
         self._hint_label.setVisible(False)
         self._audio_hint_label.setVisible(False)
+        self._record_time_label.setVisible(False)
         self._timecode_label.setText("--:--:--.--- / --:--:--.---")
         self._range_label.setText(self.tr("Range: Unset"))
 

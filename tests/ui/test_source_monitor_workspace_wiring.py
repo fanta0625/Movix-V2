@@ -641,6 +641,10 @@ def _current_session(window: WorkspaceWindow):
     )
 
 
+def _clip_count(timeline: object) -> int:
+    return sum(len(track.items) for track in timeline.tracks)
+
+
 def test_source_monitor_names_the_asset_and_limits_audio_only_media(
     qapp: QApplication, tmp_path: Path
 ) -> None:
@@ -1054,3 +1058,180 @@ def test_activating_a_vanished_media_card_reports_the_refusal(
 
     window.close()
     driver.process_events()
+
+
+def test_source_transfer_summary_presents_the_program_record_time(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """PM-REQ-050: the transfer summary names the Program record time.
+
+    The readout is presented by the Source panel but owned by the Program
+    transport: it follows the accepted Program position and never changes the
+    Project, the history or the Source session range.
+    """
+
+    from PySide6.QtWidgets import QLabel
+
+    _copy_fixture("preview_25fps.mp4", tmp_path)
+    project_file = _copy_fixture("preview_project.movix.json", tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.source_runtime is not None
+    session_owner = _current_session(window)
+    revision_before = session_owner.observe().state.project_revision
+
+    preview = driver.preview()
+    driver.wait_for(
+        lambda: getattr(preview.root, "_edit_rate", None) is not None,
+        description="Program Monitor edit rate to become ready",
+        timeout_ms=10_000,
+    )
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+    source = driver.source_monitor()
+
+    label = runtime.source_runtime.panel.findChild(
+        QLabel, "movix-source-record-time"
+    )
+    assert label is not None
+    driver.wait_for(
+        label.isVisible,
+        description="Source transfer summary to present the record time",
+        observe=label.text,
+        timeout_ms=10_000,
+    )
+
+    # A Program seek moves the record readout to the new accepted position.
+    preview.seek_to_time(Time(1, 1))
+    driver.process_events()
+    driver.wait_for(
+        lambda: "00:01.000" in label.text(),
+        description="Source record readout to follow the Program position",
+        observe=label.text,
+        timeout_ms=10_000,
+    )
+    assert "Record at" in label.text()
+
+    # The readout is presentation only: no Project mutation is implied.
+    after = session_owner.observe()
+    assert after.state.is_dirty is False
+    assert after.state.project_revision == revision_before
+    # The Source session range is untouched by the Program seek.
+    assert source.source_range() is None or source.source_range().is_set is False
+
+    window.close()
+    driver.process_events()
+
+
+def test_source_range_stays_session_only_across_save_and_reopen(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """PM-REQ-049: In/Out is per-tab session state, not Project content."""
+
+    from movix.core import Project
+
+    project_file = _prepare_single_stream_project(tmp_path)
+    window, driver = _open_project(qapp, project_file)
+
+    session_owner = _current_session(window)
+    before = session_owner.observe()
+    assert before.project is not None
+    revision_before = before.state.project_revision
+    history_before = before.editing.history.entry_count
+    clips_before = _clip_count(before.project.timeline)
+    clip_ids_before = {
+        clip.id
+        for track in before.project.timeline.tracks
+        for clip in track.items
+    }
+
+    timeline = driver.timeline()
+    cards_before = len(timeline.rendered_card_keys())
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+    source = driver.source_monitor()
+    source.wait_for_media_settled()
+    driver.wait_for(
+        source.patch_is_ready,
+        description="Source patch to become ready",
+        timeout_ms=10_000,
+    )
+
+    # A Source In/Out mark never dirties the Project or advances history.
+    source.mark_in()
+    source.step_next_frame()
+    source.step_next_frame()
+    source.mark_out()
+    driver.process_events()
+    marked = source.source_range()
+    assert marked is not None and marked.is_set is True
+    after_marks = session_owner.observe()
+    assert after_marks.state.is_dirty is False
+    assert after_marks.state.project_revision == revision_before
+    assert after_marks.editing.history.entry_count == history_before
+
+    # Exactly one controlled Append consumes that range as one transaction.
+    source.wait_for(
+        source.can_append,
+        description="Append to become available",
+        timeout_ms=10_000,
+    )
+    source.click_append()
+    driver.wait_for(
+        lambda: len(timeline.rendered_card_keys()) == cards_before + 1,
+        description="Append to commit one Timeline card",
+        timeout_ms=20_000,
+    )
+    driver.process_events()
+    committed = session_owner.observe()
+    assert committed.editing.history.entry_count == history_before + 1
+    assert committed.state.is_dirty is True
+    assert committed.project is not None
+    assert _clip_count(committed.project.timeline) == clips_before + 1
+
+    driver.save_current_project()
+    driver.wait_for(
+        lambda: session_owner.observe().state.is_dirty is False,
+        description="Save to publish the appended Clip",
+        timeout_ms=20_000,
+    )
+
+    reopened = Project.load_json(project_file)
+    assert _clip_count(reopened.timeline) == clips_before + 1
+    appended = next(
+        clip
+        for track in reopened.timeline.tracks
+        for clip in track.items
+        if clip.id not in clip_ids_before
+    )
+    # The Clip owns the consumed source window; the Source Monitor session mark
+    # itself has no persisted representation at all.
+    consumed = appended.primary_element.source_range
+    assert consumed.start == marked.in_time
+    assert consumed.duration == marked.duration
+    assert "source_range_session" not in project_file.read_text(encoding="utf-8")
+
+    # A reopened tab therefore starts with an unset Source range even though the
+    # Asset still has one Asset + Stream identity.
+    _dispose_dirty_window(window, qapp)
+    reopened_window, reopened_driver = _open_project(qapp, project_file)
+    reopened_media = reopened_driver.media_panel()
+    reopened_media.double_click_asset(asset_id)
+    reopened_driver.process_events()
+    reopened_source = reopened_driver.source_monitor()
+    reopened_source.wait_for_media_settled()
+    assert (
+        reopened_source.source_range() is None
+        or reopened_source.source_range().is_set is False
+    )
+    assert _current_session(reopened_window).observe().state.is_dirty is False
+
+    reopened_window.close()
+    reopened_driver.process_events()

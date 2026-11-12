@@ -2455,6 +2455,19 @@ class _WorkspaceSourceRuntime(QObject):
             self._panel.set_insert_pending(False)
             self._panel.set_overwrite_pending(False)
 
+    def set_record_time(self, at: Time | None) -> None:
+        """Project the Program record time into this tab's Source panel.
+
+        The value is read-only presentation of the Program owner's accepted
+        position (``PM-REQ-050``): the Source runtime never stores it as
+        transport state, never writes it to Project/history and never uses it
+        to resolve a placement, which keeps the placement owner's frozen
+        record time authoritative at dispatch.
+        """
+        if self._closed or self._panel is None:
+            return
+        self._panel.set_record_time(at)
+
     def retry_source_media(self) -> None:
         """Retry a failed Source media or decode state.
 

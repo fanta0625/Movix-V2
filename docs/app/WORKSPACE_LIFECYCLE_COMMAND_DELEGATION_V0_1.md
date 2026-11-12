@@ -3390,6 +3390,53 @@ SourceMonitorPanel intent -> SourceMonitorAdapter（timer/pump/投影）
 - **非目标**：波形/频谱/独立混音台/效果/变速试听、Source 专属安全区、Program 音频时钟/水位/同步阈值/代理策略、Project schema/history/dirty/revision/Recovery/Export 语义均不变。
 - **验证**：`tests/app/test_source_playback.py`（设备时钟推进、pause/seek/Stop/EOS 释放、旧 generation/epoch/request 拒绝、短音轨静音、时钟回退钳制、stall 与失败重试）；复审返修另覆盖：`output_spec`/`reset` 失败后端口被关闭且重复 Retry 每尝试恰好一个已关闭端口、整窗覆盖校验（完整/短/超长/偏移/断裂/payload/身份，拒绝前零写入）、时钟 200→100→200→250 ms 不重复累计与显式 discontinuity 重锚；`tests/ui/test_source_monitor_audio_semantic.py`（真实 Workspace 控件 + 可观测 sink：视频音轨与纯音频 PCM、暂停停止消费/恢复继续、scrub seek 后旧会话关闭与新位置样本、Stop 后回起点与无残留、Source/Program 互斥、切标签/关标签释放、设备与解码失败的可见 Retry、重复失败开设备的资源释放、真实共享解码 backend 的出音）；`tests/ui/test_source_monitor_adapter.py`、`tests/ui/test_source_monitor_panel.py`、`tests/ui/test_qt_ui_text_consistency.py`（投影与 zh_CN 文案）。自动 sink/PCM 证据与物理声音证据分开报告，物理音箱仍 `DEFERRED`。
 
+### 28.22 Source Monitor 产品工作流闭环（2026-11-12）
+
+本增量只收口既有 Source owner 内的产品可观察行为，不新增第二源预览路径、第二播放
+coordinator、第二音频设备 owner 或独立 transport 真相。§28.20/§28.21 的
+`SourcePlaybackCoordinator`、`SourceRangeSession`、`TargetPatchSession`、唯一
+`PlaybackExclusionArbiter`、唯一 `QtAudioDeviceAdapter` 与
+`Append/Insert/Overwrite` admission/transaction 路径全部沿用。
+
+- **审计结论**：正式布局与状态投影、素材名称/时长、Play/Pause/Stop/seek/逐帧、
+  Mark In/Out、Clear In/Out/Range、Append/Insert/Overwrite、可见 Retry、返回 Program
+  的播放意图恢复、Source/Program 互斥、切标签/换素材/关标签释放与 stale 隔离在
+  §28.20/§28.21 已接线并有回归；本增量只补以下确实缺失或已实现未接线的三项。
+- **位置与范围关系（`PM-REQ-042`）**：`SourceMonitorPanel` 的范围读数在 In、Out 与
+  范围时长之外持续给出当前位置与该范围的关系（`Position in range` /
+  `Position outside range`），判据是既有 `SourceRange.contains`（`[In, Out)`）与同一
+  投影里的 `position`，不新增第二 range、第二 position 或任何持久字段；无范围时仍显示
+  `Range: Unset`。关系只改文案，不触发 seek、不改 `source_range`、不写
+  Project/history/dirty/revision。
+- **Program 记录时间（`PM-REQ-050`）**：Source 面板新增记录时间读数
+  （`movix-source-record-time`，`Record at {0}`），由 composition root 在
+  `_route_preview_playhead` 已经接受的同一 Program 位置上推给
+  `_WorkspaceSourceRuntime.set_record_time`，打开 Source 时复用
+  `_remember_program_transport_for_source` 的同一观察。它只是 Program owner 接受结果的
+  只读投影：不新增 Program 读取、不存 transport 状态、不参与 placement 解析（派发时
+  admission token 冻结的 record time 仍是唯一依据），也不写
+  Project/history/dirty/revision；被门控（modal/IME/Timeline 手势）的接受位置与
+  Timeline 播放头一样在门解除后补投。
+- **逐帧可用性接线**：面板的 Previous/Next Frame 由 coordinator 自己的
+  `can_step`（非 audio-only 且有已解析 presentation 帧）决定可用性并给出
+  `This source has no presentable frames to step through`，不再只按 `is_audio_only`
+  推断，因此“无画面的源”不再显示一个必然被 adapter 拒绝的入口。
+- **零副作用的会话状态**：Mark In/Out 与 Clear 仍是 `SourceRangeSession` 的 session-only
+  状态；Save/Reopen 只持久 Clip 自己消费的 `source_range`，重开标签的 Source Monitor
+  从无范围开始（新增回归固定该行为）。
+- **验证**：`tests/ui/test_source_monitor_panel.py`（位置/范围关系、`can_step` 接线、
+  记录时间读数与空态隐藏、zh_CN 四条新文案）、
+  `tests/ui/test_source_monitor_workspace_wiring.py`（记录时间跟随真实 Program seek 且
+  Project/revision/range 不变、Mark→Append→Save→Reopen 的 session-only 范围与恰好一次
+  history/一次事务）、`tests/app/test_source_playback.py`、`tests/app/test_source_range.py`、
+  `tests/ui/test_source_monitor_adapter.py`、`tests/ui/test_source_monitor_audio_semantic.py`、
+  四个 `test_qt_source_*` 放置/三点-四点回归、`tests/ui/test_qt_ui_text_consistency.py`
+  与 `tests/ui/test_qt_translation.py`（catalogue 全新文案与 `.qm` 重建 2379 条 0
+  unfinished）。正式 Windows 物理 console 的鼠标/hover/焦点、native 弹层、DPI 与真实
+  声音体验仍是 `DEFERRED`；本轮按用户既有授权以真实 Workspace 语义 Driver 与
+  `QT_QPA_PLATFORM=windows` 真实窗口回归代替观察，证据与未覆盖项见
+  [验收记录](../../tests/manual_smoke/2026-11-12-source-monitor-closure.md)。
+
 ## 29. 复合 Clip / Element 的命令、放置计划与分离菜单（`OPEN-087`，技术契约已收口）
 
 本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md) 与 [Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) 收口为 `movix.app` 的意图解析、放置计划与命令语义。状态：**设计草稿；技术契约收口未成立（2026-09-19 复审）**。多视频 Element 合法性见 [Core §15.11 待决项 P1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)；字幕能力边界见 [Program §27.4](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。Rendering/命中/菜单投影见 [Timeline Rendering Architecture §12](../architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)。

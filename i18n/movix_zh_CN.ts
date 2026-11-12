@@ -2820,6 +2820,11 @@ Replace this exact file?
         <source>Overwrite into Timeline</source>
         <translation>覆盖到时间线</translation>
     </message>
+    <message><source>Program record time</source><translation>节目记录时间</translation></message>
+    <message><source>Record at {0}</source><translation>记录点 {0}</translation></message>
+    <message><source>Position in range</source><translation>当前位置在范围内</translation></message>
+    <message><source>Position outside range</source><translation>当前位置在范围外</translation></message>
+    <message><source>This source has no presentable frames to step through</source><translation>该源没有可逐帧浏览的画面帧</translation></message>
 </context>
  <context>
     <name>ReferencePreviewPanel</name>

@@ -717,6 +717,19 @@ def test_source_monitor_panel_zh_cn_translation(qapp: QApplication) -> None:
         # Range label must use translated Chinese tokens
         assert "入点" in driver.range_display_text()
         assert "出点" in driver.range_display_text()
+        # Marking Out leaves the position on the exclusive bound, so the readout
+        # says the position is outside the range; an inner position says inside.
+        assert "当前位置在范围外" in driver.range_display_text()
+        adapter.seek(Time(4, 1))
+        driver.process_events()
+        assert "当前位置在范围内" in driver.range_display_text()
+
+        # The Program record readout is presented through the same catalogue.
+        panel.set_record_time(Time(1, 1))
+        driver.process_events()
+        assert "记录点 00:01.000" in panel.findChild(
+            QLabel, "movix-source-record-time"
+        ).text()
 
         # Attempt invalid Mark In at 8s (rejection feedback)
         adapter.seek(Time(8, 1))
@@ -921,6 +934,142 @@ def test_source_monitor_panel_survives_the_documented_minimum_width(
         <= _WorkspaceLayout._PROGRAM_MINIMUM_WIDTH
     )
     assert panel.minimumSizeHint().width() <= _WorkspaceLayout._PROGRAM_MINIMUM_WIDTH
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()
+
+
+def test_source_monitor_panel_keeps_the_position_range_relation_visible(
+    qapp: QApplication,
+) -> None:
+    """PM-REQ-042: the range readout names where the position sits."""
+
+    panel = SourceMonitorPanel()
+    panel.resize(420, 320)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+
+    nav = _video_navigator(duration=Time(10, 1))
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+        clock=FakePlaybackClock(Time.zero()),
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+    panel.attach_adapter(adapter)
+    driver.process_events()
+
+    adapter.seek(Time(2, 1))
+    driver.mark_in()
+    adapter.seek(Time(4, 1))
+    driver.mark_out()
+    driver.process_events()
+
+    # Marking Out leaves the position exactly on the exclusive Out bound.
+    assert "Position outside range" in driver.range_display_text()
+    assert driver.source_range().is_set is True
+
+    # An inner position reports itself as inside without changing the range.
+    adapter.seek(Time(3, 1))
+    driver.process_events()
+    assert "Position in range" in driver.range_display_text()
+    assert driver.source_range().in_time == Time(2, 1)
+    assert driver.source_range().out_time == Time(4, 1)
+
+    # Stepping past the Out bound keeps the range and reports the relation.
+    adapter.seek(Time(9, 1))
+    driver.process_events()
+    assert "Position outside range" in driver.range_display_text()
+
+    # Clearing the range removes the relation entirely.
+    driver.clear_range()
+    driver.process_events()
+    assert "Range: Unset" in driver.range_display_text()
+    assert "Position" not in driver.range_display_text()
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()
+
+
+def test_source_monitor_panel_step_buttons_follow_the_frames_verdict(
+    qapp: QApplication,
+) -> None:
+    """A video source without presentable frames offers no frame stepping."""
+
+    panel = SourceMonitorPanel()
+    panel.resize(400, 300)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+
+    nav = SourcePtsNavigator(
+        presentation_offset=Time.zero(),
+        duration=Time(2, 1),
+        frame_times=(),
+        is_audio_only=False,
+    )
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+    panel.attach_adapter(adapter)
+    driver.process_events()
+
+    assert driver.is_audio_only() is False
+    assert driver.can_step() is False
+    assert driver._button("movix-source-prev-frame").isEnabled() is False
+    assert driver._button("movix-source-next-frame").isEnabled() is False
+    assert "no presentable frames" in driver._button(
+        "movix-source-next-frame"
+    ).toolTip()
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()
+
+
+def test_source_monitor_panel_presents_the_program_record_time(
+    qapp: QApplication,
+) -> None:
+    """PM-REQ-050: the transfer summary names the Program record time."""
+
+    panel = SourceMonitorPanel()
+    panel.resize(420, 320)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+
+    nav = _video_navigator(duration=Time(10, 1))
+    coord = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=nav,
+        clock=FakePlaybackClock(Time.zero()),
+    )
+    adapter = SourceMonitorAdapter(coordinator=coord)
+    panel.attach_adapter(adapter)
+    driver.process_events()
+
+    label = panel.findChild(QLabel, "movix-source-record-time")
+    # Nothing to transfer yet: the readout stays out of the way.
+    assert label.isVisible() is False
+
+    panel.set_record_time(Time(3, 1))
+    driver.process_events()
+    assert label.isVisible() is True
+    assert label.text() == "Record at 00:03.000"
+
+    panel.set_record_time(Time(7, 1))
+    driver.process_events()
+    assert label.text() == "Record at 00:07.000"
+
+    # Unloading the source hides the readout again.
+    adapter.unload_source()
+    driver.process_events()
+    assert label.isVisible() is False
 
     panel.detach_adapter()
     adapter.close()
