@@ -74,7 +74,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [PROJECT_JSON_V0_14.md](formats/PROJECT_JSON_V0_14.md) | Historical / Superseded：v0.14 = v0.13 + Clip-owned `lut`（受控创意 3D LUT）；由 v0.15 取代 |
 | [PROJECT_JSON_V0_13.md](formats/PROJECT_JSON_V0_13.md) | Historical / Superseded：v0.13 = v0.12 + Clip-owned `time_map`（恒定正向变速与定格帧）；由 v0.14 取代 |
 | [PROJECT_JSON_V0_12.md](formats/PROJECT_JSON_V0_12.md) | Historical / Superseded：v0.12 = v0.11 + `tracks[].graphics`（Title/Lower Third/Graphic 对象、样式、背景与 Fade）；由 v0.13 取代 |
-| [PROJECT_JSON_V0_11.md](formats/PROJECT_JSON_V0_11.md) | Historical / Superseded：v0.11 Caption Track（`kind: "caption"` + `caption` payload + `main_caption_track_id`）；由 v0.12 取代，当前 reader 拒绝 | 当前唯一 Project JSON：v0.11 Caption Track（`kind: "caption"` + `caption` payload + `sequence.main_caption_track_id`），删除 SUBTITLE 轨/元素；无历史 reader |
+| [PROJECT_JSON_V0_11.md](formats/PROJECT_JSON_V0_11.md) | Historical / Superseded：v0.11 Caption Track（`kind: "caption"` + `caption` payload + `main_caption_track_id`），删除 SUBTITLE 轨/元素；由 v0.12 取代，当前 reader 结构化拒绝 |
 | [PROJECT_JSON_V0_10.md](formats/PROJECT_JSON_V0_10.md) | Historical / Superseded：v0.10 颜色 schema，由 v0.11 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_9.md](formats/PROJECT_JSON_V0_9.md) | Historical / Superseded：v0.9 compositing/effect/transition schema，由 v0.10 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_8.md](formats/PROJECT_JSON_V0_8.md) | Historical / Superseded：v0.8 compositing/transition schema，由 v0.9 取代，当前 reader 拒绝 |
@@ -185,6 +185,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 | 文档 | 用途 |
 | --- | --- |
+| [2026-11-13 基础手动闭环验收快照](../tests/manual_smoke/2026-11-13-manual-editing-baseline.md) | 基线 `42ef68a` 上的领域聚焦验收快照：正式入口 New→导入→落轨→编辑→Preview→Undo/Redo→Save→Reopen→真实 Export 链路、各领域批量结果、能力验收表、F1–F5 发现、未决项与环境 `DEFERRED` 清单；明确不代表全量通过 |
 | [2026-10-21 Clip 复制 / 粘贴 / 副本](../tests/manual_smoke/2026-10-21-clip-copy-paste.md) | Timeline Clip Copy / Paste / Duplicate 的自动证据范围（Core/editing/Router/真实 Workspace/真实 Export/i18n）、未覆盖边界与正式入口人工验收清单 |
 | [2026-10-29 Lottie 渲染选型](../tests/manual_smoke/2026-10-29-lottie-renderer-selection.md) | 动态贴纸受控渲染接口选型的实测证据：当前 Git 版 `dotlottie-rs` 的版本/构建/接口复核、与生产 `thorvg-sys` 路线的同条件逐字节比较、引擎静默忽略特性的更正、并发崩溃矩阵、受控边界（`file-io` 可关断性）与未覆盖边界 |
 | [2026-11-12 Program timecode 读数与位置输入](../tests/manual_smoke/2026-11-12-source-monitor-timecode.md) | `PM-REQ-051`/`052`/`054`/`055`/`057`/`058` 的自动证据范围（唯一 timecode owner 的纯值、真实 Program Monitor 控件、真实 Workspace 语义 Driver、Source 记录时间与 source 读数边界、i18n）、媒体内嵌 timecode 与 drop-frame 的未实现边界，以及物理窗口 `DEFERRED` 复验清单 |

@@ -1420,8 +1420,17 @@ def test_semantic_magnetic_cross_track_escape_cancel_has_no_side_effect(
         )
         timeline.cancel_drag_with_escape()
         assert timeline.root.has_active_drag is False
-        # ...and Escape restores the card without touching the Project.
-        assert _card_x(timeline, pushed_key) == pytest.approx(pushed_before)
+        # ...and Escape restores the card without touching the Project. The
+        # give-way preview is presentation-only state that is dropped on the
+        # next projection publish, not inside the Escape handler, so the final
+        # geometry is observed with the same bounded wait the other give-way
+        # assertions use instead of reading a mid-animation value.
+        _wait_for_card_x(
+            workspace, timeline, pushed_key, pushed_before
+        )
+        assert _card_x(timeline, pushed_key) == pytest.approx(
+            pushed_before, abs=1e-6
+        )
         assert session.observe().editing.history.entry_count == entry_count
         assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(7)

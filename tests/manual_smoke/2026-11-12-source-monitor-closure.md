@@ -52,6 +52,24 @@ python -m pytest <files> --basetemp=tests/.tmp/source-monitor-closure/pytest<N> 
 2. `tests/ui/test_qt_monitor_draft_continuous.py::test_continuous_audio_level_drag_feeds_the_shared_mix`
    —— 连续音量拖动只产生 2 个与草稿逐值匹配的共享 mix 请求（断言要求 ≥3）。
 
+**2026-11-13 勘误（归因与处理，保留上方原始数字与本轮结论）**：第 1 条的
+“让位预演未被还原”表述不准确。让位预演是 presentation-only 状态，在 Escape 处理器内
+只清 Python 侧候选，QML 的 `cardMovePreview` 要到下一次投影发布才清空（
+`src/movix/ui/qt/_timeline_quick_adapter.py` 的非媒体路径只有投影发布这一处清空，
+`_publish_card_move_preview` 只由媒体拖放路径调用）。同机探针实测：Escape 后同步读到
+`618.7`（160 ms 让位动画中途），再驱动一个事件循环 turn 即 `{}` 且 `x == 700.0` 精确还原、
+Project/history/dirty 均未变，三次重复的恢复延迟为 28.0–35.7 ms；即真实缺陷是
+“同步断言早于异步投影最终恢复”，而非产品不还原。该断言已改用本文件已有的有界等待
+（`_wait_for_card_x`）并保留最终精确复位与零副作用断言。这不排除交互层的其它问题，
+只说明本条不是“预演不还原”的产品缺陷。第 2 条经由解码端口（`AudioDecoderPort`）逐请求观测确认：
+每个新填充的音频段携带的都是填充时刻的草稿增益（9/9 逐值相等），因此同样是测试采样方式
+而非产品缺陷；该用现已改为在解码端口冻结按住期间的请求，对窗口内每个请求逐一断言
+（无草稿请求按契约等于已接受电平，≥3 请求 / ≥3 不同草稿值 / 相邻 ID 严格递增）。“持续拖动
+期间仍在更新”另改由 owner 入口 `AVPreviewCoordinator.set_monitor_draft` 的草稿接受事件
+（时刻 + 增量）断言：旧 `last-change → 测试观测` 时间差门槛被删除而不是放宽，且不施加任何
+墙钟时限，因此不构成产品时序或性能结论。详见
+[2026-11-13 基础手动闭环验收快照](2026-11-13-manual-editing-baseline.md) §4 F3、§5.2、§5.3。
+
 `git diff --check` 通过。
 
 新增/扩展的针对性断言：
