@@ -506,3 +506,58 @@ def test_detach_is_not_available_for_a_single_element_clip(tmp_path: Path) -> No
     command = router.snapshot().state_for(CommandId.EDIT_DETACH)
     assert command.enabled is False
     assert command.reason_code is CommandReasonCode.NOT_DETACHABLE
+
+
+def test_router_detach_all_undo_redo_is_exactly_reversible(
+    tmp_path: Path,
+) -> None:
+    """Detach All restores one composite Clip and replays the same identities.
+
+    One transaction, one history entry, one revision: Undo restores the original
+    Clip, its Element order/primary, the Track set and order and the main Media
+    identity value for value, and Redo replays the same result identities.
+    """
+
+    from movix.core import create_project_semantic_snapshot
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    target = _open(
+        router, _project(elements=("video", "audio")), tmp_path / "exact.movix"
+    )
+    session = _session(workspace, target)
+    before_state = session.observe()
+    before = create_project_semantic_snapshot(before_state.project)
+
+    result = _detach(router)
+    assert result.status is CommandResultStatus.EXECUTED
+    detached_state = session.observe()
+    detached = create_project_semantic_snapshot(detached_state.project)
+    assert detached_state.editing.history.entry_count == 1
+    assert detached_state.editing.history.cursor == 1
+    assert detached_state.state.project_revision == (
+        before_state.state.project_revision + 1
+    )
+
+    def dispatch(command_id: CommandId):
+        return router.dispatch(
+            WorkspaceCommandInvocation(
+                f"{command_id.value}-{uuid4().hex}",
+                command_id,
+                router.snapshot().workspace_revision,
+                target=router.snapshot().current_target,
+            )
+        )
+
+    assert dispatch(CommandId.EDIT_UNDO).status is CommandResultStatus.EXECUTED
+    undone_state = session.observe()
+    assert create_project_semantic_snapshot(undone_state.project) == before
+    assert undone_state.project.sequence.main_media_track_id == "track-1"
+    assert undone_state.editing.history.entry_count == 1
+    assert undone_state.editing.history.cursor == 0
+
+    assert dispatch(CommandId.EDIT_REDO).status is CommandResultStatus.EXECUTED
+    redone_state = session.observe()
+    assert create_project_semantic_snapshot(redone_state.project) == detached
+    assert redone_state.editing.history.entry_count == 1
+    assert redone_state.editing.history.cursor == 1

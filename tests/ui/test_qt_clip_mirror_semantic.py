@@ -126,7 +126,7 @@ def test_locked_track_disables_mirror_and_keeps_the_project(
             window, qt_application, path
         )
         baseline = session.observe()
-        timeline.toggle_track_lock(1)
+        timeline.toggle_track_lock(timeline.track_index("track-v2"))
         workspace.wait_for(
             lambda: (
                 session.observe().project.timeline.get_track("track-v2").locked

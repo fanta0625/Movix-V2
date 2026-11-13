@@ -4168,6 +4168,37 @@ class _WorkspaceCommandProjectionOwner:
             projection = projections.get(tab_id)
             return None if projection is None else projection.snapshot
 
+    def live_selection(
+        self,
+        *,
+        tab_id: EntityId,
+        session_id: EntityId,
+        runtime_id: EntityId,
+        runtime_generation: int,
+    ) -> SelectionSummary | None:
+        """Return one live tab's selection without rebuilding command states.
+
+        A committed Project edit only needs the exact ``SelectionSummary`` that
+        is still published for the tab; recomputing the whole command matrix for
+        that read would evaluate every command twice per edit. Identity checks
+        stay the same as :meth:`snapshot_for`, so a retired or replaced tab never
+        answers with another tab's selection.
+        """
+
+        with self._lock:
+            state = self._workspace.observe()
+            self._drop_retired({tab.tab_id for tab in state.tabs})
+            tab = next((item for item in state.tabs if item.tab_id == tab_id), None)
+            if (
+                tab is None
+                or tab.session_id != session_id
+                or tab.runtime_id != runtime_id
+                or tab.runtime_generation != runtime_generation
+            ):
+                return None
+            record = self._interactions.get(tab_id)
+            return None if record is None else record.context.selection
+
     def tab_projection(self, target: WorkspaceCommandTarget) -> _TabProjection | None:
         with self._lock:
             state, projections = self._coherent_workspace()
@@ -5944,15 +5975,6 @@ class WorkspaceCommandRouter:
                 if invocation.command_id is CommandId.EDIT_UNDO
                 else editing.redo(expected=expected)
             )
-            if edit_result.status is ProjectEditStatus.COMMITTED:
-                # A history operation can change the Clip set under the current
-                # selection, so the interaction owner (not the render layer)
-                # must normalize it against the resulting Project before the
-                # result is published.
-                self._normalize_interaction_selection(
-                    origin,
-                    b_projection.interaction.selection,
-                )
             return self._project_edit_result(origin, edit_result)
         if invocation.command_id is CommandId.MEDIA_IMPORT:
             if b_projection is None or origin.target is None:
@@ -7759,18 +7781,44 @@ class WorkspaceCommandRouter:
             primary_clip_id=commit.primary_clip_id,
         )
 
+    def _normalize_interaction_selection_for(
+        self,
+        origin: WorkspaceCommandOrigin,
+    ) -> None:
+        """Normalize the live selection against the accepted Project once.
+
+        Only the tabs' published selection is read, so a committed edit does not
+        rebuild the command matrix just to drop a stale Clip identity.
+        """
+
+        target = origin.target
+        if target is None:
+            return
+        try:
+            selection = self._projection.live_selection(
+                tab_id=target.tab_id,
+                session_id=target.session_id,
+                runtime_id=target.runtime_id,
+                runtime_generation=target.runtime_generation,
+            )
+        except RuntimeError:
+            return
+        if selection is None:
+            return
+        self._normalize_interaction_selection(origin, selection)
+
     def _normalize_interaction_selection(
         self,
         origin: WorkspaceCommandOrigin,
         current: SelectionSummary | None,
     ) -> None:
-        """Collapse linked members onto their Video primary in the owner.
+        """Drop selection ids the accepted Project no longer contains.
 
-        TE-REQ-026: while a pair is linked the selection is the whole composite
-        card and its Video member is the primary; an Audio companion must never
-        survive as a hidden primary. This runs after a history operation that can
-        restore a link, so the Router (not the render layer) owns the
-        normalization while other still-valid multi-select members are kept.
+        TE-REQ-026 / `TE-REQ-051`: the selection must always name Clips of the
+        accepted Project, so an edit that removes or replaces identity (Delete,
+        Overwrite, Detach, Paste, Split, Undo/Redo) is followed by a prune in the
+        Router owner. Still-valid multi-select members and their primary are
+        kept; the render layer never keeps a second copy of this rule.
         """
         if current is None:
             return
@@ -7790,17 +7838,30 @@ class WorkspaceCommandRouter:
             and primary_clip_id == current.primary_clip_id
         ):
             return
-        self._projection.update_interaction(
-            target=origin.target,
-            selected_clip_ids=selected_clip_ids,
-            primary_clip_id=primary_clip_id,
-        )
+        try:
+            self._projection.update_interaction(
+                target=origin.target,
+                selected_clip_ids=selected_clip_ids,
+                primary_clip_id=primary_clip_id,
+            )
+        except (RuntimeError, ValueError):
+            # A tab that went stale between the commit and this prune keeps its
+            # published selection; the next interaction publication rebuilds it.
+            return
 
     def _project_edit_result(
         self,
         origin: WorkspaceCommandOrigin,
         result: ProjectEditResult,
     ) -> WorkspaceCommandResult:
+        if result.status is ProjectEditStatus.COMMITTED:
+            # Any accepted Project edit can change the Clip set the interaction
+            # still names (Delete, Overwrite, Detach, Paste/Duplicate, Split,
+            # Undo/Redo). The Router owns that normalization so no command
+            # target, Timeline projection, overlay or render refresh keeps
+            # naming a Clip the accepted Project no longer contains; the render
+            # layer never prunes its own copy of the selection.
+            self._normalize_interaction_selection_for(origin)
         status = (
             CommandResultStatus.OWNER_ERROR
             if result.status is ProjectEditStatus.REJECTED

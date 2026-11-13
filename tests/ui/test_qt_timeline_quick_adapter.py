@@ -123,6 +123,8 @@ def _rendered_envelope(*, playhead=None, two_video_tracks: bool = False):
                     height=video_track.height,
                 locked=False,
                 sync_locked=True,
+                    persistent_index=1,
+                    lane_group="video",
                 ),
             ),
             content_height=Fraction(232),

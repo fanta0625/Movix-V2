@@ -1253,7 +1253,9 @@ def test_drop_multi_stream_requires_explicit_selection(
         # so the only possible cause is the unresolved multi-stream ambiguity;
         # the ghost must refuse the drop there.
         items_before = len(_track_items(window, "track-v1"))
-        target = timeline.lane_global_point(0, Time(3, 2))
+        target = timeline.lane_global_point(
+            timeline.track_index("track-v1"), Time(3, 2)
+        )
         media.drag_asset_over(asset_id, (target,))
         driver.process_events()
         ghost = timeline.placement_ghost()
@@ -4132,12 +4134,12 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         assert ghost.get("trackKind") == "media"
         assert timeline.placement_ghost_new_track_hint_visible() is True
         assert int(ghost["x"]) == 2 * timeline.pixels_per_second()
-        # The candidate frame marks the real insertion slot (after the last
-        # existing Track), independently of the held card's pointer y.
+        # The candidate frame marks the real presentation slot, independently
+        # of the held card's pointer y: a new video-bearing Media lane joins the
+        # video band directly above the main Media lane (TE-REQ-014A).
         tracks = timeline.rendered_tracks()
-        assert float(ghost["y"]) >= float(
-            tracks[-1].geometry.y + tracks[-1].geometry.height
-        )
+        assert timeline.visible_track_ids()[0] == "v1"
+        assert float(ghost["y"]) == float(tracks[0].geometry.y)
         assert timeline.placement_ghost_count() == 1
         # Hovering writes no Project, history, Clip or Track.
         hovered = session.observe()
@@ -4165,11 +4167,17 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         assert new_track.kind is TrackKind.MEDIA
         assert len(new_track.items) == 1
         assert new_track.items[0].timeline_range.start == Time.seconds(2)
+        # A video-bearing Media lane displays at the bottom of the video band,
+        # i.e. above the main Media lane; the empty A1 lane stays in the audio
+        # band below it (TE-REQ-014A). The Project order is untouched.
         assert timeline.visible_track_ids() == (
+            new_track.id,
             "v1",
             "a1",
-            new_track.id,
         )
+        assert [
+            track.id for track in state.project.timeline.tracks
+        ] == ["v1", "a1", new_track.id]
         assert timeline.root.selected_clip_id == new_track.items[0].id
         assert timeline.viewport_scale() == zoom_before
         assert timeline.placement_ghost() == {}
@@ -4549,9 +4557,10 @@ def test_new_track_canvas_linked_av_drop_creates_a_fresh_pair(
             "video",
             "audio",
         }
-        # The new Media Track renders the one composite card alongside the
-        # pre-existing empty A1 Media Track.
-        assert timeline.visible_track_ids() == ("v1", "a1", new_track.id)
+        # The new Media Track owns a Video Element, so it displays at the
+        # bottom of the video band (above the main lane); the empty A1 Media
+        # Track is an audio lane below the main lane (TE-REQ-014A).
+        assert timeline.visible_track_ids() == (new_track.id, "v1", "a1")
 
         timeline.click_undo()
         driver.wait_for(
@@ -4950,16 +4959,29 @@ def test_four_tracks_fill_timeline_drag_autoscrolls_and_creates_fifth_track(
         # content height before the new Track exists, and once the committed
         # envelope arrives the new Track must be scrolled into view while the
         # horizontal offset stays where the drop was.
-        assert timeline.vertical_scroll_offset() > 0.0
         assert timeline.root._media_drop_reveal is None
         envelope = timeline.root._accepted_render_envelope
         assert envelope is not None
         layout = timeline.root._scrollbar_layout
         assert layout is not None
-        ruler_height = float(envelope.snapshot.ruler.geometry.height)
-        top, bottom = timeline.track_window_bounds(created_track.id)
-        assert top >= ruler_height - 1
-        assert bottom <= float(layout.inner_height) + 1
+        # The four existing Tracks are empty Media lanes, so their lane group is
+        # the audio band (short lane, TE-REQ-014A); the created video-bearing
+        # lane joins the video band above them and the reveal scrolls it into
+        # the visible content window.
+        assert timeline.visible_track_ids()[0] == created_track.id
+        projection = timeline.root._render_owner.projection
+        assert projection is not None
+        created_lane = next(
+            track
+            for track in envelope.snapshot.tracks
+            if projection._resolve_track_target(track.visual_key).track_id
+            == created_track.id
+        )
+        offset_y = float(envelope.viewport.offset_y)
+        assert float(created_lane.geometry.y) >= offset_y - 1
+        assert float(
+            created_lane.geometry.y + created_lane.geometry.height
+        ) <= offset_y + float(layout.inner_height) + 1
 
         # Undo removes 5th track and clip
         timeline.click_undo()

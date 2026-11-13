@@ -236,8 +236,8 @@ def test_semantic_timeline_delete_non_empty_track_rejected_with_feedback_and_loc
         )
         initial_history_count = session.observe().editing.history.entry_count
 
-        # Attempt to delete S1 (index 2) which is non-empty
-        timeline.delete_track(2)
+        # Attempt to delete S1 (the non-empty Clip lane) by its Track identity
+        timeline.delete_track(timeline.track_index("track-s1"))
         qt_application.processEvents()
 
         # Track count must remain 3

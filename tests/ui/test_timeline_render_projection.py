@@ -343,6 +343,8 @@ def test_track_targets_are_private_same_kind_and_rekey_on_project_publish(
         height=video_track.height,
     locked=False,
     sync_locked=True,
+        persistent_index=1,
+        lane_group="video",
     )
     multi_track = replace(
         view_model,

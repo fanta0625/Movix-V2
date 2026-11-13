@@ -96,6 +96,12 @@ def _track_name(session: Any, index: int = 0) -> str:
     return session.observe().project.timeline.tracks[index].name
 
 
+def _track_name_by_id(session: Any, track_id: str) -> str:
+    """Read one Track's name by identity, not by display or Core position."""
+
+    return session.observe().project.timeline.get_track(track_id).name
+
+
 def _shown_dialogs() -> list[Any]:
     from PySide6.QtWidgets import QApplication, QDialog
 
@@ -142,6 +148,10 @@ def test_track_rename_prompt_is_answered_after_a_long_event_burst(
         def pump() -> None:
             bursts.append(_pump_unrelated_events())
 
+        # The semantic driver addresses the rendered lane; the assertion reads
+        # the same Track identity, so a presentation-only lane order change
+        # cannot silently verify another Track.
+        renamed_track_id = timeline.visible_track_ids()[0]
         timeline.rename_track(
             0,
             "Burst Renamed",
@@ -153,9 +163,10 @@ def test_track_rename_prompt_is_answered_after_a_long_event_burst(
             "scenario must pump events before the prompt exists"
         )
         workspace.wait_for(
-            lambda: _track_name(session) == "Burst Renamed",
+            lambda: _track_name_by_id(session, renamed_track_id)
+            == "Burst Renamed",
             description="the burst-renamed Track to publish",
-            observe=lambda: _track_name(session),
+            observe=lambda: _track_name_by_id(session, renamed_track_id),
         )
         assert _shown_dialogs() == []
         assert session.observe().editing.history.entry_count == 1
@@ -179,12 +190,14 @@ def test_main_track_confirmation_is_answered_after_a_long_event_burst(
         observed = session.observe()
         main_track_id = observed.project.sequence.main_media_track_id
         tracks = observed.project.timeline.tracks
-        # "Set as Main Track" is offered for a MEDIA Track that is not main.
-        index = next(
-            position
-            for position, track in enumerate(tracks)
+        # "Set as Main Track" is offered for a MEDIA Track that is not main;
+        # the driver addresses the rendered lane of that Track identity.
+        target_track = next(
+            track
+            for track in tracks
             if track.kind is TrackKind.MEDIA and track.id != main_track_id
         )
+        index = timeline.track_index(target_track.id)
         bursts: list[int] = []
 
         def pump() -> None:
@@ -197,12 +210,17 @@ def test_main_track_confirmation_is_answered_after_a_long_event_burst(
             "scenario must pump events before the confirmation exists"
         )
         workspace.wait_for(
-            lambda: timeline.main_badge_visible(index) is True,
+            lambda: timeline.main_badge_visible(
+                timeline.track_index(target_track.id)
+            )
+            is True,
             description="the main Track badge after the burst",
-            observe=lambda: timeline.main_badge_visible(index),
+            observe=lambda: timeline.main_badge_visible(
+                timeline.track_index(target_track.id)
+            ),
         )
         assert session.observe().project.sequence.main_media_track_id == (
-            tracks[index].id
+            target_track.id
         )
         assert _shown_dialogs() == []
     finally:

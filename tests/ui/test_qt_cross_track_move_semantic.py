@@ -769,8 +769,21 @@ def test_semantic_free_drag_follows_every_lane_and_rejects_collision(
         assert len(timeline.move_placement_previews()) == 1
         assert timeline.root._rejection_visual is None
 
-        assert y_v2 < y_v3 < y_v4
-        assert y_v3 - y_v2 == y_v4 - y_v3
+        # The visual follows the hovered lane. The vertical order is the
+        # presentation order (video lanes above the main lane, empty Media
+        # lanes in the audio band), so the assertion is monotonic over the
+        # rendered lane order rather than over Track names.
+        rendered = timeline.visible_track_ids()
+        ordered = [track_id for track_id in rendered
+                   if track_id in ("track-v2", "track-v3", "track-v4")]
+        by_track = {
+            "track-v2": y_v2,
+            "track-v3": y_v3,
+            "track-v4": y_v4,
+        }
+        ys = [by_track[track_id] for track_id in ordered]
+        assert ys == sorted(ys)
+        assert len(set(ys)) == 3
         # Hovering never mutates the Project, history or dirty state.
         assert session.observe().editing.history.entry_count == 0
         assert session.observe().state.is_dirty is False

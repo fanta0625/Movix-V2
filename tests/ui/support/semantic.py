@@ -3380,6 +3380,18 @@ class TimelineDriver(QtSemanticDriver):
         self._click_track_action("add_video_track")
         self.process_events()
 
+    def move_track_up(self, index: int) -> None:
+        """Reorder one lane up through its real Track action menu."""
+        self._open_track_menu(index)
+        self._click_track_action("move_up")
+        self.process_events()
+
+    def move_track_down(self, index: int) -> None:
+        """Reorder one lane down through its real Track action menu."""
+        self._open_track_menu(index)
+        self._click_track_action("move_down")
+        self.process_events()
+
     def add_audio_track(self, index: int = 0) -> None:
         self._open_track_menu(index)
         self._click_track_action("add_audio_track")

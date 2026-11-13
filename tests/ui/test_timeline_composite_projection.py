@@ -198,13 +198,18 @@ def test_one_clip_projects_to_one_clip_view() -> None:
 
 def test_track_kinds_and_order_follow_the_composite_graph() -> None:
     view_model = _view_model()
+    # The persistent graph is ``main Media, Caption, audio-only Media``; the
+    # presentation order puts the audio lane under the main lane and the
+    # Caption lane at the very bottom without reordering the Project.
     assert [
-        (track.id, track.index, track.kind) for track in view_model.tracks
+        (track.id, track.persistent_index, track.kind, track.lane_group)
+        for track in view_model.tracks
     ] == [
-        ("track-m1", 0, TrackKind.MEDIA),
-        ("track-s1", 1, TrackKind.CAPTION),
-        ("track-m2", 2, TrackKind.MEDIA),
+        ("track-m1", 0, TrackKind.MEDIA, "video"),
+        ("track-m2", 2, TrackKind.MEDIA, "audio"),
+        ("track-s1", 1, TrackKind.CAPTION, "caption"),
     ]
+    assert [track.index for track in view_model.tracks] == [0, 1, 2]
     assert view_model.main_media_track_id == "track-m1"
 
 

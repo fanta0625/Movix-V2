@@ -11484,17 +11484,6 @@ class WorkspaceWindow(QMainWindow):
             if not outcome.succeeded and outcome.detail is not None:
                 self.statusBar().showMessage(outcome.detail, 5_000)
             return outcome.succeeded
-        if result.status is CommandResultStatus.EXECUTED:
-            # Any accepted Project edit can remove or replace a Clip the
-            # interaction still names (Overwrite replaces overlapped content,
-            # Reset/Duplicate replace identity, and so on). The selection must
-            # always reference Clips of the accepted Project, so it is pruned
-            # for every executed command and not only for the deleting ones.
-            target = result.origin.target
-            runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
-            tab = None if runtime is None else self._live_command_tab(runtime)
-            if runtime is not None and tab is not None:
-                self._prune_deleted_selection(runtime, tab)
         if (
             result.status is CommandResultStatus.EXECUTED
             and result.origin.command_id
@@ -11761,65 +11750,6 @@ class WorkspaceWindow(QMainWindow):
                 # A modal/menu close is observed here; catch up any Program
                 # position that advanced while input was owned elsewhere.
                 self._flush_pending_program_playhead(runtime)
-
-    def _prune_deleted_selection(
-        self,
-        runtime: _TabRuntime,
-        tab: ProjectTabState,
-    ) -> None:
-        """Drop selection ids the accepted Project no longer contains.
-
-        Only ids that stopped naming a Clip of the accepted Project are removed,
-        so a legal multi-selection is preserved. A tab that went stale between
-        the command and this refresh has no selection left to prune.
-        """
-
-        try:
-            target = self._target_for_tab(tab)
-            projection = self._command_router._projection.tab_projection(
-                target
-            )
-            if projection is None:
-                return
-            current_selection = projection.interaction.selection
-            if current_selection is None:
-                return
-            session = self._workspace.get_project_session(
-                tab_id=target.tab_id,
-                session_id=target.session_id,
-            )
-        except (RuntimeError, ValueError):
-            return
-        project = session.observe().project
-        if project is None:
-            return
-        valid_clip_ids = {
-            item.id
-            for track in project.timeline.tracks
-            for item in track.items
-        }
-        remaining_selected = tuple(
-            cid
-            for cid in current_selection.selected_clip_ids
-            if cid in valid_clip_ids
-        )
-        remaining_primary = (
-            current_selection.primary_clip_id
-            if current_selection.primary_clip_id in valid_clip_ids
-            else (remaining_selected[0] if remaining_selected else None)
-        )
-        if (
-            remaining_selected != current_selection.selected_clip_ids
-            or remaining_primary != current_selection.primary_clip_id
-        ):
-            try:
-                self._command_router.update_interaction(
-                    target=target,
-                    selected_clip_ids=remaining_selected,
-                    primary_clip_id=remaining_primary,
-                )
-            except (RuntimeError, ValueError):
-                return
 
     def _publish_placement_selection(
         self,

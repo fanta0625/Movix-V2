@@ -290,6 +290,16 @@ def test_product_edit_detach_all_splits_every_element_once(
 
         # Three independently selectable cards; the primary keeps selection.
         assert len(timeline.rendered_card_keys()) == 3
+        # The video result keeps the main lane in the video band; each detached
+        # audio-only result is an audio lane below it (``TE-REQ-014A``), so the
+        # lane order follows the content of the committed graph and never
+        # reintroduces a Track for the removed composite.
+        rendered = timeline.visible_track_ids()
+        assert rendered[0] == "track-1"
+        assert len(rendered) == 3
+        assert [
+            float(track.geometry.height) for track in timeline.rendered_tracks()
+        ] == [80.0, 56.0, 56.0]
         _assert_single_selection(window, timeline, "clip-1")
         for clip_id in clips:
             timeline.select_clip(clip_id)

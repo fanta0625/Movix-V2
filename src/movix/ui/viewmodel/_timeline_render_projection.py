@@ -200,6 +200,7 @@ class _TimelineRenderTrack:
     soloed: bool = False
     audio_solo_filtered: bool = False
     is_main_track: bool = False
+    lane_group: str = "media"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2161,27 +2162,41 @@ class _TimelineRenderProjection:
             z_order=_GRID_Z_ORDER,
         )
 
-        kind_tracks: dict[str, list[TrackView]] = {}
+        # Reorder siblings are the movable lanes of one presentation group: the
+        # main Media Track's display position is derived from its identity, so it
+        # never becomes a reorder neighbour. Ordinals stay Core indices, never
+        # display positions.
+        lane_siblings: dict[str, list[TrackView]] = {}
         for track in view_model.tracks:
-            kind_tracks.setdefault(track.kind.value, []).append(track)
+            if track.id == view_model.main_media_track_id:
+                continue
+            lane_siblings.setdefault(track.lane_group, []).append(track)
 
         tracks: list[_TimelineRenderTrack] = []
         track_visual_keys: dict[int, str] = {}
         for track, track_y, order in visible_track_views:
-            same_kind_tracks = kind_tracks[track.kind.value]
-            visible_ordinal = same_kind_tracks.index(track)
+            siblings = lane_siblings.get(track.lane_group, [])
+            visible_ordinal = (
+                siblings.index(track) if track in siblings else None
+            )
             move_up_ordinal = (
-                None if visible_ordinal == 0 else visible_ordinal - 1
+                None
+                if visible_ordinal is None or visible_ordinal == 0
+                else siblings[visible_ordinal - 1].persistent_index
             )
             move_down_ordinal = (
                 None
-                if visible_ordinal + 1 == len(same_kind_tracks)
-                else visible_ordinal + 1
+                if visible_ordinal is None
+                or visible_ordinal + 1 == len(siblings)
+                else siblings[visible_ordinal + 1].persistent_index
             )
             visual_key = (
-                f"track-{track.index:08d}"
+                f"track-{track.persistent_index:08d}"
                 if self._track_key_namespace is None
-                else f"track-{self._track_key_namespace}-{track.index:08d}"
+                else (
+                    f"track-{self._track_key_namespace}"
+                    f"-{track.persistent_index:08d}"
+                )
             )
             track_visual_keys[track.index] = visual_key
             self._track_targets_by_visual_key[visual_key] = (
@@ -2236,6 +2251,7 @@ class _TimelineRenderProjection:
                     is_main_track=(
                         track.id == view_model.main_media_track_id
                     ),
+                    lane_group=track.lane_group,
                 )
             )
 

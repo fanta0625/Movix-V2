@@ -25,6 +25,12 @@ def _track_name(observation: object, index: int = 0) -> str:
     return observation.project.timeline.tracks[index].name
 
 
+def _track_name_by_id(observation: object, track_id: str) -> str:
+    """Read one Track's name by identity, not by display or Core position."""
+
+    return observation.project.timeline.get_track(track_id).name
+
+
 def _current_session(window: object) -> object:
     state = window.workspace.observe()
     tab = next(tab for tab in state.tabs if tab.is_current)
@@ -76,6 +82,10 @@ def test_semantic_timeline_rename_undo_redo_uses_real_pointer_flow(
         session = _current_session(window)
         initial = session.observe()
         assert _track_name(initial) == "V1"
+        # The driver addresses the rendered lane; every assertion below reads
+        # the same Track identity so a presentation-only lane order change
+        # cannot verify another Track.
+        renamed_track_id = timeline.visible_track_ids()[0]
 
         timeline.rename_track(0, None, accept=False)
         cancelled = session.observe()
@@ -89,7 +99,10 @@ def test_semantic_timeline_rename_undo_redo_uses_real_pointer_flow(
         assert blank.state == initial.state
         assert blank.editing == initial.editing
 
-        timeline.rename_track(0, "V1")
+        timeline.rename_track(
+            0,
+            initial.project.timeline.get_track(renamed_track_id).name,
+        )
         same_name = session.observe()
         assert same_name.semantic_snapshot == initial.semantic_snapshot
         assert same_name.state == initial.state
@@ -97,29 +110,41 @@ def test_semantic_timeline_rename_undo_redo_uses_real_pointer_flow(
 
         timeline.rename_track(0, "Renamed video")
         workspace.wait_for(
-            lambda: _track_name(session.observe()) == "Renamed video",
+            lambda: _track_name_by_id(session.observe(), renamed_track_id)
+            == "Renamed video",
             description="successful track rename to publish",
-            observe=lambda: _track_name(session.observe()),
+            observe=lambda: _track_name_by_id(
+                session.observe(), renamed_track_id
+            ),
         )
         renamed = session.observe()
-        assert _track_name(renamed) == "Renamed video"
+        assert _track_name_by_id(renamed, renamed_track_id) == "Renamed video"
         assert renamed.editing.history.entry_count == 1
         assert renamed.editing.history.cursor == 1
         assert renamed.state.is_dirty
 
+        original_name = initial.project.timeline.get_track(
+            renamed_track_id
+        ).name
         timeline.click_undo()
         workspace.wait_for(
-            lambda: _track_name(session.observe()) == "V1",
-            description="track rename Undo to restore V1",
-            observe=lambda: _track_name(session.observe()),
+            lambda: _track_name_by_id(session.observe(), renamed_track_id)
+            == original_name,
+            description="track rename Undo to restore the original name",
+            observe=lambda: _track_name_by_id(
+                session.observe(), renamed_track_id
+            ),
         )
         assert not session.observe().state.is_dirty
 
         timeline.click_redo()
         workspace.wait_for(
-            lambda: _track_name(session.observe()) == "Renamed video",
+            lambda: _track_name_by_id(session.observe(), renamed_track_id)
+            == "Renamed video",
             description="track rename Redo to restore the new name",
-            observe=lambda: _track_name(session.observe()),
+            observe=lambda: _track_name_by_id(
+                session.observe(), renamed_track_id
+            ),
         )
         assert session.observe().state.is_dirty
     finally:

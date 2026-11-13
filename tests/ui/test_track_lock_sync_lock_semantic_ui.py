@@ -372,7 +372,7 @@ def test_track_lock_toggle_persists_with_undo_redo_and_accessible_state(
         assert "Insert/ripple" in timeline.track_sync_lock_tooltip(0)
 
         # 1. Explicit lock toggle is one persistent Project transaction.
-        timeline.toggle_track_lock(0)
+        timeline.toggle_track_lock(timeline.track_index("track-m1"))
         workspace.wait_for(
             lambda: _track(session, "track-m1").locked is True,
             description="track M1 to become locked",
@@ -470,7 +470,7 @@ def test_track_lock_blocks_move_trim_split_delete_and_detach(
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(window, qt_application, path)
-        timeline.toggle_track_lock(0)
+        timeline.toggle_track_lock(timeline.track_index("track-m1"))
         workspace.wait_for(
             lambda: _track(session, "track-m1").locked is True,
             description="track M1 to become locked",
@@ -681,7 +681,7 @@ def test_audio_only_clip_owns_an_independent_media_track(
             "clip-a-audio",
         )
 
-        timeline.toggle_track_lock(0)
+        timeline.toggle_track_lock(timeline.track_index("track-m1"))
         workspace.wait_for(
             lambda: _track(session, "track-m1").locked is True,
             description="audio-only MEDIA track to become locked",
@@ -712,27 +712,38 @@ def test_multi_media_track_lock_controls_are_independent(
             description="three MEDIA lanes rendered",
             observe=timeline.track_count,
         )
+        # Secondary video lanes render above the main lane; every control is
+        # addressed by Track identity below.
         assert timeline.visible_track_ids() == (
-            "track-m1",
             "track-m2",
             "track-m3",
+            "track-m1",
         )
-        assert [timeline.track_lock_active(i) for i in range(3)] == [
-            False,
-            False,
-            False,
-        ]
+        launchers = {
+            track_id: timeline.track_index(track_id)
+            for track_id in ("track-m1", "track-m2", "track-m3")
+        }
+        assert [
+            timeline.track_lock_active(launchers[track_id])
+            for track_id in ("track-m1", "track-m2", "track-m3")
+        ] == [False, False, False]
 
         # Locking M2 leaves M1/M3 untouched and only blocks M2's own Clip.
-        timeline.toggle_track_lock(1)
+        timeline.toggle_track_lock(launchers["track-m2"])
         workspace.wait_for(
             lambda: _track(session, "track-m2").locked is True,
             description="M2 to become locked",
             observe=lambda: _track(session, "track-m2").locked,
         )
-        assert timeline.track_lock_active(0) is False
-        assert timeline.track_lock_active(1) is True
-        assert timeline.track_lock_active(2) is False
+        assert timeline.track_lock_active(
+            timeline.track_index("track-m1")
+        ) is False
+        assert timeline.track_lock_active(
+            timeline.track_index("track-m2")
+        ) is True
+        assert timeline.track_lock_active(
+            timeline.track_index("track-m3")
+        ) is False
         assert _track(session, "track-m1").locked is False
         assert _track(session, "track-m3").locked is False
 

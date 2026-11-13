@@ -52,6 +52,14 @@ _TRACK_HEIGHT_MAIN_MEDIA_OFFSET = 16
 _TRACK_HEIGHT_AUDIO_MEDIA_OFFSET = -8
 _TRACK_HEIGHT_CAPTION_OFFSET = -16
 
+# Closed presentation lane classification. It is derived from the Track kind and
+# its Element content by this module only; QML and Qt consume the projected
+# ``TrackView.lane_group`` and never re-derive it from pixels or Core objects.
+_LANE_GROUP_VIDEO = "video"
+_LANE_GROUP_AUDIO = "audio"
+_LANE_GROUP_GRAPHICS = "graphics"
+_LANE_GROUP_CAPTION = "caption"
+
 # One cue rectangle is inset inside its own lane so adjacent Caption Tracks keep
 # a visible gap; the same inset is reused by hit testing, so the leaf and the
 # adapter always agree on the cue's vertical extent.
@@ -74,6 +82,17 @@ _MIN_OVERLAY_HEIGHT = 8
 
 @dataclass(frozen=True, slots=True)
 class TrackView:
+    """One Track's immutable presentation projection.
+
+    ``index`` is the *display* position inside ``TimelineViewModel.tracks`` and
+    is the only value card/geometry indices refer to. ``persistent_index`` is
+    the Core ``timeline.tracks`` position and ``lane_group`` is the derived
+    presentation classification (``video``/``audio``/``graphics``/``caption``);
+    both exist so a presentation-only lane order never becomes a Project order,
+    a Track identity or a reorder target. A directly constructed view that does
+    not derive them keeps the neutral ``media`` group.
+    """
+
     id: EntityId
     name: str
     kind: TrackKind
@@ -84,6 +103,8 @@ class TrackView:
     sync_locked: bool
     muted: bool = False
     soloed: bool = False
+    persistent_index: int = 0
+    lane_group: str = "media"
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,13 +293,18 @@ class TimelineViewModel:
             main_media_track_id=main_media_track_id,
             baseline=resolved.track_height,
         )
+        display_order = _display_order(
+            timeline,
+            main_media_track_id=main_media_track_id,
+        )
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
         caption_cues: list[CaptionCueView] = []
         graphics_objects: list[GraphicsObjectView] = []
         track_y = resolved.ruler_height
-        for track_index, track in enumerate(timeline.tracks):
-            track_height = track_heights[track_index]
+        for track_index, persistent_index in enumerate(display_order):
+            track = timeline.tracks[persistent_index]
+            track_height = track_heights[persistent_index]
             tracks.append(
                 TrackView(
                     id=track.id,
@@ -291,6 +317,11 @@ class TimelineViewModel:
                     sync_locked=track.sync_locked,
                     muted=track.muted,
                     soloed=track.soloed,
+                    persistent_index=persistent_index,
+                    lane_group=_lane_group(
+                        track,
+                        main_media_track_id=main_media_track_id,
+                    ),
                 )
             )
             for clip in track.items:
@@ -699,6 +730,64 @@ def _positive_time(value: Time, name: str) -> Time:
     if not isinstance(value, Time) or value.to_fraction() <= 0:
         raise ValueError(f"{name} must be a positive Time")
     return value
+
+
+def _lane_group(
+    track, *, main_media_track_id: EntityId | None
+) -> str:
+    """Derive one Track's presentation lane classification.
+
+    The classification is the same pure derivation the lane heights already
+    use, so no second Track-type owner appears: a Media Track owning any Video
+    Element is a video lane, an audio-only or empty Media Track is an audio
+    lane, and Caption/Graphics Tracks keep their own dedicated lane. The main
+    Media Track always keeps the video band boundary regardless of its content,
+    because its display position comes from the main identity, not from order.
+    """
+
+    if track.kind is TrackKind.CAPTION:
+        return _LANE_GROUP_CAPTION
+    if track.kind is TrackKind.GRAPHICS:
+        return _LANE_GROUP_GRAPHICS
+    if track.id == main_media_track_id or _track_has_video_element(track):
+        return _LANE_GROUP_VIDEO
+    return _LANE_GROUP_AUDIO
+
+
+def _display_order(
+    timeline: Timeline,
+    *,
+    main_media_track_id: EntityId | None,
+) -> tuple[int, ...]:
+    """Return the persistent indices in presentation order (top to bottom).
+
+    ``TE-REQ-014``/``TE-REQ-015`` require the visible lane order to be
+    explainable while the main Media identity stays the only persistent main
+    Track: secondary video lanes sit above the main video lane, audio lanes sit
+    below it, and dedicated Caption/Graphics lanes stay out of the video/audio
+    bands with the Caption lanes at the very bottom. The order is a
+    presentation-only permutation of ``timeline.tracks``; relative order inside
+    each lane group stays the persistent order, so Track reorder, graphics
+    stacking and Save/Reopen keep one truth.
+    """
+
+    video: list[int] = []
+    main: list[int] = []
+    audio: list[int] = []
+    graphics: list[int] = []
+    caption: list[int] = []
+    for index, track in enumerate(timeline.tracks):
+        if track.kind is TrackKind.CAPTION:
+            caption.append(index)
+        elif track.kind is TrackKind.GRAPHICS:
+            graphics.append(index)
+        elif track.id == main_media_track_id:
+            main.append(index)
+        elif _track_has_video_element(track):
+            video.append(index)
+        else:
+            audio.append(index)
+    return (*video, *main, *audio, *graphics, *caption)
 
 
 def _track_heights(

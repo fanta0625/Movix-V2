@@ -393,38 +393,60 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
         session = _session(window)
 
         assert _session(window).observe().project.sequence.main_media_track_id is None
-        assert timeline.main_badge_visible(0) is False
+        v1_index = timeline.track_index("track-v1")
+        assert timeline.main_badge_visible(v1_index) is False
         # Every MEDIA Track carries its own magnetic switch, independent of the
         # main identity, so V1 shows it before a main Track is designated.
-        assert timeline.magnetic_button_visible(0) is True
+        assert timeline.magnetic_button_visible(v1_index) is True
 
-        timeline.set_main_track(0)
+        timeline.set_main_track(v1_index)
         workspace.wait_for(
-            lambda: timeline.main_badge_visible(0) is True,
+            lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            )
+            is True,
             description="main badge appears",
-            observe=lambda: timeline.main_badge_visible(0),
+            observe=lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            ),
         )
         assert _session(window).observe().project.sequence.main_media_track_id == (
             "track-v1"
         )
-        assert timeline.main_badge_text(0) in {"MAIN", "主轨"}
-        assert timeline.magnetic_button_visible(0) is True
-        assert timeline.magnetic_button_visible(1) is True
+        assert timeline.main_badge_text(
+            timeline.track_index("track-v1")
+        ) in {"MAIN", "主轨"}
+        assert timeline.magnetic_button_visible(
+            timeline.track_index("track-v1")
+        ) is True
+        assert timeline.magnetic_button_visible(
+            timeline.track_index("track-v2")
+        ) is True
         assert timeline.magnetic_enabled() is True
 
         timeline.click_undo()
         workspace.wait_for(
-            lambda: timeline.main_badge_visible(0) is False,
+            lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            )
+            is False,
             description="undo clears main badge",
-            observe=lambda: timeline.main_badge_visible(0),
+            observe=lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            ),
         )
         assert _session(window).observe().project.sequence.main_media_track_id is None
 
         timeline.click_redo()
         workspace.wait_for(
-            lambda: timeline.main_badge_visible(0) is True,
+            lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            )
+            is True,
             description="redo restores main badge",
-            observe=lambda: timeline.main_badge_visible(0),
+            observe=lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            ),
         )
 
         window._actions["save"].trigger()
@@ -438,11 +460,16 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
         )
         assert persisted.sequence.main_media_track_id == "track-v1"
 
-        timeline.clear_main_track(0)
+        timeline.clear_main_track(timeline.track_index("track-v1"))
         workspace.wait_for(
-            lambda: timeline.main_badge_visible(0) is False,
+            lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            )
+            is False,
             description="clear main track removes badge",
-            observe=lambda: timeline.main_badge_visible(0),
+            observe=lambda: timeline.main_badge_visible(
+                timeline.track_index("track-v1")
+            ),
         )
         assert _session(window).observe().project.sequence.main_media_track_id is None
     finally:
@@ -541,11 +568,12 @@ def test_main_track_confirmation_cancel_and_gap_compaction(
         before = _session(window).observe().state
         original_main = _starts(window, "track-v1")
         original_secondary = _starts(window, "track-v2")
-        timeline.set_main_track(1, accept=False)
+        v2_index = timeline.track_index("track-v2")
+        timeline.set_main_track(v2_index, accept=False)
         assert _session(window).observe().state == before
         assert _starts(window, "track-v1") == original_main
         assert _starts(window, "track-v2") == original_secondary
-        timeline.set_main_track(1)
+        timeline.set_main_track(v2_index)
         workspace.wait_for(
             lambda: _session(window).observe().project.sequence
             .main_media_track_id == "track-v2",
@@ -588,17 +616,18 @@ def test_semantic_magnetic_toggle_is_session_only(
         before_revision = session.observe().state.project_revision
 
         assert timeline.magnetic_enabled() is True
-        assert timeline.magnetic_button_active(0) is True
-        timeline.toggle_magnetic(0)
+        main_index = timeline.track_index("track-v1")
+        assert timeline.magnetic_button_active(main_index) is True
+        timeline.toggle_magnetic(main_index)
         workspace.wait_for(
             lambda: timeline.magnetic_enabled() is False,
             description="magnetic toggle turns off",
             observe=timeline.magnetic_enabled,
         )
-        assert timeline.magnetic_button_active(0) is False
+        assert timeline.magnetic_button_active(main_index) is False
         assert session.observe().state.project_revision == before_revision
 
-        timeline.toggle_magnetic(0)
+        timeline.toggle_magnetic(main_index)
         workspace.wait_for(
             lambda: timeline.magnetic_enabled() is True,
             description="magnetic toggle turns back on",
@@ -794,7 +823,9 @@ def test_semantic_magnetic_media_drop_inserts_at_boundary(
         asset_id = media.root.projections[0].asset_id
         clip_b_key = timeline.card_key_for_clip("clip-b")
         clip_b_before = _card_x(timeline, clip_b_key)
-        point = timeline.lane_global_point(0, _seconds(4))
+        point = timeline.lane_global_point(
+            timeline.track_index("track-v1"), _seconds(4)
+        )
         media.drag_asset_over(asset_id, (point,))
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
@@ -857,7 +888,9 @@ def test_semantic_magnetic_media_drop_creates_one_clip(
         timeline = workspace.timeline()
         media = workspace.media_panel()
         asset_id = media.root.projections[0].asset_id
-        point = timeline.lane_global_point(0, _seconds(4))
+        point = timeline.lane_global_point(
+            timeline.track_index("track-v1"), _seconds(4)
+        )
         media.drag_asset_over(asset_id, (point,))
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
@@ -939,7 +972,9 @@ def test_semantic_magnetic_media_drop_ignores_unrelated_sync_lane(
         media = workspace.media_panel()
         asset_id = media.root.projections[0].asset_id
 
-        point = timeline.lane_global_point(0, _seconds(7))
+        point = timeline.lane_global_point(
+            timeline.track_index("track-v1"), _seconds(7)
+        )
         media.drag_asset_over(asset_id, (point,))
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
@@ -1319,7 +1354,7 @@ def test_semantic_magnetic_off_cross_track_stays_exact(
         # Turn magnetic off on both the source main Track and the target V2 so
         # the gesture is a plain exact Move: no source compaction, no target
         # insert/push, and a collision would be a structured refusal.
-        timeline.toggle_magnetic(0)
+        timeline.toggle_magnetic(timeline.track_index("track-v1"))
         workspace.wait_for(
             lambda: timeline.magnetic_enabled() is False,
             description="main-track magnetic toggle turns off",

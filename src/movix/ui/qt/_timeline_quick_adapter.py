@@ -60,6 +60,10 @@ from movix.ui import (
     TrimClipStartIntent,
 )
 from movix.ui.viewmodel.timeline import (
+    _LANE_GROUP_AUDIO,
+    _LANE_GROUP_CAPTION,
+    _LANE_GROUP_GRAPHICS,
+    _LANE_GROUP_VIDEO,
     _card_overlay_band,
     _format_decimal_seconds_label,
     _format_time_label,
@@ -2428,12 +2432,20 @@ class _TimelineQuickAdapter(QWidget):
         offset_y = reveal.offset_y
         if new_track_ids:
             inner_height = Fraction(layout.inner_height)
-            for track in envelope.snapshot.tracks:
-                track_id = self._track_track_id(envelope, track)
-                if track_id not in new_track_ids:
-                    continue
-                bottom = track.geometry.y + track.geometry.height
-                offset_y = max(offset_y, bottom - inner_height)
+            new_lanes = [
+                track
+                for track in envelope.snapshot.tracks
+                if self._track_track_id(envelope, track) in new_track_ids
+            ]
+            # A created Media lane joins its own presentation band, so it can
+            # appear above or below the frozen window: reveal it in either
+            # direction instead of only scrolling down.
+            top = min(track.geometry.y for track in new_lanes)
+            bottom = max(
+                track.geometry.y + track.geometry.height for track in new_lanes
+            )
+            offset_y = min(offset_y, top)
+            offset_y = max(offset_y, bottom - inner_height)
         target_y = min(
             max(Fraction(0), offset_y),
             layout.vertical_max_offset,
@@ -2851,6 +2863,7 @@ class _TimelineQuickAdapter(QWidget):
             tracks,
             lane_kind,
             track_gap,
+            has_video=context.has_video and context.video_enabled,
         )
         content_x = self._marker_content_x_for_window_x(window_x, envelope)
         at = max(Time.zero(), projection._time_for_content_x(content_x))
@@ -4179,7 +4192,10 @@ class _TimelineQuickAdapter(QWidget):
                     if len(tracks) > 1 else Fraction(0)
                 )
                 y, height = _new_track_slot_geometry(
-                    tracks, bounds.new_track_kind, gap,
+                    tracks,
+                    bounds.new_track_kind,
+                    gap,
+                    has_video=card.role == "video",
                 )
             else:
                 continue
@@ -10238,22 +10254,57 @@ def _empty_qml_projection() -> dict[str, object]:
 
 def _new_track_slot_geometry(
     tracks: tuple[_TimelineRenderTrack, ...],
-    lane_kind: str,
+    lane_kind: str | None,
     track_gap: Fraction,
+    *,
+    has_video: bool,
 ) -> tuple[Fraction, Fraction]:
-    """Scene geometry of the slot the created Track will actually occupy.
+    """Scene geometry of the lane a created Media Track will display in.
 
-    ``TE-REQ-116``: the frame must mark the real insertion position, not the
-    pointer's y. A v0.5 Media Track is appended after the whole stack, matching
-    the Core ``add_track`` order.
+    ``TE-REQ-116``: the frame must mark the real presentation position, not the
+    pointer's y. The presentation order is the projected one: a video-bearing
+    Media Track joins the video band directly above the main Media lane (or
+    after the last video lane), an audio-only Media Track joins the audio band
+    after its last lane, and neither is appended blindly at the stack bottom.
     """
 
-    del lane_kind  # A created Media drop Track is always appended.
+    del lane_kind  # A created drop Track is always a MEDIA Track.
+    index = _new_track_display_index(tracks, has_video=has_video)
+    if index < len(tracks):
+        lane = tracks[index]
+        return (lane.geometry.y, lane.geometry.height)
     last = tracks[-1]
     return (
         last.geometry.y + last.geometry.height + track_gap,
         last.geometry.height,
     )
+
+
+def _new_track_display_index(
+    tracks: tuple[_TimelineRenderTrack, ...],
+    *,
+    has_video: bool,
+) -> int:
+    """Display position the created Media lane will occupy after commit."""
+
+    if has_video:
+        for index, track in enumerate(tracks):
+            if track.lane_group == _LANE_GROUP_VIDEO and track.is_main_track:
+                return index
+        for index, track in enumerate(tracks):
+            if track.lane_group != _LANE_GROUP_VIDEO:
+                return index
+        return len(tracks)
+    last_audio: int | None = None
+    for index, track in enumerate(tracks):
+        if track.lane_group == _LANE_GROUP_AUDIO:
+            last_audio = index
+    if last_audio is not None:
+        return last_audio + 1
+    for index, track in enumerate(tracks):
+        if track.lane_group in (_LANE_GROUP_GRAPHICS, _LANE_GROUP_CAPTION):
+            return index
+    return len(tracks)
 
 
 def _new_track_lane_kind(context: MediaDragIdentity) -> str:

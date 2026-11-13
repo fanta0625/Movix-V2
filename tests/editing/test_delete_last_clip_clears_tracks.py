@@ -362,3 +362,127 @@ def test_delete_missing_clip_fails_without_side_effect() -> None:
         "track-s1",
     ]
     assert session.editing.observe().history.entry_count == 0
+
+
+def _caption_cue(cue_id: str = "cue-1") -> object:
+    from movix.core import CaptionCue
+
+    return CaptionCue(
+        cue_id,
+        "hello",
+        TimeRange(_seconds(0), _seconds(2)),
+    )
+
+
+def test_delete_last_clip_keeps_a_caption_track_that_owns_cues() -> None:
+    """A Caption Track with cues is not empty, so the cleanup keeps it.
+
+    ``TE-REQ-017`` clears the *empty* Tracks of an emptied Timeline. A Caption
+    Track that still owns cues (or a Graphics Track that still owns objects) is
+    not empty: the delete must neither fail on it nor silently discard user
+    content. The Media Track and the main Media identity are still cleared in
+    the same history entry, and Undo restores everything.
+    """
+
+    from tests.core.support import make_caption_track
+
+    project = _make_project(caption=False)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id="track-s1",
+        name="S1",
+        kind=TrackKind.CAPTION,
+        caption=make_caption_track(cues=(_caption_cue(),)),
+    )
+    editor.set_main_media_track("track-v1")
+    _insert_media(project, clip_id="video-clip")
+
+    coordinator, session, result = _delete(project, "video-clip")
+    assert result.status is ProjectEditStatus.COMMITTED
+    after = coordinator.observe().project
+    assert [track.id for track in after.timeline.tracks] == ["track-s1"]
+    assert [cue.id for cue in after.timeline.get_track("track-s1").caption_cues] == [
+        "cue-1"
+    ]
+    assert after.sequence.main_media_track_id is None
+    assert session.editing.observe().history.entry_count == 1
+
+    undo = session.editing.undo(expected=session.editing.observe().version)
+    assert undo.status is ProjectEditStatus.COMMITTED
+    restored = coordinator.observe().project
+    assert [track.id for track in restored.timeline.tracks] == [
+        "track-v1",
+        "track-a1",
+        "track-s1",
+    ]
+    assert restored.sequence.main_media_track_id == "track-v1"
+    assert restored.timeline.get_track("track-v1").items[0].id == "video-clip"
+
+
+def test_delete_last_clip_keeps_a_graphics_track_that_owns_objects() -> None:
+    """A Graphics Track with objects is not empty either."""
+
+    from movix.core import (
+        GraphicObject,
+        GraphicsColor,
+        GraphicsFade,
+        GraphicsShapeStyle,
+        GraphicsTrack,
+    )
+
+    project = _make_project(caption=False)
+    project.edit_timeline(project.timeline.id).add_track(
+        track_id="track-g1",
+        name="G1",
+        kind=TrackKind.GRAPHICS,
+        graphics=GraphicsTrack(
+            (
+                GraphicObject(
+                    "graphic-1",
+                    TimeRange(_seconds(0), _seconds(2)),
+                    GraphicsFade(),
+                    GraphicsShapeStyle.solid(
+                        GraphicsColor(10, 20, 30, 255), Fraction(1, 2)
+                    ),
+                ),
+            )
+        ),
+    )
+    _insert_media(project, clip_id="video-clip")
+    project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
+
+    coordinator, _session, result = _delete(project, "video-clip")
+    assert result.status is ProjectEditStatus.COMMITTED
+    after = coordinator.observe().project
+    assert [track.id for track in after.timeline.tracks] == ["track-g1"]
+    assert [
+        item.id for item in after.timeline.get_track("track-g1").graphics_objects
+    ] == ["graphic-1"]
+    assert after.sequence.main_media_track_id is None
+
+
+def test_delete_last_clip_clears_an_empty_main_caption_track() -> None:
+    """An empty main Caption Track is removed and its identity cleared once."""
+
+    project = _make_project()
+    _insert_media(project, clip_id="video-clip")
+    editor = project.edit_timeline(project.timeline.id)
+    editor.set_main_media_track("track-v1")
+    editor.set_main_caption_track("track-s1")
+
+    coordinator, session, result = _delete(project, "video-clip")
+    assert result.status is ProjectEditStatus.COMMITTED
+    after = coordinator.observe().project
+    assert after.timeline.tracks == ()
+    assert after.sequence.main_media_track_id is None
+    assert after.sequence.main_caption_track_id is None
+
+    undo = session.editing.undo(expected=session.editing.observe().version)
+    assert undo.status is ProjectEditStatus.COMMITTED
+    restored = coordinator.observe().project
+    assert [track.id for track in restored.timeline.tracks] == [
+        "track-v1",
+        "track-a1",
+        "track-s1",
+    ]
+    assert restored.sequence.main_caption_track_id == "track-s1"

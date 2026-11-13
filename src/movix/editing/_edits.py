@@ -4290,19 +4290,38 @@ def _clear_tracks_when_no_clips_remain(
 ) -> Project:
     """``TE-REQ-017``: a delete leaving no Clip clears every empty Track.
 
-    The main Media identity is cleared by the same ``remove_track`` commit, so
-    the whole cleanup is one candidate and one history entry. It never runs
-    while any Clip remains.
+    Only a Track that owns no content at all is removed: a Caption Track that
+    still carries cues and a Title/Graphics Track that still carries objects are
+    not empty, so the cleanup neither fails on them nor silently discards their
+    owned content. The main Media identity is cleared by the same
+    ``remove_track`` commit and a removed main Caption Track clears
+    ``main_caption_track_id`` in the same commit, so the whole cleanup stays one
+    candidate and one history entry. It never runs while any Clip remains.
     """
 
     if not project.timeline.tracks:
         return project
     if any(track.items for track in project.timeline.tracks):
         return project
+    empty = tuple(
+        track
+        for track in project.timeline.tracks
+        if not track.caption_cues and not track.graphics_objects
+    )
+    if not empty:
+        return project
     candidate = project._clone_for_edit()
     editor = candidate.edit_timeline(candidate.sequence.timeline_id)
-    for track in tuple(editor.timeline.tracks):
-        editor.remove_track(track.id)
+    for track in empty:
+        if track.kind is TrackKind.CAPTION:
+            editor.remove_caption_track(
+                track.id,
+                clears_main_caption_track=(
+                    candidate.sequence.main_caption_track_id == track.id
+                ),
+            )
+        else:
+            editor.remove_track(track.id)
     candidate.validate()
     return candidate
 
