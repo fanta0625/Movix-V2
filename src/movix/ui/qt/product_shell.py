@@ -4482,6 +4482,12 @@ class WorkspaceWindow(QMainWindow):
                             ),
                         )
                     self._refresh_clip_compositing_editor(runtime, tab)
+                    # An accepted edit can remove the Clip the Inspector was
+                    # describing (Delete, Overwrite, Undo/Redo, ...). The Router
+                    # already pruned the interaction, so the Inspector has to
+                    # follow that accepted membership in the same refresh instead
+                    # of keeping a stale object context until the next click.
+                    self._refresh_inspector_after_edit(runtime, tab)
                     self._note_stale_cover_candidate(runtime, tab)
                     self._project_cover_frame_panel(runtime, tab)
                     playhead_clamped = False
@@ -12035,22 +12041,93 @@ class WorkspaceWindow(QMainWindow):
             expected_render_generation=expected_render_generation,
         )
         self._refresh_clip_compositing_editor(runtime, tab)
+        self._project_inspector_selection(
+            runtime, tab, selected, guide_page=True
+        )
+        self._project_actions(self._command_router.snapshot())
+
+    def _project_inspector_selection(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        selected: tuple[str, ...],
+        *,
+        guide_page: bool,
+    ) -> None:
+        """Project the accepted selection onto the Inspector's object context.
+
+        ``selected`` must always be the accepted interaction membership, never
+        a render or command-target copy, so the Inspector cannot keep a category
+        set that names a Clip the accepted Project no longer contains. A
+        user-initiated selection (``guide_page``) moves to the page that
+        selection owns; an accepted Project edit only narrows availability, so
+        ``set_context`` falls back when the current page stopped applying while
+        a still-valid page (program, scopes, captions, ...) is left untouched.
+        """
+
         inspector = runtime.program_settings_panel.inspector
         if self._selection_owns_video_editors(runtime, tab, selected):
             inspector.set_context("video", len(selected))
-            if inspector.current_page() not in (
-                "video", "keyframes", "effects", "color",
+            if guide_page and inspector.current_page() not in (
+                "video",
+                "keyframes",
+                "effects",
+                "color",
             ):
                 inspector.show_page("video")
-        elif len(selected) == 1:
+            return
+        if len(selected) == 1:
             inspector.set_context("audio", 1)
-            inspector.show_page("audio")
-        else:
-            inspector.set_context(
-                "multi" if selected else "empty", len(selected)
-            )
+            if guide_page:
+                inspector.show_page("audio")
+            return
+        inspector.set_context(
+            "multi" if selected else "empty", len(selected)
+        )
+        if guide_page:
             inspector.show_page("program")
-        self._project_actions(self._command_router.snapshot())
+
+    def _live_selection_ids(
+        self, runtime: _TabRuntime, tab: ProjectTabState
+    ) -> tuple[str, ...]:
+        """Return the accepted selection ids the accepted Project still has."""
+
+        selection = self._current_selection(runtime)
+        if selection is None:
+            return ()
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return ()
+        live_ids = {
+            item.id for track in project.timeline.tracks for item in track.items
+        }
+        return tuple(
+            clip_id
+            for clip_id in selection.selected_clip_ids
+            if clip_id in live_ids
+        )
+
+    def _refresh_inspector_after_edit(
+        self, runtime: _TabRuntime, tab: ProjectTabState
+    ) -> None:
+        """Clear an Inspector context whose Clip the accepted Project lost.
+
+        Only a context that was derived from a selected Clip is re-projected: a
+        context the user opened without any selection (program, scopes,
+        captions, audio mixing on an unselected Clip) never becomes narrower
+        just because an unrelated edit committed a new Project revision.
+        """
+
+        inspector = runtime.program_settings_panel.inspector
+        if inspector.object_context() == "empty":
+            return
+        self._project_inspector_selection(
+            runtime,
+            tab,
+            self._live_selection_ids(runtime, tab),
+            guide_page=False,
+        )
 
     def _selection_owns_video_editors(
         self,

@@ -190,6 +190,17 @@ class _WorkspaceInspector(QWidget):
 
         return self._available
 
+    def object_context(self) -> str:
+        """Return the object-context token last projected into this Inspector.
+
+        Read-only: the context is navigation state derived from the accepted
+        selection, never a second selection owner. A background refresh uses it
+        to tell a context that was derived from a selected Clip (and may have
+        gone stale) from one the user opened without any selection.
+        """
+
+        return self._context
+
     def category_button(self, key: str) -> QToolButton | None:
         """Return the real navigation control for one category, if present."""
 

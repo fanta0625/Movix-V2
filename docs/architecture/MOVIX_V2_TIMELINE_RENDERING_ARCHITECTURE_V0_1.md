@@ -701,7 +701,8 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
 
 - 每个 Track 的显示高度由纯 Python ViewModel/render projection 按 `TrackKind` 与内容推导，QML 不读取 Core、不自行扫描 Element：以调用方标准轨高（默认 64 logical px）为基准，主 MEDIA Track `+16`、含 Video Element 的副 MEDIA Track `+0`、audio-only 或空的副 MEDIA Track `-8`、SUBTITLE Track `-16`。基准 64 时得到 80/64/56/48。
 - **显示顺序（2026-11-13）**：同一 ViewModel 推导纵向显示顺序，自上而下为「含 Video Element 的副 MEDIA 轨（Project 顺序）→ 主 MEDIA 轨 → 不含 Video Element 的 MEDIA 轨（Project 顺序）→ GRAPHICS 轨（Project 顺序）→ CAPTION 轨（Project 顺序）」。主 MEDIA 轨位置由 `Sequence.main_media_track_id` 决定，不参与“上/下移动”；同类内部仍是 Project 顺序，所以 graphics 叠放优先级与 Track reorder 仍可解释。这是展示层的 permutation：`timeline.tracks` 顺序、`track_id` 身份、`Project`/history/schema 均不变；投影在不可变 `TrackView` 上同时输出显示位置 `index`、Core 位置 `persistent_index` 与 `lane_group`，轨头菜单的 reorder ordinal 也用 Core index 而不用显示序号。
-- 推导结果同时驱动每轨 `y`、`content_height`、卡片几何、轨头、ghost、预演与命中区域，因此 Track 内容变化（例如 Detach 掉最后一个 Audio Element）导致层级变化时重新投影完整一致，不出现卡片与命中错位。不新增 Project/schema/history 字段。
+- 推导结果同时驱动每轨 `y`、`content_height`、卡片几何、轨头、ghost、预演与命中区域，因此 Track 内容变化（例如 Detach 掉最后一个 Audio Element）导致层级变化时重新投影完整一致，不出现卡片与命中错位。不新增 Project/schema/history 字段。空 Media 轨的 `lane_group` 也是内容派生的：没有 Video Element 时属于音频带，放入 Video Clip 后下一帧投影就进入视频带，Clip 移除后又回到音频带；同一推导也拥有显示高度，因此卡片、命中与 ghost 始终跟随真实内容，不需要第二份“轨道类型”状态。
+- 删除最后一个 Clip 时，接受后的 Project 已无当前 Clip：Router 归一化 selection 后，Card（连同其 filmstrip/waveform 图元）与空轨一起消失，Inspector 的对象上下文回到“未选择对象”，任何面板都不再持有已删除 Clip 的投影。
 - 新建 Track 的 ghost 槽位按同一推导预测：带 Video 的新 MEDIA 轨出现在主 Media 轨之前（视频带底部），audio-only 新轨出现在音频带末尾；提交后真实 envelope 才是真相。
 - 卡片资源布局：含 Video Element 且有 Audio Element 的卡保持上部约 65% filmstrip、下部 35% 音频区；video-only（含 video + subtitle）或 audio-only 卡使用整卡高度。投影在 immutable card 上输出 `has_audio`，QML 只据此选择区域，不扫描 Element。
 - 波形幅度保持真实归一化 `min`/`max`，不做每 Clip 或每 lane 峰值归一化；满幅信号在垂直方向使用几乎全部 lane 高度（仅保留 1–2px 边界），低电平仍如实显示较低。规则由 [Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) 拥有。

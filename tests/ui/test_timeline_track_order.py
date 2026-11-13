@@ -265,6 +265,62 @@ def test_empty_media_lane_is_an_audio_lane_below_the_main_lane() -> None:
     assert view.tracks[3].lane_group == "audio"
 
 
+def test_empty_media_lane_rebands_when_it_receives_a_video_clip() -> None:
+    """An empty Media Track's band is derived from content, not persisted.
+
+    A Media Track carries no band field of its own, so the lane it displays in
+    is re-derived from the accepted Project: an empty Track shows in the audio
+    band, receiving a Video Clip moves it into the video band, and removing
+    that Clip puts it back in the audio band without touching the persistent
+    ``timeline.tracks`` order or any Track identity.
+    """
+
+    project = _mixed_project()
+    project.edit_timeline(project.timeline.id).add_track(
+        track_id="track-empty", name="A2", kind=TrackKind.MEDIA
+    )
+    assert [track.id for track in _view(project).tracks] == [
+        "track-overlay",
+        "track-main",
+        "track-audio",
+        "track-empty",
+        "track-caption",
+    ]
+
+    _insert_video_clip(project, "track-empty", "clip-empty")
+    rebounded = _view(project)
+    assert [track.id for track in rebounded.tracks] == [
+        "track-overlay",
+        "track-empty",
+        "track-main",
+        "track-audio",
+        "track-caption",
+    ]
+    assert rebounded.tracks[1].lane_group == "video"
+    assert [track.height for track in rebounded.tracks] == [64, 64, 80, 56, 48]
+    # Only the presentation order moved.
+    assert [track.id for track in project.timeline.tracks] == [
+        "track-main",
+        "track-overlay",
+        "track-audio",
+        "track-caption",
+        "track-empty",
+    ]
+    assert rebounded.tracks[1].persistent_index == 4
+
+    project.edit_timeline(project.timeline.id).remove_clip("clip-empty")
+    restored = _view(project)
+    assert [track.id for track in restored.tracks] == [
+        "track-overlay",
+        "track-main",
+        "track-audio",
+        "track-empty",
+        "track-caption",
+    ]
+    assert restored.tracks[3].lane_group == "audio"
+    assert restored.tracks[3].height == 56
+
+
 def test_no_main_identity_keeps_the_persistent_order_inside_the_video_band() -> None:
     project = _mixed_project()
     project.edit_timeline(project.timeline.id).set_main_media_track(None)
