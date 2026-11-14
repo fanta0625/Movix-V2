@@ -40,6 +40,8 @@ from movix.media import (
     adapt_probe_to_expected_media_baseline,
     import_probed_asset,
     local_media_target,
+    media_file_identity,
+    media_file_revision_changed,
     probe_local_media,
     quick_evidence_is_consistent,
 )
@@ -1250,7 +1252,7 @@ def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
             error=_ReviewError("media_probe_failed"),
             exception=error,
         )
-    if _stat_changed(before, after):
+    if media_file_revision_changed(before, after):
         return _ProbeOutcome(
             _ReviewStatus.STALE,
             probe=probe,
@@ -1259,7 +1261,7 @@ def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
     try:
         baseline = adapt_probe_to_expected_media_baseline(
             probe,
-            file_identity=_file_identity(after),
+            file_identity=media_file_identity(after),
             size_bytes=after.st_size,
             modified_time_ns=after.st_mtime_ns,
         )
@@ -1384,28 +1386,6 @@ def _local_target(path: Path) -> LocalSemanticMediaTarget:
     return local_media_target(path)
 
 
-def _file_identity(stat_result) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"
-
-
-def _stat_changed(before, after) -> bool:
-    return (
-        not S_ISREG(after.st_mode)
-        or before.st_size != after.st_size
-        or before.st_mtime_ns != after.st_mtime_ns
-        or _file_identity(before) != _file_identity(after)
-    )
-
-
 def _baseline_matches_path(
     baseline: ExpectedMediaBaseline,
     path: Path,
@@ -1418,7 +1398,7 @@ def _baseline_matches_path(
         S_ISREG(current.st_mode)
         and current.st_size == baseline.size_bytes
         and current.st_mtime_ns == baseline.modified_time_ns
-        and _file_identity(current) == baseline.file_identity
+        and media_file_identity(current) == baseline.file_identity
     )
 
 

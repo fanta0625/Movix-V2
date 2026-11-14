@@ -41,6 +41,7 @@ from movix.core import (
 )
 
 from ._native import load_native_module
+from .canvas_raster import canvas_raster_size
 from .errors import MediaError, _media_error
 
 __all__ = (
@@ -379,16 +380,6 @@ class AnimationResourceResolver:
         return resolution
 
 
-def _display_raster_size(canvas: ProgramCanvas) -> tuple[int, int]:
-    if not isinstance(canvas, ProgramCanvas):
-        raise TypeError("canvas must be a ProgramCanvas")
-    scaled = (
-        Fraction(canvas.width_pixels) * canvas.pixel_aspect_ratio
-    )
-    width = (scaled + Fraction(1, 2)).__floor__()
-    return int(width), canvas.height_pixels
-
-
 def _rounded(value: Fraction) -> int:
     return (value + Fraction(1, 2)).__floor__()
 
@@ -441,7 +432,7 @@ def render_animation_sticker(
             resolution.message or "Animation resource is not resolved",
             details={"resource_id": resource.id},
         )
-    display_width, display_height = _display_raster_size(canvas)
+    display_width, display_height = canvas_raster_size(canvas)
     target_width = _rounded(
         sticker.width_fraction * Fraction(display_width)
     )

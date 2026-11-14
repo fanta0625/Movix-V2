@@ -45,6 +45,7 @@ from movix.media import (
     CadenceProbeMode,
     adapt_probe_to_expected_media_baseline,
     import_probed_asset,
+    media_file_identity,
     probe_local_media,
 )
 
@@ -55,19 +56,6 @@ _WINDOW_SAMPLES = 2_400  # 50 ms at the 48 kHz output grid
 
 
 from tests.core.support import local_media_target
-
-def _file_identity(stat: os.stat_result) -> str | None:
-    device = getattr(stat, "st_dev", None)
-    inode = getattr(stat, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"
-
 
 def _tone_wav(directory: Path, *, amplitude: int = 12_000) -> Path:
     path = directory / "audio-effects-tone.wav"
@@ -120,7 +108,7 @@ def _tone_project(
         semantic_media_target=local_media_target(path),
         expected_media_baseline=adapt_probe_to_expected_media_baseline(
             probe,
-            file_identity=_file_identity(stat),
+            file_identity=media_file_identity(stat),
             size_bytes=stat.st_size,
             modified_time_ns=stat.st_mtime_ns,
         ),

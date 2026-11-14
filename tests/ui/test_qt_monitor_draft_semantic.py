@@ -260,10 +260,11 @@ def _real_audio_project(directory: Path) -> Path:
         CadenceProbeMode,
         adapt_probe_to_expected_media_baseline,
         import_probed_asset,
+        media_file_identity,
         probe_local_media,
     )
     from tests.ui.support.composite import audio_element
-    from tests.ui.test_qt_monitor_draft_pixels import _FIXTURES, _file_identity
+    from tests.ui.test_qt_monitor_draft_pixels import _FIXTURES
 
     media = directory / "av_sync_preview.mp4"
     shutil.copy2(_FIXTURES / "av_sync_preview.mp4", media)
@@ -295,7 +296,7 @@ def _real_audio_project(directory: Path) -> Path:
         ),
         expected_media_baseline=adapt_probe_to_expected_media_baseline(
             probe,
-            file_identity=_file_identity(stat),
+            file_identity=media_file_identity(stat),
             size_bytes=stat.st_size,
             modified_time_ns=stat.st_mtime_ns,
         ),

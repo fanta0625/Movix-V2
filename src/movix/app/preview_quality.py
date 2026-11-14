@@ -43,6 +43,7 @@ from enum import Enum
 from fractions import Fraction
 
 from movix.core import ProgramCanvas, Time
+from movix.media import canvas_raster_size
 
 
 class PreviewQualityChoice(str, Enum):
@@ -89,18 +90,14 @@ def canvas_display_raster_size(canvas: ProgramCanvas) -> tuple[int, int]:
     """Return the canonical display raster size of one Program canvas.
 
     This is the size the shared compositor and the shared overlay stages use at
-    the full tier: ``round(width_pixels × pixel_aspect_ratio) × height_pixels``.
-    A preview tier scales that same exact extent, so a non-square canvas pixel
-    aspect never changes the meaning of a tier.
+    the full tier.  It is the one media-owned derivation
+    (:func:`canvas_raster_size`), so a preview tier only scales that same exact
+    extent and a non-square canvas pixel aspect never changes its meaning.
     """
 
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
-    return _scaled_raster_size(
-        Fraction(canvas.width_pixels) * canvas.pixel_aspect_ratio,
-        Fraction(canvas.height_pixels),
-        Fraction(1),
-    )
+    return canvas_raster_size(canvas)
 
 
 def preview_display_raster_size(
@@ -112,24 +109,7 @@ def preview_display_raster_size(
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
     _require_scale(raster_scale)
-    return _scaled_raster_size(
-        Fraction(canvas.width_pixels) * canvas.pixel_aspect_ratio,
-        Fraction(canvas.height_pixels),
-        raster_scale,
-    )
-
-
-def _scaled_raster_size(
-    display_width: Fraction,
-    display_height: Fraction,
-    raster_scale: Fraction,
-) -> tuple[int, int]:
-    # The scale multiplies the exact extent before the single half-up rounding,
-    # exactly like the native raster derivation, so Python and native always
-    # agree on the delivered size.
-    width = _round_half_up(display_width * raster_scale)
-    height = _round_half_up(display_height * raster_scale)
-    return max(1, width), max(1, height)
+    return canvas_raster_size(canvas, raster_scale)
 
 
 def _require_scale(raster_scale: Fraction) -> None:

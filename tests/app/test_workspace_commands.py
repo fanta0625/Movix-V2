@@ -1520,9 +1520,9 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert app.plan_magnetic_insert is magnetic_module.plan_magnetic_insert
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    # One more public name: the Timeline filmstrip adapter over the single
-    # runtime decode-source resolver.
-    assert len(app.__all__) == len(set(app.__all__)) == 468
+    # Two more public names: the ordered Preview layer identity rules that the
+    # Qt Program monitor consumes instead of keeping its own copy.
+    assert len(app.__all__) == len(set(app.__all__)) == 470
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)

@@ -40,7 +40,6 @@ the UI maps them to messages, so no caller parses English text.
 
 from __future__ import annotations
 
-import os
 import uuid
 import wave
 from copy import deepcopy
@@ -65,6 +64,7 @@ from movix.media import (
     adapt_probe_to_expected_media_baseline,
     import_probed_asset,
     local_media_target,
+    media_file_identity,
     probe_local_media,
 )
 
@@ -887,7 +887,7 @@ def admit_voiceover_audio(
     if (
         before.st_size != after.st_size
         or before.st_mtime_ns != after.st_mtime_ns
-        or _file_identity(before) != _file_identity(after)
+        or media_file_identity(before) != media_file_identity(after)
     ):
         raise VoiceoverRecordingError(
             _ERROR_PROBE_FAILED,
@@ -911,7 +911,7 @@ def admit_voiceover_audio(
     try:
         baseline = adapt_probe_to_expected_media_baseline(
             probe,
-            file_identity=_file_identity(after),
+            file_identity=media_file_identity(after),
             size_bytes=after.st_size,
             modified_time_ns=after.st_mtime_ns,
         )
@@ -1023,16 +1023,3 @@ def plan_voiceover_placement(
         at=insertion,
         request=PlacementRequest.from_plan(plan),
     )
-
-
-def _file_identity(stat_result: os.stat_result) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"

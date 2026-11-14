@@ -50,6 +50,7 @@ from movix.media import (
     AudioSampleFormat,
     MediaError,
     audio_sample_index_at_or_after,
+    bytes_per_output_frame,
     decode_and_mix_audio,
     decode_audio_effects,
     decode_audio_limiter,
@@ -1305,17 +1306,7 @@ def _audio_run_state(sink: QAudioSink) -> AudioDeviceRunState:
 
 def _duration_bytes(duration: Time, output_spec: AudioOutputSpec) -> int:
     frames = audio_sample_index_at_or_after(duration, output_spec.sample_rate)
-    return frames * _bytes_per_output_frame(output_spec)
-
-
-def _bytes_per_output_frame(output_spec: AudioOutputSpec) -> int:
-    bytes_per_sample = {
-        AudioSampleFormat.UINT8: 1,
-        AudioSampleFormat.INT16: 2,
-        AudioSampleFormat.INT32: 4,
-        AudioSampleFormat.FLOAT32: 4,
-    }[output_spec.sample_format]
-    return output_spec.channel_count * bytes_per_sample
+    return frames * bytes_per_output_frame(output_spec)
 
 
 def _validate_epoch(value: int) -> None:

@@ -27,7 +27,9 @@ from movix.app import (
     MediaAssetRemovalReasonCode,
     MediaRemoveAssetConfirmation,
 )
-from movix.core import Asset, Time
+from movix.core import Asset
+
+from ._time_text import format_milliseconds_time
 
 
 class MediaAssetRemovalDialog(QDialog):
@@ -173,7 +175,7 @@ class MediaAssetRemovalDialog(QDialog):
             self.tr("{track} (clip {clip}) at {time}").format(
                 track=reference.track_name or reference.track_id,
                 clip=reference.clip_id,
-                time=_format_time(reference.timeline_start),
+                time=format_milliseconds_time(reference.timeline_start),
             )
             for reference in self._check.references
         )
@@ -196,23 +198,6 @@ class MediaAssetRemovalDialog(QDialog):
             transaction_id=f"media-remove-{uuid4().hex}",
         )
         self.accept()
-
-
-def _format_time(time: Time) -> str:
-    """Format exact Timeline time as HH:MM:SS.mmm."""
-
-    value = time.to_fraction()
-    sign = "-" if value < 0 else ""
-    value = abs(value)
-    scaled = value * 1000
-    milliseconds, remainder = divmod(scaled.numerator, scaled.denominator)
-    if remainder * 2 >= scaled.denominator:
-        milliseconds += 1
-    hours, remainder_ms = divmod(milliseconds, 3_600_000)
-    minutes, remainder_ms = divmod(remainder_ms, 60_000)
-    seconds, milliseconds = divmod(remainder_ms, 1000)
-    hour_prefix = f"{hours:02d}:" if hours else ""
-    return f"{sign}{hour_prefix}{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 
 __all__: list[str] = []

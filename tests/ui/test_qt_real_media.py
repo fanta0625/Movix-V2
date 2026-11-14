@@ -580,6 +580,14 @@ def test_a_late_outcome_of_a_refreshed_demand_cannot_reach_the_owner(
     The replaced and the replacing request are value-identical, so only the
     serial rule can keep a late error or a late finish of the previous decode
     source from breaking the request that took over.
+
+    The replaced serial is driven to its *own* terminal outcome before the
+    refresh, on purpose. Its frame and its finish are two queued notifications
+    of one serial, so which of them the event loop dispatches around the refresh
+    is pure scheduling: once the refresh owns the adapter, a finish of the older
+    serial is legally dropped, and a count of accepted terminal outcomes then
+    means nothing. Refreshing only after that outcome was observed is what makes
+    each of the two accepted finishes answer exactly one of the two serials.
     """
 
     adapter = real_media.PyAVVideoDecoderAdapter()
@@ -588,11 +596,26 @@ def test_a_late_outcome_of_a_refreshed_demand_cannot_reach_the_owner(
     try:
         request = _request("preview_25fps.mp4", 3)
         _submit(adapter, request)
-        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
         superseded = adapter._latest_serial
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        # Wait for the replaced request's own completion, not for a frame of
+        # the replacing one: the raw finish is recorded after the adapter slot
+        # ran, so both observations belong to the same dispatched batch.
+        assert _wait_for(
+            qt_application,
+            lambda: len(recorder.finished) == 1
+            and len(recorder.completions) == 1,
+        )
+        assert adapter._has_live_request is False
+        assert [item.serial for item in recorder.completions] == [superseded]
+
         adapter.request_refreshed(request)
         current = adapter._latest_serial
         assert current == superseded + 1
+        # The refresh re-established one live request, for the new serial only.
+        assert adapter._has_live_request is True
+        assert adapter._accepts(current) is True
+        assert adapter._accepts(superseded) is False
 
         # The replaced serial reports a failure and a finish that arrive late.
         adapter._signals.error_ready.emit(
@@ -615,12 +638,23 @@ def test_a_late_outcome_of_a_refreshed_demand_cannot_reach_the_owner(
                 cancelled=True,
             )
         )
+        # Both late notifications really reached the bridge: the injected
+        # finish is recorded at the raw signal boundary, one dispatch behind the
+        # adapter slot. Both were then rejected by the serial rule.
+        assert [
+            (item.serial, item.cancelled) for item in recorder.completions
+        ] == [(superseded, False), (superseded, True)]
+        assert recorder.errors == []
         # The late finish did not end the request that replaced it.
         assert adapter._has_live_request is True
+
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        # The replacing serial answers with its own frame and its own terminal
+        # outcome, so exactly two accepted finishes answer the two serials.
         assert _wait_for(qt_application, lambda: len(recorder.finished) == 2)
         for _ in range(10):
             qt_application.processEvents()
+        assert adapter._has_live_request is False
     finally:
         adapter.close()
 
@@ -629,6 +663,14 @@ def test_a_late_outcome_of_a_refreshed_demand_cannot_reach_the_owner(
     # superseded serial contributed nothing.
     assert [frame.request for frame in recorder.frames] == [request, request]
     assert len(recorder.finished) == 2
+    # One terminal outcome per serial: the replaced one before the refresh, the
+    # injected late duplicate, then the replacing one. No accepted finish and no
+    # published error came from the replaced serial after it ended.
+    assert [item.serial for item in recorder.completions] == [
+        superseded,
+        superseded,
+        current,
+    ]
 
 
 def test_completed_demands_leave_no_request_identity_behind(

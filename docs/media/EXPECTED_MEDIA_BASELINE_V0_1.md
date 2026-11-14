@@ -489,7 +489,7 @@ opaque legacy字段的规范组合示例：
 
 - `uri_kind`/`uri`组合必须满足§5.4；`opaque_legacy`只能配`expected_media_baseline=null`。
 - `signature_kind`当前只接受exact值`lightweight_file_stream.v0.1`。
-- `file_identity`为`null`或非空字符串；它是observer提供的opaque平台identity，不由Core解析。
+- `file_identity`为`null`或非空字符串；它是observer提供的opaque平台identity，不由Core解析。该字符串只有唯一生产owner：`movix.media.media_file_identity(stat_result)` 把平台 `stat` 的 device/inode 转成同一身份（平台不提供整数时为`null`，零值仍是真实身份），observation、采样、runtime decode source、Export revision复核与导入review全部经它读取；`movix.media.media_file_revision_changed(before, after)` 是同一 owner 的 stat 事实比较（非普通文件、size、mtime 或 identity 变化）。`movix.media.proxy` 与发布目标各自同名的派生时间戳/路径身份是不同语义，不属于该 owner。
 - `size_bytes`为非`bool`非负整数；`modified_time_ns`为非`bool`整数。
 - `physical_streams`至少一项，包含该次被接受observation的完整受支持物理stream集合，按`container_stream_index`严格升序且index唯一。
 - `container_stream_index`为非负整数；`format_stream_id`为整数或`null`；`kind`只为`video`或`audio`。

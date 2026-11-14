@@ -32,6 +32,7 @@ from movix.core import (
 )
 
 from ._decode_budget import apply_background_decode_budget
+from ._expected_media_observation import media_file_identity
 from ._pyav import (
     _display_transform,
     _frame_display_matrix,
@@ -1098,7 +1099,7 @@ def _ensure_revision(
     baseline: ExpectedMediaBaseline,
     stat_result: os.stat_result,
 ) -> None:
-    identity = _file_identity(stat_result)
+    identity = media_file_identity(stat_result)
     if (
         stat_result.st_size != baseline.size_bytes
         or stat_result.st_mtime_ns != baseline.modified_time_ns
@@ -1129,7 +1130,7 @@ def _ensure_decode_file(
         or stat_result.st_mtime_ns != decode_file.modified_time_ns
         or (
             decode_file.file_identity is not None
-            and _file_identity(stat_result) != decode_file.file_identity
+            and media_file_identity(stat_result) != decode_file.file_identity
         )
     ):
         raise _media_error(
@@ -1209,19 +1210,6 @@ def _validate_decode_file_stream(
                 "binding",
                 container_stream_index=binding.container_stream_index,
             )
-
-
-def _file_identity(stat_result: os.stat_result) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"
 
 
 def _check_cancelled(cancel_event: Event) -> None:

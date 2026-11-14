@@ -59,6 +59,7 @@ from .preview_audio import (
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
 )
+from .preview_identity import same_preview_decode_continuation
 
 
 def compile_full_program_window(
@@ -555,7 +556,7 @@ class _ProgramPreviewProjection:
                 break
             if candidate is None or candidate == current:
                 break
-            if not _same_layer_stack(current, candidate):
+            if not same_preview_decode_continuation(current, candidate):
                 break
             window.append(candidate)
         return tuple(window)
@@ -817,43 +818,6 @@ class _ProgramPreviewProjection:
         return self._source_pixel_aspect_ratios.get(
             (video.source.asset_id, binding.container_stream_index)
         )
-
-
-def _same_layer_stack(
-    current: PreviewRequest,
-    candidate: PreviewRequest,
-) -> bool:
-    """True when two frames address the same ordered physical layer stack.
-
-    Only the sample times and frame numbers may differ (the next edit frame of
-    the same segment); every Program contribution identity, physical source
-    identity, binding, revision, display transform, pixel aspect and Clip-owned
-    parameter must match exactly.
-    """
-
-    if len(current.layers) != len(candidate.layers):
-        return False
-    for left, right in zip(current.layers, candidate.layers):
-        if (
-            left.track_id != right.track_id
-            or left.clip_id != right.clip_id
-            or left.element_id != right.element_id
-            or left.asset_id != right.asset_id
-            or left.stream_id != right.stream_id
-            or left.media_target != right.media_target
-            or left.binding != right.binding
-            or left.source_revision != right.source_revision
-            or left.display_transform != right.display_transform
-            or left.transform != right.transform
-            or left.opacity != right.opacity
-            or left.blend_mode != right.blend_mode
-            or left.source_pixel_aspect_ratio != right.source_pixel_aspect_ratio
-            or left.transition_group != right.transition_group
-            or left.mix_weight != right.mix_weight
-            or left.fade_color != right.fade_color
-        ):
-            return False
-    return True
 
 
 __all__: list[str] = []

@@ -2032,3 +2032,49 @@ native/audio backend、代理目录为空（`auto` 正在生成）：
 严格性能证据（`DEFERRED`）。“保留旧画面”不是 seek 提速；“代理 READY 自动接管”不是解码性能
 提升。代理侧的策略与生成边界见
 [优化计划 §19.9](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#199-代理失败重试与回退-provenance2026-11-16-交付)。
+
+## 40. Accepted后继：有序层合成输入身份的唯一 owner 与两条规则（2026-11-17 交付）
+
+产品锚点：`PM-REQ-019`、`PM-REQ-024`、`PM-REQ-064`/`064A`、`PM-UC-003`。本节收敛 AI runtime
+接线前已经存在的同名重复判断；不新增状态、decoder、定时器、lease、兼容字段或第二产品路径，
+不改变 Project/history/dirty/revision/Recovery/Export、Program 语义、解码 provenance、质量档位、
+同步阈值或既有保留画面规则。
+
+### 40.1 收敛前的重复与漂移
+
+`app/av_preview.py`、`app/_program_preview.py` 与 `ui/qt/preview_panel.py` 各有一份
+`_same_layer_stack`。三者都只比较“基础层身份 + 媒体身份 + Transform/Opacity”，但漂移为：
+
+- A/V 版本遗漏 `transition_group`/`mix_weight`/`fade_color` 与 `effects`/`color`/`lut`；
+- 两个 app 版本遗漏 `effects`/`color`/`lut`；
+- 只有 `_program_preview` 的版本比较 `mix_weight`，而它正是 **lookahead 预取窗口**的唯一判据：
+  一次 Cross Dissolve / Fade 期间逐帧权重都不同，于是转场内的同源预取窗口整体塌缩为 0，
+  连续播放只依赖 in-flight merge 与解码余量。
+
+### 40.2 决定：两条具名规则，一个 app owner
+
+`movix.app.preview_identity` 唯一拥有有序层身份的两个判断，Qt 只消费不拥有：
+
+| 规则 | 语义 | 使用的场景 |
+| --- | --- | --- |
+| `same_preview_compositing_inputs` | **相同合成输入**：逐层 Program 贡献身份、物理源身份、binding、observation revision、Core display transform、源 PAR 与**全部** Clip-owned 合成输入（Transform、Opacity、blend、effect stack、color、创意 LUT、transition group/**weight**/fade colour）逐值相等，只有精确源取样可不同 | Preview panel 的“保留同一构图画面”“同贡献已接受像素”；`AVPreviewCoordinator` 在同 Program 帧同档位重解出另一份 demand 时的重新提交判断 |
+| `same_preview_decode_continuation` | **同一 decode 续跑**：同上，但允许精确取样**和** `mix_weight` 不同（转场逐帧权重不是不同的层栈） | lookahead 预取窗口、连续播放 in-flight merge、cut prewarm |
+
+“相同精确源取样”（`sample_time` 逐层相等）、“当前 generation/Timeline/Canvas”与“屏幕像素是否
+仍可保留”继续由各自消费方判断，不并入上述两条规则；`movix.ui` 的 demand 值不变。转场权重只对
+“这是不是同一幅画”成立，对“同一批解码器能否续跑”不成立，因此严格像素相等条件不得施加到预取
+或背压路径。
+
+### 40.3 证据与边界
+
+- `tests/app/test_preview_identity.py`：逐项合成输入（含 effect/color/LUT/transition 权重与
+  fade colour、PAR、binding、revision、层序、层数）各自单独变化都判定为不同画面；仅取样变化时
+  两条规则都为真；仅 `mix_weight` 变化时“相同合成输入”为假而“decode 续跑”为真。
+- 同一文件内的真实 coordinator 回归：转场内部 lookahead 仍产生预取（每条预取 demand 都是同一
+  `transition_group`、另一个 `mix_weight`），连续播放下一转场帧仍被 merge 而不是重新提交；
+  把上述任一路径改回严格规则后这两个用例都失败（已作负向对照）。
+- `tests/app/test_av_preview_coordinator.py`、`tests/app/test_preview_cut_prewarm.py`、
+  `tests/app/test_preview_quality.py`、`tests/app/test_av_preview_quality.py` 与
+  `tests/ui/test_qt_preview_stable_frame_semantic.py` 的既有语义不变。
+- 全部为本机自动证据；物理 present、DPI/RHI、声音与严格性能仍为环境 `DEFERRED`。转场吞吐的
+  提升是“预取窗口恢复”的推理结论，不作帧率或落帧量化声明。

@@ -39,6 +39,8 @@ from movix.app.voiceover import (
 )
 from movix.core import Time, TrackKind
 
+from ._time_text import format_milliseconds_time
+
 _NEW_TRACK_KEY = "__new_media_track__"
 _REFRESH_INTERVAL_MS = 100
 
@@ -47,23 +49,6 @@ class _AuditionPort(Protocol):
     def start(self, audio_format: object, reader: object) -> None: ...
 
     def stop(self) -> None: ...
-
-
-def _format_time(time: Time) -> str:
-    """Format exact recording time as HH:MM:SS.mmm."""
-
-    value = time.to_fraction()
-    sign = "-" if value < 0 else ""
-    value = abs(value)
-    scaled = value * 1000
-    milliseconds, remainder = divmod(scaled.numerator, scaled.denominator)
-    if remainder * 2 >= scaled.denominator:
-        milliseconds += 1
-    hours, remainder_ms = divmod(milliseconds, 3_600_000)
-    minutes, remainder_ms = divmod(remainder_ms, 60_000)
-    seconds, milliseconds = divmod(remainder_ms, 1000)
-    hour_prefix = f"{hours:02d}:" if hours else ""
-    return f"{sign}{hour_prefix}{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 
 class _VoiceoverPanel(QGroupBox):
@@ -304,7 +289,7 @@ class _VoiceoverPanel(QGroupBox):
             )
             self.elapsed.setText(
                 self.tr("Recorded {duration}").format(
-                    duration=_format_time(observation.elapsed)
+                    duration=format_milliseconds_time(observation.elapsed)
                 )
             )
             if not self._refresh_timer.isActive():
@@ -315,7 +300,7 @@ class _VoiceoverPanel(QGroupBox):
         candidate = observation.candidate
         if candidate is not None:
             text = self.tr("Ready to add: {duration} of audio").format(
-                duration=_format_time(candidate.duration)
+                duration=format_milliseconds_time(candidate.duration)
             )
             if observation.error_code is not None:
                 # A truncated take stays usable, but the failure that ended it

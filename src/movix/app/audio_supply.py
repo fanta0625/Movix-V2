@@ -26,17 +26,7 @@ from threading import Condition
 from typing import Callable, Iterable
 
 from movix.app.playback import PCMBlock, PlaybackErrorKind, PlaybackPortFailure
-from movix.media import AudioOutputSpec
-
-
-def _bytes_per_frame(output_spec: AudioOutputSpec) -> int:
-    bytes_per_sample = {
-        "uint8": 1,
-        "int16": 2,
-        "int32": 4,
-        "float32": 4,
-    }[output_spec.sample_format.value]
-    return output_spec.channel_count * bytes_per_sample
+from movix.media import AudioOutputSpec, bytes_per_output_frame
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +57,7 @@ class PcmSupply:
             raise TypeError("limits must be PcmSupplyLimits")
         self._output_spec = output_spec
         self._limits = limits
-        self._frame_bytes = _bytes_per_frame(output_spec)
+        self._frame_bytes = bytes_per_output_frame(output_spec)
         self._condition = Condition()
         self._blocks: list[PCMBlock] = []
         self._offset = 0

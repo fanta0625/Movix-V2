@@ -43,6 +43,7 @@ from movix.media import (
     compose_program_canvas_layers,
     create_audio_mix_session,
     decode_and_mix_audio,
+    media_file_identity,
     select_bound_pyav_stream,
 )
 
@@ -190,7 +191,7 @@ class PyAVSourceRevisionObserver:
             )
         return (
             str(canonical),
-            _file_identity(stat_result),
+            media_file_identity(stat_result),
             stat_result.st_size,
             stat_result.st_mtime_ns,
         )
@@ -264,7 +265,7 @@ class PyAVSourceRevisionObserver:
         if (
             before.st_size != after.st_size
             or before.st_mtime_ns != after.st_mtime_ns
-            or _file_identity(before) != _file_identity(after)
+            or media_file_identity(before) != media_file_identity(after)
         ):
             raise _export_backend_error(
                 ExportBackendErrorCode.MEDIA_CHANGED,
@@ -276,7 +277,7 @@ class PyAVSourceRevisionObserver:
             job_id=self._job_id,
             media_target=request.media_target,
             canonical_path=str(canonical),
-            file_identity=_file_identity(after),
+            file_identity=media_file_identity(after),
             size_bytes=after.st_size,
             modified_time_ns=after.st_mtime_ns,
             observed_at_ns=time_ns(),
@@ -2443,14 +2444,6 @@ def _load_pyav() -> Any:
 
 def _frame_rate_fraction(spec: ResolvedEncodingSpec) -> Fraction:
     return Fraction(spec.frame_rate.numerator, spec.frame_rate.denominator)
-
-
-def _file_identity(stat_result: Any) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if device is None or inode is None:
-        return None
-    return f"{device}:{inode}"
 
 
 def _floor_fraction(value: Fraction) -> int:

@@ -30,6 +30,7 @@ from .audio_loudness import (
     measure_audio_loudness,
 )
 from .binding import local_media_path, select_bound_stream
+from .canvas_raster import canvas_raster_size
 from .errors import MediaError, MediaErrorDetails
 from .importing import import_probed_asset, local_media_target
 from .validation import (
@@ -249,6 +250,8 @@ from ._expected_media_observation import (
     MediaUriKind,
     compare_media_revision_signatures,
     adapt_probe_to_expected_media_baseline,
+    media_file_identity,
+    media_file_revision_changed,
     observe_media_target,
 )
 from .observation_owner import (
@@ -413,6 +416,9 @@ __all__ = [
     "observe_media_target",
     "adapt_probe_to_expected_media_baseline",
     "compare_media_revision_signatures",
+    "canvas_raster_size",
+    "media_file_identity",
+    "media_file_revision_changed",
     "MediaObservationBatchDelivery",
     "MediaObservationBatchRequest",
     "MediaObservationBatchSubscription",

@@ -60,6 +60,7 @@ from movix.media import (  # noqa: E402
     CadenceProbeMode,
     adapt_probe_to_expected_media_baseline,
     import_probed_asset,
+    media_file_identity,
     probe_local_media,
 )
 from movix.ui.qt import WorkspaceWindow  # noqa: E402
@@ -78,19 +79,6 @@ _FILL_SCALE = Fraction(12)
 
 def _flavor() -> MediaPathFlavor:
     return MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-
-
-def _file_identity(stat_result: os.stat_result) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"
 
 
 def _project(
@@ -125,7 +113,7 @@ def _project(
         ),
         expected_media_baseline=adapt_probe_to_expected_media_baseline(
             probe,
-            file_identity=_file_identity(stat),
+            file_identity=media_file_identity(stat),
             size_bytes=stat.st_size,
             modified_time_ns=stat.st_mtime_ns,
         ),

@@ -16,20 +16,21 @@ from movix.core import (
 )
 from movix.media import (
     AssetObservedMedia,
-    ExpectedAssetMediaBaselineView,
-    ExpectedMediaLocation,
     MediaBaselineChanged,
     MediaBaselineComparison,
     MediaBaselineMismatchCode,
     MediaBaselineMatch,
     MediaBaselineUnverified,
     MediaComparisonPurpose,
-    MediaLocationObservation,
     MediaObservationBatchDelivery,
-    MediaObservationLifecycle,
     MediaObservationScope,
-    MediaUriKind,
     compare_media_revision_signatures,
+)
+
+from ._media_evidence import (
+    MediaEvidenceProblem,
+    associate_media_evidence,
+    media_baseline_view,
 )
 
 
@@ -131,32 +132,23 @@ def evaluate_media_relink_candidate(
             MediaRelinkReasonCode.ASSET_NOT_FOUND,
         )
 
-    evidence_reason = _evidence_reason(
+    evidence = associate_media_evidence(
         asset_id=asset_id,
         candidate_target=candidate_target,
         delivery=delivery,
         expected_scope=expected_scope,
     )
-    if evidence_reason is not None:
+    if isinstance(evidence, MediaEvidenceProblem):
         return _rejected(
             asset_id,
             candidate_target,
             delivery,
-            evidence_reason,
+            _EVIDENCE_REASON_CODES[evidence],
         )
-
-    member = delivery.members[0]
-    observation = member.result
-    if not isinstance(observation, AssetObservedMedia):
-        return _rejected(
-            asset_id,
-            candidate_target,
-            delivery,
-            MediaRelinkReasonCode.CANDIDATE_OBSERVATION_FAILED,
-        )
+    observation = evidence.observation
 
     comparison = compare_media_revision_signatures(
-        _baseline_view(asset),
+        media_baseline_view(asset),
         observation,
         purpose=MediaComparisonPurpose.RELINK_CANDIDATE,
     )
@@ -188,37 +180,21 @@ def evaluate_media_relink_candidate(
     )
 
 
-def _evidence_reason(
-    *,
-    asset_id: str,
-    candidate_target: LocalSemanticMediaTarget,
-    delivery: MediaObservationBatchDelivery,
-    expected_scope: MediaObservationScope,
-) -> MediaRelinkReasonCode | None:
-    if delivery.request.scope != expected_scope:
-        return MediaRelinkReasonCode.EVIDENCE_SCOPE_STALE
-    if len(delivery.request.requests) != 1 or len(delivery.members) != 1:
-        return MediaRelinkReasonCode.EVIDENCE_SCOPE_STALE
-    request = delivery.request.requests[0]
-    member = delivery.members[0]
-    if request.asset_id != asset_id or member.request != request:
-        return MediaRelinkReasonCode.EVIDENCE_SCOPE_STALE
-    if request.target != candidate_target:
-        return MediaRelinkReasonCode.CANDIDATE_TARGET_MISMATCH
-    if request.location != _observation_location_for_target(candidate_target):
-        return MediaRelinkReasonCode.CANDIDATE_TARGET_MISMATCH
-    if delivery.lifecycle is not MediaObservationLifecycle.READY:
-        if delivery.lifecycle is MediaObservationLifecycle.FAILED:
-            return MediaRelinkReasonCode.CANDIDATE_OBSERVATION_FAILED
-        return MediaRelinkReasonCode.EVIDENCE_NOT_READY
-    if (
-        member.lifecycle is not MediaObservationLifecycle.READY
-        or member.evidence_id is None
-        or delivery.revision is None
-        or member.result is None
-    ):
-        return MediaRelinkReasonCode.EVIDENCE_NOT_READY
-    return None
+_EVIDENCE_REASON_CODES = {
+    MediaEvidenceProblem.EVIDENCE_SCOPE_STALE: (
+        MediaRelinkReasonCode.EVIDENCE_SCOPE_STALE
+    ),
+    MediaEvidenceProblem.CANDIDATE_TARGET_MISMATCH: (
+        MediaRelinkReasonCode.CANDIDATE_TARGET_MISMATCH
+    ),
+    MediaEvidenceProblem.CANDIDATE_OBSERVATION_FAILED: (
+        MediaRelinkReasonCode.CANDIDATE_OBSERVATION_FAILED
+    ),
+    MediaEvidenceProblem.EVIDENCE_NOT_READY: (
+        MediaRelinkReasonCode.EVIDENCE_NOT_READY
+    ),
+}
+"""Map the shared evidence association onto this command's own reason codes."""
 
 
 def _structural_reasons(
@@ -300,17 +276,6 @@ def _stream_facts_match(stream: object, signature: object) -> bool:
     )
 
 
-def _baseline_view(asset: Asset) -> ExpectedAssetMediaBaselineView | None:
-    baseline = asset.expected_media_baseline
-    if baseline is None:
-        return None
-    return ExpectedAssetMediaBaselineView(
-        asset.id,
-        _location_for_target(asset.semantic_media_target),
-        baseline,
-    )
-
-
 def _baseline_reasons(
     asset: Asset,
     candidate_target: LocalSemanticMediaTarget,
@@ -354,24 +319,6 @@ def _mismatch_reasons(
         if code.value in mapping
     )
     return values or (MediaRelinkReasonCode.LOCATION_DIFFERENCE_REQUIRED,)
-
-
-def _location_for_target(target: LocalSemanticMediaTarget) -> ExpectedMediaLocation:
-    return ExpectedMediaLocation(
-        target.normalized_absolute_path,
-        MediaUriKind.ABSOLUTE_LOCAL,
-        target.resolved_location_key,
-    )
-
-
-def _observation_location_for_target(
-    target: LocalSemanticMediaTarget,
-) -> MediaLocationObservation:
-    return MediaLocationObservation(
-        target.normalized_absolute_path,
-        MediaUriKind.ABSOLUTE_LOCAL,
-        target.resolved_location_key,
-    )
 
 
 def _rejected(

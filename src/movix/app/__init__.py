@@ -116,6 +116,10 @@ from .playback_fakes import (
     FakeVideoDecoder,
 )
 from .preview import PreviewCoordinator
+from .preview_identity import (
+    same_preview_compositing_inputs,
+    same_preview_decode_continuation,
+)
 from .media_favorites import (
     MediaFavoritesOwner,
     MediaFavoritesStatus,
@@ -642,6 +646,8 @@ __all__ = [
     "disable_preview_frame_ledger",
     "enable_preview_frame_ledger",
     "preview_frame_ledger",
+    "same_preview_compositing_inputs",
+    "same_preview_decode_continuation",
     "DEFAULT_MAX_ACTIVE_PROXY_GENERATIONS",
     "DEFAULT_MAX_TRACKED_PROXY_POLICY_ENTRIES",
     "DEFAULT_MAX_TRACKED_PROXY_SOURCES",

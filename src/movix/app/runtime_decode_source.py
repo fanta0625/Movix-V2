@@ -40,6 +40,7 @@ from movix.media import (
     TimelineFilmstripDecodeSourceKind,
     TimelineFilmstripSampleIdentity,
     TimelineFilmstripStreamFacts,
+    media_file_identity,
 )
 from movix.media.proxy import (
     PROXY_GENERATOR_VERSION,
@@ -989,19 +990,6 @@ def _normalized(path: Path) -> str:
         return str(path).replace("\\", "/").lower()
 
 
-def _file_identity(stat_result: object) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"
-
-
 class TimelineFilmstripDecodeSourceAdapter:
     """The filmstrip decode-source port over the one runtime resolver.
 
@@ -1108,7 +1096,7 @@ class TimelineFilmstripDecodeSourceAdapter:
                 ),
                 frame_rate=frame_rate,
                 display_transform=identity.display_transform,
-                file_identity=_file_identity(stat_result),
+                file_identity=media_file_identity(stat_result),
             )
             return TimelineFilmstripDecodeBinding(
                 kind=TimelineFilmstripDecodeSourceKind.PROXY,

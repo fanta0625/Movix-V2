@@ -108,7 +108,7 @@ Project JSON 只有 `movix.project.v0.11`（见 [格式文档](../formats/PROJEC
 | `observe_caption_font(font)` | `CaptionFontObservation`：`available`（族是否存在）、`resolved_family`、`matched_weight`、`matched_italic` |
 | `caption_missing_glyphs(font, texts)` | 仅用所选 face 时缺失的 code point（空格与换行不计） |
 | `resolve_caption_font_for_preview(font, text)` | `CaptionFontResolution`：受限预览可实际使用的字体。族不可用 → 替换为第一个能完整覆盖文本的已安装族（否则第一个已安装族），`substituted=True`；族可用但缺字形 → 保持请求身份、`missing_glyphs` 非空，由共享 stage 逐字回退并报告 |
-| `caption_display_raster_size(canvas)` | 共享 stage 接受的唯一栅格尺寸 `round(width_pixels × pixel_aspect_ratio) × height_pixels` |
+| `caption_display_raster_size(canvas)` | 共享 stage 接受的唯一栅格尺寸 `round(width_pixels × pixel_aspect_ratio) × height_pixels`；由 `movix.media.canvas_raster.canvas_raster_size` 的同一精确推导给出（与 graphics stage、animation sticker 栅格、共享 compositor 及 Preview 档位共用，最小 1 像素） |
 
 替换策略由 `movix.media` 单一拥有：Preview 不得自建第二套选择规则，Export 不走该路径（缺字体/缺字形直接阻塞）。
 

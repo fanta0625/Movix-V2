@@ -498,7 +498,7 @@ def observe_media_target(
         )
     except MediaError as error:
         after = _try_stat(path)
-        if after is not None and _stat_changed(before, after):
+        if after is not None and media_file_revision_changed(before, after):
             return _observation_changed_result(asset_id, location)
         return _media_error_result(asset_id, location, error)
 
@@ -524,13 +524,13 @@ def observe_media_target(
         after = path.stat()
     except OSError:
         return _observation_changed_result(asset_id, location)
-    if _stat_changed(before, after):
+    if media_file_revision_changed(before, after):
         return _observation_changed_result(asset_id, location)
 
     try:
         baseline = adapt_probe_to_expected_media_baseline(
             probe,
-            file_identity=_file_identity(after),
+            file_identity=media_file_identity(after),
             size_bytes=after.st_size,
             modified_time_ns=after.st_mtime_ns,
         )
@@ -851,16 +851,19 @@ def _try_stat(path: Path):
         return None
 
 
-def _stat_changed(before: os.stat_result, after: os.stat_result) -> bool:
-    return (
-        not S_ISREG(after.st_mode)
-        or before.st_size != after.st_size
-        or before.st_mtime_ns != after.st_mtime_ns
-        or _file_identity(before) != _file_identity(after)
-    )
+def media_file_identity(stat_result: object) -> str | None:
+    """Return the opaque physical file identity of one ``stat`` result.
 
+    This is the one translation from a platform ``stat`` result to the
+    ``file_identity`` string of an expected-media baseline: the observed device
+    and inode numbers, or ``None`` when the platform does not provide them as
+    integers.  A missing identity stays a fact of its own (two missing
+    identities are equal, a missing and a present one are not), so no consumer
+    may substitute a path, a name or a timestamp for it.  Every observer,
+    sampling, decode-source, export-revision and import-review check reads the
+    identity through here, so none of them can drift into a second format.
+    """
 
-def _file_identity(stat_result: os.stat_result) -> str | None:
     device = getattr(stat_result, "st_dev", None)
     inode = getattr(stat_result, "st_ino", None)
     if (
@@ -871,6 +874,23 @@ def _file_identity(stat_result: os.stat_result) -> str | None:
     ):
         return None
     return f"{device}:{inode}"
+
+
+def media_file_revision_changed(before: object, after: object) -> bool:
+    """Report whether a physical file changed between two ``stat`` results.
+
+    A result that is no longer a regular file, or one whose size, modification
+    time or physical identity differs, is a revision change.  Callers keep
+    their own reaction to that fact (a discarded cache entry, a typed media
+    failure, a blocked publication or a lower-frequency re-observation).
+    """
+
+    return (
+        not S_ISREG(getattr(after, "st_mode"))
+        or getattr(before, "st_size") != getattr(after, "st_size")
+        or getattr(before, "st_mtime_ns") != getattr(after, "st_mtime_ns")
+        or media_file_identity(before) != media_file_identity(after)
+    )
 
 
 def _current_host_path_flavor():

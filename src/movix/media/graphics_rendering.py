@@ -44,6 +44,7 @@ from movix.core import (
 
 from ._native import load_native_module
 from .animation import AnimationRaster
+from .canvas_raster import canvas_raster_size
 from .compositing import _native_error_parts
 from .errors import MediaError, _media_error
 
@@ -397,13 +398,15 @@ def _native_error(error: BaseException) -> MediaError:
 
 
 def graphics_display_raster_size(canvas: ProgramCanvas) -> tuple[int, int]:
-    """Return the display-raster size the shared graphics stage accepts."""
+    """Return the display-raster size the shared graphics stage accepts.
+
+    It is the single shared canvas raster derivation
+    (:func:`canvas_raster_size`) at the canonical tier.
+    """
 
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
-    scaled = Fraction(canvas.width_pixels) * canvas.pixel_aspect_ratio
-    width = int(scaled + Fraction(1, 2))
-    return width, canvas.height_pixels
+    return canvas_raster_size(canvas)
 
 
 def graphics_text_length_ok(graphic: GraphicsItem) -> bool:

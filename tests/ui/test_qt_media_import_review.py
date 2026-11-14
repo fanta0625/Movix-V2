@@ -34,6 +34,7 @@ from movix.media import (
     CadenceProbeMode,
     MediaError,
     adapt_probe_to_expected_media_baseline,
+    media_file_identity,
 )
 from movix.ui.qt._workspace_media_import import MediaImportReviewDialog
 import movix.ui.qt._workspace_media_import as review_module
@@ -116,7 +117,7 @@ def _baseline(path: Path, probe) -> object:
     stat_result = path.stat()
     return adapt_probe_to_expected_media_baseline(
         probe,
-        file_identity=review_module._file_identity(stat_result),
+        file_identity=media_file_identity(stat_result),
         size_bytes=stat_result.st_size,
         modified_time_ns=stat_result.st_mtime_ns,
     )

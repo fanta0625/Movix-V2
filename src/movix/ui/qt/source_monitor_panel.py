@@ -52,6 +52,7 @@ from movix.ui._timecode import _format_timecode
 from ._media_panel_grid import _ElidedTextLabel
 from ._source_audio_selection import SourceAudioSelectionControl
 from ._source_control_strip import _SourceControlStrip
+from ._time_text import format_milliseconds_time
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .source_monitor_adapter import (
     BLOCKED_MEDIA_STATUSES,
@@ -64,22 +65,6 @@ from .source_monitor_adapter import (
 
 
 _CONTEXT = "SourceMonitorPanel"
-
-
-def _format_time(time: Time) -> str:
-    """Format exact source presentation time as HH:MM:SS.mmm."""
-    value = time.to_fraction()
-    sign = "-" if value < 0 else ""
-    value = abs(value)
-    scaled = value * 1000
-    milliseconds, remainder = divmod(scaled.numerator, scaled.denominator)
-    if remainder * 2 >= scaled.denominator:
-        milliseconds += 1
-    hours, remainder_ms = divmod(milliseconds, 3_600_000)
-    minutes, remainder_ms = divmod(remainder_ms, 60_000)
-    seconds, milliseconds = divmod(remainder_ms, 1000)
-    hour_prefix = f"{hours:02d}:" if hours else ""
-    return f"{sign}{hour_prefix}{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 
 class SourceMonitorPanel(QWidget):
@@ -910,16 +895,30 @@ class SourceMonitorPanel(QWidget):
         self._apply_overwrite_enabled()
 
         # Timecode readouts
-        tc_text = f"{_format_time(projection.position)} / {_format_time(projection.duration)}"
+        position_text = format_milliseconds_time(projection.position)
+        duration_text = format_milliseconds_time(projection.duration)
+        tc_text = f"{position_text} / {duration_text}"
         self._timecode_label.setText(tc_text)
 
         # Range In/Out readouts, including where the current source position
         # sits relative to the marked range (PM-REQ-042).
         if has_active_range and projection.source_range is not None:
             rng = projection.source_range
-            in_str = _format_time(rng.in_time) if rng.in_time is not None else "--"
-            out_str = _format_time(rng.out_time) if rng.out_time is not None else "--"
-            dur_str = _format_time(rng.duration) if rng.duration is not None else "--"
+            in_str = (
+                format_milliseconds_time(rng.in_time)
+                if rng.in_time is not None
+                else "--"
+            )
+            out_str = (
+                format_milliseconds_time(rng.out_time)
+                if rng.out_time is not None
+                else "--"
+            )
+            dur_str = (
+                format_milliseconds_time(rng.duration)
+                if rng.duration is not None
+                else "--"
+            )
             in_lbl = self.tr("In")
             out_lbl = self.tr("Out")
             relation = (

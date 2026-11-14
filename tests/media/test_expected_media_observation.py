@@ -201,6 +201,11 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         "MediaBaselineComparison",
         "observe_media_target",
         "compare_media_revision_signatures",
+        # The one physical file identity and stat-revision comparison: every
+        # observer, sampling, decode-source, export-revision and import-review
+        # check reads the same identity through this owner.
+        "media_file_identity",
+        "media_file_revision_changed",
         "MediaObservationBatchDelivery",
         "MediaObservationBatchRequest",
         "MediaObservationBatchSubscription",
@@ -330,8 +335,17 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
     assert getattr(
         public_media, "default_media_observation_cache_root"
     ) is observation_cache_module.default_media_observation_cache_root
-    assert len(public_media.__all__) == 268
-    assert len(set(public_media.__all__)) == 268
+    # The canvas display-raster derivation is public for the same reason: the
+    # shared compositor, the shared overlay stages, the animation sticker raster
+    # and the Preview tiers all hand a consumer one exact extent through it.
+    canvas_raster_module = importlib.import_module("movix.media.canvas_raster")
+    assert "canvas_raster_size" in public_media.__all__
+    assert (
+        getattr(public_media, "canvas_raster_size")
+        is canvas_raster_module.canvas_raster_size
+    )
+    assert len(public_media.__all__) == 271
+    assert len(set(public_media.__all__)) == 271
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)

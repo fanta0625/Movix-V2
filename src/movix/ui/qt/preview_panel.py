@@ -106,6 +106,7 @@ from movix.app import (
     VisualStatus,
     plan_batch_transform,
     preview_frame_ledger,
+    same_preview_compositing_inputs,
 )
 from movix.app.batch_transform import (
     BATCH_TRANSFORM_ANIMATED_WITHOUT_KEYFRAME,
@@ -163,6 +164,7 @@ from movix.ui._keyframe_editor import (
     format_parameter_value,
 )
 
+from ._time_text import format_milliseconds_time
 from .real_media import (
     CAPTION_REASON_CANVAS_MISMATCH,
     CAPTION_REASON_FALLBACK_REFUSED,
@@ -3525,10 +3527,10 @@ class _ClipCompositingPanel(QWidget):
             "Program duration {program} ({frames}f), source {source_start} - "
             "{source_end}"
         ).format(
-            program=_format_time(program),
+            program=format_milliseconds_time(program),
             frames=frames,
-            source_start=_format_time(source.start),
-            source_end=_format_time(source.end),
+            source_start=format_milliseconds_time(source.start),
+            source_end=format_milliseconds_time(source.end),
         ))
 
     def _speed_candidate_problem(
@@ -7782,7 +7784,7 @@ class ReferencePreviewPanel(QWidget):
             generation = frame.generation
         self._scopes_panel.consider_frame(
             frame.image,
-            _format_time(program_time),
+            format_milliseconds_time(program_time),
             generation=generation,
         )
         if new_frame:
@@ -8124,48 +8126,6 @@ def _preview_text(state: PreviewState) -> str:
     return state.status.value.upper()
 
 
-def _same_layer_stack(left: PreviewRequest, right: PreviewRequest) -> bool:
-    """True when two demands carry the same ordered composited layer stack.
-
-    Only the exact sample time / frame number may differ; every Program
-    contribution identity, physical source identity, binding, revision,
-    display transform, pixel aspect and every Clip-owned compositing input that
-    decides the composited pixels must match exactly, in the same bottom-to-top
-    order.  Colour grade, effect stack, creative LUT and transition weights are
-    compositing inputs exactly like transform/opacity: a demand that differs in
-    any of them composes a different picture at the same Program time.
-    """
-
-    left_layers = left.layers
-    right_layers = right.layers
-    if len(left_layers) != len(right_layers):
-        return False
-    for a, b in zip(left_layers, right_layers):
-        if (
-            a.track_id != b.track_id
-            or a.clip_id != b.clip_id
-            or a.element_id != b.element_id
-            or a.asset_id != b.asset_id
-            or a.stream_id != b.stream_id
-            or a.media_target != b.media_target
-            or a.binding != b.binding
-            or a.source_revision != b.source_revision
-            or a.display_transform != b.display_transform
-            or a.transform != b.transform
-            or a.opacity != b.opacity
-            or a.blend_mode != b.blend_mode
-            or a.source_pixel_aspect_ratio != b.source_pixel_aspect_ratio
-            or a.transition_group != b.transition_group
-            or a.mix_weight != b.mix_weight
-            or a.fade_color != b.fade_color
-            or a.effects != b.effects
-            or a.color != b.color
-            or a.lut != b.lut
-        ):
-            return False
-    return True
-
-
 def _same_composed_picture(
     left: PreviewRequest,
     right: PreviewRequest,
@@ -8193,7 +8153,7 @@ def _same_composed_picture(
         and left.canvas == right.canvas
         and left.caption == right.caption
         and left.graphics == right.graphics
-        and _same_layer_stack(left, right)
+        and same_preview_compositing_inputs(left, right)
     )
 
 
@@ -8233,7 +8193,7 @@ def _same_video_contribution(
         left.generation == right.generation
         and left.timeline_id == right.timeline_id
         and left.canvas == right.canvas
-        and _same_layer_stack(left, right)
+        and same_preview_compositing_inputs(left, right)
     )
 
 
@@ -8369,8 +8329,8 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
     lines = [
         f"generation={state.generation}",
         f"device_epoch={state.device_epoch}",
-        f"timeline_time={_format_time(state.position)}",
-        f"video_time={_format_time(state.video_time)}",
+        f"timeline_time={format_milliseconds_time(state.position)}",
+        f"video_time={format_milliseconds_time(state.video_time)}",
         f"transport={state.playback_status.value}",
         f"requested_playing={str(state.requested_playing).lower()}",
         f"visual={state.visual_status.value}",
@@ -8393,8 +8353,10 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
                     f"clip={layer.clip_id}",
                     f"asset={layer.asset_id}",
                     f"stream={layer.stream_id}",
-                    f"source_time={_format_time(layer.source_time)}",
-                    f"sample_time={_format_time(layer.sample_time)}",
+                    f"source_time="
+                    f"{format_milliseconds_time(layer.source_time)}",
+                    f"sample_time="
+                    f"{format_milliseconds_time(layer.sample_time)}",
                     "source_frame="
                     + (
                         "unknown"
@@ -8470,7 +8432,7 @@ def _decode_source_projection(state: AVPreviewState) -> str:
 def _diagnostics_text(state: PreviewState) -> str:
     lines = [
         f"generation={state.generation}",
-        f"timeline_time={_format_time(state.playhead)}",
+        f"timeline_time={format_milliseconds_time(state.playhead)}",
         f"transport={'playing' if state.is_playing else 'paused'}",
         f"status={state.status.value}",
     ]
@@ -8482,8 +8444,8 @@ def _diagnostics_text(state: PreviewState) -> str:
                 f"clip={layer.clip_id}",
                 f"asset={layer.asset_id}",
                 f"stream={layer.stream_id}",
-                f"source_time={_format_time(layer.source_time)}",
-                f"sample_time={_format_time(layer.sample_time)}",
+                f"source_time={format_milliseconds_time(layer.source_time)}",
+                f"sample_time={format_milliseconds_time(layer.sample_time)}",
                 "source_frame="
                 + (
                     "unknown"
@@ -8637,7 +8599,7 @@ def _diagnostics_projection(state: PreviewState) -> str:
     return (
         f"transport={'playing' if state.is_playing else 'paused'}"
         f" | visual={state.status.value}"
-        f" | timeline_time={_format_time(state.playhead)}"
+        f" | timeline_time={format_milliseconds_time(state.playhead)}"
     )
 
 
@@ -8646,13 +8608,13 @@ def _av_diagnostics_projection(state: AVPreviewState) -> str:
     if state.error is not None:
         base = (
             f"failure={state.error.kind.value}/{state.error.code}"
-            f" | timeline_time={_format_time(state.position)}"
+            f" | timeline_time={format_milliseconds_time(state.position)}"
         )
     else:
         base = (
             f"transport={state.playback_status.value}"
             f" | visual={state.visual_status.value}"
-            f" | timeline_time={_format_time(state.position)}"
+            f" | timeline_time={format_milliseconds_time(state.position)}"
         )
     return base if not source else base + " | " + source
 
@@ -8671,21 +8633,6 @@ def _time_frame_count(time: Time, edit_rate: FrameRate) -> int:
         edit_rate.denominator,
     )
     return max(0, position.numerator // position.denominator)
-
-
-def _format_time(time: Time) -> str:
-    value = time.to_fraction()
-    sign = "-" if value < 0 else ""
-    value = abs(value)
-    scaled = value * 1000
-    milliseconds, remainder = divmod(scaled.numerator, scaled.denominator)
-    if remainder * 2 >= scaled.denominator:
-        milliseconds += 1
-    hours, remainder_ms = divmod(milliseconds, 3_600_000)
-    minutes, remainder_ms = divmod(remainder_ms, 60_000)
-    seconds, milliseconds = divmod(remainder_ms, 1000)
-    hour_prefix = f"{hours:02d}:" if hours else ""
-    return f"{sign}{hour_prefix}{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 
 def _format_transport_time(
@@ -8715,13 +8662,17 @@ def _format_record_range(in_time: Time | None, out_time: Time | None) -> str:
         return QCoreApplication.translate(
             _PREVIEW_CONTEXT, "No record range"
         )
-    in_text = "--:--.--" if in_time is None else _format_time(in_time)
-    out_text = "--:--.--" if out_time is None else _format_time(out_time)
+    in_text = (
+        "--:--.--" if in_time is None else format_milliseconds_time(in_time)
+    )
+    out_text = (
+        "--:--.--" if out_time is None else format_milliseconds_time(out_time)
+    )
     if in_time is not None and out_time is not None:
         duration = out_time - in_time
         return QCoreApplication.translate(
             _PREVIEW_CONTEXT, "Record In {0}  Out {1}  Duration {2}"
-        ).format(in_text, out_text, _format_time(duration))
+        ).format(in_text, out_text, format_milliseconds_time(duration))
     return QCoreApplication.translate(
         _PREVIEW_CONTEXT, "Record In {0}  Out {1}"
     ).format(in_text, out_text)

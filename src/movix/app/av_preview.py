@@ -14,7 +14,7 @@ from movix.core import (
     Time,
     TimeRange,
 )
-from movix.media import AudioSampleFormat, audio_sample_index_at_or_after
+from movix.media import audio_sample_index_at_or_after, bytes_per_output_frame
 from movix.program import (
     ProgramEvaluationSuccess,
     compile_program_execution_window,
@@ -57,6 +57,10 @@ from .preview_frame_ledger import (
     PreviewFrameEvent,
     PreviewFrameIdentity,
     preview_frame_ledger,
+)
+from .preview_identity import (
+    same_preview_compositing_inputs,
+    same_preview_decode_continuation,
 )
 from .proxy_feedback import ProxyPlaybackSample
 from .runtime_decode_source import DecodeSourceKind
@@ -156,38 +160,6 @@ def _frame_ledger_identity(frame: AVPreviewFrame) -> PreviewFrameIdentity:
         raster_width=1,
         raster_height=1,
     )
-
-
-def _same_layer_stack(left, right) -> bool:
-    """True when two frame requests carry the same ordered physical layer stack.
-
-    Only the sample time / frame number may differ; every Program contribution
-    identity, physical source identity, binding, revision, display transform,
-    pixel aspect and Clip-owned compositing parameter must match exactly.
-    """
-
-    left_layers = left.layers
-    right_layers = right.layers
-    if len(left_layers) != len(right_layers):
-        return False
-    for a, b in zip(left_layers, right_layers):
-        if (
-            a.track_id != b.track_id
-            or a.clip_id != b.clip_id
-            or a.element_id != b.element_id
-            or a.asset_id != b.asset_id
-            or a.stream_id != b.stream_id
-            or a.media_target != b.media_target
-            or a.binding != b.binding
-            or a.source_revision != b.source_revision
-            or a.display_transform != b.display_transform
-            or a.transform != b.transform
-            or a.opacity != b.opacity
-            or a.blend_mode != b.blend_mode
-            or a.source_pixel_aspect_ratio != b.source_pixel_aspect_ratio
-        ):
-            return False
-    return True
 
 
 class AVPreviewCoordinator:
@@ -2682,7 +2654,7 @@ class AVPreviewCoordinator:
             previous_request is None
             or previous_request.timeline_time != request.timeline_time
             or previous_request.raster_scale != request.raster_scale
-            or not _same_layer_stack(previous_request, request)
+            or not same_preview_compositing_inputs(previous_request, request)
         ):
             self._issue_video_request(request)
         self._sync_video_lookahead()
@@ -2830,7 +2802,7 @@ class AVPreviewCoordinator:
             or pending.timeline_id != request.timeline_id
             or pending.canvas != request.canvas
             or pending.raster_scale != request.raster_scale
-            or not _same_layer_stack(pending, request)
+            or not same_preview_decode_continuation(pending, request)
             or pending.top_layer.source_frame is None
             or request.top_layer.source_frame is None
         ):
@@ -3228,7 +3200,7 @@ class AVPreviewCoordinator:
             1,
             audio_sample_index_at_or_after(self._tuning.pcm_block_target, rate),
         )
-        bytes_per_frame = _bytes_per_output_frame(self._audio_device.output_spec)
+        bytes_per_frame = bytes_per_output_frame(self._audio_device.output_spec)
         blocks = []
         start = output_start
         while start < output_end:
@@ -3261,7 +3233,7 @@ class AVPreviewCoordinator:
             ),
             self._audio_device.output_spec.sample_rate,
         )
-        bytes_per_frame = _bytes_per_output_frame(self._audio_device.output_spec)
+        bytes_per_frame = bytes_per_output_frame(self._audio_device.output_spec)
         for block in blocks:
             if (
                 block.generation != self._generation
@@ -3604,16 +3576,6 @@ def _floor_to_edit_rate(at: Time, edit_rate: FrameRate) -> Time:
     )
     frame_count = frame_position.numerator // frame_position.denominator
     return Time.frames(frame_count, edit_rate)
-
-
-def _bytes_per_output_frame(output_spec) -> int:
-    bytes_per_sample = {
-        AudioSampleFormat.UINT8: 1,
-        AudioSampleFormat.INT16: 2,
-        AudioSampleFormat.INT32: 4,
-        AudioSampleFormat.FLOAT32: 4,
-    }[output_spec.sample_format]
-    return output_spec.channel_count * bytes_per_sample
 
 
 __all__ = ["AVPreviewCoordinator"]

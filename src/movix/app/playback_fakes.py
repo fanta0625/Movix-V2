@@ -5,6 +5,7 @@ from movix.media import (
     AudioOutputSpec,
     AudioSampleFormat,
     audio_sample_index_at_or_after,
+    bytes_per_output_frame,
 )
 from movix.program import ProgramExecutionWindowVideoSample
 from movix.ui import PreviewRequest
@@ -347,7 +348,7 @@ class FakeAudioDecoder:
             1,
             audio_sample_index_at_or_after(self._block_target, rate),
         )
-        bytes_per_frame = _bytes_per_output_frame(request.output_spec)
+        bytes_per_frame = bytes_per_output_frame(request.output_spec)
         blocks = []
         start = output_start
         while start < output_end:
@@ -585,16 +586,6 @@ class FakeVideoDecoder:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("Fake video decoder is closed")
-
-
-def _bytes_per_output_frame(output_spec: AudioOutputSpec) -> int:
-    bytes_per_sample = {
-        AudioSampleFormat.UINT8: 1,
-        AudioSampleFormat.INT16: 2,
-        AudioSampleFormat.INT32: 4,
-        AudioSampleFormat.FLOAT32: 4,
-    }[output_spec.sample_format]
-    return output_spec.channel_count * bytes_per_sample
 
 
 __all__ = [

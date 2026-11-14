@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from movix.core import (
@@ -30,6 +29,7 @@ from movix.core import (
 )
 
 from ._native import load_native_module
+from .canvas_raster import canvas_raster_size
 from .compositing import _native_error_parts
 from .errors import MediaError, _media_error
 
@@ -235,18 +235,17 @@ class CaptionFontResolution:
 
 
 def caption_display_raster_size(canvas: ProgramCanvas) -> tuple[int, int]:
-    """Return the display-raster size of one Program Canvas.
+    """Return the display-raster size the shared caption stage accepts.
 
-    This is the one size the shared caption stage accepts and the size a
-    consumer must hand it: ``round(width_pixels × pixel_aspect_ratio) ×
-    height_pixels``.
+    This is the one size a consumer must hand the stage.  It is the single
+    shared canvas raster derivation (:func:`canvas_raster_size`) at the
+    canonical tier, so the caption stage, the graphics stage, the animation
+    sticker raster and the compositor can never disagree about it.
     """
 
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
-    scaled = Fraction(canvas.width_pixels) * canvas.pixel_aspect_ratio
-    width = int(scaled + Fraction(1, 2))
-    return width, canvas.height_pixels
+    return canvas_raster_size(canvas)
 
 
 def resolve_caption_font_for_preview(
