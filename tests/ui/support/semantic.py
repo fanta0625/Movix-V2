@@ -4738,7 +4738,88 @@ class TimelineDriver(QtSemanticDriver):
                 return str(hint.property("text") or "")
         return ""
 
+    def new_track_band(self) -> Any:
+        """Return the projected reserved band above the video band.
 
+        ``TE-REQ-156``: the band is presentation state of the accepted render
+        envelope, so the driver reads it there instead of re-deriving geometry.
+        """
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return envelope.snapshot.new_track_band
+
+    def new_track_band_window_point(self, time: Any) -> Any:
+        """Quick-window point inside the reserved new-Track band."""
+
+        from fractions import Fraction
+
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        band = envelope.snapshot.new_track_band
+        if band is None:
+            raise AssertionError(
+                "this Timeline has no reserved new-Track band"
+            )
+        visual = envelope.viewport_visual
+        window_x = (
+            128
+            + visual.framing_inset_x
+            + Fraction(time.to_fraction())
+            * projection._pixels_per_second
+            * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+        window_y = (
+            float(band.y - visual.pixel_scroll_y)
+            + float(band.height) / 2
+        )
+        return QPointF(float(window_x), window_y)
+
+    def new_track_band_global_point(self, time: Any) -> Any:
+        return self.global_point_for_window_point(
+            self.new_track_band_window_point(time)
+        )
+
+    def new_track_band_geometry(self) -> dict[str, Any]:
+        """Observe the rendered band strip in the leaf.
+
+        ``inViewport`` says whether the scrolled band is currently inside the
+        Timeline body, which is the real reachability condition; the QML
+        ``visible`` property stays true while the band is scrolled out.
+        """
+
+        item = self._quick_item("timelineNewTrackBand")
+        rect = self._quick_item_window_rect(item)
+        viewport = self._quick_item_window_rect(
+            self._quick_item("timelineBodyViewport")
+        )
+        top = viewport["y"]
+        bottom = viewport["y"] + viewport["height"]
+        rect["inViewport"] = (
+            rect["y"] + rect["height"] > top and rect["y"] < bottom
+        )
+        rect["dragOver"] = bool(item.property("dragOver"))
+        rect["dragAccepted"] = bool(item.property("dragAccepted"))
+        return rect
+
+    def new_track_band_hint_text(self) -> str:
+        """The localized label the band's own track head shows."""
+
+        item = self._quick_item("timelineNewTrackHeaderLabel")
+        return str(item.property("text") or "")
+
+    def new_track_band_hint_visible(self) -> bool:
+        label = self._quick_item("timelineNewTrackHeaderLabel")
+        header = self._quick_item("timelineNewTrackHeader")
+        return bool(label.isVisible() and header.isVisible())
 
     def media_drag_active(self) -> bool:
         return bool(self.root.media_drag_active)

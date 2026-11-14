@@ -196,6 +196,11 @@ class DropAdmissionToken:
     source_context_revision: int
     target_track_id: str | None
     at: Time
+    # ``TE-REQ-157``: the drop landed on the reserved band above the video
+    # band, so the admission plan must create its Media Track in front of the
+    # existing video band. Frozen with the rest of the drop correlation so the
+    # committed static result cannot drift from what the ghost promised.
+    video_band_top: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1611,6 +1616,8 @@ class _WorkspaceSourceRuntime(QObject):
         asset_id: str,
         target_track_id: str | None,
         at: Time,
+        *,
+        video_band_top: bool = False,
     ) -> DropAdmissionToken | None:
         """Start the async fresh owner-issued admission probe for one drop.
 
@@ -1641,6 +1648,7 @@ class _WorkspaceSourceRuntime(QObject):
             source_context_revision=context.source_context_revision,
             target_track_id=target_track_id,
             at=at,
+            video_band_top=video_band_top,
         )
         self._drop_admission_token = token
         self._drop_admission_generation += 1
@@ -1735,6 +1743,7 @@ class _WorkspaceSourceRuntime(QObject):
             asset=asset,
             canvas=self._project.sequence.program_settings.canvas,
             observation=observation,
+            video_band_top=token.video_band_top,
         )
         self.drop_admission.emit(token, evaluation)
 

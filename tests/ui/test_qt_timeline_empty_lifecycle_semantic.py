@@ -340,7 +340,6 @@ def test_last_clip_delete_clears_current_clip_and_every_following_surface(
         assert restored.sequence.main_media_track_id == "track-v1"
         assert [track.id for track in restored.timeline.tracks] == [
             "track-v1",
-            "track-a1",
         ]
         restored_main = restored.timeline.get_track("track-v1")
         assert [item.id for item in restored_main.items] == ["clip-v1"]
@@ -484,7 +483,6 @@ def test_last_clip_delete_keeps_caption_and_graphics_payload_lanes(
         assert restored.sequence.main_media_track_id == "track-v1"
         assert [track.id for track in restored.timeline.tracks] == [
             "track-v1",
-            "track-a1",
             "track-s1",
             "track-g1",
         ]
@@ -493,11 +491,11 @@ def test_last_clip_delete_keeps_caption_and_graphics_payload_lanes(
 
 
 
-def test_deleting_one_track_keeps_the_emptied_lane_and_clears_the_current_clip(
+def test_deleting_last_clip_removes_its_lane_and_clears_current_clip(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """A Track that is not the last content owner stays, and stays empty."""
+    """An emptied Track disappears even while another Track owns Clips."""
 
     from movix.ui.qt import WorkspaceWindow
 
@@ -522,21 +520,14 @@ def test_deleting_one_track_keeps_the_emptied_lane_and_clears_the_current_clip(
         )
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: not _session(window)
-            .observe()
-            .project.timeline.get_track("track-a1")
-            .items,
-            description="audio Track emptied",
+            lambda: timeline.visible_track_ids() == ("track-v1",),
+            description="empty audio Track removed",
         )
 
         after = _session(window).observe().project
-        assert [track.id for track in after.timeline.tracks] == [
-            "track-v1",
-            "track-a1",
-        ]
+        assert [track.id for track in after.timeline.tracks] == ["track-v1"]
         assert after.sequence.main_media_track_id == "track-v1"
-        assert timeline.track_index("track-a1") == 1
-        assert timeline.visible_track_ids() == ("track-v1", "track-a1")
+        assert timeline.visible_track_ids() == ("track-v1",)
         assert timeline.rendered_card_count() == 1
         selection = _selection(window)
         assert selection.selected_clip_ids == ()
@@ -544,6 +535,21 @@ def test_deleting_one_track_keeps_the_emptied_lane_and_clears_the_current_clip(
         assert timeline.selected_clip_ids() == ()
         assert "video" not in workspace.inspector_visible_categories()
         assert _inspector_context_is_empty(workspace)
+        assert _session(window).observe().editing.history.entry_count == 1
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: timeline.visible_track_ids() == ("track-v1", "track-a1"),
+            description="Undo restores the deleted Track and Clip",
+            observe=timeline.visible_track_ids,
+        )
+        assert timeline.rendered_card_count() == 2
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: timeline.visible_track_ids() == ("track-v1",),
+            description="Redo removes the emptied Track again",
+            observe=timeline.visible_track_ids,
+        )
+
     finally:
         _dispose(window, qt_application)
 
@@ -563,41 +569,40 @@ def test_video_clip_moved_into_an_empty_media_lane_rebands_it(
             window, qt_application, project_file, expected_tracks=2
         )
         timeline = workspace.timeline()
-        # The audio-only lane is empty after its Clip was deleted by the setup
-        # below; it starts in the audio band under the main lane.
-        timeline.select_clip("clip-a1")
+        timeline.add_audio_track(0)
         workspace.wait_for(
-            lambda: "clip-a1" in timeline.selected_clip_ids(),
-            description="audio Clip selected",
-            observe=timeline.selected_clip_ids,
+            lambda: timeline.track_count() == 3,
+            description="new empty Media lane created",
+            observe=timeline.track_count,
         )
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: not _session(window)
-            .observe()
-            .project.timeline.get_track("track-a1")
-            .items,
-            description="audio Track emptied",
+        empty_track_id = (
+            _session(window).observe().project.timeline.tracks[-1].id
         )
-        assert timeline.visible_track_ids() == ("track-v1", "track-a1")
+        assert timeline.magnetic_button_active(
+            timeline.track_index(empty_track_id)
+        ) is False
 
         # A video-bearing Media Track belongs to the video band, so the lane
         # moves above the main lane once a video Clip is placed in it.
         media = workspace.media_panel()
         media.scroll_asset_grid_to_bottom()
-        dropped_at = timeline.lane_global_point(1, Time.seconds(2))
+        dropped_at = timeline.lane_global_point(
+            timeline.track_index(empty_track_id), Time.seconds(2)
+        )
         workspace.drag_media_asset_to_timeline("sync-asset", dropped_at)
         workspace.wait_for(
             lambda: bool(
                 _session(window)
                 .observe()
-                .project.timeline.get_track("track-a1")
+                .project.timeline.get_track(empty_track_id)
                 .items
             ),
             description="video Clip placed into the empty lane",
         )
         workspace.wait_for(
-            lambda: timeline.visible_track_ids() == ("track-a1", "track-v1"),
+            lambda: timeline.visible_track_ids() == (
+                empty_track_id, "track-v1", "track-a1"
+            ),
             description="video lane re-banded above the main lane",
             observe=timeline.visible_track_ids,
         )
@@ -607,19 +612,22 @@ def test_video_clip_moved_into_an_empty_media_lane_rebands_it(
         assert [track.id for track in moved.timeline.tracks] == [
             "track-v1",
             "track-a1",
+            empty_track_id,
         ]
         assert moved.sequence.main_media_track_id == "track-v1"
-        assert timeline.rendered_card_count() == 2
+        assert timeline.rendered_card_count() == 3
         assert timeline.main_badge_visible(timeline.track_index("track-v1"))
 
         timeline.click_undo()
         workspace.wait_for(
-            lambda: timeline.visible_track_ids() == ("track-v1", "track-a1"),
-            description="Undo restores the audio band lane",
+            lambda: timeline.visible_track_ids() == (
+                "track-v1", "track-a1", empty_track_id
+            ),
+            description="Undo restores the intentionally empty lane",
             observe=timeline.visible_track_ids,
         )
         restored = _session(window).observe().project
-        assert not restored.timeline.get_track("track-a1").items
+        assert not restored.timeline.get_track(empty_track_id).items
         assert timeline.main_badge_visible(timeline.track_index("track-v1"))
     finally:
         _dispose(window, qt_application)

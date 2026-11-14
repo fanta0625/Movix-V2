@@ -3647,7 +3647,9 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
         assert body is not None
         assert layer is not None
         assert body.height() == 54.0
-        assert layer.height() == 64.0
+        # The scene layer is the content minus the ruler, which now includes the
+        # reserved new-Track band above the video band (``TE-REQ-156``).
+        assert layer.height() == 92.0
         assert root.property("renderedRulerY") == 0.0
         assert root.property("renderedBodyY") == 32.0
         assert root.property("renderedBodyHeight") == 54.0
@@ -3688,7 +3690,12 @@ def test_qquickview_leaf_keeps_ruler_fixed_while_body_scrolls(
             float(expected_ruler_x)
         )
         assert root.property("renderedBodyY") == 32.0
-        assert root.property("renderedBodyScrollY") == -10.0
+        # The scene layer follows the accepted vertical offset exactly; the
+        # content bottom now includes the reserved new-Track band above the
+        # video band (``TE-REQ-156``).
+        assert root.property("renderedBodyScrollY") == pytest.approx(
+            -float(accepted.viewport.offset_y)
+        )
     finally:
         adapter.close()
         _process_events(qt_application)

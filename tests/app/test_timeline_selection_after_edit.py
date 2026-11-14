@@ -230,12 +230,10 @@ def test_delete_clears_a_selection_that_named_the_deleted_clip(
 
     project = _project_of(workspace, target)
     assert _clip_ids(project) == ("clip-main",)
-    # Other Tracks still own a Clip, so the emptied Track stays (TE-REQ-017);
-    # what must never survive is the selection naming the deleted Clip.
-    assert [track.id for track in project.timeline.tracks] == [
-        "track-main",
-        "track-overlay",
-    ]
+    # The delete emptied ``track-overlay``, so the same entry removes it
+    # (``TE-REQ-017``); what must never survive is the selection naming the
+    # deleted Clip.
+    assert [track.id for track in project.timeline.tracks] == ["track-main"]
     selection = _selection(router)
     assert selection is not None
     assert selection.selected_clip_ids == ()

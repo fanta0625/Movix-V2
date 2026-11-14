@@ -215,8 +215,10 @@ def test_locked_track_offers_no_draft_gesture(
         preview, timeline = _open(window, driver, project)
         session = _session(window)
         driver.open_inspector_page("video")
-        # Track indexes follow the rendered order: V1 is 0 and V2 is 1.
-        timeline.toggle_track_lock(1)
+        # The video band displays the canonical layer order, so address the
+        # Track that owns the drafted overlay Clip by identity instead of a
+        # display lane number.
+        timeline.toggle_track_lock(timeline.track_index("v2"))
         driver.wait_for(
             lambda: not driver.slider(_OPACITY_SLIDER).isEnabled(),
             description="the locked Track to disable the opacity slider",

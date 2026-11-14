@@ -405,8 +405,8 @@ def test_header_move_reorders_inside_one_band_with_core_ordinals(
             "track-audio-2",
         ]
         assert _display_order(timeline) == (
-            "track-overlay",
             "track-overlay-2",
+            "track-overlay",
             "track-main",
             "track-audio",
             "track-audio-2",
@@ -414,12 +414,12 @@ def test_header_move_reorders_inside_one_band_with_core_ordinals(
         )
         entry_count = session.observe().editing.history.entry_count
 
-        # Move the second secondary video lane up: one real menu action, one
+        # Move the top secondary video lane down: one real menu action, one
         # history entry, and the swap must use Core indices inside the band.
-        timeline.move_track_up(1)
+        timeline.move_track_down(0)
         workspace.wait_for(
             lambda: _display_order(timeline)[:2]
-            == ("track-overlay-2", "track-overlay"),
+            == ("track-overlay", "track-overlay-2"),
             description="the two secondary video lanes swap",
             observe=lambda: _display_order(timeline),
         )
@@ -435,11 +435,12 @@ def test_header_move_reorders_inside_one_band_with_core_ordinals(
             "track-caption",
             "track-audio-2",
         ]
-        # The main lane stays pinned below every secondary video lane, and each
-        # Clip still resolves to its own Track identity.
+        # The main lane stays pinned below every secondary video lane, the new
+        # top layer is the lane shown first, and each Clip still resolves to its
+        # own Track identity.
         assert _display_order(timeline) == (
-            "track-overlay-2",
             "track-overlay",
+            "track-overlay-2",
             "track-main",
             "track-audio",
             "track-audio-2",
@@ -451,14 +452,14 @@ def test_header_move_reorders_inside_one_band_with_core_ordinals(
         timeline.click_undo()
         workspace.wait_for(
             lambda: _display_order(timeline)[:2]
-            == ("track-overlay", "track-overlay-2"),
+            == ("track-overlay-2", "track-overlay"),
             description="undo restores the lane order",
             observe=lambda: _display_order(timeline),
         )
         timeline.click_redo()
         workspace.wait_for(
             lambda: _display_order(timeline)[:2]
-            == ("track-overlay-2", "track-overlay"),
+            == ("track-overlay", "track-overlay-2"),
             description="redo restores the swapped lane order",
             observe=lambda: _display_order(timeline),
         )

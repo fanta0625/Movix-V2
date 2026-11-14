@@ -177,9 +177,16 @@ def test_playhead_body_drag_navigates_without_editing_clips(
         )
         before = _project_fingerprint(session)
         selection_before = tuple(timeline.selected_clip_ids())
-        timeline.press_playhead_in_track()
+        # The video band projects the canonical layer order, so the overlay
+        # Track is lane 0 and its Clip starts exactly at this Program time.
+        # The body-line gesture therefore addresses the base Track lane by
+        # identity, where this time is inside a Clip instead of on its edge.
+        base_lane = timeline.track_index("track-v1")
+        timeline.press_playhead_in_track(base_lane)
         assert timeline.root._playhead_pointer is not None
-        timeline.move_playhead_in_track_to(Time.seconds(Fraction(1, 2)))
+        timeline.move_playhead_in_track_to(
+            Time.seconds(Fraction(1, 2)), base_lane
+        )
         timeline.release_ruler_pointer()
         after = timeline.playhead()
         assert abs(after.to_fraction() - Fraction(1, 2)) <= Fraction(1, 25)
@@ -213,8 +220,12 @@ def test_playhead_drag_stops_at_content_end_and_can_return(
         selection = tuple(timeline.selected_clip_ids())
         end = session.observe().project.timeline.duration
         if surface == "track":
-            timeline.press_playhead_in_track()
-            move = timeline.move_playhead_in_track_to
+            base_lane = timeline.track_index("track-v1")
+            timeline.press_playhead_in_track(base_lane)
+
+            def move(value: Time) -> None:
+                timeline.move_playhead_in_track_to(value, base_lane)
+
         else:
             timeline.press_ruler(start)
             move = timeline.move_ruler_pointer_to

@@ -1207,8 +1207,16 @@ class _TimelineRenderSnapshot:
     caption_cues: tuple[_TimelineRenderCaptionCue, ...] = ()
     filmstrip_visuals: tuple[_TimelineFilmstripVisual, ...] = ()
     waveform_visuals: tuple[_TimelineWaveformVisual, ...] = ()
+    # ``TE-REQ-156``: reserved presentation band above the video band. It is
+    # not a Track; the snapshot only carries the scene rectangle the leaf draws
+    # and the adapter hit-tests.
+    new_track_band: _PixelGeometry | None = None
 
     def __post_init__(self) -> None:
+        if self.new_track_band is not None and not isinstance(
+            self.new_track_band, _PixelGeometry
+        ):
+            raise TypeError("new_track_band must be a _PixelGeometry or None")
         if not isinstance(self.markers, tuple):
             raise TypeError("markers must be a tuple")
         if any(
@@ -1449,6 +1457,7 @@ class _TimelineRenderProjection:
         "_pixels_per_second",
         "_snapshot",
         "_tick_horizon",
+        "_track_height",
         "_track_key_namespace",
         "_track_targets_by_visual_key",
         "_visual_keys_by_clip_id",
@@ -1469,6 +1478,7 @@ class _TimelineRenderProjection:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
         self._pixels_per_second = view_model.pixels_per_second
+        self._track_height = view_model.track_height
         self._edit_rate = view_model.edit_rate
         self._duration = view_model.duration
         self._markers = tuple(markers)
@@ -1503,6 +1513,12 @@ class _TimelineRenderProjection:
     def snapshot(self) -> _TimelineRenderSnapshot:
         return self._snapshot
 
+    @property
+    def track_height(self) -> int:
+        """Baseline lane height a newly created secondary Media lane shows."""
+
+        return self._track_height
+
     def _with_playhead(self, playhead: Time) -> _TimelineRenderProjection:
         resolved_playhead = _validate_playhead(playhead)
         if resolved_playhead == self._playhead:
@@ -1510,6 +1526,7 @@ class _TimelineRenderProjection:
 
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
+        projection._track_height = self._track_height
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
         projection._markers = self._markers
@@ -1567,6 +1584,7 @@ class _TimelineRenderProjection:
             )
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
+        projection._track_height = self._track_height
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
         projection._markers = self._markers
@@ -1690,6 +1708,7 @@ class _TimelineRenderProjection:
         )
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
+        projection._track_height = self._track_height
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
         projection._markers = self._markers
@@ -1780,6 +1799,7 @@ class _TimelineRenderProjection:
                 )
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
+        projection._track_height = self._track_height
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
         projection._markers = self._markers
@@ -1850,6 +1870,7 @@ class _TimelineRenderProjection:
                 )
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
+        projection._track_height = self._track_height
         projection._edit_rate = self._edit_rate
         projection._duration = self._duration
         projection._markers = self._markers
@@ -2442,6 +2463,16 @@ class _TimelineRenderProjection:
             resource_visuals=resource_visuals,
             markers=marker_visuals,
             caption_cues=caption_cues,
+            new_track_band=(
+                None
+                if view_model.new_track_band is None
+                else _PixelGeometry(
+                    Fraction(0),
+                    view_model.new_track_band.y,
+                    full_width,
+                    Fraction(view_model.new_track_band.height),
+                )
+            ),
         )
 class _TimelineRenderProjectionOwner:
     """Own one private Timeline projection and its acceptance envelope."""

@@ -18,7 +18,7 @@ from movix.core import (
     TrackKind,
     assemble_clip,
 )
-from movix.core._clip import AudioElement, Clip
+from movix.core._clip import AudioElement, Clip, VideoElement
 from ._frame_time import ceil_time_to_frame, floor_time_to_frame
 from .placement import PlacementPlan, PlacementRequest
 from movix.editing.project_edits import (
@@ -923,6 +923,22 @@ class TimelineEditCoordinator:
                     track_id=track.track_id,
                 )
             )
+            if track.video_band_top:
+                # ``TE-REQ-157``: the reserved band above the video band creates
+                # the topmost video layer, as a real Core Track order change in
+                # the same transaction. ``timeline.tracks`` is bottom-to-top, so
+                # the created Track owns the highest video-band index; the
+                # added Track is appended first, so one reorder places it and
+                # the Track Add default naming and every other Track stay
+                # untouched.
+                to_index = _video_band_top_index(project)
+                if to_index < len(project.timeline.tracks):
+                    operations.append(
+                        ReorderTrackEdit(
+                            track_id=track.track_id,
+                            to_index=to_index,
+                        )
+                    )
         return operations
 
     def _composite_append_request(
@@ -1492,6 +1508,38 @@ def _main_track_id(project: Project) -> EntityId | None:
     """Return the persistent main Media Track identity."""
 
     return project.sequence.main_media_track_id
+
+
+def _video_band_top_index(project: Project) -> int:
+    """Core index that makes a newly created Media Track the topmost layer.
+
+    ``TE-REQ-157``: the band drop creates a Track that has to both display at
+    the top of the video band and composite above every existing video layer.
+    ``timeline.tracks`` is the single layer order and it is bottom-to-top (the
+    last item composites on top), so the created Track has to own the highest
+    index inside the video band; the ViewModel then derives the display order
+    from that same canonical order instead of a second one.
+
+    The presentation classification stays the ViewModel's single derivation (a
+    ``MEDIA`` Track owning a Video Element belongs to the video band, and the
+    main Media lane is the band boundary); this helper only answers where that
+    lane has to sit in the persistent order. Without any existing video layer
+    the created Track owns the first index.
+    """
+
+    timeline = project.timeline
+    main_track_id = _main_track_id(project)
+    top_video_index = -1
+    for index, track in enumerate(timeline.tracks):
+        if track.kind is not TrackKind.MEDIA:
+            continue
+        if track.id == main_track_id or any(
+            isinstance(element, VideoElement)
+            for clip in track.items
+            for element in clip.elements
+        ):
+            top_video_index = index
+    return top_video_index + 1
 
 
 def _generate_default_track_name(timeline: Timeline, kind: TrackKind) -> str:

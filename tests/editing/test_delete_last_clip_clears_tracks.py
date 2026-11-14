@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from fractions import Fraction
 
+import pytest
+
 from movix.app import TimelineEditCoordinator
 from movix.core import (
     AudioStream,
@@ -486,3 +488,49 @@ def test_delete_last_clip_clears_an_empty_main_caption_track() -> None:
         "track-s1",
     ]
     assert restored.sequence.main_caption_track_id == "track-s1"
+
+
+@pytest.mark.parametrize("deleted_track", ["track-v1", "track-a1"])
+def test_delete_emptied_track_with_other_clips_is_atomic(
+    deleted_track: str,
+) -> None:
+    project = _make_project()
+    _insert_media(project, clip_id="video-clip")
+    _insert_media(
+        project,
+        clip_id="audio-clip",
+        stream_id="audio-0",
+        track_id="track-a1",
+    )
+    project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
+    clip_id = "video-clip" if deleted_track == "track-v1" else "audio-clip"
+    coordinator, session, result = _delete(project, clip_id)
+    assert result.status is ProjectEditStatus.COMMITTED
+    after = coordinator.observe().project
+    remaining_ids = [
+        track.id for track in project.timeline.tracks
+        if track.id != deleted_track
+    ]
+    assert [track.id for track in after.timeline.tracks] == remaining_ids
+    # An unrelated intentionally empty Caption Track is retained.
+    assert after.timeline.get_track("track-s1").caption_cues == ()
+    expected_main = None if deleted_track == "track-v1" else "track-v1"
+    assert after.sequence.main_media_track_id == expected_main
+    assert result.observation.history.entry_count == 1
+
+    assert session.editing.undo(
+        expected=session.editing.observe().version
+    ).status is ProjectEditStatus.COMMITTED
+    restored = coordinator.observe().project
+    assert [track.id for track in restored.timeline.tracks] == [
+        "track-v1", "track-a1", "track-s1",
+    ]
+    assert restored.sequence.main_media_track_id == "track-v1"
+    assert restored.timeline.get_track(deleted_track).items[0].id == clip_id
+
+    assert session.editing.redo(
+        expected=session.editing.observe().version
+    ).status is ProjectEditStatus.COMMITTED
+    redone = coordinator.observe().project
+    assert [track.id for track in redone.timeline.tracks] == remaining_ids
+    assert redone.sequence.main_media_track_id == expected_main

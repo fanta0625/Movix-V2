@@ -1313,6 +1313,58 @@ Item {
                 )
                 z: 10
 
+            // ``TE-REQ-156``: the reserved band above the video band. It owns
+            // real scene space (every lane starts below it), so the entry never
+            // depends on leftover canvas, scrolls with the Track stack and is
+            // reachable at any zoom. It is not a Track: dropping a
+            // video-bearing Asset here creates one new topmost video Track.
+            Rectangle {
+                id: newTrackBand
+                objectName: "timelineNewTrackBand"
+                readonly property var zone: root.projection.newTrackZone || ({})
+                readonly property bool bandPresent:
+                    (zone.height || 0) > 0
+                readonly property bool dragOver:
+                    root.mediaDragVisual.videoBandTop === true
+                readonly property bool dragAccepted:
+                    dragOver && root.mediaDragVisual.valid === true
+                visible: newTrackBand.bandPresent
+                x: 0
+                y: (zone.y || 0) - root.projection.ruler.geometry.height
+                width: Math.max(
+                    1,
+                    (root.projection.contentWidth || 0)
+                        * root.projectionViewport.scaleX
+                )
+                height: newTrackBand.bandPresent ? zone.height : 0
+                color: newTrackBand.dragOver
+                    ? root.themeColor(
+                        newTrackBand.dragAccepted ? "playhead" : "error"
+                    )
+                    : root.themeColor("timeline_background")
+                opacity: newTrackBand.dragOver ? 0.16 : 0.6
+                z: 1
+
+                // The band is a quiet slot in normal state; the hairline
+                // separators keep it readable as its own row without looking
+                // like a Track with content.
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: root.themeColor("divider")
+                }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: root.themeColor("divider")
+                }
+            }
+
             Repeater {
                 objectName: "timelineTrackLanes"
                 model: root.projection.tracks
@@ -2356,6 +2408,40 @@ Item {
                         root.projection.contentHeight
                             - root.projection.ruler.geometry.height
                     )
+
+                    // The band's own head makes the entry discoverable as a
+                    // labelled row (TE-REQ-156) and stays inside the fixed
+                    // gutter, so it never scrolls out horizontally.
+                    Rectangle {
+                        id: newTrackBandHeader
+                        objectName: "timelineNewTrackHeader"
+                        readonly property var zone:
+                            root.projection.newTrackZone || ({})
+                        visible: (zone.height || 0) > 0
+                        x: 0
+                        y: (zone.y || 0)
+                            - root.projection.ruler.geometry.height
+                        width: root.timelineGutterWidth
+                        height: newTrackBandHeader.visible ? zone.height : 0
+                        color: root.themeColor("timeline_background")
+                        border.width: 1
+                        border.color: root.themeColor("divider")
+
+                        Text {
+                            objectName: "timelineNewTrackHeaderLabel"
+                            x: 8
+                            y: 0
+                            width: Math.max(1, parent.width - 16)
+                            height: parent.height
+                            text: qsTr("New media track")
+                            color: root.themeColor("text_secondary")
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                            Accessible.name: qsTr("New media track")
+                            Accessible.role: Accessible.StaticText
+                        }
+                    }
 
                     Repeater {
                         objectName: "timelineTrackHeaders"

@@ -137,6 +137,11 @@ def test_semantic_timeline_add_track_undo_redo_uses_real_menu_interaction(
         assert session.observe().editing.history.cursor == 1
         current_names = [t.name for t in session.observe().project.timeline.tracks]
         assert current_names == ["V1", "A1", "M1"]
+        new_track = session.observe().project.timeline.tracks[-1]
+        assert timeline.magnetic_button_active(
+            timeline.track_index(new_track.id)
+        ) is False
+
 
         # 2. Add Audio Track via Track 0's actions menu
         timeline.add_audio_track(0)
@@ -149,6 +154,11 @@ def test_semantic_timeline_add_track_undo_redo_uses_real_menu_interaction(
         assert session.observe().editing.history.cursor == 2
         current_names = [t.name for t in session.observe().project.timeline.tracks]
         assert current_names == ["V1", "A1", "M1", "M2"]
+        new_track = session.observe().project.timeline.tracks[-1]
+        assert timeline.magnetic_button_active(
+            timeline.track_index(new_track.id)
+        ) is False
+
 
         # 3. Undo additions
         timeline.click_undo()

@@ -1290,6 +1290,7 @@ def test_qml_projection_contains_only_opaque_visual_state() -> None:
         "tracks",
         "markers",
         "dragOverlay",
+        "newTrackZone",
     }
     assert envelope.snapshot.ticks
     resources_by_key = {

@@ -5432,12 +5432,13 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         timeline.media_drop_requested.connect(
-            lambda asset_id, track_id, at, owned_runtime=runtime: (
+            lambda asset_id, track_id, at, band_top, owned_runtime=runtime: (
                 self._dispatch_media_drop(
                     owned_runtime,
                     asset_id,
                     track_id,
                     at,
+                    band_top,
                 )
             )
         )
@@ -13820,12 +13821,15 @@ class WorkspaceWindow(QMainWindow):
         asset_id: object,
         target_track_id: object,
         at: object,
+        video_band_top: object = False,
     ) -> WorkspaceCommandResult | None:
         """Start one async fresh-admission placement for a released drop."""
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
         if not isinstance(asset_id, str):
+            return None
+        if not isinstance(video_band_top, bool):
             return None
         if target_track_id is not None and not isinstance(target_track_id, str):
             return None
@@ -13854,7 +13858,12 @@ class WorkspaceWindow(QMainWindow):
         # A new request supersedes any earlier in-flight drop admission.
         source_runtime.cancel_drop_admission()
         self._pending_drop_tokens.pop(runtime.tab_id, None)
-        token = source_runtime.begin_drop_admission(asset_id, target_track_id, at)
+        token = source_runtime.begin_drop_admission(
+            asset_id,
+            target_track_id,
+            at,
+            video_band_top=video_band_top,
+        )
         if token is None:
             self._media_drop_observe(
                 runtime,

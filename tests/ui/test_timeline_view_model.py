@@ -42,20 +42,23 @@ class TimelineViewModelContractTests(TestCase):
         # Stable visual hierarchy (offsets from the 40px baseline): empty
         # secondary Media tracks are shorter, an audio-only secondary Media
         # track shares that height, and Subtitle is the shortest lane. Y is the
-        # cumulative sum of each lane's own height plus the ruler and gaps.
+        # cumulative sum of the ruler, the reserved new-Track band (TE-REQ-156),
+        # each lane's own height and the gaps.
         self.assertEqual(
             [(track.id, track.index, track.y, track.height) for track in view_model.tracks],
             [
-                ("track-v1", 0, Fraction(24, 1), 32),
-                ("track-a1", 1, Fraction(64, 1), 32),
-                ("track-s1", 2, Fraction(104, 1), 24),
+                ("track-v1", 0, Fraction(52, 1), 32),
+                ("track-a1", 1, Fraction(92, 1), 32),
+                ("track-s1", 2, Fraction(132, 1), 24),
             ],
         )
+        self.assertEqual(view_model.new_track_band.y, Fraction(24, 1))
+        self.assertEqual(view_model.new_track_band.height, 28)
         self.assertEqual(
             [track.kind for track in view_model.tracks],
             [TrackKind.MEDIA, TrackKind.MEDIA, TrackKind.CAPTION],
         )
-        self.assertEqual(view_model.content_height, Fraction(128, 1))
+        self.assertEqual(view_model.content_height, Fraction(156, 1))
 
     def test_main_media_track_is_the_tallest_lane(self) -> None:
         scenario = make_scenario()
@@ -109,14 +112,14 @@ class TimelineViewModelContractTests(TestCase):
         self.assertEqual(video.track_index, 0)
         self.assertEqual(video.label, "Camera A")
         self.assertEqual(video.x, Fraction(100, 1))
-        self.assertEqual(video.y, Fraction(16, 1))
+        self.assertEqual(video.y, Fraction(44, 1))
         self.assertEqual(video.width, Fraction(150, 1))
         self.assertEqual(video.height, 32)
 
         self.assertEqual(audio.track_id, "track-a1")
         self.assertEqual(audio.track_index, 1)
         self.assertEqual(audio.x, Fraction(50, 1))
-        self.assertEqual(audio.y, Fraction(52, 1))
+        self.assertEqual(audio.y, Fraction(80, 1))
         self.assertEqual(audio.width, Fraction(100, 1))
 
     def test_caption_track_contributes_no_clip_card(self) -> None:

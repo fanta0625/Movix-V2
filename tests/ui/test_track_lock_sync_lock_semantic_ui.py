@@ -309,6 +309,12 @@ def _track(session: object, track_id: str) -> object:
     return session.observe().project.timeline.get_track(track_id)
 
 
+def _track_ids(session: object) -> tuple[str, ...]:
+    return tuple(
+        track.id for track in session.observe().project.timeline.tracks
+    )
+
+
 def _item(session: object, clip_id: str):
     return session.observe().project.timeline.get_clip(clip_id)
 
@@ -712,11 +718,13 @@ def test_multi_media_track_lock_controls_are_independent(
             description="three MEDIA lanes rendered",
             observe=timeline.track_count,
         )
-        # Secondary video lanes render above the main lane; every control is
-        # addressed by Track identity below.
+        # Secondary video lanes render above the main lane, ordered by the
+        # canonical bottom-to-top layer order (``track-m3`` owns the highest
+        # video index, so it is both the top layer and the top lane); every
+        # control is addressed by Track identity below.
         assert timeline.visible_track_ids() == (
-            "track-m2",
             "track-m3",
+            "track-m2",
             "track-m1",
         )
         launchers = {
@@ -754,13 +762,14 @@ def test_multi_media_track_lock_controls_are_independent(
         assert session.observe().editing.history.entry_count == entries
         assert len(_track(session, "track-m2").items) == 1
 
-        # An unlocked neighbour's Clip still deletes normally.
+        # An unlocked neighbour's Clip still deletes normally, and the Track it
+        # emptied is removed in the same entry (``TE-REQ-017``).
         timeline.select_clip("clip-1")
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: _track(session, "track-m1").items == (),
-            description="unlocked M1 Clip to delete",
-            observe=lambda: _track(session, "track-m1").items,
+            lambda: _track_ids(session) == ("track-m2", "track-m3"),
+            description="unlocked M1 Clip to delete with its emptied Track",
+            observe=lambda: _track_ids(session),
         )
     finally:
         _dispose(window, qt_application)

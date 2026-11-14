@@ -217,7 +217,7 @@
 
 | Owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| `movix.ui.viewmodel.timeline` | `ClipElementView`, `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Timeline Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)，`tests/ui/test_timeline_view_model.py` |
+| `movix.ui.viewmodel.timeline` | `ClipElementView`, `ClipKind`, `ClipView`, `NewTrackBandView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Timeline Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
 ### 10.3 `movix.ui.qt`（19）

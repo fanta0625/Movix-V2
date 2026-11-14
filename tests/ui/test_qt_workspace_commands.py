@@ -3110,7 +3110,18 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
     initial = session.observe()
     initial_envelope = runtime.render_owner.envelope
     assert initial_envelope is not None
-    first_key = initial_envelope.snapshot.tracks[0].visual_key
+    initial_projection = runtime.render_owner.projection
+    assert initial_projection is not None
+    # The lane at display index 0 follows the canonical layer order, so the
+    # gesture addresses the Track that already owns the name "V1" by identity.
+    first_key = next(
+        track.visual_key
+        for track in initial_envelope.snapshot.tracks
+        if initial_projection._resolve_track_target(
+            track.visual_key
+        ).track_id
+        == "track-v1"
+    )
 
     for _ in range(3):
         runtime.timeline._on_track_header_action_requested(
@@ -3177,7 +3188,7 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
 
     runtime.timeline._on_track_header_action_requested(
         renamed_track.visual_key,
-        "move_down",
+        "move_up",
     )
     app.processEvents()
     reordered = session.observe()
@@ -3194,12 +3205,14 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
 
     reordered_envelope = runtime.render_owner.envelope
     assert reordered_envelope is not None
-    last_video = reordered_envelope.snapshot.tracks[-1]
-    assert last_video.can_move_down is False
+    # The reordered Track now owns the highest video layer, so it is the first
+    # lane and the disabled boundary is its own top direction.
+    first_video = reordered_envelope.snapshot.tracks[0]
+    assert first_video.can_move_up is False
     before_boundary = session.observe()
     runtime.timeline._on_track_header_action_requested(
-        last_video.visual_key,
-        "move_down",
+        first_video.visual_key,
+        "move_up",
     )
     assert session.observe().state == before_boundary.state
     assert session.observe().editing == before_boundary.editing

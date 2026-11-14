@@ -141,6 +141,49 @@ def _mixed_project(*, caption_cues: tuple[CaptionCue, ...] = ()) -> Project:
     return project
 
 
+def test_new_track_band_sits_above_the_video_band() -> None:
+    """``TE-REQ-156``: the reserved band owns the space above the video band."""
+
+    view = _view(_mixed_project())
+    band = view.new_track_band
+    assert band is not None
+    assert band.y == Fraction(32)
+    assert band.height == 28
+    assert band.lane_group == "video"
+    # Every lane starts below the band, so the band is real space rather than an
+    # overlay on the first video row.
+    assert band.y + band.height == view.tracks[0].y
+    assert view.tracks[0].id == "track-overlay"
+    # The band is not a Track: no identity, no extra lane, no Core order change.
+    assert [track.id for track in view.tracks] == [
+        "track-overlay",
+        "track-main",
+        "track-audio",
+        "track-caption",
+    ]
+    assert view.content_height == view.tracks[-1].y + view.tracks[-1].height
+
+
+def test_empty_timeline_reserves_no_new_track_band() -> None:
+    """The zero-Track first drop keeps its existing rule (``TE-REQ-113``)."""
+
+    project = Project.create(
+        name="Empty band",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            _RATE, ProgramCanvas(1920, 1080, Fraction(1, 1))
+        ),
+        project_id="project-empty-band",
+        sequence_id="sequence-empty-band",
+        timeline_id="timeline-empty-band",
+    )
+    view = _view(project)
+    assert view.new_track_band is None
+    assert view.tracks == ()
+    assert view.content_height == Fraction(32)
+
+
 def test_secondary_video_lanes_sit_above_the_main_media_lane() -> None:
     project = _mixed_project()
     view = _view(project)
@@ -290,13 +333,13 @@ def test_empty_media_lane_rebands_when_it_receives_a_video_clip() -> None:
     _insert_video_clip(project, "track-empty", "clip-empty")
     rebounded = _view(project)
     assert [track.id for track in rebounded.tracks] == [
-        "track-overlay",
         "track-empty",
+        "track-overlay",
         "track-main",
         "track-audio",
         "track-caption",
     ]
-    assert rebounded.tracks[1].lane_group == "video"
+    assert rebounded.tracks[0].lane_group == "video"
     assert [track.height for track in rebounded.tracks] == [64, 64, 80, 56, 48]
     # Only the presentation order moved.
     assert [track.id for track in project.timeline.tracks] == [
@@ -306,7 +349,7 @@ def test_empty_media_lane_rebands_when_it_receives_a_video_clip() -> None:
         "track-caption",
         "track-empty",
     ]
-    assert rebounded.tracks[1].persistent_index == 4
+    assert rebounded.tracks[0].persistent_index == 4
 
     project.edit_timeline(project.timeline.id).remove_clip("clip-empty")
     restored = _view(project)
@@ -321,14 +364,18 @@ def test_empty_media_lane_rebands_when_it_receives_a_video_clip() -> None:
     assert restored.tracks[3].height == 56
 
 
-def test_no_main_identity_keeps_the_persistent_order_inside_the_video_band() -> None:
+def test_no_main_identity_keeps_the_reverse_layer_order_in_the_video_band() -> None:
+    """Without a main identity the video band still reads top layer first."""
+
     project = _mixed_project()
     project.edit_timeline(project.timeline.id).set_main_media_track(None)
 
     view = _view(project)
+    # Core order stays ``track-main`` (0) then ``track-overlay`` (1), so
+    # ``track-overlay`` composites on top and therefore displays on top.
     assert [track.id for track in view.tracks] == [
-        "track-main",
         "track-overlay",
+        "track-main",
         "track-audio",
         "track-caption",
     ]
@@ -365,11 +412,16 @@ def test_display_order_is_independent_of_zoom() -> None:
             "track-audio",
             "track-caption",
         ]
+        # Vertical geometry never depends on horizontal zoom; the reserved
+        # new-Track band (TE-REQ-156) shifts every lane down by its height.
+        assert view.new_track_band is not None
+        assert view.new_track_band.y == Fraction(32)
+        assert view.new_track_band.height == 28
         assert [track.y for track in view.tracks] == [
-            Fraction(32),
-            Fraction(100),
-            Fraction(184),
-            Fraction(244),
+            Fraction(60),
+            Fraction(128),
+            Fraction(212),
+            Fraction(272),
         ]
 
 
@@ -419,9 +471,12 @@ def test_reorder_ordinals_swap_adjacent_lanes_inside_one_group() -> None:
         "track-overlay-2",
     ]
     view = _view(project)
+    # The video band reads top-to-bottom as the reverse of the canonical layer
+    # order: ``track-overlay-2`` owns the highest Core index and therefore
+    # composites - and displays - above ``track-overlay`` and the main lane.
     assert [track.id for track in view.tracks] == [
-        "track-overlay",
         "track-overlay-2",
+        "track-overlay",
         "track-main",
         "track-audio",
         "track-audio-2",
@@ -436,15 +491,39 @@ def test_reorder_ordinals_swap_adjacent_lanes_inside_one_group() -> None:
     }
     # Secondary video lanes reorder among themselves: swapping the first two
     # video lanes writes the neighbouring Core index, never a display position.
-    assert by_id["track-overlay"].move_up_ordinal is None
-    assert by_id["track-overlay"].move_down_ordinal == 5
-    assert by_id["track-overlay-2"].move_up_ordinal == 1
-    assert by_id["track-overlay-2"].move_down_ordinal is None
+    assert by_id["track-overlay-2"].move_up_ordinal is None
+    assert by_id["track-overlay-2"].move_down_ordinal == 1
+    assert by_id["track-overlay"].move_up_ordinal == 5
+    assert by_id["track-overlay"].move_down_ordinal is None
     # Audio lanes: persistent 2 and 4.
     assert by_id["track-audio"].move_up_ordinal is None
     assert by_id["track-audio"].move_down_ordinal == 4
     assert by_id["track-audio-2"].move_up_ordinal == 2
     assert by_id["track-audio-2"].move_down_ordinal is None
+
+    # Applying the ordinal really swaps the two displayed video lanes and the
+    # composite order they project.
+    project.edit_timeline(project.timeline.id).reorder_track(
+        "track-overlay-2",
+        by_id["track-overlay-2"].move_down_ordinal,
+    )
+    reordered = _view(project)
+    assert [track.id for track in reordered.tracks] == [
+        "track-overlay",
+        "track-overlay-2",
+        "track-main",
+        "track-audio",
+        "track-audio-2",
+        "track-caption",
+    ]
+    assert [track.id for track in project.timeline.tracks] == [
+        "track-main",
+        "track-overlay-2",
+        "track-overlay",
+        "track-audio",
+        "track-caption",
+        "track-audio-2",
+    ]
 
 
 def test_track_visual_keys_follow_persistent_identity() -> None:

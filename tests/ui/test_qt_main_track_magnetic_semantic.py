@@ -1007,10 +1007,11 @@ def test_semantic_magnetic_move_out_inserts_and_pushes_target(
     try:
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         session = _session(window)
         pixels_per_second = timeline.pixels_per_second()
 
-        # V2 is a magnetic MEDIA Track by default. Dragging clip-a off the main
+        # V2 explicitly enables magnetic editing. Dragging clip-a off the main
         # Track and into V2 resolves to the nearest V2 boundary (7s), previews
         # the displaced overlay, and commits the single final-state plan: the
         # main source compacts and V2's later Clip shifts right by the run.
@@ -1147,6 +1148,7 @@ def test_semantic_magnetic_move_out_clip_keeps_elements(
             expected_tracks=4,
         )
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         session = _session(window)
 
         _begin_body_move(
@@ -1219,6 +1221,7 @@ def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
             expected_tracks=4,
         )
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         session = _session(window)
 
         _begin_body_move(
@@ -1351,7 +1354,7 @@ def test_semantic_magnetic_off_cross_track_stays_exact(
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
 
-        # Turn magnetic off on both the source main Track and the target V2 so
+        # Turn magnetic off on the main Track; V2 defaults to off, so
         # the gesture is a plain exact Move: no source compaction, no target
         # insert/push, and a collision would be a structured refusal.
         timeline.toggle_magnetic(timeline.track_index("track-v1"))
@@ -1360,17 +1363,9 @@ def test_semantic_magnetic_off_cross_track_stays_exact(
             description="main-track magnetic toggle turns off",
             observe=timeline.magnetic_enabled,
         )
-        timeline.toggle_magnetic(timeline.track_index("track-v2"))
-        workspace.wait_for(
-            lambda: timeline.magnetic_button_active(
-                timeline.track_index("track-v2")
-            )
-            is False,
-            description="V2 magnetic toggle turns off",
-            observe=lambda: timeline.magnetic_button_active(
-                timeline.track_index("track-v2")
-            ),
-        )
+        assert timeline.magnetic_button_active(
+            timeline.track_index("track-v2")
+        ) is False
         _begin_body_move(
             workspace,
             timeline,
@@ -1401,6 +1396,7 @@ def test_semantic_magnetic_cross_track_escape_cancel_has_no_side_effect(
     try:
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         session = _session(window)
         entry_count = session.observe().editing.history.entry_count
         pushed_key = timeline.card_key_for_clip("overlay-downstream")
@@ -1673,6 +1669,7 @@ def test_semantic_magnetic_move_in_keeps_source_track_with_remaining_clip(
     try:
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         session = _session(window)
 
         _begin_body_move(
@@ -1749,6 +1746,13 @@ def test_semantic_second_drag_after_success_clears_feedback_and_undo_redo(
             for track in session.observe().project.timeline.tracks
         )
         assert session.observe().editing.history.entry_count == 1
+
+        # The Caption lane sits below the video and audio bands, so it must be
+        # scrolled into view before it can be pointed at (``TE-REQ-156`` added
+        # the reserved band above the video band, which pushed the stack down).
+        if timeline.vertical_scrollbar_active():
+            timeline.drag_vertical_scrollbar(10_000.0)
+            workspace.process_events()
 
         # Gesture 2: an incompatible target is refused with visible feedback.
         _begin_body_move(
@@ -1847,11 +1851,11 @@ def test_semantic_per_track_magnetic_toggles_are_independent(
         entries = session.observe().editing.history.entry_count
 
         assert timeline.magnetic_button_active(v1_index) is True
-        assert timeline.magnetic_button_active(v2_index) is True
+        assert timeline.magnetic_button_active(v2_index) is False
         timeline.toggle_magnetic(v2_index)
         workspace.wait_for(
-            lambda: timeline.magnetic_button_active(v2_index) is False,
-            description="V2 magnetic switch turns off",
+            lambda: timeline.magnetic_button_active(v2_index) is True,
+            description="V2 magnetic switch turns on",
             observe=lambda: timeline.magnetic_button_active(v2_index),
         )
         # The main Track's switch is independent and untouched.
@@ -1863,8 +1867,8 @@ def test_semantic_per_track_magnetic_toggles_are_independent(
 
         timeline.toggle_magnetic(v2_index)
         workspace.wait_for(
-            lambda: timeline.magnetic_button_active(v2_index) is True,
-            description="V2 magnetic switch turns back on",
+            lambda: timeline.magnetic_button_active(v2_index) is False,
+            description="V2 magnetic switch turns back off",
             observe=lambda: timeline.magnetic_button_active(v2_index),
         )
     finally:
@@ -1882,6 +1886,7 @@ def test_semantic_secondary_track_magnetic_reorder(
     try:
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         pixels_per_second = timeline.pixels_per_second()
 
         # V2 owns secondary-head (3-7) and overlay-downstream (7-9). A magnetic
@@ -1944,6 +1949,8 @@ def test_move_follows_pointer_with_separate_final_placement(
             _make_project_file(tmp_path, overlay=target_track != "track-v1"),
         )
         timeline = workspace.timeline()
+        if target_track != "track-v1":
+            timeline.toggle_magnetic(timeline.track_index(target_track))
         session = _session(window)
         before = session.observe()
         pixels = timeline.pixels_per_second()
@@ -2016,12 +2023,7 @@ def test_semantic_target_magnetic_off_collision_is_rejected(
         timeline = workspace.timeline()
         session = _session(window)
         v2_index = timeline.track_index("track-v2")
-        timeline.toggle_magnetic(v2_index)
-        workspace.wait_for(
-            lambda: timeline.magnetic_button_active(v2_index) is False,
-            description="V2 magnetic switch turns off",
-            observe=lambda: timeline.magnetic_button_active(v2_index),
-        )
+        assert timeline.magnetic_button_active(v2_index) is False
 
         # V2 magnetic off keeps a plain exact Move, so an occupied drop time is
         # a structured collision refusal with zero side effects.
@@ -2065,6 +2067,7 @@ def test_semantic_main_drag_out_keeps_source_layout_until_commit(
     try:
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
         session = _session(window)
         pixels_per_second = timeline.pixels_per_second()
 
@@ -2115,10 +2118,10 @@ def test_semantic_magnetic_toggle_resets_on_save_close_reopen(
 ) -> None:
     """A per-Track magnetic switch is session-only across Save/Close/Reopen.
 
-    Opening a multi-MEDIA-Track project and switching off one secondary Track's
+    Opening a multi-MEDIA-Track project and switching on one secondary Track's
     magnetic preference must not touch Project truth, history, dirty or
     revision. After Save, a real tab close and reopening the same file, the
-    switch is back to the default on while every other project value is
+    switch is back to the default off while every other project value is
     unchanged.
     """
 
@@ -2138,14 +2141,14 @@ def test_semantic_magnetic_toggle_resets_on_save_close_reopen(
         before_revision = before.state.project_revision
         before_dirty = before.state.is_dirty
         before_entries = before.editing.history.entry_count
-        assert timeline.magnetic_button_active(v2_index) is True
+        assert timeline.magnetic_button_active(v2_index) is False
 
         # 1. Open a project with several MEDIA Tracks and switch one secondary
-        # Track's magnetic preference off through the real track-header button.
+        # Track's magnetic preference on through the real track-header button.
         timeline.toggle_magnetic(v2_index)
         workspace.wait_for(
-            lambda: timeline.magnetic_button_active(v2_index) is False,
-            description="V2 magnetic switch turns off",
+            lambda: timeline.magnetic_button_active(v2_index) is True,
+            description="V2 magnetic switch turns on",
             observe=lambda: timeline.magnetic_button_active(v2_index),
         )
 
@@ -2183,11 +2186,11 @@ def test_semantic_magnetic_toggle_resets_on_save_close_reopen(
         )
         reopened_session = _session(window)
 
-        # 4. The switch is back to the default on and the Project content is
+        # 4. The switch is back to the default off and the Project content is
         # identical to the saved file.
         assert reopened_timeline.magnetic_button_active(
             reopened_timeline.track_index("track-v2")
-        ) is True
+        ) is False
         assert create_project_semantic_snapshot(
             reopened_session.observe().project
         ) == saved_project

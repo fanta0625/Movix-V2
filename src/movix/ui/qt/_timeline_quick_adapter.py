@@ -381,6 +381,12 @@ class _MediaDropPlacement:
     # components need at the exact pointer time. Always true for the
     # empty-Timeline canvas too; the commit path keys off ``track_id is None``.
     new_track: bool = False
+    # ``TE-REQ-156``/``TE-REQ-157``: the drop landed on the reserved band
+    # above the video band, so the created Media Track is inserted at the top of
+    # the video band instead of appended after the whole stack. The flag is the
+    # frozen intent carried to the app plan; it never changes the submitted time
+    # or Track kind.
+    video_band_top: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -839,7 +845,7 @@ class _TimelineQuickAdapter(QWidget):
     playhead_scrub_started = Signal()
     playhead_scrub_updated = Signal(object)
     playhead_scrub_released = Signal()
-    media_drop_requested = Signal(object, object, object)
+    media_drop_requested = Signal(object, object, object, object)
     media_drop_rejected = Signal(object)
     media_drag_finished = Signal()
     media_drag_cancelled = Signal(str)
@@ -1023,12 +1029,11 @@ class _TimelineQuickAdapter(QWidget):
         self._rejection_visual: dict[str, str] | None = None
         self._snap_enabled = False
         self._snap_inverted = False
-        # Per-track magnetic preference, session-only and never persisted. A
-        # Track is magnetic unless its id is explicitly disabled, so every
-        # MEDIA Track created in this tab defaults to on and Subtitle Tracks
-        # never participate. The set lives on the tab runtime, so a Save/Reopen
-        # (new runtime) restores the default-on state.
-        self._magnetic_disabled_track_ids: set[str] = set()
+        # Per-track preferences are session-only. Without an explicit override,
+        # only the current main MEDIA Track is magnetic; secondary Tracks start
+        # disabled. Keep overrides by Track ID across Undo/Redo in this tab.
+        # Save/Reopen creates a new runtime and restores these defaults.
+        self._magnetic_track_overrides: dict[str, bool] = {}
         self._magnetic_snap: object | None = None
         self._move_candidate: object | None = None
         # Session-only magnetic insert preview derived from the exact app
@@ -1232,7 +1237,9 @@ class _TimelineQuickAdapter(QWidget):
 
         if not isinstance(track_id, str) or not track_id:
             raise TypeError("track_id must be a non-empty string")
-        return track_id not in self._magnetic_disabled_track_ids
+        return self._magnetic_track_overrides.get(
+            track_id, track_id == self._main_track_id()
+        )
 
     def set_magnetic_track_enabled(self, track_id: str, enabled: bool) -> None:
         """Toggle one Track's session-only magnetic preference."""
@@ -1241,14 +1248,9 @@ class _TimelineQuickAdapter(QWidget):
             raise TypeError("track_id must be a non-empty string")
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
-        if enabled:
-            if track_id not in self._magnetic_disabled_track_ids:
-                return
-            self._magnetic_disabled_track_ids.discard(track_id)
-        else:
-            if track_id in self._magnetic_disabled_track_ids:
-                return
-            self._magnetic_disabled_track_ids.add(track_id)
+        if self.magnetic_track_enabled(track_id) == enabled:
+            return
+        self._magnetic_track_overrides[track_id] = enabled
         self.magnetic_track_changed.emit(track_id, enabled)
         self.magnetic_enabled_changed.emit(self.magnetic_enabled)
         self._publish_snap_visual()
@@ -2313,6 +2315,7 @@ class _TimelineQuickAdapter(QWidget):
             and fresh.new_track
             and fresh.valid
             and shown.track_kind == fresh.track_kind
+            and shown.video_band_top == fresh.video_band_top
         ):
             return shown
         return fresh
@@ -2355,6 +2358,7 @@ class _TimelineQuickAdapter(QWidget):
             context.asset_id,
             placement.track_id,
             placement.at,
+            placement.video_band_top,
         )
         return True
 
@@ -2769,6 +2773,13 @@ class _TimelineQuickAdapter(QWidget):
                 window_x,
                 window_y,
             )
+        if self._new_track_band_contains(window_x, window_y, envelope):
+            return self._resolve_video_band_top_placement(
+                context,
+                envelope,
+                projection,
+                window_x,
+            )
         track_id = self._target_track_at(window_position, envelope)
         if track_id is None:
             # Not over a real lane: the blank editing canvas below the whole
@@ -2819,6 +2830,76 @@ class _TimelineQuickAdapter(QWidget):
             track_height=track.geometry.height,
             valid=valid,
             blocker_code=blocker,
+        )
+
+    def _new_track_band_contains(
+        self,
+        window_x: Fraction,
+        window_y: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Whether the pointer is inside the reserved band above the video band.
+
+        ``TE-REQ-156``: the band owns real scene space, so the hit follows the
+        projected rectangle exactly and scrolls with the Track stack. It sits
+        right of the gutter and below the ruler like every other editing-canvas
+        target.
+        """
+
+        band = envelope.snapshot.new_track_band
+        if band is None:
+            return False
+        if window_x < _TIMELINE_GUTTER_WIDTH:
+            return False
+        if window_y < envelope.snapshot.ruler.geometry.height:
+            return False
+        top = band.y - envelope.viewport_visual.pixel_scroll_y
+        return top <= window_y <= top + band.height
+
+    def _resolve_video_band_top_placement(
+        self,
+        context: MediaDragIdentity,
+        envelope: _TimelineRenderEnvelope,
+        projection: object,
+        window_x: Fraction,
+    ) -> _MediaDropPlacement:
+        """Resolve a drop on the band that creates a new topmost video Track.
+
+        ``TE-REQ-156``: the zone only creates a video-bearing Media lane, so an
+        audio-only drag reports the existing incompatible-target rejection
+        instead of changing the audio layout. The horizontal position keeps the
+        existing exact frame time rule of a Track-creating drop, and the ghost
+        is drawn at the display slot the created lane will really occupy: the
+        first video lane, directly under the band. Hover never creates a Track.
+        """
+
+        content_x = self._marker_content_x_for_window_x(window_x, envelope)
+        at = max(Time.zero(), projection._time_for_content_x(content_x))
+        if callable(self._media_drop_time):
+            at = self._media_drop_time(at, None, True)
+        blocker = context.drop_blocker
+        if blocker is None and not (context.has_video and context.video_enabled):
+            blocker = TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
+        track_y, track_height = _video_band_top_slot_geometry(
+            envelope.snapshot.tracks,
+            track_height=(
+                self._render_owner.projection.track_height
+                if self._render_owner.projection is not None
+                else _EMPTY_TIMELINE_LANE_HEIGHT
+            ),
+        )
+        return _MediaDropPlacement(
+            asset_id=context.asset_id,
+            track_id=None,
+            track_kind="media",
+            at=at,
+            track_y=track_y,
+            track_height=track_height,
+            valid=blocker is None,
+            blocker_code=blocker,
+            empty_timeline=False,
+            new_track=True,
+            video_band_top=True,
         )
 
     def _resolve_new_track_placement(
@@ -3066,6 +3147,7 @@ class _TimelineQuickAdapter(QWidget):
             "trackKind": placement.track_kind,
             "emptyTimeline": placement.empty_timeline,
             "newTrack": placement.new_track,
+            "videoBandTop": placement.video_band_top,
             "blockerCode": (
                 None
                 if placement.blocker_code is None
@@ -10247,6 +10329,7 @@ def _empty_qml_projection() -> dict[str, object]:
         "gutterWidth": float(TIMELINE_GUTTER_WIDTH),
         "ruler": empty_layer.copy(),
         "tracks": [],
+        "newTrackZone": {},
         "markers": [],
         "dragOverlay": [],
     }
@@ -10263,9 +10346,10 @@ def _new_track_slot_geometry(
 
     ``TE-REQ-116``: the frame must mark the real presentation position, not the
     pointer's y. The presentation order is the projected one: a video-bearing
-    Media Track joins the video band directly above the main Media lane (or
-    after the last video lane), an audio-only Media Track joins the audio band
-    after its last lane, and neither is appended blindly at the stack bottom.
+    Media Track is appended to the canonical layer order, so it becomes the
+    topmost video layer and therefore the first video lane of the display
+    projection; an audio-only Media Track joins the audio band after its last
+    lane. Neither is appended blindly at the stack bottom.
     """
 
     del lane_kind  # A created drop Track is always a MEDIA Track.
@@ -10288,13 +10372,13 @@ def _new_track_display_index(
     """Display position the created Media lane will occupy after commit."""
 
     if has_video:
+        # The created Track is appended to the canonical bottom-to-top layer
+        # order, so it composites on top of every existing video layer and the
+        # display projection places it first in the video band.
         for index, track in enumerate(tracks):
-            if track.lane_group == _LANE_GROUP_VIDEO and track.is_main_track:
+            if track.lane_group == _LANE_GROUP_VIDEO:
                 return index
-        for index, track in enumerate(tracks):
-            if track.lane_group != _LANE_GROUP_VIDEO:
-                return index
-        return len(tracks)
+        return 0
     last_audio: int | None = None
     for index, track in enumerate(tracks):
         if track.lane_group == _LANE_GROUP_AUDIO:
@@ -10305,6 +10389,26 @@ def _new_track_display_index(
         if track.lane_group in (_LANE_GROUP_GRAPHICS, _LANE_GROUP_CAPTION):
             return index
     return len(tracks)
+
+
+def _video_band_top_slot_geometry(
+    tracks: tuple[_TimelineRenderTrack, ...],
+    *,
+    track_height: int,
+) -> tuple[Fraction, Fraction]:
+    """Scene rectangle of the lane a video-band-top drop creates.
+
+    ``TE-REQ-157``: the created Media Track owns the highest Core index in the
+    video band, so it is both the top video layer and the first lane of the
+    display projection; the reserved band sits directly above that lane. The
+    ghost height is the projected baseline height of a secondary video-bearing
+    Media lane, never the height of the lane it displaces.
+    """
+
+    height = Fraction(max(1, track_height))
+    if tracks:
+        return (tracks[0].geometry.y, height)
+    return (Fraction(0), height)
 
 
 def _new_track_lane_kind(context: MediaDragIdentity) -> str:
@@ -10631,12 +10735,23 @@ def _qml_projection_core(envelope: _TimelineRenderEnvelope) -> dict[str, object]
     """
 
     snapshot = envelope.snapshot
+    band = snapshot.new_track_band
     return {
         "contentWidth": float(snapshot.content_width),
         "contentHeight": float(snapshot.content_height),
         "gutterWidth": float(TIMELINE_GUTTER_WIDTH),
         "ruler": _qml_ruler(snapshot.ruler),
         "tracks": [_qml_track(track) for track in snapshot.tracks],
+        "newTrackZone": (
+            {}
+            if band is None
+            else {
+                "x": float(band.x),
+                "y": float(band.y),
+                "width": float(band.width),
+                "height": float(band.height),
+            }
+        ),
         "markers": [_qml_marker(marker) for marker in snapshot.markers],
         "dragOverlay": _qml_drag_overlay(envelope.drag_overlay),
     }

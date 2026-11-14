@@ -435,7 +435,11 @@ def test_caption_only_timeline_never_offers_an_auto_create_ghost(
         timeline = driver.timeline()
         asset_id = media.root.projections[0].asset_id
 
-        target = timeline.canvas_global_point(Time.seconds(2))
+        # A real Caption lane stays an existing-lane target: it never turns
+        # into an auto-create canvas. The reserved band above the video band
+        # (TE-REQ-156) is a different, explicitly labelled entry and is not
+        # addressed here.
+        target = timeline.lane_global_point(0, Time.seconds(2))
         media.drag_asset_over(asset_id, (target,))
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is not True
@@ -893,7 +897,11 @@ def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
         assert timeline.placement_ghost_new_track_hint_visible() is False
         projection = timeline.root._render_owner.projection
         assert int(ghost["x"]) == 2 * projection._pixels_per_second
-        assert int(ghost["y"]) == 32
+        # The ghost marks the hovered lane's own scene top, which sits below the
+        # ruler and the reserved new-Track band (TE-REQ-156).
+        assert float(ghost["y"]) == float(
+            timeline.rendered_tracks()[0].geometry.y
+        )
         # No intermediate Project, history or real Clip while dragging.
         assert len(_track_items(window, "v1")) == 0
         assert _session(window).observe().editing.history.entry_count == 0
@@ -1091,7 +1099,7 @@ def test_drop_collision_is_rejected_without_second_history_entry(
             track.id
             for track in _session(window).observe().project.timeline.tracks
         )
-        timeline.toggle_magnetic(0)
+        assert timeline.magnetic_button_active(0) is False
         media.drag_asset_over(asset_id, (first,))
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is False
@@ -1768,7 +1776,7 @@ def test_rejected_drop_reports_structured_blocker_and_recovery(
         )
         history_before = _session(window).observe().editing.history.entry_count
 
-        timeline.toggle_magnetic(0)
+        assert timeline.magnetic_button_active(0) is False
         driver.drag_media_asset_over_timeline(asset_id, first)
         assert timeline.placement_ghost().get("valid") is False
         driver.release_media_drag_at(first)
@@ -4135,8 +4143,9 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         assert timeline.placement_ghost_new_track_hint_visible() is True
         assert int(ghost["x"]) == 2 * timeline.pixels_per_second()
         # The candidate frame marks the real presentation slot, independently
-        # of the held card's pointer y: a new video-bearing Media lane joins the
-        # video band directly above the main Media lane (TE-REQ-014A).
+        # of the held card's pointer y: a new video-bearing Media lane is
+        # appended to the canonical bottom-to-top layer order, so it becomes the
+        # top video layer and the first lane of the video band (TE-REQ-014A).
         tracks = timeline.rendered_tracks()
         assert timeline.visible_track_ids()[0] == "v1"
         assert float(ghost["y"]) == float(tracks[0].geometry.y)
@@ -4167,9 +4176,10 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         assert new_track.kind is TrackKind.MEDIA
         assert len(new_track.items) == 1
         assert new_track.items[0].timeline_range.start == Time.seconds(2)
-        # A video-bearing Media lane displays at the bottom of the video band,
-        # i.e. above the main Media lane; the empty A1 lane stays in the audio
-        # band below it (TE-REQ-014A). The Project order is untouched.
+        # A video-bearing Media lane is appended to the canonical layer order,
+        # so it is the top video layer and displays first in the video band;
+        # the empty A1 lane stays in the audio band below it (TE-REQ-014A). The
+        # Project order is untouched.
         assert timeline.visible_track_ids() == (
             new_track.id,
             "v1",
@@ -4557,9 +4567,10 @@ def test_new_track_canvas_linked_av_drop_creates_a_fresh_pair(
             "video",
             "audio",
         }
-        # The new Media Track owns a Video Element, so it displays at the
-        # bottom of the video band (above the main lane); the empty A1 Media
-        # Track is an audio lane below the main lane (TE-REQ-014A).
+        # The new Media Track owns a Video Element and is appended to the
+        # canonical layer order, so it is both the top video layer and the top
+        # displayed video lane (``TE-REQ-014A``/``TE-REQ-015``); the empty A1
+        # Media Track is an audio lane below the main lane.
         assert timeline.visible_track_ids() == (new_track.id, "v1", "a1")
 
         timeline.click_undo()

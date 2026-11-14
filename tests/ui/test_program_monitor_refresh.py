@@ -473,9 +473,13 @@ def test_program_monitor_rejected_and_noop_edit_no_fake_refresh(
     before_dirty = session.observe().state.is_dirty
     before_history = session.observe().editing.history
 
-    # 1. No-op edit: Rename track to its exact existing name
+    # 1. No-op edit: Rename a Track to its exact existing name. The lane at
+    # index 0 projects the canonical layer order (``TE-REQ-014A``/
+    # ``TE-REQ-015``), so address the Track by identity and reuse the name its
+    # header already shows.
     timeline = driver.timeline()
-    timeline.rename_track(0, "V1")
+    main_index = timeline.track_index("track-v1")
+    timeline.rename_track(main_index, timeline.track_labels()[main_index])
     driver.process_events()
 
     # Verify no fake refresh occurred

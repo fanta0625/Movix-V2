@@ -537,10 +537,11 @@ def test_drop_collision_is_rejected_without_side_effect(
         asset_id = _asset_ids(driver)[0]
         before_items = _tracks(window)[0].items
 
-        # Per-Track magnetic defaults on, which would insert and push the
-        # existing Clip. Turn it off so this lane exercises the plain exact
-        # drop collision rule (``target_collision``).
-        timeline.toggle_magnetic(0)
+        # ``TE-REQ-099``: only the main Media lane starts magnetic. Make sure
+        # this lane is off, so it exercises the plain exact drop collision rule
+        # (``target_collision``) instead of a magnetic insert.
+        if timeline.magnetic_button_active(0):
+            timeline.toggle_magnetic(0)
         assert timeline.magnetic_button_active(0) is False
 
         target = timeline.lane_global_point(0, Time.seconds(5))

@@ -260,6 +260,15 @@ def _make_long_project_file(
     return path
 
 
+def _clip_ids(window: Any) -> tuple[str, ...]:
+    """Every Clip id in the accepted Project, whatever Track still owns it."""
+
+    project = _session(window).observe().project
+    return tuple(
+        item.id for track in project.timeline.tracks for item in track.items
+    )
+
+
 def _starts(window: Any, track_id: str) -> dict[str, Time]:
     project = _session(window).observe().project
     return {
@@ -494,7 +503,9 @@ def test_issue2_content_shorten_clamps_playhead_and_shrinks_tail(
         timeline.select_clip("overlay-d")
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: "overlay-d" not in _starts(window, "track-v2"),
+            lambda: "overlay-d" not in _clip_ids(window),
+            # ``overlay-d`` was the only Clip of ``track-v2``, so the same
+            # entry removes that emptied Track (``TE-REQ-017``).
             description="overlay-d deleted",
             timeout_ms=5_000,
         )
@@ -776,7 +787,9 @@ def test_issue2_playhead_before_new_end_stays_untouched(
         timeline.select_clip("overlay-d")
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: "overlay-d" not in _starts(window, "track-v2"),
+            lambda: "overlay-d" not in _clip_ids(window),
+            # ``overlay-d`` was the only Clip of ``track-v2``, so the same
+            # entry removes that emptied Track (``TE-REQ-017``).
             description="overlay-d deleted",
             timeout_ms=5_000,
         )

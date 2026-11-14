@@ -80,6 +80,48 @@ _CLIP_FILMSTRIP_FRACTION_PERCENT = 65
 _MIN_OVERLAY_HEIGHT = 8
 
 
+# Reserved presentation band above the video band that accepts a Media Panel
+# drop creating a new topmost video Track. It owns real vertical space so the
+# entry never depends on accidentally remaining canvas, and it scrolls with the
+# Track stack like every other lane instead of floating over real content.
+NEW_TRACK_BAND_HEIGHT = 28
+
+
+@dataclass(frozen=True, slots=True)
+class NewTrackBandView:
+    """Presentation-only drop band above the video band.
+
+    ``y``/``height`` are the band's scene rectangle; the ViewModel shifts every
+    lane down by ``height`` so the band owns real space. The band is not a
+    Track: it has no ``track_id``, never enters Project/schema/history and is
+    only a presentation target for one Media Panel gesture.
+    """
+
+    y: Fraction
+    height: int
+    lane_group: str = "video"
+
+
+def _new_track_band(
+    *,
+    has_tracks: bool,
+    ruler_height: int,
+) -> NewTrackBandView | None:
+    """Return the reserved band above the video band, if the Timeline has lanes.
+
+    ``TE-REQ-156``: an empty Timeline keeps its existing first-drop rule and
+    reserves no band, so the ghost and the commit of the zero-Track exception
+    are untouched.
+    """
+
+    if not has_tracks:
+        return None
+    return NewTrackBandView(
+        y=Fraction(ruler_height, 1),
+        height=NEW_TRACK_BAND_HEIGHT,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TrackView:
     """One Track's immutable presentation projection.
@@ -256,6 +298,7 @@ class TimelineViewModel:
     caption_cues: tuple[CaptionCueView, ...] = ()
     graphics_objects: tuple[GraphicsObjectView, ...] = ()
     overlay_objects: tuple[_ClipOverlayView, ...] = ()
+    new_track_band: NewTrackBandView | None = None
 
     @classmethod
     def from_timeline(
@@ -297,11 +340,18 @@ class TimelineViewModel:
             timeline,
             main_media_track_id=main_media_track_id,
         )
+        new_track_band = _new_track_band(
+            has_tracks=bool(timeline.tracks),
+            ruler_height=resolved.ruler_height,
+        )
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
         caption_cues: list[CaptionCueView] = []
         graphics_objects: list[GraphicsObjectView] = []
-        track_y = resolved.ruler_height
+        track_y = (
+            resolved.ruler_height
+            + (0 if new_track_band is None else new_track_band.height)
+        )
         for track_index, persistent_index in enumerate(display_order):
             track = timeline.tracks[persistent_index]
             track_height = track_heights[persistent_index]
@@ -447,6 +497,7 @@ class TimelineViewModel:
             parameters=resolved,
             main_media_track_id=main_media_track_id,
             main_caption_track_id=main_caption_track_id,
+            new_track_band=new_track_band,
         )
 
     @classmethod
@@ -465,6 +516,7 @@ class TimelineViewModel:
         caption_cues: list[CaptionCueView] | None = None,
         graphics_objects: list[GraphicsObjectView] | None = None,
         overlay_objects: list[_ClipOverlayView] | None = None,
+        new_track_band: NewTrackBandView | None = None,
     ) -> TimelineViewModel:
         return cls(
             timeline_id=timeline_id,
@@ -488,12 +540,14 @@ class TimelineViewModel:
             content_height=_assembled_content_height(
                 tracks=tracks,
                 ruler_height=parameters.ruler_height,
+                new_track_band=new_track_band,
             ),
             main_media_track_id=main_media_track_id,
             main_caption_track_id=main_caption_track_id,
             caption_cues=tuple(caption_cues or ()),
             graphics_objects=tuple(graphics_objects or ()),
             overlay_objects=tuple(overlay_objects or ()),
+            new_track_band=new_track_band,
         )
 
 
@@ -761,14 +815,21 @@ def _display_order(
 ) -> tuple[int, ...]:
     """Return the persistent indices in presentation order (top to bottom).
 
-    ``TE-REQ-014``/``TE-REQ-015`` require the visible lane order to be
-    explainable while the main Media identity stays the only persistent main
-    Track: secondary video lanes sit above the main video lane, audio lanes sit
-    below it, and dedicated Caption/Graphics lanes stay out of the video/audio
-    bands with the Caption lanes at the very bottom. The order is a
-    presentation-only permutation of ``timeline.tracks``; relative order inside
-    each lane group stays the persistent order, so Track reorder, graphics
-    stacking and Save/Reopen keep one truth.
+    ``TE-REQ-014``/``TE-REQ-014A``/``TE-REQ-015`` require the visible lane order
+    to be explainable while the main Media identity stays the only persistent
+    main Track: secondary video lanes sit above the main video lane, audio
+    lanes sit below it, and dedicated Caption/Graphics lanes stay out of the
+    video/audio bands with the Caption lanes at the very bottom. The order is a
+    presentation-only permutation of ``timeline.tracks``.
+
+    Inside the video band the projection is the reverse of the canonical
+    bottom-to-top layer order (``timeline.tracks`` index ascending composites
+    later), so the lane the user sees on top is exactly the layer that covers
+    the others: a new topmost Track and a new top layer stay the same fact.
+    The main Media lane keeps the band boundary by identity, and the audio,
+    graphics and caption lanes keep the persistent order because they carry no
+    video layer order of their own. Track reorder, graphics stacking and
+    Save/Reopen therefore keep one truth.
     """
 
     video: list[int] = []
@@ -787,7 +848,7 @@ def _display_order(
             video.append(index)
         else:
             audio.append(index)
-    return (*video, *main, *audio, *graphics, *caption)
+    return (*reversed(video), *main, *audio, *graphics, *caption)
 
 
 def _track_heights(
@@ -831,6 +892,7 @@ def _assembled_content_height(
     *,
     tracks: list[TrackView],
     ruler_height: int,
+    new_track_band: NewTrackBandView | None = None,
 ) -> Fraction:
     if not tracks:
         return Fraction(ruler_height, 1)

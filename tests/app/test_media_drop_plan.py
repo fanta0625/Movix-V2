@@ -1016,6 +1016,107 @@ def test_new_track_canvas_place_is_one_atomic_undoable_entry() -> None:
     assert tuple(track.id for track in undone.tracks) == before_track_ids
 
 
+def test_video_band_top_plan_marks_the_created_track() -> None:
+    """``TE-REQ-156``: only the reserved band asks for the video-band-top slot."""
+
+    band = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=TargetPatchSession(),
+        tracks=_media_tracks("track-m1"),
+        target_track_id=None,
+        at=Time.seconds(2),
+        video_band_top=True,
+    )
+    assert band.is_ready and band.plan is not None
+    assert [track.video_band_top for track in band.plan.new_tracks] == [True]
+
+    appended = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=TargetPatchSession(),
+        tracks=_media_tracks("track-m1"),
+        target_track_id=None,
+        at=Time.seconds(2),
+    )
+    assert appended.is_ready and appended.plan is not None
+    assert [track.video_band_top for track in appended.plan.new_tracks] == [
+        False
+    ]
+
+
+def test_video_band_top_drop_inserts_the_track_above_the_video_band() -> None:
+    """``TE-REQ-157``: the band drop is a real Track order in one entry."""
+
+    from tests.core.support import insert_media_clip
+
+    project = _make_project(tracks=(("track-m1", "M1"), ("track-m2", "M2")))
+    editor = project.edit_timeline(project.timeline.id)
+    insert_media_clip(
+        editor,
+        project,
+        track_id="track-m2",
+        clip_id="clip-existing",
+        asset_id="asset-1",
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+    )
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+
+    plan = resolve_media_drop_plan(
+        availability=_availability(
+            components=(
+                SourceComponent(PatchComponent.VIDEO, ("video-0",), None, True),
+            ),
+            common_range=_AV_RANGE,
+            stream_ranges=(("video-0", _AV_RANGE),),
+        ),
+        session=TargetPatchSession(),
+        tracks=_media_tracks("track-m1", "track-m2"),
+        target_track_id=None,
+        at=Time.seconds(2),
+        video_band_top=True,
+    ).plan
+    assert plan is not None
+
+    result = coordinator.place(
+        request=plan.request,
+        at=plan.at,
+        new_tracks=plan.new_tracks,
+    )
+    assert result.status.value == "committed"
+    state = session.observe()
+    assert state.editing.history.entry_count == 1
+    # ``track-m2`` owns video content and therefore is the current top video
+    # layer; the drop places the created Track above it in the canonical
+    # bottom-to-top order instead of below it.
+    assert [track.id for track in state.project.timeline.tracks] == [
+        "track-m1",
+        "track-m2",
+        plan.track_id,
+    ]
+    assert (
+        state.project.timeline.get_track(plan.track_id).items[0].id
+        == plan.request.clip_id
+    )
+    assert state.project.sequence.main_media_track_id is None
+
+    session.editing.undo(expected=session.observe().editing.version)
+    restored = session.observe().project.timeline
+    assert [track.id for track in restored.tracks] == [
+        "track-m1",
+        "track-m2",
+    ]
+
+
 def test_repeated_placement_of_the_same_asset_has_unique_identity() -> None:
     project = _make_project()
     _, session = stage_session(project=project)

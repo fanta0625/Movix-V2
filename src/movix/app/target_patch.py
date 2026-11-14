@@ -1219,6 +1219,13 @@ class MediaDropNewTrack:
     # the editor knows the live Timeline; a non-empty value is only used when a
     # caller already owns that name.
     name: str = ""
+    # ``TE-REQ-157``: the drop landed on the reserved band above the video band,
+    # so the created Media Track is inserted in front of the existing video
+    # band instead of being appended after the whole stack. The band drop is a
+    # real Track order (one Core reorder in the same transaction), never a
+    # presentation-only reversal, so identity, layering input and Save/Reopen
+    # all read the same order.
+    video_band_top: bool = False
 
     def __post_init__(self) -> None:
         _opaque_id(self.track_id, "track_id")
@@ -1228,6 +1235,8 @@ class MediaDropNewTrack:
             raise ValueError("a created Media drop Track must be MEDIA")
         if not isinstance(self.name, str):
             raise TypeError("name must be a string")
+        if not isinstance(self.video_band_top, bool):
+            raise TypeError("video_band_top must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1366,6 +1375,7 @@ def resolve_media_drop_plan(
     asset: object | None = None,
     canvas: object | None = None,
     observation: object | None = None,
+    video_band_top: bool = False,
 ) -> MediaDropEvaluation:
     """Resolve one direct-manipulation Media Panel drop into a placement plan.
 
@@ -1384,6 +1394,12 @@ def resolve_media_drop_plan(
     (``TE-REQ-113``); with any existing Track it is the explicit new-Track
     canvas outside every real lane and the plan takes the exact pointer time
     (``TE-REQ-117``).
+
+    ``video_band_top`` marks the reserved band above the video band
+    (``TE-REQ-156``/``TE-REQ-157``): the created Media Track is inserted in
+    front of the existing video band in the same transaction instead of being
+    appended. Without an existing lane it still creates the Tracks the drop
+    needs, so the flag never invents a second placement rule.
 
     ``asset``, ``canvas`` and ``observation`` are the facts the placement-time
     frame-size default needs: the Asset whose video source participates, the
@@ -1439,6 +1455,7 @@ def resolve_media_drop_plan(
             asset=asset,
             canvas=canvas,
             observation=observation,
+            video_band_top=video_band_top,
         )
 
     drop_track = track_by_id.get(target_track_id)
@@ -1470,6 +1487,7 @@ def resolve_media_drop_plan(
         asset=asset,
         canvas=canvas,
         observation=observation,
+        video_band_top=False,
     )
 
 
@@ -1485,6 +1503,7 @@ def _resolve_composite_drop(
     asset: object | None = None,
     canvas: object | None = None,
     observation: object | None = None,
+    video_band_top: bool = False,
 ) -> MediaDropEvaluation:
     """One composite drop on one ``MEDIA`` lane (ADR-0008).
 
@@ -1660,7 +1679,13 @@ def _resolve_composite_drop(
     new_tracks: tuple[MediaDropNewTrack, ...] = (
         ()
         if drop_track is not None
-        else (MediaDropNewTrack(track_id=track_id, kind=TrackKind.MEDIA),)
+        else (
+            MediaDropNewTrack(
+                track_id=track_id,
+                kind=TrackKind.MEDIA,
+                video_band_top=video_band_top,
+            ),
+        )
     )
     plan = MediaDropPlan(
         asset_id=asset_id,

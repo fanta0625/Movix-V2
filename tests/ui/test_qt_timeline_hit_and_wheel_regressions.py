@@ -222,8 +222,11 @@ def test_default_density_narrow_clip_body_move_commits(
         assert after.editing.history.entry_count == (
             before.editing.history.entry_count + 1
         )
+        # ``TE-REQ-099``: a Track without the main Media identity has its
+        # magnetic default off, so the body move keeps exact times and the
+        # neighbour is neither compacted nor pushed.
         assert _item(session, "clip-v2").timeline_range == TimeRange(
-            Time.seconds(2), Time.seconds(2)
+            Time.seconds(3), Time.seconds(2)
         )
     finally:
         _dispose(window, qt_application)

@@ -4244,13 +4244,19 @@ def build_transaction_for_operations(
         )
     _validate_batch_new_track_usage(ops)
     next_project = project
-    deleted_clip = False
+    deleted_track_ids: set[EntityId] = set()
     for operation in ops:
         if isinstance(operation, DeleteClipEdit):
-            deleted_clip = True
+            deleted_track_ids.update(
+                track.id
+                for track in next_project.timeline.tracks
+                if any(item.id == operation.clip_id for item in track.items)
+            )
         next_project = _apply_operation(next_project, operation)
-    if deleted_clip:
-        next_project = _clear_tracks_when_no_clips_remain(next_project)
+    if deleted_track_ids:
+        next_project = _clear_empty_tracks_after_delete(
+            next_project, deleted_track_ids
+        )
     try:
         validate_timeline_transitions(
             next_project.timeline,
@@ -4285,28 +4291,25 @@ def build_transaction_for_operations(
     )
 
 
-def _clear_tracks_when_no_clips_remain(
+def _clear_empty_tracks_after_delete(
     project: Project,
+    deleted_track_ids: set[EntityId],
 ) -> Project:
-    """``TE-REQ-017``: a delete leaving no Clip clears every empty Track.
+    """Remove tracks emptied by deletion in the same history entry.
 
-    Only a Track that owns no content at all is removed: a Caption Track that
-    still carries cues and a Title/Graphics Track that still carries objects are
-    not empty, so the cleanup neither fails on them nor silently discards their
-    owned content. The main Media identity is cleared by the same
-    ``remove_track`` commit and a removed main Caption Track clears
-    ``main_caption_track_id`` in the same commit, so the whole cleanup stays one
-    candidate and one history entry. It never runs while any Clip remains.
+    If no Clips remain, also clear unrelated empty tracks (TE-REQ-017).
+    Caption cues and graphics objects always protect their owning tracks.
+    The timeline editor clears removed main-track identities atomically.
     """
 
-    if not project.timeline.tracks:
-        return project
-    if any(track.items for track in project.timeline.tracks):
-        return project
+    has_clips = any(track.items for track in project.timeline.tracks)
     empty = tuple(
         track
         for track in project.timeline.tracks
-        if not track.caption_cues and not track.graphics_objects
+        if not track.items
+        and not track.caption_cues
+        and not track.graphics_objects
+        and (not has_clips or track.id in deleted_track_ids)
     )
     if not empty:
         return project

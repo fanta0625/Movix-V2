@@ -683,7 +683,7 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
 - `TimelineViewModel.main_video_track_id` 由 `movix.app.TimelineEditCoordinator.build_view_model()` 从
   `Sequence.main_media_track_id` 传入；`_TimelineRenderProjection` 在 immutable `_TimelineRenderTrack` 上投影
   `is_main_track`，Qt adapter 只把它转成 QML 的 `isMainTrack` 布尔。
-- 轨头 `MAIN` 标识只消费该投影；每条 MEDIA Track 的磁性按钮消费 adapter 的 session-only 逐轨状态（`magneticDisabledTracks` opaque 映射），SUBTITLE Track 不显示。QML 不读取 Project、不判断主轨身份、不持久化状态。
+- 轨头 `MAIN` 标识只消费该投影；每条 MEDIA Track 的磁性按钮消费 adapter 的 session-only 逐轨状态（`magneticDisabledTracks` opaque 映射），SUBTITLE Track 不显示。没有显式覆盖时，adapter 从当前主轨身份投影默认值：主轨开启、副轨关闭，新建副轨同样关闭；显式开关覆盖按 Track ID 保留到标签关闭，Save/Reopen 回到默认。QML 不读取 Project、不判断主轨身份、不持久化状态。
 - 主轨磁性拖入/换序、跨轨磁性 Move 与逐轨磁性插入的落点边界由 app `movix.app.magnetic` 唯一计算。adapter 通过
   `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
   `EDIT_PLACE`/`plan_magnetic_move` 使用同一 app 规则；目标 MEDIA Track 磁性开启且非空时落点框吸附其最近边界，空轨落点保持精确 pointer 时间；手持 ghost 在时间 0 左边界内自由跟随指针。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
@@ -700,10 +700,11 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
 ### 11.1 Track 视觉层级、显示顺序与卡片资源布局
 
 - 每个 Track 的显示高度由纯 Python ViewModel/render projection 按 `TrackKind` 与内容推导，QML 不读取 Core、不自行扫描 Element：以调用方标准轨高（默认 64 logical px）为基准，主 MEDIA Track `+16`、含 Video Element 的副 MEDIA Track `+0`、audio-only 或空的副 MEDIA Track `-8`、SUBTITLE Track `-16`。基准 64 时得到 80/64/56/48。
-- **显示顺序（2026-11-13）**：同一 ViewModel 推导纵向显示顺序，自上而下为「含 Video Element 的副 MEDIA 轨（Project 顺序）→ 主 MEDIA 轨 → 不含 Video Element 的 MEDIA 轨（Project 顺序）→ GRAPHICS 轨（Project 顺序）→ CAPTION 轨（Project 顺序）」。主 MEDIA 轨位置由 `Sequence.main_media_track_id` 决定，不参与“上/下移动”；同类内部仍是 Project 顺序，所以 graphics 叠放优先级与 Track reorder 仍可解释。这是展示层的 permutation：`timeline.tracks` 顺序、`track_id` 身份、`Project`/history/schema 均不变；投影在不可变 `TrackView` 上同时输出显示位置 `index`、Core 位置 `persistent_index` 与 `lane_group`，轨头菜单的 reorder ordinal 也用 Core index 而不用显示序号。
+- **显示顺序（2026-11-13；视频带内部顺序 2026-11-18 修正）**：同一 ViewModel 推导纵向显示顺序，自上而下为「含 Video Element 的副 MEDIA 轨 → 主 MEDIA 轨 → 不含 Video Element 的 MEDIA 轨（Project 顺序）→ GRAPHICS 轨（Project 顺序）→ CAPTION 轨（Project 顺序）」。主 MEDIA 轨位置由 `Sequence.main_media_track_id` 决定，不参与“上/下移动”。**视频带内部**按规范层序的逆序投影：`timeline.tracks` 索引升序逐层合成（最后一项在顶层），所以显示自上而下是视频副轨的 Core 索引降序，显示在上方的 lane 就是覆盖上方的层；音频、GRAPHICS 与 CAPTION 带内部仍是 Project 顺序，因此 graphics 叠放优先级与 Track reorder 仍可解释。这是展示层的 permutation：`timeline.tracks` 顺序、`track_id` 身份、`Project`/history/schema 均不变，不新增独立显示顺序或 z-index 字段；投影在不可变 `TrackView` 上同时输出显示位置 `index`、Core 位置 `persistent_index` 与 `lane_group`，轨头菜单的 reorder ordinal 也用 Core index 而不用显示序号。
 - 推导结果同时驱动每轨 `y`、`content_height`、卡片几何、轨头、ghost、预演与命中区域，因此 Track 内容变化（例如 Detach 掉最后一个 Audio Element）导致层级变化时重新投影完整一致，不出现卡片与命中错位。不新增 Project/schema/history 字段。空 Media 轨的 `lane_group` 也是内容派生的：没有 Video Element 时属于音频带，放入 Video Clip 后下一帧投影就进入视频带，Clip 移除后又回到音频带；同一推导也拥有显示高度，因此卡片、命中与 ghost 始终跟随真实内容，不需要第二份“轨道类型”状态。
 - 删除最后一个 Clip 时，接受后的 Project 已无当前 Clip：Router 归一化 selection 后，Card（连同其 filmstrip/waveform 图元）与空轨一起消失，Inspector 的对象上下文回到“未选择对象”，任何面板都不再持有已删除 Clip 的投影。
-- 新建 Track 的 ghost 槽位按同一推导预测：带 Video 的新 MEDIA 轨出现在主 Media 轨之前（视频带底部），audio-only 新轨出现在音频带末尾；提交后真实 envelope 才是真相。
+- 新建 Track 的 ghost 槽位按同一推导预测：底部空白画布创建的带 Video 的新 MEDIA 轨被追加到规范层序末尾，也就是最高视频层，因此出现在视频带最上方（投影的第一 lane）；audio-only 新轨出现在音频带末尾。提交后真实 envelope 才是真相。
+- **视频带顶部新建带（2026-11-18，`TE-REQ-156`）**：同一 ViewModel 在视频带之上额外推导 `TimelineViewModel.new_track_band`（`NewTrackBandView`，固定 28 逻辑像素）。它不是 Track：没有 `track_id`、不进入 Project/schema/history，但拥有真实纵向空间，因此所有 lane 的 `y` 从 `ruler_height + band.height` 开始累加，`content_height`、卡片、轨头、命中、playhead 与滚动钳制自动一致，任何缩放下都在、滚到轨道栈顶部即可到达。空 `timeline.tracks` 时不预留该带（零轨首放仍按既有规则）。`_TimelineRenderProjection` 把它投到 snapshot 的 `new_track_band`（场景矩形），Qt 再转成 `projection.newTrackZone`：leaf 画背景条（悬停有效素材时以 `playhead` 高亮、拒绝时用 `error`）与固定 gutter 内的提示行。命中先于 lane 命中判定，ghost 落在新建 lane 真正会占用的槽位（轨道栈第一 lane，高度取 `_TimelineRenderProjection.track_height` 基线），不是指针 y；提交在同一批次里以 `AddTrackEdit` + `ReorderTrackEdit` 把新建 MEDIA 轨放到视频带内最高 Core 索引（也就是最高视频层），所以“显示在最上方”与“最后合成”来自同一个真实 Core 顺序，不存在视觉反转的第二套顺序，也不需要 Preview 或 Export 单独翻转层列表。
 - 卡片资源布局：含 Video Element 且有 Audio Element 的卡保持上部约 65% filmstrip、下部 35% 音频区；video-only（含 video + subtitle）或 audio-only 卡使用整卡高度。投影在 immutable card 上输出 `has_audio`，QML 只据此选择区域，不扫描 Element。
 - 波形幅度保持真实归一化 `min`/`max`，不做每 Clip 或每 lane 峰值归一化；满幅信号在垂直方向使用几乎全部 lane 高度（仅保留 1–2px 边界），低电平仍如实显示较低。规则由 [Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) 拥有。
 

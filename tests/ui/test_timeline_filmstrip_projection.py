@@ -428,13 +428,18 @@ def test_filmstrip_plan_skips_vertically_hidden_tracks() -> None:
         plan.primary_clip_id for plan in full._filmstrip_plans.values()
     } == {"clip-a", "clip-gap", "clip-top"}
 
-    # offset_y 100 starts below track-v1's span (32..96): hidden tracks stop
-    # spending sample work even though they are horizontally visible.
-    scrolled = _projection(project, offset_y=Fraction(100, 1))
+    # The display projects the canonical layer order, so the newest video
+    # layer (``track-v2``) is the first lane. Scrolling just past its lane (it
+    # starts below the ruler and the reserved new-Track band, ``TE-REQ-156``)
+    # hides its cards, so they stop spending sample work even though they are
+    # horizontally visible.
+    first_lane = full.snapshot.tracks[0]
+    below_first_lane = first_lane.geometry.y + first_lane.geometry.height
+    scrolled = _projection(project, offset_y=Fraction(below_first_lane))
     assert {
         plan.primary_clip_id
         for plan in scrolled._filmstrip_plans.values()
-    } == {"clip-top"}
+    } == {"clip-a", "clip-gap"}
 
 
 def _long_clip_project():
