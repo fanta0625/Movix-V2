@@ -8,7 +8,10 @@ from pathlib import Path
 from typing import Sequence
 
 from movix.app._local_diagnostics import create_local_diagnostics_runtime
-from movix.media import default_timeline_filmstrip_cache_root
+from movix.media import (
+    default_media_observation_cache_root,
+    default_timeline_filmstrip_cache_root,
+)
 
 from ._fatal_diagnostics import (
     _FatalDiagnosticsApplication as QApplication,
@@ -154,6 +157,12 @@ def _run_application(
                 # and tools keep it disabled unless they pass their own.
                 _timeline_filmstrip_cache_directory=(
                     default_timeline_filmstrip_cache_root()
+                ),
+                # Verified physical observations are a derived, deletable
+                # cache: a fresh process re-proves the file revision by stat
+                # and only then reuses the earlier verified facts.
+                _media_observation_cache_directory=(
+                    default_media_observation_cache_root()
                 ),
             )
             window._install_semantic_theme_owner(theme_owner)

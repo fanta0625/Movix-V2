@@ -95,6 +95,14 @@ _FFMPEG_COLOR_UNSPECIFIED = 2
 _FFMPEG_RANGE_UNSPECIFIED = 0
 _FFMPEG_LIMITED = 1
 _REQUIRED_FILTERS = frozenset({"buffer", "buffersink", "format", "colorspace"})
+# Consumption-checkpoint spacing for one source's whole-file stream
+# observation: a cheap identity/size/mtime fact is re-proved at every render
+# step, and the container-level observation runs at the first render step that
+# finds this many seconds elapsed since that source's last container-level
+# observation. It is a checkpoint interval, not a wall-clock deadline: a render
+# step that is itself long (a 4K decode, a muxer flush) is never interrupted, so
+# two observations can legitimately be further apart than this value.
+_SOURCE_REVALIDATION_INTERVAL_SECONDS = 2.0
 _AUDIO_OUTPUT_SPEC = AudioOutputSpec(
     sample_rate=48_000,
     channel_count=2,
@@ -133,6 +141,59 @@ class PyAVSourceRevisionObserver:
         if not isinstance(job_id, str) or not job_id:
             raise ValueError("job_id must be non-empty")
         self._job_id = job_id
+
+    def observe_file_facts(
+        self,
+        request: SourceRevisionRequest,
+    ) -> tuple[str, str | None, int, int]:
+        """Return the cheap local-file revision facts of one source.
+
+        This is exactly the identity/size/mtime fact the full observation
+        already records, read without opening the container. A render step
+        re-proves it at every consumption checkpoint (every output video frame
+        that consumes the source and every audio block); the container-level
+        stream observation stays the separate, interval-spaced check.
+        """
+
+        path = _local_media_path(request.media_target)
+        try:
+            canonical = path.resolve(strict=True)
+            stat_result = canonical.stat()
+        except FileNotFoundError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "Source media is offline",
+                ExportPhase.RENDER,
+                path=str(path),
+            ) from error
+        except PermissionError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.PERMISSION_DENIED,
+                "Permission denied while observing source media",
+                ExportPhase.RENDER,
+                path=str(path),
+            ) from error
+        except OSError as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_REVISION_UNVERIFIABLE,
+                "Source media revision cannot be observed",
+                ExportPhase.RENDER,
+                path=str(path),
+                diagnostics=(str(error),),
+            ) from error
+        if not canonical.is_file():
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "Source media path is not a regular file",
+                ExportPhase.RENDER,
+                path=str(canonical),
+            )
+        return (
+            str(canonical),
+            _file_identity(stat_result),
+            stat_result.st_size,
+            stat_result.st_mtime_ns,
+        )
 
     def observe(
         self,
@@ -435,10 +496,10 @@ def _write_output(
         color_assumptions: dict[
             tuple[str, str, LocalSemanticMediaTarget], SourceColorAssumption
         ] = {}
+        revalidation = _SourceRevalidation(request, observer, baselines)
         video_iter = _iter_video_frames(
             request,
-            observer,
-            baselines,
+            revalidation,
             cancelled,
             lambda assumption: color_assumptions.setdefault(
                 (
@@ -450,7 +511,7 @@ def _write_output(
             ),
         )
         audio_iter = (
-            _iter_audio_blocks(request, observer, baselines, cancelled)
+            _iter_audio_blocks(request, revalidation, cancelled)
             if request.plan.has_audio_stream
             else iter(())
         )
@@ -701,8 +762,7 @@ def _paint_graphics(
 
 def _iter_video_frames(
     request: ExportBackendRequest,
-    observer: PyAVSourceRevisionObserver,
-    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
+    revalidation: _SourceRevalidation,
     cancelled: Callable[[], bool],
     color_assumption: Callable[[SourceColorAssumption], None],
 ) -> Iterator[_BufferedFrame]:
@@ -746,8 +806,21 @@ def _iter_video_frames(
                     )
             else:
                 layers: list[CanvasCompositorLayer] = []
+                # Every output frame that consumes at least one physical source
+                # is one consumption checkpoint: one lightweight revision check
+                # per source per frame, independent of whether this frame
+                # reuses an existing decode session. A long video-only render
+                # must therefore still run the bounded container-level
+                # revalidation, not only its first session creation.
+                checked: set[LocalSemanticMediaTarget] = set()
                 for layer_target in target.layer_targets:
                     source = layer_target.source
+                    if source.media_target not in checked:
+                        revalidation.check(
+                            source.media_target,
+                            phase=ExportPhase.RENDER,
+                        )
+                        checked.add(source.media_target)
                     # One decode cursor per physical source **and exact
                     # source/program offset**. Transition layers on the same
                     # physical source have different offsets and must not share
@@ -772,13 +845,6 @@ def _iter_video_frames(
                     )
                     session = sessions.get(key)
                     if session is None:
-                        _revalidate_target(
-                            source.media_target,
-                            request,
-                            observer,
-                            baselines,
-                            phase=ExportPhase.RENDER,
-                        )
                         session = _VideoSegmentSession(
                             source,
                             request.spec,
@@ -836,8 +902,7 @@ def _iter_video_frames(
 
 def _iter_audio_blocks(
     request: ExportBackendRequest,
-    observer: PyAVSourceRevisionObserver,
-    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
+    revalidation: _SourceRevalidation,
     cancelled: Callable[[], bool],
 ) -> Iterator[_BufferedAudio]:
     partition = _AudioBlockPartitionValidator(request.plan.audio_frame_count)
@@ -859,8 +924,7 @@ def _iter_audio_blocks(
                     request,
                     segment,
                     descriptor,
-                    observer,
-                    baselines,
+                    revalidation,
                     cancelled,
                     mixer,
                 )
@@ -1272,8 +1336,7 @@ def _mix_audio_chunk(
     request: ExportBackendRequest,
     segment: RenderSegment,
     descriptor: AudioBlockDescriptor,
-    observer: PyAVSourceRevisionObserver,
-    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
+    revalidation: _SourceRevalidation,
     cancelled: Callable[[], bool],
     mixer: object,
 ) -> bytes:
@@ -1282,15 +1345,17 @@ def _mix_audio_chunk(
     end = Time(descriptor.end_sample, _AUDIO_OUTPUT_SPEC.sample_rate)
     timeline_range = TimeRange.from_start_end(start, end)
     contributions: list[AudioMixContribution] = []
+    checked: set[LocalSemanticMediaTarget] = set()
     for source in segment.audio_contributions:
-        _revalidate_target(
-            source.media_target,
-            request,
-            observer,
-            baselines,
-            phase=ExportPhase.RENDER,
+        # One revalidation per physical source per block: two Elements of the
+        # same file must not each pay for the same check.
+        if source.media_target not in checked:
+            revalidation.check(source.media_target, phase=ExportPhase.RENDER)
+            checked.add(source.media_target)
+        observation = _approved_audio_observation(
+            source,
+            {source.media_target: revalidation.baseline(source.media_target)},
         )
-        observation = _approved_audio_observation(source, baselines)
         source_start = source.source_range.start + Time.seconds(
             (start - segment.timeline_range.start).to_fraction()
             * source.speed
@@ -1927,6 +1992,103 @@ def _revalidate_all(
             request,
             observer,
             baselines,
+            phase=phase,
+        )
+
+
+class _SourceRevalidation:
+    """Bounded per-render revalidation of the plan's source revisions.
+
+    One render step must never keep consuming a source that changed on disk
+    without noticing, but re-opening every source container at every step costs
+    far more than the render itself on a large source. The two facts are
+    therefore split by cost, and each render step (every output video frame and
+    every audio block, whether or not the frame happens to reuse an existing
+    decode session) is one *consumption checkpoint*:
+
+    * at every checkpoint the exact identity/size/mtime fact is re-proved with
+      one stat call, so a replaced, truncated, appended or touched file fails
+      typed at the next checkpoint;
+    * the container-level stream observation runs at the first checkpoint that
+      finds ``_SOURCE_REVALIDATION_INTERVAL_SECONDS`` elapsed for that source,
+      and unconditionally again at PUBLISH.
+
+    Detection boundary: this is the pre-existing revision model, not a content
+    hash. A rewrite that keeps size, mtime, file identity and the selected
+    container stream facts identical is not detected — neither here nor by the
+    earlier per-block observation. What the split changes is *when* a
+    detectable change is noticed: stat facts at the next checkpoint, container
+    stream facts at the next container-level checkpoint (and always before the
+    output can be published).
+
+    The interval is a checkpoint spacing, not a deadline: a single long render
+    step is never interrupted to honour it, so two container-level observations
+    can be further apart than the interval when the steps themselves are slow.
+    """
+
+    def __init__(
+        self,
+        request: ExportBackendRequest,
+        observer: PyAVSourceRevisionObserver,
+        baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
+        *,
+        now: Callable[[], float] = monotonic,
+    ) -> None:
+        self._request = request
+        self._observer = observer
+        self._baselines = baselines
+        self._now = now
+        self._requests = {
+            item.media_target: item
+            for item in request.plan.source_revision_requests
+        }
+        self._last_observation: dict[LocalSemanticMediaTarget, float] = {}
+
+    def baseline(
+        self, media_target: LocalSemanticMediaTarget
+    ) -> SourceMediaRevision:
+        """Return the job's frozen revision baseline for one source."""
+
+        return self._baselines[media_target]
+
+    def check(
+        self,
+        media_target: LocalSemanticMediaTarget,
+        *,
+        phase: ExportPhase,
+    ) -> None:
+        revision_request = self._requests.get(media_target)
+        if revision_request is None:
+            return
+        baseline = self._baselines[media_target]
+        canonical, identity, size, modified = self._observer.observe_file_facts(
+            revision_request
+        )
+        if (
+            canonical != baseline.canonical_path
+            or identity != baseline.file_identity
+            or size != baseline.size_bytes
+            or modified != baseline.modified_time_ns
+        ):
+            raise _export_backend_error(
+                ExportBackendErrorCode.MEDIA_CHANGED,
+                "Source media changed during export",
+                phase,
+                path=canonical,
+            )
+        now = self._now()
+        last = self._last_observation.get(media_target)
+        if (
+            last is not None
+            and now - last < _SOURCE_REVALIDATION_INTERVAL_SECONDS
+        ):
+            return
+        self._last_observation[media_target] = now
+        _revalidate_target(
+            media_target,
+            self._request,
+            self._observer,
+            self._baselines,
             phase=phase,
         )
 

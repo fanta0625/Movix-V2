@@ -14,6 +14,7 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import Enum
 import logging
+from pathlib import Path
 from threading import Event, RLock
 from typing import Callable
 from uuid import uuid4
@@ -34,6 +35,7 @@ from ._frame_sampling import (
     _path_from_target,
     _stat_regular_file,
 )
+from ._observation_disk_cache import MediaObservationDiskCache
 from .probe import CadenceProbeMode, _MediaProbeCancelled
 
 
@@ -507,6 +509,7 @@ class MediaObservationOwner:
         *,
         max_workers: int = 2,
         max_retained_observations: int = _DEFAULT_RETAINED_OBSERVATIONS,
+        disk_cache_directory: Path | None = None,
     ) -> None:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int):
             raise TypeError("max_workers must be an integer")
@@ -525,8 +528,24 @@ class MediaObservationOwner:
             max_workers=max_workers,
             thread_name_prefix="movix-media-observation",
         )
+        if disk_cache_directory is not None and not isinstance(
+            disk_cache_directory, Path
+        ):
+            raise TypeError(
+                "disk_cache_directory must be a Path or None"
+            )
         self._max_workers = max_workers
         self._max_retained_observations = max_retained_observations
+        # A derived, deletable second tier of the same evidence the in-memory
+        # retained cache keeps. It is off unless the composition root injects a
+        # directory, and it never substitutes for the freshness check.
+        self._disk_cache = (
+            None
+            if disk_cache_directory is None
+            else MediaObservationDiskCache(disk_cache_directory)
+        )
+        self._persisted_hits = 0
+        self._persisted_writes = 0
         self._works: dict[_PhysicalWorkSlot, _Work] = {}
         self._retained: OrderedDict[
             MediaObservationWorkKey,
@@ -577,6 +596,20 @@ class MediaObservationOwner:
 
         with self._lock:
             return self._retained_bypasses
+
+    @property
+    def persisted_observation_hits(self) -> int:
+        """Number of observations answered from the on-disk verified cache."""
+
+        with self._lock:
+            return self._persisted_hits
+
+    @property
+    def persisted_observation_writes(self) -> int:
+        """Number of verified observations published to the on-disk cache."""
+
+        with self._lock:
+            return self._persisted_writes
 
     @property
     def physical_scan_count(self) -> int:
@@ -937,6 +970,12 @@ class MediaObservationOwner:
         retained = self._take_retained(work)
         if retained is not None:
             return retained
+        persisted = self._take_persisted(work)
+        if persisted is not None:
+            # Promote the verified candidate into this process' memory tier so
+            # later requests for the same file never touch the disk again.
+            self._retain_observation(work, persisted)
+            return persisted
         with self._lock:
             self._physical_scans += 1
         try:
@@ -952,6 +991,7 @@ class MediaObservationOwner:
         if work.cancel_event.is_set():
             raise CancelledError()
         self._retain_observation(work, observation)
+        self._persist_observation(work, observation)
         return observation
 
     def _take_retained(self, work: _Work) -> AssetObservedMedia | None:
@@ -1000,6 +1040,53 @@ class MediaObservationOwner:
             self._retained.move_to_end(work.key)
             while len(self._retained) > self._max_retained_observations:
                 self._retained.popitem(last=False)
+
+    def _take_persisted(self, work: _Work) -> AssetObservedMedia | None:
+        """Return verified evidence from the on-disk cache, or ``None``.
+
+        The candidate is only reusable while the exact same file revision is
+        still on disk: the same size/mtime/identity proof the in-memory tier
+        applies. A miss (changed file, corrupted record, disabled cache, or an
+        explicit ``force_refresh``) falls through to a real physical scan, so a
+        persisted record is never itself the proof of current file facts.
+        """
+
+        cache = self._disk_cache
+        if cache is None:
+            return None
+        if work.request.force_refresh:
+            return None
+        try:
+            candidate = cache.load(work.key)
+        except Exception:  # pragma: no cover - the store never raises by design
+            return None
+        if candidate is None:
+            return None
+        if not _retained_observation_is_current(candidate, work.request):
+            try:
+                cache.discard(work.key)
+            except Exception:  # pragma: no cover - defensive
+                pass
+            return None
+        with self._lock:
+            self._persisted_hits += 1
+        return candidate
+
+    def _persist_observation(
+        self,
+        work: _Work,
+        observation: AssetMediaObservation,
+    ) -> None:
+        cache = self._disk_cache
+        if cache is None or not isinstance(observation, AssetObservedMedia):
+            return
+        try:
+            stored = cache.store(work.key, observation)
+        except Exception:  # pragma: no cover - the store never raises by design
+            return
+        if stored:
+            with self._lock:
+                self._persisted_writes += 1
 
     def _run_work_and_finish(self, work: _Work) -> None:
         try:

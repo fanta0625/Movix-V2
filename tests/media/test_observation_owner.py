@@ -1357,3 +1357,161 @@ def test_consecutive_forced_requests_run_independent_physical_scans(
         for _started, release in gates.values():
             release.set()
         owner.close()
+
+
+def test_verified_observation_survives_a_process_restart(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh owner reuses the persisted record after re-proving the file."""
+
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"media")
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    target = LocalSemanticMediaTarget(flavor, media.as_posix())
+    request = _request("first", target=target)
+    calls: list[object] = []
+
+    def observe(*args, **_kwargs):
+        calls.append(args[1])
+        stat_result = media.stat()
+        return _observed(
+            _baseline(
+                file_identity=f"{stat_result.st_dev}:{stat_result.st_ino}",
+                size_bytes=stat_result.st_size,
+                modified_time_ns=stat_result.st_mtime_ns,
+            )
+        )
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    cache_directory = tmp_path / "observations"
+    first = MediaObservationOwner(
+        max_workers=1, disk_cache_directory=cache_directory
+    )
+    try:
+        delivery = _submit_and_wait(first, _batch(request))
+        assert delivery.lifecycle is MediaObservationLifecycle.READY
+        assert len(calls) == 1
+        assert first.physical_scan_count == 1
+        assert first.persisted_observation_writes == 1
+    finally:
+        first.close()
+
+    # A new owner in the same process is the fresh-process case: nothing is
+    # retained in memory, only the derived record on disk.
+    second = MediaObservationOwner(
+        max_workers=1, disk_cache_directory=cache_directory
+    )
+    try:
+        reused = _submit_and_wait(
+            second, _batch(replace(request, asset_id="asset-second"))
+        )
+        assert reused.lifecycle is MediaObservationLifecycle.READY
+        assert len(calls) == 1
+        assert second.physical_scan_count == 0
+        assert second.persisted_observation_hits == 1
+        assert reused.members[0].result.asset_id == "asset-second"
+    finally:
+        second.close()
+
+
+def test_changed_file_revision_rescans_instead_of_trusting_the_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"media")
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    request = _request(
+        "first", target=LocalSemanticMediaTarget(flavor, media.as_posix())
+    )
+    calls: list[object] = []
+
+    def observe(*args, **_kwargs):
+        calls.append(args[1])
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    cache_directory = tmp_path / "observations"
+    owner = MediaObservationOwner(
+        max_workers=1, disk_cache_directory=cache_directory
+    )
+    try:
+        _submit_and_wait(owner, _batch(request))
+        assert len(calls) == 1
+        # Same path, different bytes: the cached record must not be reused.
+        media.write_bytes(b"media-changed")
+        fresh = MediaObservationOwner(
+            max_workers=1, disk_cache_directory=cache_directory
+        )
+        try:
+            delivery = _submit_and_wait(fresh, _batch(request))
+            assert delivery.lifecycle is MediaObservationLifecycle.READY
+            assert len(calls) == 2
+            assert fresh.physical_scan_count == 1
+            assert fresh.persisted_observation_hits == 0
+        finally:
+            fresh.close()
+    finally:
+        owner.close()
+
+
+def test_forced_refresh_never_uses_the_persisted_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"media")
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    request = _request(
+        "first", target=LocalSemanticMediaTarget(flavor, media.as_posix())
+    )
+    calls: list[object] = []
+
+    def observe(*args, **_kwargs):
+        calls.append(args[1])
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    cache_directory = tmp_path / "observations"
+    owner = MediaObservationOwner(
+        max_workers=1, disk_cache_directory=cache_directory
+    )
+    try:
+        _submit_and_wait(owner, _batch(request))
+        forced = MediaObservationOwner(
+            max_workers=1, disk_cache_directory=cache_directory
+        )
+        try:
+            delivery = _submit_and_wait(
+                forced,
+                _batch(replace(request, force_refresh=True)),
+            )
+            assert delivery.lifecycle is MediaObservationLifecycle.READY
+            assert len(calls) == 2
+            assert forced.persisted_observation_hits == 0
+            assert forced.physical_scan_count == 1
+        finally:
+            forced.close()
+    finally:
+        owner.close()
+
+
+def test_disabled_disk_cache_scans_every_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+
+    def observe(*args, **_kwargs):
+        calls.append(args[1])
+        return _observed(_baseline())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    for _index in range(2):
+        owner = MediaObservationOwner(max_workers=1)
+        try:
+            _submit_and_wait(owner, _batch(_request("first")))
+        finally:
+            owner.close()
+    assert len(calls) == 2

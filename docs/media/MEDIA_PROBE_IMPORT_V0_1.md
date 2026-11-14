@@ -491,6 +491,7 @@ owner）；filmstrip 调度归 [Timeline Filmstrip §6](TIMELINE_FILMSTRIP_SAMPL
   Recheck 会产生两次物理扫描与两个 evidence set，第二次既不会加入第一次仍在运行的强制扫描，也不会
   加入普通扫描。同一次订阅批次内针对同一 target 的多个强制请求共享该次扫描；取消/迟到交付按各自
   slot 独立处理，互不误伤。普通请求仍按 work key 去重并保留 retained cache 复用。
+- 内存 LRU 之外还有一个可选的**跨进程 persisted tier**（同 owner、同 freshness 证明），见 §10.7。
 - 强制语义是消费者声明的一部分，随 request 进入 plan/acceptance 身份：Media Panel 的显式 Recheck
   其后续 refresh 仍按强制重建同一 plan（不会在用户等待期间退化为缓存复用）；已存在 Asset 的
   Relink/Replace/Stream Reselect（media facts 变化）同样按强制重新观察，而**新导入**的 Asset
@@ -555,8 +556,10 @@ filmstrip 缓存仍为独立范围。
 
 ```text
 movix.media  MediaObservationRequest.force_refresh,
-             MediaObservationOwner(max_retained_observations, retained_observation_*,
-                                   physical_scan_count),
+             MediaObservationOwner(max_retained_observations, disk_cache_directory,
+                                   retained_observation_*, persisted_observation_hits,
+                                   persisted_observation_writes, physical_scan_count),
+             default_media_observation_cache_root,
              TimelineFilmstripSamplePriority, TimelineFilmstripSampleRequest.priority,
              TimelineFilmstripOwner(decoder_open_count, cancelled_subscription_count)
 movix.preflight  ProvisionalMediaPolicy, ProgramConsumerPreflightRequest.provisional_media_policy,
@@ -576,6 +579,38 @@ FAILED 对 Preview 仍阻塞）、`tests/app/test_media_validation.py`（重试 
 失败保留编辑）、`tests/ui/test_qt_media_panel_timeline_edit_semantic.py`（显式 Recheck 在移动/Undo
 后仍是同一强制检查、真实文件变化后重新观察）、`tests/ui/test_qt_timeline_resource_runtime.py`
 （播放头 cell 选为 P0）。性能数据由 §10.4 工具产生，属诊断证据而非自动门禁。
+
+### 10.7 跨进程 persisted observation cache（2026-11-13 交付）
+
+问题：§10.1 的内存 LRU 只帮助同一进程内的再次观察。用户“关闭再打开工程”（新进程）时缓存为空，
+于是 `FULL_SCAN_READY` 素材仍按 §10.3 的 Preview 证据要求重跑一次整文件 cadence 校验：1 GB / 7227
+帧真实素材上约 25 s，期间 Media Panel 卡片、Timeline filmstrip 与 Preview 首帧一起等待。实测见
+[优化计划 §20](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#20-重开与导出真实工程对照2026-11-13-交付)。
+
+实施：`MediaObservationOwner(disk_cache_directory=...)` 在内存 LRU 之下增加一个由
+`movix.media._observation_disk_cache` 拥有的有界磁盘层。它只保存**与内存层完全相同的 backend-free
+`AssetObservedMedia`**，不保存任何新的证据等级：
+
+| 方面 | 规则 |
+| --- | --- |
+| 键 | 物理 `MediaObservationWorkKey`（target、`resolved_location_key`、`cadence_probe_mode`）的 SHA-256；Asset identity 不属于键，命中后仍经既有 `_retarget_observation` 逐订阅重定向 |
+| freshness | 命中前在 worker 线程重新 stat，并按既有 revision 模型（`file_identity`/`size_bytes`/`modified_time_ns`）比对；任一不同即视为 miss、删除该记录并重跑物理扫描 |
+| 不增强的承诺 | 持久记录**不是**当前物理文件的证明，也不把持久 `FULL_SCAN_READY` 当作文件可信证据；只缓存成功 observation，失败/不可用/未解析结果从不写入 |
+| 失效 | 文件任一 revision 事实变化、记录格式/键/摘要不符、截断或超 1 MiB、目录不可写、`force_refresh`（Recheck、Relink/Replace/Reselect）均回落到真实扫描 |
+| 边界 | 默认 512 项 / 16 MiB，按最旧记录淘汰；临时文件 + `os.replace` 原子发布；整个目录是可删除派生资源（删除只意味着重新扫描一次） |
+| 交付 | 命中仍走与真实扫描完全相同的异步接受流程、revision 计数与逐订阅 evidence id，不在调用线程同步返回 |
+| 开关 | 未注入目录时完全关闭（测试/工具默认关闭）；正式入口 `movix.ui.qt.application` 注入 `default_media_observation_cache_root()`（Windows 为 `%LOCALAPPDATA%/Movix/observations`，可用 `MOVIX_MEDIA_OBSERVATION_CACHE_DIR` 覆盖以清理或隔离） |
+| 可观察 | `persisted_observation_hits`、`persisted_observation_writes`、`physical_scan_count` |
+
+未关闭的代价：**变更后的第一次**打开（新安装、素材被改、缓存被清）仍需一次整文件 cadence 校验，
+约 25 s。要在那一次也给出首帧，只能把 Preview/Timeline 首帧的证据要求从“整文件 cadence”改为
+“quick 索引 + 运行时按真实 PTS 证明”，那是 §10.3 的消费者声明变更，属于产品/契约决定，未在本批
+擅自实施。
+
+自动证据：`tests/media/test_observation_disk_cache.py`（往返、Asset 重定向、cadence 分键、五种损坏
+记录即 miss 并删除、截断、目录缺失、项/字节上限淘汰、`discard`/`clear`、默认根目录覆盖）、
+`tests/media/test_observation_owner.py`（新 owner 复用持久记录且零物理扫描、文件变化后重扫、
+`force_refresh` 绕过、关闭时逐次扫描）。
 
 ## 11. Preview 交互期间的 FULL_SCAN 让位（2026-11-08 交付）
 

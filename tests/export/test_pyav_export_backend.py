@@ -811,8 +811,7 @@ def test_long_timeline_audio_descriptor_validation_keeps_constant_state(
     seen = 0
     for block in implementation._iter_audio_blocks(
         request,
-        SimpleNamespace(),
-        {},
+        _stub_revalidation(),
         lambda: False,
     ):
         seen += 1
@@ -872,8 +871,7 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
     blocks = tuple(
         implementation._iter_audio_blocks(
             request,
-            SimpleNamespace(),
-            {},
+            _stub_revalidation(),
             lambda: False,
         )
     )
@@ -891,8 +889,7 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
     silence_blocks = tuple(
         implementation._iter_audio_blocks(
             silence_request,
-            SimpleNamespace(),
-            {},
+            _stub_revalidation(),
             lambda: False,
         )
     )
@@ -926,8 +923,7 @@ def test_zero_audio_contribution_emits_existing_silence() -> None:
     blocks = tuple(
         implementation._iter_audio_blocks(
             request,
-            SimpleNamespace(),
-            {},
+            _stub_revalidation(),
             lambda: False,
         )
     )
@@ -983,8 +979,7 @@ def test_multiple_export_audio_contributions_share_one_ordered_mix_request(
     blocks = tuple(
         implementation._iter_audio_blocks(
             request,
-            SimpleNamespace(),
-            {},
+            _stub_revalidation(),
             lambda: False,
         )
     )
@@ -992,6 +987,19 @@ def test_multiple_export_audio_contributions_share_one_ordered_mix_request(
     assert len(captured) == 1
     assert len(captured[0].contributions) == 2
     assert all(set(block.payload) <= {0} for block in blocks)
+
+
+def _stub_revalidation() -> SimpleNamespace:
+    """Stand-in for the render-scoped source revalidation guard.
+
+    These tests exercise the audio block projection with no real media, so the
+    guard is never asked to prove anything.
+    """
+
+    return SimpleNamespace(
+        check=lambda *args, **kwargs: None,
+        baseline=lambda target: None,
+    )
 
 
 def _audio_mix_project() -> Project:

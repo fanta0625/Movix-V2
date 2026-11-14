@@ -148,6 +148,11 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
 - 逐 chunk 渐进：一个 work 内每解出一个 chunk 立即交付，不等整批结束；取消与接受权校验仍逐 chunk 生效。
 - 前台优先：Timeline pointer 手势（move/trim/blade）期间 runtime 取消在飞波形订阅并在手势期间不再启动新 work，
   手势结束后重新规划可见 cell（已接受峰值保留）。
+- 前向解码游标（2026-11-13）：同一 work 内连续的 chunk 请求共用一个解复用位置。请求前向相邻（间隔不超过
+  4 s 源样本）时不再 seek，而是继续读同一容器并按精确 PTS 取窗口；跨过窗口末尾的**一帧**作为 look-ahead
+  交给下一次请求，避免丢样本；向后或远跳仍精确 seek。任何异常/取消立即作废游标。样本值、PTS 网格、
+  覆盖掩码与 bucket 归约完全不变，因此 artifact 与 identity 不受影响；收益见
+  [优化计划 §20](MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#20-重开与导出真实工程对照2026-11-13-交付)。
 - 迟到丢弃：交付携带精确 request；Qt 侧只有在 token 仍在当前 plan、且 `request` 与登记请求逐值相等时才接受。
   旧 revision/旧窗口/旧标签的 token 不在当前 plan，直接丢弃；`stale` 不是可发布的 leaf 状态。
 - 原子发布：单个 settled viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 waveform（不靠下一 tick 补回）；

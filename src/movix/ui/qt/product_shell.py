@@ -1352,6 +1352,7 @@ class WorkspaceWindow(QMainWindow):
         _delivery_owner: DeliveryTaskOwner | None = None,
         _delivery_preset_store: DeliveryPresetStore | None = None,
         _timeline_filmstrip_cache_directory: Path | None = None,
+        _media_observation_cache_directory: Path | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1361,6 +1362,9 @@ class WorkspaceWindow(QMainWindow):
                 _project_recovery=self._project_recovery,
                 _timeline_filmstrip_cache_directory=(
                     _timeline_filmstrip_cache_directory
+                ),
+                _media_observation_cache_directory=(
+                    _media_observation_cache_directory
                 ),
                 _proxy_cache_directory=_default_proxy_cache_directory(),
             )

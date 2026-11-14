@@ -7574,7 +7574,8 @@ def test_open_v05_with_missing_local_media_does_not_run_media_observation(
     calls: list[str] = []
 
     class RecordingObservationOwner:
-        def __init__(self) -> None:
+        def __init__(self, **kwargs: object) -> None:
+            del kwargs
             self._calls = calls
 
         def __getattr__(self, name: str):

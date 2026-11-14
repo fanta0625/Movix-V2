@@ -1652,3 +1652,189 @@ present、DPI、RHI、声音或目标设备性能门。
   移除 READY listener 后重试用例无法换源；其余对照见 A/V Preview §39.4。
 - **边界**：真实耗时仍是单机单次结果；多 Stream 按 Stream 代理、批量任务中心、缓存清理 UI、
   代理格式扩展、物理窗口/DPI/RHI 与严格性能门不变（`DEFERRED`）。
+
+## 20. 重开与导出真实工程对照（2026-11-13 交付）
+
+本节是用户真实工程上的测量、实现与前后对照。工程 `C:\Users\xin\Videos\测试.movix`（v0.19，
+22 KB，三个 Asset；主轨 1 个 Clip = 7227 帧 @30/1，源为 4K 3840×2088 30 fps 240.93 s、1.02 GB；
+另一条 audio-only Clip），画布 1920×1080，Clip `scale = 1/2`。环境：Windows、Python 3.13.14、
+PyAV 17.1.0、同一台机器；自动测量在 offscreen Qt 上完成，因此只作为自动回归证据，不冒充物理
+窗口/DPI/present 证据。
+
+### 20.1 工具
+
+- `tools/perf/workspace_open_baseline/main.py`：驱动真实 `WorkspaceWindow` + 真实
+  `Workspace.open_project`，在一次单调时钟上记录 `open_returned`、Media Panel 卡片首帧、
+  Timeline filmstrip 首张/全部可见格、waveform 完成、Preview 首个被接受帧；同时统计
+  `av.open` 次数/耗时（按 Movix 调用点归因）、`movix.media` probe 次数（按 cadence 模式）、
+  waveform chunk 解码次数/耗时，并可对主线程采样归因。`cold` = 新进程首次打开，`warm` = 同进程
+  用真实关闭按钮关掉标签后重开。
+- `tools/perf/export_throughput_baseline/main.py`：用真实 Workspace reader 打开工程，用真实
+  delivery 规划链（`build_export_plan` + `resolve_encoding_spec`，产品 profile family
+  `STANDARD_H264_SDR_V2` + provider `LIBX264_REFERENCE_V1`）导出整段或指定区间，报告
+  resolve/preflight/render/flush/verify/publish 各阶段墙钟、吞吐与输出验证事实。
+
+两个工具都在 `tests/.tmp/` 下写一次性数据，不被 `src/` 引用、无阈值、不进默认 pytest。
+
+### 20.2 重开：已证实的阻塞链
+
+同一工程、同一窗口、同一平台插件，各 2 次，中位数（秒）：
+
+| 观测点 | HEAD `c125f06`（cold） | 本批（cold，缓存空） | 本批（cold，缓存已填充） |
+| --- | --- | --- | --- |
+| 工程文件读取返回（codec + 标签提交） | 1.004 | 0.822 | 0.710 |
+| Media Panel 卡片首帧 | 27.350 | 25.605 | **1.274** |
+| Preview 首个被接受帧 | 27.196 | 25.412 | **1.274** |
+| Timeline filmstrip 首张 / 全部可见格 | 28.720 / 29.660 | 27.093 / 28.173 | **3.098 / 4.097** |
+| Timeline waveform 完成 | 47.221 | 34.951 | **11.184** |
+
+同进程关闭后重开（保留进程内缓存，不保留任何本次新增状态）：
+
+| 观测点 | HEAD（warm） | 本批（warm） |
+| --- | --- | --- |
+| Preview 首个被接受帧 | 1.594 | 1.209 |
+| filmstrip 全部可见格 | 1.678 | 1.291 |
+| waveform 完成 | 20.567 | **10.540** |
+
+已证实的根因（不是假设）：
+
+1. **新进程重开时整文件完整校验阻塞全部首帧。** 卡片首帧、filmstrip、Preview 三者几乎同时出现，
+   因为 `MediaObservationOwner` 在一次物理 work 上给出的证据是 Media Panel 卡片、Timeline 资源与
+   Preview 三方共同的准入证据。工具计数显示该窗口内只有 3 次 `probe_with_pyav`（全是 `full_scan`，
+   即 4K 素材的整文件校验），HEAD 两次分别为 27.96 s / 26.14 s，本批缓存为空时 25.17 s / 25.36 s
+   （设计上不变）；同一窗口内所有 `av.open` 都发生在 probe 内部（8 次、合计约 0.5 s）。主线程采样
+   在该窗口 96.6% 的样本没有 Movix Python 帧（主线程在 Qt 事件循环里等 worker，而不是执行 Movix
+   Python 工作），故等待来自后台整文件校验，而不是 GUI 同步重活。缓存填充后同一场景的 probe 次数
+   变为 0。
+2. **同进程重开不受影响（1.4–1.6 s）**，因为 §10.1 的内存 LRU 命中只做一次 stat 复核。
+   用户报告的“约 20 秒”对应新进程路径。
+3. **waveform 是独立的第二个长尾。** 644 个可见 waveform 单元格（177 个 chunk，每 chunk
+   65536 samples）在 HEAD 上要 20–47 s；工具计数显示 129 次 chunk 解码本身就用掉 18.9–19.9 s
+   （约 150 ms/chunk）。逐 chunk 复查发现：`WaveformPeakDecoder.decode_chunk` 每次都用
+   `seek(backward=True, any_frame=False)` 重新定位容器，随后读一帧窗口。单独测量该文件：seek 本身
+   0.08 ms，但 seek 之后的读取-解码为 234.6 ms/chunk（`any_frame=True` 时同一位置只需 7.9 ms），
+   而顺序解完整条 241 s 音轨只要 0.72 s。
+
+### 20.3 重开：实现（两处，均在既有 owner 内）
+
+1. **跨进程 persisted observation cache**（`movix.media._observation_disk_cache` +
+   `MediaObservationOwner(disk_cache_directory=...)`）：只持久化内存层已有的 backend-free
+   `AssetObservedMedia`，键是物理 `MediaObservationWorkKey`；命中前重新 stat 并按既有 revision
+   模型比对 `file_identity`/`size_bytes`/`modified_time_ns`，任一不同即删除记录并重扫；记录自带
+   格式 token、键与载荷 SHA-256；512 项 / 16 MiB 上限、最旧淘汰、`temp + replace` 原子发布；
+   `force_refresh` 永不读它；未注入目录时完全关闭。语义细节见
+   [Media Probe / Import §10.7](../../media/MEDIA_PROBE_IMPORT_V0_1.md#107-跨进程-persisted-observation-cache2026-11-13-交付)。
+2. **waveform 前向解码游标**：同一 work 内连续的 chunk 请求共用一个解复用游标，前向相邻（间隔
+   ≤4 s 样本）时不再 seek，而是继续读同一容器；跨过窗口末尾的那一帧作为单帧 look-ahead 交给下一次
+   请求，避免丢样本；向后跳或远跳仍精确 seek；任何异常/取消都作废游标（下一次重新 seek）。
+   样本、PTS、覆盖掩码与 bucket 归约完全不变（`tests/media/test_timeline_waveform.py` 77 项通过）。
+   效果：同样 129 次 chunk 解码由 18.9–19.9 s 降到 9.2–9.8 s（约 150 → 74 ms/chunk，2.0×），
+   waveform 完成时间由 20.6 s 降到 10.5 s（同进程）与 47.2 s 降到 11.2 s（新进程缓存已填充）。
+
+### 20.4 重开：剩余瓶颈
+
+- **变更后的第一次打开仍是 25 s**：新安装/素材被改/缓存被清时，`FULL_SCAN_READY` 素材按
+  [§10.3](../../media/MEDIA_PROBE_IMPORT_V0_1.md#103-preview-门禁决策provisionalmediapolicy) 的
+  Preview 证据要求必须重跑一次整文件 cadence 校验（7227 帧 4K 解码约 25 s，已接近该文件纯解码
+  吞吐）。要消除它只能改消费者证据声明（quick 索引 + 运行时按真实 PTS 证明），属于产品/契约决定。
+- **waveform 剩余成本是 Python 逐样本归一化**：修复后 129 次 decode 约 9.3 s，profiling 显示其中
+  `_normalize`/`_frame_channel_values` 的逐样本 genexpr 约 35 ms/chunk、`decode_chunk` 的逐样本
+  写入约 26 ms/chunk，即约 85% 是纯 Python 样本循环，而非容器读取。继续优化需要原生峰值内核或
+  批量归一化，未在本批实施。
+- filmstrip 在缓存命中路径上仍需 3–4 s 完成 20 个可见格（4K 源按键帧取样），与 Preview 首帧
+  （1.3 s）已解耦。
+
+### 20.5 导出：已证实的成本
+
+默认参数与用户截图一致：1920×1080、30/1 fps、整个 Sequence（0–7227）、H.264/AAC MP4、libx264
+CRF 20 preset `fast`、GOP 60、yuv420p、BT.709 limited、faststart。阶段墙钟（同机，秒）：
+
+| 阶段 | HEAD `c125f06`（整段 7227 帧） | 本批（整段 7227 帧） |
+| --- | --- | --- |
+| preflight | 0.257 | 0.349 |
+| render | 743.581 | **433.164** |
+| flush | 0.298 | 0.309 |
+| verify（整输出再解码核验） | 7.314 | 5.657 |
+| publish（fsync + 原子发布） | 0.204 | 0.153 |
+| 合计 | 751.658（9.62 fps） | **439.636（16.44 fps）** |
+
+也就是说渲染是**匀速的逐帧成本**，没有集中在准备或收尾（flush 0.3 s、verify 7 s、publish 0.2 s）。
+逐帧/profile 归因（HEAD，90 帧 cProfile；1 GB 素材 + 一条 audio-only 素材）：
+
+- `PyAVSourceRevisionObserver.observe` 每个音频块对**每个**音频贡献各重开一次容器：3 s 素材上 63 次
+  `_revalidate_target`、合计 4.38 s，占 90 帧总耗时 8.75 s 的 50%；单次约 45–70 ms（1 GB MP4
+  打开 + 逐 stream header 观察）。音频块默认 100 ms，因此每秒节目要付约 10 次 × 2 个贡献。
+- 其余逐帧成本：4K H.264 解码约 13 ms、源 `colorspace`→RGB24 约 2.4 ms、紧致 RGB24 拷贝 3.6 ms、
+  原生 layer 边界拷贝 3.6 ms、共享 compositor（4K→1080p 重采样 + 合成）10.7 ms、画布
+  RGB24→yuv420 约 2.4 ms、libx264 1080p 编码 5.0 ms、音频混合/编码约 2.5 ms。
+
+### 20.6 导出：实现与前后对照
+
+实现（[Export Backend §6.2](../export/EXPORT_BACKEND_V0_1.md#62-render-期的-source-revision-复核节奏2026-11-13-交付)）：
+把 §6 的渲染期复核拆成两种成本不同的复核，共用同一个**消费检查点**——每个真正消费该物理源的输出
+video frame（逐帧，与是否复用既有解码 session 无关）与每个 audio block，一个检查点内同一物理源只复核
+一次：
+
+- 每个检查点做一次轻量事实复核（canonical path + stat，比对 identity/size/mtime）；
+- 距该源上一次容器级 observation 已达 `2.0 s` 的第一个检查点做一次整文件 stream observation；
+  该间隔是检查点上的复核间隔，不是阻塞操作的墙钟期限；
+- `PUBLISH` 前无条件重跑全部容器级复核。
+
+失败语义不变：changed 仍 `media_changed_during_export`、仍不发布成品、不留 temp。检测边界与 §6 的
+revision 模型一致（不是内容哈希）：stat 事实变化在下一检查点发现，容器 stream 事实变化在下一容器级
+检查点发现且必定早于发布，**同 size/mtime/identity 且 stream 事实不变的原地内容改写不可检测**——
+这是拆分前就存在的漏检边界。
+
+对照（同机、同工程、同参数；整段每侧 1–2 次，20 s 区间 4 轮交错 + 1 轮反序）：
+
+| 观测 | HEAD | 本批 | 收益 |
+| --- | --- | --- | --- |
+| 整段 7227 帧总耗时 | 751.658 s | 439.636 s（session-only 节奏）/ 371.361 s（逐帧复核实现） | **1.71× / 2.02×** |
+| 整段吞吐 | 9.62 fps | 16.44 / 19.46 fps | **1.71× / 2.02×** |
+| 整段 render 阶段 | 743.581 s | 433.164 / 366.153 s | 1.72× / 2.03× |
+| 整段 verify 阶段 | 7.314 s | 5.657 / 4.560 s | 1.29× / 1.60× |
+| 输出字节数 / SHA-256 | 64,878,547 | 64,878,547（两次都与用户既有产物相同） | 逐字节相同 |
+
+本批两次整段测量相差 18%，来自同机负载（同一侧 20 s 区间的波动也达到 1.3×），因此交付把下界
+1.71× 作为可复现收益，2.02× 只当作本机最好一次。
+
+20 s 区间逐对样本（秒；同一对是背靠背测量，因此对内的比值比跨轮中位更能代表收益）：
+
+| 对 | HEAD | 本批 | 对内比值 |
+| --- | --- | --- | --- |
+| 1（先 HEAD 后本批） | 75.708 | 55.218 | 1.37× |
+| 2（先 HEAD 后本批） | 78.244 | 53.984 | 1.45× |
+| 3（先 HEAD 后本批） | 66.682 | 39.176 | 1.70× |
+| 4（反序：先本批后 HEAD） | 58.663 | 39.704 | 1.48× |
+
+对内比值中位 1.47（1.37–1.70）。单轮波动来自同机负载（同一侧最慢/最快相差约 1.3×），因此这里保留
+全部样本而不是只报最好一轮；整段收益是同一代码态下两侧各一次的结果，不能当成严格性能门。
+
+**逐帧轻量复核的成本（2026-11-13 返修补充测量）**：`observe_file_facts`（canonical path 解析 +
+stat）在本机真实工程的三个源上中位 **0.31–0.34 ms**（p95 ≤ 0.47 ms），即整段 7227 帧约
+**2.5 s**（约 0.6%）。把“仅 session 创建时复核”与“逐帧复核”两种实现各准备一份源码，做 3 对
+背靠背的 20 s 区间测量（600 帧）：session-only 39.473 / 37.799 / 37.564 s，逐帧
+38.254 / 38.964 / 39.208 s，对内差值 −1.22 / +1.17 / +1.64 s——被同机负载噪声主导（0.34 ms × 600
+帧 = 0.20 s），没有可测的额外开销。逐帧检查点因此不改变本节的吞吐结论。
+
+**输出语义未变的最强证据**：本批整段导出的 SHA-256 与 HEAD 整段导出、以及用户此前用正式入口产出的
+`C:\Users\xin\Videos\测试导出.mp4` 完全相同（`a981499f…ba5ad409`，64,878,547 字节）。独立解码核验：
+7227 帧、1920×1080、PTS 严格递增（首 0，末 3699712）、音频 240.917 s、容器时长 240.9 s。
+
+### 20.7 导出：剩余瓶颈与未实施路线
+
+- 共享 compositor 的 4K→1080p 重采样 + 合成 10.7 ms/帧是最大单项；它同时是 Preview/Export
+  像素一致性的 owner，本批未改。
+- 4K 解码约 13 ms/帧（软件解码，硬解仍是既有结论）。
+- 两处 RGB24 拷贝合计约 7 ms/帧：`_tight_rgb24_plane` 的 `bytes(plane)` 与原生
+  `NativeCompositorLayer(raster: Vec<u8>)` 边界拷贝。消除后者需要改原生边界持有借用缓冲
+  （PyO3 buffer + 生命周期），会影响 Preview/Export 共享路径，未在本批实施。
+- 解码与合成/编码的流水线并行（overlap）可能再提升约 1.3×，但需要保证逐帧顺序、session 游标与
+  音频交错语义，未在本批实施。
+- 硬解/硬编、降低分辨率/帧率、低清代理、删除验证或原子发布都不在路线内。
+
+### 20.8 未覆盖
+
+- 所有测量都是同机单次/少量样本的自动证据，不是严格性能门；物理窗口、DPI、RHI、严格 present、
+  物理声音与目标设备性能仍 `DEFERRED`。
+- waveform 的原生峰值内核、persisted 观察缓存的清理 UI、跨进程缓存共享指标（命中率统计）未交付。

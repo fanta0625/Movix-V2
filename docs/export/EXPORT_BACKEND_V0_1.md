@@ -207,6 +207,39 @@ AAC priming/end padding不由 packet count推断。临时 MP4重新 decode 后�
 
 不做完整内容哈希，因此保留同size/mtime/stream signature原地改写可能漏检的v0.11.1风险。
 
+### 6.2 Render 期的 source revision 复核节奏（2026-11-13 交付）
+
+§6 的“每个 source 在首次消费、每次 reopen 和 publish 前复核”在实现上分为两种成本不同的复核。
+两者的**消费检查点**是同一个：每个真正消费了该物理源的输出 video frame（逐帧，且与是否复用既有解码
+session 无关）与每个 audio block；一个检查点内同一物理源只复核一次，与该 block 里有几个该源的
+Element 无关。`BLACK` 且无任何 layer 的输出帧不消费源，因此不是该源的检查点。
+
+- **轻量事实复核（每个检查点）**：由 `PyAVSourceRevisionObserver.observe_file_facts` 做一次 canonical
+  path 解析 + 一次 stat，比对 `file_identity`、
+  `size_bytes`、`modified_time_ns`；任一不同即以 `media_changed_during_export` 失败。被替换、截断、
+  追加或 touch 的源在下一个检查点失败，不再需要为 100 ms 音频块重新打开一次容器。
+- **整文件 stream observation（每个 source 的容器级检查点）**：打开容器并逐 selected stream 观察
+  header 事实。它在“距该源上一次容器级 observation 已达到 `2.0 s`”的**第一个检查点**执行，并在
+  `PUBLISH` 前无条件重跑一次。
+
+`2.0 s` 是检查点上的**复核间隔**，不是阻塞操作的墙钟期限：单个渲染步若本身很慢（4K 解码、flush），
+不会被中途打断，因此两次容器级 observation 的实际间距可以大于该值；该保证只声明“在检查点上按此间隔
+补做”。
+
+**检测边界（与 §6 的 revision 模型一致，不是内容哈希）**：
+
+- stat 事实的变化在下一次检查点被发现；
+- 容器 stream 事实（stream 布局、time base、时长、cadence 模式/值、display transform、coded 尺寸、
+  PAR、采样率、声道数）的变化在下一次容器级检查点被发现，且一定在发布前被发现；
+- **同 size、同 mtime、同 file identity 且 selected stream 事实不变的原地内容改写不可检测**——这与
+  拆分前的 per-block observation 相同，是本契约既有的漏检边界，不因本轮节奏调整而新增或扩大。
+
+失败语义不变：任一复核失败仍走 §8 的失败路径——typed error/phase/publication cleanup report、清理
+sibling temp、**不发布任何成品**；成功路径仍是“写 temp → 完整输出验证 → source revision 复核 → fsync
+→ 原子发布”。原始 per-block 实现的成本与拆分理由（1 GB / 7227 帧素材上单次 observation 约 45–70 ms，
+10 blocks/s × 2 个贡献使复核成本与渲染本身同量级）见
+[`MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md` §20](../media/MEDIA_IMPORT_AND_FILMSTRIP_OPTIMIZATION_PLAN_V0_1.md#20-重开与导出真实工程对照2026-11-13-交付)。
+
 ## 7. Pipeline、取消和内存边界
 
 v0.11.2 在调用线程执行一个同步 pipeline，不建立公开worker/job状态机。视频最多保留当前/下一source frame与一个converted output frame；音频按`ExecutionPolicy.audio_block_frames`切块，默认4,800 samples。A/V按absolute presentation time交错提交，不让muxer等待整条stream。发布前的MP4验证也逐个decode并只保留count、前一PTS、首帧颜色字段和audio cursor，不`list()`整条video/audio输出。

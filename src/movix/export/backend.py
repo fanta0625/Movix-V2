@@ -196,6 +196,20 @@ class PyAVSourceRevisionObserver:
     ) -> SourceMediaRevision:
         return self._implementation.observe(request)
 
+    def observe_file_facts(
+        self,
+        request: SourceRevisionRequest,
+    ) -> tuple[str, str | None, int, int]:
+        """Return ``(canonical_path, identity, size, mtime_ns)`` without opening.
+
+        This is the cheap revision fact a render step re-proves at every
+        consumption checkpoint; the container-level ``observe`` stays the
+        separate, interval-spaced check. Both describe the same local file, so
+        a caller never has to invent its own stat comparison.
+        """
+
+        return self._implementation.observe_file_facts(request)
+
 
 def inspect_pyav_capability(spec: ResolvedEncodingSpec) -> CapabilityReport:
     from ._pyav_backend import inspect_pyav_capability as _inspect

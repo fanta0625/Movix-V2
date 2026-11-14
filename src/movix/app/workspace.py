@@ -1405,6 +1405,7 @@ class Workspace:
         _identity_factory: Callable[[str], EntityId] | None = None,
         _project_recovery: ProjectRecoveryOwner | None = None,
         _timeline_filmstrip_cache_directory: Path | None = None,
+        _media_observation_cache_directory: Path | None = None,
         _proxy_cache_directory: Path | None = None,
         _proxy_generation_scheduler: ProxyGenerationScheduler | None = None,
     ) -> None:
@@ -1431,7 +1432,14 @@ class Workspace:
             identity_port=self._identity_port
         )
         self._identity_factory = _identity_factory or _new_id
-        self._media_observation_owner = MediaObservationOwner()
+        # Verified physical observations are a derived, deletable cache: an
+        # unchanged file re-proves its exact revision facts by stat and is then
+        # reusable across process restarts, while any difference still falls
+        # through to a fresh physical scan. A plain Workspace keeps it off so no
+        # derived file is written outside an explicitly injected directory.
+        self._media_observation_owner = MediaObservationOwner(
+            disk_cache_directory=_media_observation_cache_directory,
+        )
         self._transition_handle_owner = TransitionHandleOwner()
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
         # Runtime proxy media: derived, deletable and rebuildable. The owner,

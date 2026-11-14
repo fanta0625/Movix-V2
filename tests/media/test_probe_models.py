@@ -295,10 +295,13 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "TimelineFilmstripDecodeSourceKind",
         "TimelineFilmstripDecodeSourcePort",
         "TimelineFilmstripStreamFacts",
+        # The derived verified-observation cache location is public for the
+        # same reason the filmstrip cache location is.
+        "default_media_observation_cache_root",
     }
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 267
-    assert len(set(media.__all__)) == 267
+    assert len(media.__all__) == 268
+    assert len(set(media.__all__)) == 268
     for name in expected:
         assert getattr(media, name) is not None
 

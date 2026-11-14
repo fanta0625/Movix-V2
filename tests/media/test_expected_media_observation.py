@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib
+
 from dataclasses import FrozenInstanceError, fields, is_dataclass, replace
 from fractions import Fraction
 import os
@@ -318,8 +320,18 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         assert getattr(public_media, name) is getattr(
             filmstrip_module, name, getattr(public_media, name)
         )
-    assert len(public_media.__all__) == 267
-    assert len(set(public_media.__all__)) == 267
+    # The derived verified-observation cache location is public for the same
+    # reason the filmstrip cache location is: the product entry injects it and
+    # every consumer may clear it.
+    observation_cache_module = importlib.import_module(
+        "movix.media._observation_disk_cache"
+    )
+    assert "default_media_observation_cache_root" in public_media.__all__
+    assert getattr(
+        public_media, "default_media_observation_cache_root"
+    ) is observation_cache_module.default_media_observation_cache_root
+    assert len(public_media.__all__) == 268
+    assert len(set(public_media.__all__)) == 268
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)

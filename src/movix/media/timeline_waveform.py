@@ -32,7 +32,7 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
 from threading import Event, RLock
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 from movix.core import (
@@ -77,6 +77,13 @@ _DEFAULT_PENDING_WORKS = 128
 _QUEUE_FULL_FAILURE_CODE = "media_waveform_queue_full"
 
 _SUPPORTED_CHANNEL_COUNTS = (1, 2)
+
+# Forward sample gap the peak decoder is willing to demux and discard instead
+# of re-seeking. A seek in a large interleaved container must re-establish the
+# demuxer position (measured two orders of magnitude slower than reading the
+# same span forward), so a genuinely ascending run of chunks keeps one cursor.
+# A jump larger than this (or any backwards jump) still seeks exactly.
+_MAX_FORWARD_SKIP_SAMPLES = 48000 * 4
 
 # Byte width and normalized full-scale of the sample formats the peak decoder
 # understands. ``flt``/``dbl`` are already normalized to [-1, 1]; integer
@@ -618,6 +625,16 @@ class WaveformPeakDecoder:
             container.close()
             self._container = None
             raise
+        # Forward demux cursor shared by consecutive chunk requests. ``None``
+        # means the next request must seek (first request, backwards jump, or a
+        # cancelled/garbage position). ``_pending_frame`` is the single decoded
+        # frame past the last requested window that must not be dropped: it is
+        # handed to the next request instead of the cursor position implying it
+        # was consumed.
+        self._frames: Iterator[Any] | None = None
+        self._pending_frame: Any | None = None
+        self._pending_start: int | None = None
+        self._cursor_sample: int | None = None
 
     @property
     def source(self) -> AudioWaveformSource:
@@ -670,24 +687,31 @@ class WaveformPeakDecoder:
             else 0
         )
         stream_start_time = Fraction(stream_start_timestamp) * time_base
-        seek_timestamp = stream_start_timestamp + _floor_fraction(
-            (physical_start - stream_start_time) / time_base
-        )
-        try:
-            self._container.seek(
-                seek_timestamp,
-                backward=True,
-                any_frame=False,
-                stream=self._stream,
+        reuse_cursor = self._cursor_can_continue(first_sample)
+        if not reuse_cursor:
+            self._pending_frame = None
+            self._pending_start = None
+            self._cursor_sample = None
+            seek_timestamp = stream_start_timestamp + _floor_fraction(
+                (physical_start - stream_start_time) / time_base
             )
-        except Exception as error:
-            raise _media_error(
-                "media_seek_failed",
-                "Waveform peak seek failed",
-                container_stream_index=(
-                    self._source.binding.container_stream_index
-                ),
-            ) from error
+            try:
+                self._container.seek(
+                    seek_timestamp,
+                    backward=True,
+                    any_frame=False,
+                    stream=self._stream,
+                )
+            except Exception as error:
+                self._frames = None
+                raise _media_error(
+                    "media_seek_failed",
+                    "Waveform peak seek failed",
+                    container_stream_index=(
+                        self._source.binding.container_stream_index
+                    ),
+                ) from error
+            self._frames = iter(self._container.decode(self._stream))
 
         sample_count = identity.sample_count
         bucket_size = identity.bucket_samples
@@ -695,7 +719,7 @@ class WaveformPeakDecoder:
         coverage = bytearray((sample_count + 7) // 8)
         channel_values: list[array] | None = None
         try:
-            for frame in self._container.decode(self._stream):
+            for frame in self._frames_including_pending():
                 _check_cancelled(cancel_event)
                 physical_time = _frame_presentation_time(frame)
                 if physical_time is None:
@@ -723,9 +747,18 @@ class WaveformPeakDecoder:
                         "Decoded audio frame sample count is invalid",
                     )
                 frame_start = absolute_position.numerator
+                self._cursor_sample = frame_start + samples
+                self._pending_start = None
                 if frame_start + samples <= first_sample:
                     continue
                 if frame_start >= end_sample:
+                    # This frame belongs to the next request: keep it as the
+                    # single pending frame and point the cursor at its start so
+                    # an ascending follow-up continues instead of re-seeking
+                    # and losing it.
+                    self._pending_frame = frame
+                    self._pending_start = frame_start
+                    self._cursor_sample = frame_start
                     break
                 frame_values = _frame_channel_values(frame)
                 if channel_values is None:
@@ -763,12 +796,16 @@ class WaveformPeakDecoder:
                         if channel == 0:
                             coverage[index >> 3] |= 1 << (index & 7)
         except MediaError:
+            self._invalidate_cursor()
             raise
         except SampleDecodeCancelled:
+            self._invalidate_cursor()
             raise
         except CancelledError:
+            self._invalidate_cursor()
             raise
         except Exception as error:
+            self._invalidate_cursor()
             raise _media_error(
                 "media_decode_failed",
                 "Audio waveform decode failed",
@@ -810,6 +847,48 @@ class WaveformPeakDecoder:
             bucket_coverage=bytes(bucket_coverage),
         )
 
+    def _cursor_can_continue(self, first_sample: int) -> bool:
+        """Say whether this request continues the current demux cursor.
+
+        The cursor is reusable only for an ascending request that starts inside
+        the not-yet-read part of the stream and close enough to it that demuxing
+        forward costs less than re-establishing the position. A request behind
+        the cursor (a retried or scrolled-back chunk) still seeks exactly.
+        """
+
+        if self._frames is None:
+            return False
+        cursor = (
+            self._pending_start
+            if self._pending_frame is not None
+            else self._cursor_sample
+        )
+        if cursor is None:
+            return False
+        if first_sample < cursor:
+            return False
+        return first_sample - cursor <= _MAX_FORWARD_SKIP_SAMPLES
+
+    def _frames_including_pending(self) -> Iterator[Any]:
+        """Yield the pending look-ahead frame first, then the demux cursor."""
+
+        pending = self._pending_frame
+        if pending is not None:
+            self._pending_frame = None
+            yield pending
+        if self._frames is None:
+            return
+        for frame in self._frames:
+            yield frame
+
+    def _invalidate_cursor(self) -> None:
+        """Forget the demux position after an interrupted or failed read."""
+
+        self._frames = None
+        self._pending_frame = None
+        self._pending_start = None
+        self._cursor_sample = None
+
     def ensure_revision_current(self) -> None:
         if self._closed:
             raise RuntimeError("waveform peak decoder is closed")
@@ -822,6 +901,7 @@ class WaveformPeakDecoder:
         if self._closed:
             return
         self._closed = True
+        self._invalidate_cursor()
         container = self._container
         self._container = None
         if container is not None:

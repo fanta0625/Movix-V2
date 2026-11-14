@@ -277,6 +277,9 @@ from .sample_state import (
     MediaSampleLifecycle,
     MediaSampleState,
 )
+from ._observation_disk_cache import (
+    default_media_observation_cache_root,
+)
 from .timeline_filmstrip import (
     FILMSTRIP_DECODE_SOURCE_ORIGINAL,
     FILMSTRIP_DECODE_SOURCE_PROXY,
@@ -449,6 +452,7 @@ __all__ = [
     "TimelineFilmstripSampleSubscription",
     "TimelineFilmstripStreamFacts",
     "default_timeline_filmstrip_cache_root",
+    "default_media_observation_cache_root",
     "TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION",
     "WAVEFORM_BASE_BUCKET_SAMPLES",
     "WAVEFORM_CHUNK_BUCKETS",
