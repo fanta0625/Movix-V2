@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
+from typing import Callable
 
 try:
     from PySide6.QtCore import (
@@ -1355,6 +1356,31 @@ class _WorkspaceLayout(QObject):
         """Return the one assistant panel instance this tab owns."""
 
         return self.assistant.panel
+
+    def bind_assistant_asset_context(
+        self,
+        *,
+        project: Callable[[], object],
+        selected_asset_ids: Callable[[], tuple[str, ...]],
+    ) -> None:
+        """Bind this tab's read-only Asset context sources to the assistant.
+
+        The composition root supplies the tab's own Project and the Media Panel
+        selection owner; the assistant never infers an authorization from
+        Timeline clips, the playhead or the viewport.
+        """
+
+        self.assistant.panel.bind_asset_context_source(
+            project=project,
+            selected_asset_ids=selected_asset_ids,
+        )
+
+    def refresh_assistant_asset_context(
+        self, project: object | None = None
+    ) -> None:
+        """Re-render the assistant's scope counts and data summary."""
+
+        self.assistant.panel.refresh_asset_context(project)
 
     def assistant_sidebar_space(self) -> tuple[int, int]:
         """Return ``(available, required)`` logical width for the sidebar.

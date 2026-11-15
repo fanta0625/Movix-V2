@@ -559,6 +559,19 @@ QWidget#movix-assistant-footer {
     border-top: 1px solid {{divider}};
 }
 
+/*
+ * The authorization text is a bounded scroll region inside the footer: the
+ * scroll area, its viewport and its content all paint the panel colour so a
+ * small floating window never shows a black band behind the text.
+ */
+QScrollArea#movix-assistant-asset-context,
+QScrollArea#movix-assistant-asset-context > QWidget,
+QWidget#movix-assistant-asset-context-content,
+QWidget#movix-assistant-asset-scope-row {
+    background: {{panel}};
+    border: none;
+}
+
 QPlainTextEdit#movix-assistant-draft {
     background: {{surface}};
     border: 1px solid {{divider}};

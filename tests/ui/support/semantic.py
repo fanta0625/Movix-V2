@@ -1777,6 +1777,89 @@ class WorkspaceDriver(QtSemanticDriver):
     def assistant_transcript_texts(self) -> tuple[str, ...]:
         return tuple(text for text, _state in self.assistant_transcript())
 
+    # -- assistant read-only Asset context ----------------------------------
+
+    def assistant_asset_scope(self) -> str:
+        """Return the selected read scope token of the assistant."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-asset-scope", QComboBox
+        )
+        return str(combo.currentData())
+
+    def assistant_asset_scope_labels(self) -> tuple[str, ...]:
+        """Return the visible scope choices, including their live counts."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-asset-scope", QComboBox
+        )
+        return tuple(
+            combo.itemText(index) for index in range(combo.count())
+        )
+
+    def select_assistant_asset_scope(self, scope: str) -> None:
+        """Choose a read scope through the real combo's keyboard path."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-asset-scope", QComboBox
+        )
+        target = combo.findData(scope)
+        if target < 0:
+            raise AssertionError(f"unknown assistant asset scope: {scope}")
+        self._click_widget(combo, description="assistant asset scope")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.wait_for(
+            lambda: combo.currentData() == scope,
+            description=f"the assistant asset scope {scope}",
+        )
+
+    def assistant_asset_summary_text(self) -> str:
+        """Return the visible pre-send data summary of the assistant."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self._assistant_ai_widget(
+            "movix-assistant-asset-summary", QLabel
+        )
+        return label.text() if label.isVisible() else ""
+
+    def assistant_asset_context_scrollable_area(self) -> Any:
+        """Return the bounded scroll area that owns the authorization text."""
+
+        from PySide6.QtWidgets import QScrollArea
+
+        return self._assistant_ai_widget(
+            "movix-assistant-asset-context", QScrollArea
+        )
+
+    def assistant_asset_context_scroll_state(self) -> tuple[int, int]:
+        """Return ``(value, maximum)`` of the authorization scroll bar."""
+
+        bar = self.assistant_asset_context_scrollable_area().verticalScrollBar()
+        return bar.value(), bar.maximum()
+
+    def scroll_assistant_asset_context_to_bottom(self) -> None:
+        """Scroll the authorization text to its real user-visible bottom."""
+
+        scroll = self.assistant_asset_context_scrollable_area()
+        bar = scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        self.wait_for(
+            lambda: bar.value() == bar.maximum(),
+            description="the authorization text bottom",
+        )
+
     def wait_for_assistant_transcript(
         self,
         predicate: Callable[[tuple[tuple[str, str], ...]], bool],

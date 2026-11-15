@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
+from ._ai_asset_context import AiAssetContextSnapshot
 from ._ai_provider import (
     AiChatMessage,
     AiChatProvider,
@@ -120,9 +121,16 @@ class AiConversationError(Exception):
 
 
 class _Entry:
-    """Mutable conversation entry owned by the runtime."""
+    """Mutable conversation entry owned by the runtime.
 
-    __slots__ = ("failure", "request_id", "role", "state", "text")
+    ``epoch`` is the content identity of the authorization the turn belongs to:
+    the empty string for a turn authorized with no Asset context, otherwise the
+    frozen snapshot's epoch. Only turns of the epoch a request is authorized
+    under are sent to the provider, so withdrawing or changing the scope never
+    re-sends earlier Asset metadata through provider history.
+    """
+
+    __slots__ = ("epoch", "failure", "request_id", "role", "state", "text")
 
     def __init__(
         self,
@@ -131,12 +139,14 @@ class _Entry:
         *,
         request_id: str | None = None,
         state: AiMessageState | None = None,
+        epoch: str = "",
     ) -> None:
         self.role = role
         self.text = text
         self.request_id = request_id
         self.state = state
         self.failure: AiFailure | None = None
+        self.epoch = epoch
 
     def project(self) -> AiConversationMessage:
         return AiConversationMessage(
@@ -149,19 +159,32 @@ class _Entry:
 
 
 class _Request:
-    """One in-flight request identity and its cancellation flag."""
+    """One in-flight request identity, its frozen context and cancel flag."""
 
-    __slots__ = ("assistant_entry", "cancel", "request", "terminal", "text")
+    __slots__ = (
+        "asset_context",
+        "assistant_entry",
+        "cancel",
+        "epoch",
+        "request",
+        "terminal",
+        "text",
+    )
 
     def __init__(
         self,
         request: AiChatRequest,
         assistant_entry: _Entry,
         text: str,
+        *,
+        asset_context: AiAssetContextSnapshot | None,
+        epoch: str,
     ) -> None:
         self.request = request
         self.assistant_entry = assistant_entry
         self.text = text
+        self.asset_context = asset_context
+        self.epoch = epoch
         self.cancel = threading.Event()
         self.terminal = False
 
@@ -190,6 +213,8 @@ class AiConversationOwner:
         self._entries: list[_Entry] = []
         self._request: _Request | None = None
         self._retry_text: str | None = None
+        self._retry_context: AiAssetContextSnapshot | None = None
+        self._retry_epoch: str = ""
         self._usage: AiUsage | None = None
         self._closed = False
         self._conversation_id = uuid.uuid4().hex
@@ -243,14 +268,40 @@ class AiConversationOwner:
             )
 
     @property
+    def retry_context(self) -> AiAssetContextSnapshot | None:
+        """The frozen context a retry would resend.
+
+        ``None`` means either "no failed request" or "the failed request had no
+        Asset context"; callers pair this with :attr:`can_retry` to tell those
+        two cases apart. The value is the exact snapshot captured at the failed
+        request's Send, never the current Workspace state.
+        """
+
+        with self._lock:
+            if self._retry_text is None:
+                return None
+            return self._retry_context
+
+    @property
     def closed(self) -> bool:
         with self._lock:
             return self._closed
 
     # -- intents -------------------------------------------------------------
 
-    def send(self, text: str) -> str:
+    def send(
+        self,
+        text: str,
+        *,
+        asset_context: AiAssetContextSnapshot | None = None,
+    ) -> str:
         """Start one request; return its identity.
+
+        ``asset_context`` is the frozen, already-authorized read context of this
+        request (``None`` means "no Asset metadata"). This call is the only
+        place that authorization takes effect: the runtime never reads the
+        Workspace, so later selection or Project changes cannot widen or replace
+        the context of a running request.
 
         A provider that cannot be created right now raises
         ``PROVIDER_UNAVAILABLE`` before any message exists, so the draft and
@@ -258,6 +309,12 @@ class AiConversationOwner:
         """
 
         content = text.strip() if isinstance(text, str) else ""
+        if asset_context is not None and not isinstance(
+            asset_context, AiAssetContextSnapshot
+        ):
+            raise TypeError(
+                "asset_context must be an AiAssetContextSnapshot or None"
+            )
         with self._lock:
             if self._closed:
                 raise AiConversationError(
@@ -287,7 +344,13 @@ class AiConversationOwner:
                     AiConversationErrorCode.CLOSED,
                     "This assistant session is closed.",
                 )
-            return self._begin_request(content, provider, retry=False)
+            return self._begin_request(
+                content,
+                provider,
+                retry=False,
+                asset_context=asset_context,
+                epoch="" if asset_context is None else asset_context.epoch,
+            )
 
     def cancel(self) -> bool:
         """Withdraw the acceptance of the active request."""
@@ -304,7 +367,12 @@ class AiConversationOwner:
         return True
 
     def retry(self) -> str:
-        """Send the failed request text again as a new request identity."""
+        """Re-send the failed request as a new identity with its frozen context.
+
+        Retry reuses the authorization snapshot captured when the failed request
+        was sent. Selecting different assets or using current Project data is a
+        new request, never a retry.
+        """
 
         with self._lock:
             if self._closed:
@@ -323,6 +391,8 @@ class AiConversationOwner:
                     AiConversationErrorCode.NOTHING_TO_RETRY,
                     "There is no failed request to retry.",
                 )
+            asset_context = self._retry_context
+            epoch = self._retry_epoch
         provider, failure = self._create_provider()
         if provider is None:
             raise AiConversationError(
@@ -336,7 +406,13 @@ class AiConversationOwner:
                     AiConversationErrorCode.CLOSED,
                     "This assistant session is closed.",
                 )
-            return self._begin_request(text, provider, retry=True)
+            return self._begin_request(
+                text,
+                provider,
+                retry=True,
+                asset_context=asset_context,
+                epoch=epoch,
+            )
 
     def close(self) -> None:
         """End this conversation: cancel the work and ignore every late event.
@@ -351,6 +427,8 @@ class AiConversationOwner:
             self._closed = True
             request = self._request
             self._retry_text = None
+            self._retry_context = None
+            self._retry_epoch = ""
             if request is not None and not request.terminal:
                 request.terminal = True
                 request.cancel.set()
@@ -384,6 +462,8 @@ class AiConversationOwner:
         provider: AiChatProvider,
         *,
         retry: bool,
+        asset_context: AiAssetContextSnapshot | None,
+        epoch: str,
     ) -> str:
         request_id = f"ai-request-{uuid.uuid4().hex}"
         if retry and self._entries:
@@ -394,34 +474,59 @@ class AiConversationOwner:
             assistant_entry.request_id = request_id
             assistant_entry.state = AiMessageState.WAITING
             assistant_entry.failure = None
+            assistant_entry.epoch = epoch
         else:
-            self._entries.append(_Entry(AiMessageRole.USER, text))
+            self._entries.append(_Entry(AiMessageRole.USER, text, epoch=epoch))
             assistant_entry = _Entry(
                 AiMessageRole.ASSISTANT,
                 "",
                 request_id=request_id,
                 state=AiMessageState.WAITING,
+                epoch=epoch,
             )
             self._entries.append(assistant_entry)
-        history = self._history()
+        messages = self._history(epoch)
+        if asset_context is not None:
+            # The authorized context is structured data for the model, not part
+            # of the user's message: one system turn holds the fixed rules and
+            # the frozen JSON payload.
+            messages = (
+                AiChatMessage(AiChatRole.SYSTEM, asset_context.prompt),
+            ) + messages
         request = AiChatRequest(
             request_id=request_id,
-            messages=history,
+            messages=messages,
             timeout_seconds=self._timeout_seconds,
             conversation_id=self._conversation_id,
         )
-        record = _Request(request, assistant_entry, text)
+        record = _Request(
+            request,
+            assistant_entry,
+            text,
+            asset_context=asset_context,
+            epoch=epoch,
+        )
         self._request = record
         self._retry_text = None
+        self._retry_context = None
+        self._retry_epoch = ""
         self._usage = None
         self._launch(lambda: self._run(record, provider))
         return request_id
 
-    def _history(self) -> tuple[AiChatMessage, ...]:
-        """Keep the recent, real turns only: no drafts, no failed text."""
+    def _history(self, epoch: str) -> tuple[AiChatMessage, ...]:
+        """The real turns of one authorization epoch only.
+
+        Turns authorized under another scope (or with no Asset context while
+        this request attaches assets) are omitted entirely: provider history is
+        not a second, silent authorization. Failed and cancelled turns keep
+        their existing filtering.
+        """
 
         turns: list[AiChatMessage] = []
         for entry in self._entries:
+            if entry.epoch != epoch:
+                continue
             if entry.role is AiMessageRole.USER:
                 turns.append(AiChatMessage(AiChatRole.USER, entry.text))
             elif (
@@ -547,12 +652,18 @@ class AiConversationOwner:
             self._request = None
         if state is AiMessageState.FAILED:
             self._retry_text = record.text
+            self._retry_context = record.asset_context
+            self._retry_epoch = record.epoch
             kind = AiStreamEventKind.REQUEST_FAILED
         elif state is AiMessageState.CANCELLED:
             self._retry_text = None
+            self._retry_context = None
+            self._retry_epoch = ""
             kind = AiStreamEventKind.REQUEST_CANCELLED
         else:
             self._retry_text = None
+            self._retry_context = None
+            self._retry_epoch = ""
             kind = AiStreamEventKind.REQUEST_FINISHED
         return AiStreamEvent(
             kind,

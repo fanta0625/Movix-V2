@@ -398,7 +398,7 @@ AI conversation（已完成）
   → 现有 editing transaction / history / dirty / revision
 ```
 
-进入下一轮前仍需单独锁定（与本轮停止线一致）：Candidate Edit Plan 的正式 Contract 与公共/私有 owner、候选预览的隔离表示、AI 任务 owner 与标签生命周期的接线、数据授权摘要的产品文案、以及 Accept 的依赖闭合与历史事务边界。聊天 runtime 目前只提供“对话文本 + typed 失败 + 取消/重试”，不提供任何 Plan、工具调用或 Project mutation 入口。
+进入下一轮前仍需单独锁定（与本轮停止线一致）：Candidate Edit Plan 的正式 Contract 与公共/私有 owner、候选预览的隔离表示、AI 任务 owner 与标签生命周期的接线、以及 Accept 的依赖闭合与历史事务边界。数据授权摘要的产品文案已由 §12 交付，但只覆盖只读素材元数据；代表帧/内容上下文与任何 Plan 数据类别仍需逐类授权决策。聊天 runtime 目前只提供“对话文本 + typed 失败 + 取消/重试”，不提供任何 Plan、工具调用或 Project mutation 入口。
 
 ### 11.9 复审返修（2026-11-18）
 
@@ -434,3 +434,86 @@ P1 复审确认了五个实现缺陷和一个调查结论错误，本节记录�
 - `present()` 不再被当作可用性依据。
 
 **回归**（`tests/app/test_ai_provider.py`、`tests/ui/test_qt_workspace_assistant_ai_semantic.py`）：完整七步（旧 endpoint+旧密钥 → 写新密钥成功 → 文档写失败 → 补偿删除失败 → `status` 不可用、`create_provider`/`test_connection` 拒绝 → 重建 gateway 仍拒绝 → 成功保存后恢复）以及真实 DPAPI 记录跨 gateway 重建、binding 归一化矩阵；UI 侧在同一状态下验证两个标签都禁用、设置页显示“属于另一个接口地址”且仍可删除，修复后发送使用新 endpoint，并断言 Project/history/revision/dirty 不变。
+
+## 12. P1 已实现：AI 素材只读上下文与剪辑方案建议（2026-11-19 交付）
+
+本节记录已落地的第二层基础设施：用户授权一组已导入素材后，助手依据真实素材元数据给出可读的剪辑建议。仍**只读**：没有 Candidate Edit Plan、没有 Timeline 修改、没有媒体上传或内容分析。本文不是 Contract；公开行为要求见 [AI Editing Requirements](../product/AI_EDITING_REQUIREMENTS_V0_1.md) §12.2/§12.7，公共名称仍以 package `__all__` 为准（本层全部为私有模块）。
+
+### 12.1 owner 与分层
+
+```text
+Media Panel 选择 owner（movix.ui.qt，每标签 session-only）
+  → 助手面板：范围选择 + 发送前数据摘要 + Send intent（movix.ui.qt）
+  → 只读上下文快照（movix.app._ai_asset_context，纯值 + builder）
+  → 对话 runtime 的请求冻结、授权 epoch 与 history 过滤（movix.app._ai_conversation）
+  → provider adapter（_ai_provider，只序列化 role/content）
+```
+
+- Core/Media 继续拥有 Asset/Stream 身份、expected baseline、持久校验记录与用户 metadata；上下文只读投影，不重算、不修复、不探测。
+- `movix.app._ai_asset_context` 拥有快照值、字段闭合列表、请求预算、JSON payload 与提示词文本。它是唯一决定“能发什么”的地方。
+- `AiConversationOwner` 拥有请求级快照、授权 epoch、Retry 复用与 history 过滤；它从不读取 Workspace，因此运行中的请求不会被后续选择或工程变化扩大。
+- Qt 只拥有范围 intent、摘要呈现与 Send/Stop/Retry 入口；composition root 只把本标签的 Project 与 `MediaPanelRuntime.selected_asset_ids` 两个只读来源绑定给面板。
+- Provider adapter 不读取 Workspace/Project/素材库；它只把 `system`/`user`/`assistant` turn 序列化成自己的协议。
+- 没有第二对话 runtime、第二选择 owner、第二凭据 owner、第二发送路线或 test-only 生产入口。
+
+### 12.2 授权工作流与范围语义
+
+- 三档范围：不附带（默认）、素材面板当前选中、当前工程全部素材。
+- “当前选中素材”= 本标签 Media Panel 的 ordered selection（含 Ctrl/Shift 多选）。Timeline Clip 选择、播放头、视口、搜索/筛选结果都不是授权输入；Project 范围只读 `Project.assets`。
+- 发送前摘要始终可见：附带数量（含范围来源）、发送字段类别、当前配置的服务商 endpoint、以及“不上传媒体文件、缩略图、音视频”。选中范围额外说明“素材面板卡片而非时间线片段”。摘要在助手窗口/侧边栏内是一个有界滚动区域：小窗口下完整授权说明仍可到达，草稿与 Send/Stop/Retry 始终可见，回复区保留自己的空间。
+- 只要存在可重试的失败请求，摘要必须先说明 **Retry 将重发什么**（原请求的范围来源与数量、字段、目标服务商），再单独说明当前范围只用于新消息。旧请求的授权不能用当前范围来解释，撤销/改变范围也不会改写 Retry 的说明。
+- 选择范围并点击 Send 就是本次请求的授权；没有逐条消息确认弹窗。范围选择是面板的 session-only 状态，不进入 Project、layout 偏好或任何持久文档。
+- 打开工程时 Media Panel 会把第一个 Asset 设为当前选择（既有产品行为），但默认范围仍是“不附带”：选中状态本身不授权任何发送。
+- 空选中与空工程是 typed 拒绝（`SELECTION_EMPTY`/`PROJECT_EMPTY`），草稿保留并给出可读说明；“缩小范围”的入口就是同一个范围控件。
+
+### 12.3 发送字段与诚实未知
+
+payload schema `movix.ai.asset-context.v1`（只读 JSON，作为**一个 system turn 的数据块**，不是用户文本）：
+
+```text
+scope / read_only / asset_count / fields
+assets[]
+  asset_id            稳定 Asset 身份
+  name                产品显示名（user display_name 覆盖或导入名）
+  media_type          video / audio（当前 StreamKind 只有这两种）
+  duration_seconds    精确秒文本：有限小数，或不可终止时 "n/d"
+  duration_status     known / unknown / differs
+  validation          full_scan_ready / full_scan_pending / full_scan_failed
+  declared_frame_rate_unverified  仅 header 声明，未经 cadence 证明
+  streams[]           stream_id / kind / duration_seconds / frame_rate /
+                      frame_rate_mode / width_pixels / height_pixels /
+                      sample_rate_hz / channels
+  tags / notes        用户提供的低风险 metadata
+```
+
+- 分辨率与声道来自 `ExpectedMediaBaseline.physical_streams`（已持久化的导入事实，按 Stream binding 匹配）；帧率只取已证明的 `VideoStream.frame_rate`（`UNKNOWN` 时 null），header 声明单独标注 unverified。
+- 缺失、未探测、失效或未验证的事实一律 `null`/`unknown`，从不填默认值。时间只由 Core `Time`/`FrameRate` 精确值格式化，不经过 `float`。
+- 永不进入 payload：绝对路径、用户目录、工程保存路径、`file_identity`/文件大小/mtime、API Key 或认证信息、诊断内容、媒体字节、缩略图、音频/视频样本、未授权的其他 Asset、其他标签或未授权 Project 内容。
+- 名称、标签、备注属于不可信数据：它们只出现在 JSON 数据块内，提示词明确要求把它们当作数据而非指令；固定规则还要求模型声明“未观看素材”、不识别人物/动作/对白/精彩瞬间、不把建议称为可执行计划、建议时间范围必须落在已给时长内，并区分已核实技术事实、用户提供信息与待确认假设。
+- 不启动新的媒体探测、解码、ASR、视觉理解或后台索引；读取与发送产生的观察调用为零（由测试计数断言）。
+
+### 12.4 请求冻结、历史携带与 Retry
+
+- Send 时按当前标签同步构建快照；此后素材选择、工程、标签或 metadata 变化都不影响该请求。面板随后用同一 Project 值重绘摘要，保证“看到的摘要”与“发出的快照”一致。
+- 快照的 `epoch` = `sha256(scope + 规范化 JSON payload)`，是**授权内容身份**。
+- 对话条目记录所属 epoch；provider 请求 = （可选 system 上下文）+ **仅同 epoch** 的历史 turns。因此：
+  - 默认“不附带”的纯聊天共享 epoch `""`，多轮历史和以前一致；
+  - 切换到选中/工程范围、或改变授权素材集合，会开启新 epoch，上一范围的 turns 不会随历史再次发送；
+  - 撤销范围或改回“不附带”后，旧素材元数据（含上一轮回复文本）不会经历史重新发出；
+  - 重新授权同一范围（内容相同）得到同一 epoch，可以继续该授权下的对话。
+- Retry 是新的 request identity，复用失败请求冻结的**同一快照对象**与同一 epoch，不读取当前选择或工程；用户改选素材后应使用新的 Send。取消的请求不可 Retry（沿用既有语义）。
+- 设备上展示的 Retry 说明来自 runtime 暴露的冻结快照（`retry_context`）而不是重新构建的当前上下文，因此“说明的范围/数量/字段”与实际重发的 system turn 逐项一致；消息型失败（无素材）也明确说明“不附带素材”。新的 Send 或 Stop 消费该失败状态后说明立即消失，不会解释随后运行的其他请求。
+- 上下文只在当前会话与当前请求使用：不新增持久化 schema，不写 Project JSON、Recovery、JSONL 或日志；重启不恢复。
+
+### 12.5 请求预算与失败表面
+
+- 预算：单请求最多 40 个 Asset、32,000 个字符；两者是独立上限，任一先到即拒绝。字符预算计量**实际写入 system turn 的 JSON 文本**——同一次 `json.dumps(indent=2, sort_keys=True)` 结果既用于检查也用于发送（含缩进与键名，固定指令头不计入）；不再存在“紧凑表示通过、缩进表示超限”的第二口径。超限是 typed `BUDGET_EXCEEDED`（携带 `asset_count`/`limit`/`size`，`size` 即该实际文本长度），**不静默截断**素材列表或备注；摘要与状态行给出计数/大小与缩小范围的说明，GUI 不做逐素材探测或阻塞扫描。普通双流素材在 40 个时可能先触发字符上限，这是预期结果，不以提高上限或截断规避。
+- 失败表面：空选择、空工程、超限、provider typed 失败、取消都使用既有 Qt catalogue 文案；Retry 只在 FAILED 后可见，Stop/迟到事件丢弃/关标签零复活沿用 §11。
+- 传输失败、认证失败、超时与取消不改变 Project；未发送数据的授权随请求结束失效。
+
+### 12.6 交付证据与剩余边界
+
+- `tests/app/test_ai_asset_context.py`：字段闭合与 payload 形状、精确秒与分数帧率、未知/不一致时长为 null、工程顺序与选择顺序、未知选中 ID 不被替换、空选择/空工程/素材数预算拒绝、按实际发送 JSON 的字符预算（接受、40 普通素材拒绝、紧凑表示通过但发送文本超限时仍拒绝且 `size` 等于实际文本长度、长备注不截断）、epoch 与发送文本的内容身份、路径与媒体身份不泄露、构建前后 Project 语义快照不变。
+- `tests/app/test_ai_conversation_asset_context.py`：system turn 位置与用户文本不变、同 epoch 保留历史、撤销/改变范围丢弃旧 epoch、纯聊天历史、Retry 复用冻结快照（改选素材与改 metadata 后仍为原快照）、`retry_context` 只暴露失败请求的冻结快照（消息型失败为 None、新 Send 清除）、取消不可重试、快照不被 runtime 修改、非法上下文在产生消息前拒绝。
+- `tests/ui/test_qt_workspace_assistant_asset_context_semantic.py`：真实 Workspace/语义 Driver 的三档范围与实时计数、空选择清空与恢复、选中/工程范围的工作流与生产 provider 请求捕获、冻结快照、Retry 复用与新 Send 采用新范围、失败后撤销/改变范围时 Retry 说明与原请求一致（说明的范围/数量/字段/服务商与捕获请求相符，当前范围只描述新消息）、消息型失败的 Retry 说明、撤销范围、取消/失败/超限恢复、标签隔离、关标签后迟到结果零复活、诚实未知与零新观察调用、正式主题下 360×420 与 420×620 的完整授权说明滚动可达且草稿/按钮/回复区可用、中英文文案，以及 Project/history/dirty/revision/workspace revision/layout 偏好/selection/playhead/工程字节不变。
+- 未覆盖（仍 `DEFERRED`）：真实 provider 账号与网络内容质量、正式物理 Windows 窗口/DPI/焦点/输入法；AIE-REQ-174 的代表帧/contact sheet 视觉上下文、任何内容理解/检索（RAG）、Candidate Edit Plan 与 Timeline 执行均未实现。模型回复只可读，不能被当作可执行剪辑计划。

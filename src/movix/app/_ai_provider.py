@@ -83,8 +83,14 @@ class AiAuthMode(str, Enum):
 
 
 class AiChatRole(str, Enum):
-    """Roles the provider boundary accepts."""
+    """Roles the provider boundary accepts.
 
+    ``SYSTEM`` carries the frozen, user-authorized request context (and any
+    fixed instruction about it). Asset names, tags and notes never enter it as
+    instructions: they are only data inside the serialized context value.
+    """
+
+    SYSTEM = "system"
     USER = "user"
     ASSISTANT = "assistant"
 

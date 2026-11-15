@@ -37,6 +37,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from movix.app._ai_asset_context import (
+    AiAssetContextError,
+    AiAssetContextErrorCode,
+    AiAssetContextSnapshot,
+)
 from movix.app._ai_conversation import (
     AiConnectionTestOwner,
     AiConversationError,
@@ -113,13 +118,26 @@ class _AssistantAiSession(QObject):
         return not self._closed and self._conversation.can_retry
 
     @property
+    def retry_context(self) -> AiAssetContextSnapshot | None:
+        """The frozen context a retry would resend (see ``can_retry``)."""
+
+        if self._closed:
+            return None
+        return self._conversation.retry_context
+
+    @property
     def probing(self) -> bool:
         return not self._closed and self._probe.running
 
     # -- intents ------------------------------------------------------------
 
-    def send(self, text: str) -> str:
-        return self._conversation.send(text)
+    def send(
+        self,
+        text: str,
+        *,
+        asset_context: AiAssetContextSnapshot | None = None,
+    ) -> str:
+        return self._conversation.send(text, asset_context=asset_context)
 
     def cancel(self) -> bool:
         return self._conversation.cancel()
@@ -663,6 +681,33 @@ _CONVERSATION_ERROR_MESSAGES: dict[AiConversationErrorCode, str] = {
     ),
 }
 
+_CONTEXT_ERROR_MESSAGES: dict[AiAssetContextErrorCode, str] = {
+    AiAssetContextErrorCode.SELECTION_EMPTY: QT_TRANSLATE_NOOP(
+        "_AssistantAiSession",
+        "Select at least one asset in the Media Panel, or choose No assets.",
+    ),
+    AiAssetContextErrorCode.PROJECT_EMPTY: QT_TRANSLATE_NOOP(
+        "_AssistantAiSession",
+        "This project has no assets to include.",
+    ),
+    AiAssetContextErrorCode.BUDGET_EXCEEDED: QT_TRANSLATE_NOOP(
+        "_AssistantAiSession",
+        "Narrow the asset scope before sending.",
+    ),
+}
+
+_CONTEXT_BUDGET_COUNT = QT_TRANSLATE_NOOP(
+    "_AssistantAiSession",
+    "This request would include {count} assets; one request carries at most "
+    "{limit}. Narrow the scope.",
+)
+
+_CONTEXT_BUDGET_SIZE = QT_TRANSLATE_NOOP(
+    "_AssistantAiSession",
+    "The authorized metadata is too large for one request ({size} characters; "
+    "limit {limit}). Narrow the scope or shorten notes.",
+)
+
 _STREAM_STATUS_MESSAGES = {
     "connecting": QT_TRANSLATE_NOOP(
         "_AssistantAiSession",
@@ -716,6 +761,28 @@ def conversation_error_text(error: AiConversationError) -> str:
             AiConversationErrorCode.PROVIDER_UNAVAILABLE
         ]
     return _translate(source)
+
+
+def asset_context_error_text(error: AiAssetContextError) -> str:
+    """Return translated copy for one refused Asset read scope."""
+
+    source = _CONTEXT_ERROR_MESSAGES.get(error.code)
+    if source is None:
+        source = _CONTEXT_ERROR_MESSAGES[
+            AiAssetContextErrorCode.SELECTION_EMPTY
+        ]
+    text = _translate(source)
+    if error.code is AiAssetContextErrorCode.BUDGET_EXCEEDED:
+        if error.size:
+            return _translate(_CONTEXT_BUDGET_SIZE).format(
+                size=error.size,
+                limit=error.limit,
+            )
+        return _translate(_CONTEXT_BUDGET_COUNT).format(
+            count=error.asset_count,
+            limit=error.limit,
+        )
+    return text
 
 
 def stream_status_text(event: AiStreamEvent) -> str:

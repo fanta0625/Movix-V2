@@ -7040,6 +7040,98 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Collapse assistant</source>
         <translation>收起助手</translation>
     </message>
+    <message>
+        <source>Assets to include</source>
+        <translation>附带素材</translation>
+    </message>
+    <message>
+        <source>No assets</source>
+        <translation>无素材</translation>
+    </message>
+    <message>
+        <source>Selected assets</source>
+        <translation>所选素材</translation>
+    </message>
+    <message>
+        <source>Selected assets ({count})</source>
+        <translation>所选素材（{count}）</translation>
+    </message>
+    <message>
+        <source>All project assets</source>
+        <translation>工程内全部素材</translation>
+    </message>
+    <message>
+        <source>All project assets ({count})</source>
+        <translation>工程内全部素材（{count}）</translation>
+    </message>
+    <message>
+        <source>No assets are attached. Only your message is sent.</source>
+        <translation>未附带素材，仅发送你的消息。</translation>
+    </message>
+    <message>
+        <source>Assets attached: {count} (Media Panel selection).</source>
+        <translation>附带素材：{count}（素材面板选择）。</translation>
+    </message>
+    <message>
+        <source>Assets attached: {count} (all project assets).</source>
+        <translation>附带素材：{count}（工程内全部素材）。</translation>
+    </message>
+    <message>
+        <source>Selected assets are the cards selected in the Media Panel, not Timeline clips.</source>
+        <translation>“所选素材”是你在此素材面板中选中的卡片，不是时间线片段。</translation>
+    </message>
+    <message>
+        <source>Fields sent: asset identifier, display name, duration, media type, stream details, tags and notes.</source>
+        <translation>发送字段：素材标识、显示名称、时长、媒体类型、流信息、标签和备注。</translation>
+    </message>
+    <message>
+        <source>Unknown technical values stay unknown.</source>
+        <translation>未知的技术值保持为未知。</translation>
+    </message>
+    <message>
+        <source>Sent to {endpoint}.</source>
+        <translation>发送至 {endpoint}。</translation>
+    </message>
+    <message>
+        <source>No media files, thumbnails, audio or video are uploaded.</source>
+        <translation>不会上传媒体文件、缩略图、音频或视频。</translation>
+    </message>
+    <message>
+        <source>The current scope applies to new messages only.</source>
+        <translation>当前范围仅用于新消息。</translation>
+    </message>
+    <message>
+        <source>Retry resends the previous request with no attached assets.</source>
+        <translation>重试将重新发送原请求，且不附带素材。</translation>
+    </message>
+    <message>
+        <source>Retry resends the previous request; attached assets: {count} ({scope}).</source>
+        <translation>重试将重新发送原请求；附带素材：{count}（{scope}）。</translation>
+    </message>
+    <message>
+        <source>Retry sends to {endpoint}.</source>
+        <translation>重试发送至 {endpoint}。</translation>
+    </message>
+    <message>
+        <source>Retry fields: asset identifier, display name, duration, media type, stream details, tags and notes.</source>
+        <translation>重试发送字段：素材标识、显示名称、时长、媒体类型、流信息、标签和备注。</translation>
+    </message>
+    <message>
+        <source>Retry reuses that request's authorization; it does not use the current asset scope.</source>
+        <translation>重试沿用原请求的授权，不使用当前素材范围。</translation>
+    </message>
+    <message>
+        <source>Media Panel selection</source>
+        <translation>素材面板选择</translation>
+    </message>
+    <message>
+        <source>all project assets</source>
+        <translation>工程内全部素材</translation>
+    </message>
+    <message>
+        <source>no assets</source>
+        <translation>无素材</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -7259,6 +7351,26 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Cancelled.</source>
         <translation>已取消。</translation>
+    </message>
+    <message>
+        <source>Select at least one asset in the Media Panel, or choose No assets.</source>
+        <translation>请在素材面板中至少选择一个素材，或选择“无素材”。</translation>
+    </message>
+    <message>
+        <source>This project has no assets to include.</source>
+        <translation>此工程没有可附带的素材。</translation>
+    </message>
+    <message>
+        <source>Narrow the asset scope before sending.</source>
+        <translation>发送前请缩小素材范围。</translation>
+    </message>
+    <message>
+        <source>This request would include {count} assets; one request carries at most {limit}. Narrow the scope.</source>
+        <translation>此请求将附带 {count} 个素材，单次请求最多 {limit} 个。请缩小范围。</translation>
+    </message>
+    <message>
+        <source>The authorized metadata is too large for one request ({size} characters; limit {limit}). Narrow the scope or shorten notes.</source>
+        <translation>授权元数据超过单次请求上限（{size} 字符，上限 {limit}）。请缩小范围或缩短备注。</translation>
     </message>
 </context>
 </TS>

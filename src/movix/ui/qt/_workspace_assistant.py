@@ -1,9 +1,13 @@
 """Private Workspace assistant presentation: entry, window and sidebar host.
 
 The assistant owns one session-local draft, one set of local writing
-suggestions and one AI conversation per tab. Suggestions only fill that draft;
-Send is enabled only while a provider is configured and no request is running,
-and a chat message is never treated as an editing command in this build.
+suggestions, one read scope over the tab's already-imported Assets and one AI
+conversation per tab. Suggestions only fill that draft; Send is enabled only
+while a provider is configured and no request is running, and a chat message is
+never treated as an editing command in this build. The read scope attaches only
+metadata of Assets the user authorized for that one request: it never uploads
+media, never infers an authorization from Timeline clips or the playhead, and
+never writes to the Project.
 
 Conversation state belongs to this tab's panel: switching tabs never mixes
 messages or streaming text, closing a tab shuts the conversation down so a late
@@ -21,11 +25,13 @@ the panel between them.
 from __future__ import annotations
 
 from enum import Enum
+from typing import Callable
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -41,6 +47,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from movix.app._ai_asset_context import (
+    AiAssetContextError,
+    AiAssetContextErrorCode,
+    AiAssetContextScope,
+    AiAssetContextSnapshot,
+    build_asset_context_snapshot,
+)
 from movix.app._ai_conversation import (
     AiConversationError,
     AiConversationMessage,
@@ -63,6 +76,7 @@ from ._workspace_assistant_ai import (
     _AssistantAiSession,
     _AssistantMessageRow,
     _AssistantSettingsView,
+    asset_context_error_text,
     conversation_error_text,
     failure_text,
     message_state_text,
@@ -114,6 +128,13 @@ class _WorkspaceAssistantPanel(QWidget):
         self._message_rows: list[_AssistantMessageRow] = []
         self._last_event: AiStreamEvent | None = None
         self._feedback_text = ""
+        # The composition root binds the two read-only sources this tab owns:
+        # its Project and its Media Panel selection. The panel never infers an
+        # authorization from Timeline clips, the playhead or the viewport.
+        self._asset_context_project: Callable[[], object] | None = None
+        self._asset_context_selection: (
+            Callable[[], tuple[str, ...]] | None
+        ) = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -287,6 +308,92 @@ class _WorkspaceAssistantPanel(QWidget):
         self.draft.setAccessibleName(self.tr("Assistant draft"))
         self.draft.setFixedHeight(72)
         self.draft.setTabChangesFocus(True)
+        # The Asset read scope is the one authorization control of this panel.
+        # Choosing a scope and pressing Send authorizes that one request; no
+        # per-message confirmation dialog is added, and the choice is
+        # session-only state of this tab.
+        #
+        # The scope row, the current-scope explanation and the retry
+        # explanation can exceed a small floating window. They live in one
+        # bounded scroll area so the complete authorization text stays
+        # reachable while the draft and the action row never move out of reach
+        # and the reply body keeps a usable share of the panel.
+        self.asset_context_view = QScrollArea(self.footer)
+        self.asset_context_view.setObjectName(
+            "movix-assistant-asset-context"
+        )
+        self.asset_context_view.setWidgetResizable(True)
+        self.asset_context_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.asset_context_view.setFrameShape(QFrame.Shape.NoFrame)
+        self.asset_context_view.setMinimumHeight(132)
+        self.asset_context_view.setMaximumHeight(220)
+        self.asset_context_view.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+        self.asset_context_content = QWidget()
+        self.asset_context_content.setObjectName(
+            "movix-assistant-asset-context-content"
+        )
+        self.asset_context_content.setAttribute(
+            Qt.WidgetAttribute.WA_StyledBackground, True
+        )
+        self.asset_context_view.setWidget(self.asset_context_content)
+        context_layout = QVBoxLayout(self.asset_context_content)
+        context_layout.setSizeConstraint(
+            QVBoxLayout.SizeConstraint.SetMinimumSize
+        )
+        context_layout.setContentsMargins(0, 0, 0, 0)
+        context_layout.setSpacing(2)
+        self.asset_scope_row = QWidget(self.asset_context_content)
+        self.asset_scope_row.setObjectName("movix-assistant-asset-scope-row")
+        self.asset_scope_row.setAttribute(
+            Qt.WidgetAttribute.WA_StyledBackground, True
+        )
+        scope_layout = QVBoxLayout(self.asset_scope_row)
+        scope_layout.setContentsMargins(0, 0, 0, 0)
+        scope_layout.setSpacing(2)
+        self.asset_scope_label = QLabel(
+            self.tr("Assets to include"), self.asset_scope_row
+        )
+        self.asset_scope_label.setObjectName(
+            "movix-assistant-asset-scope-label"
+        )
+        self.asset_scope = QComboBox(self.asset_scope_row)
+        self.asset_scope.setObjectName("movix-assistant-asset-scope")
+        self.asset_scope.setAccessibleName(self.tr("Assets to include"))
+        self.asset_scope.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.asset_scope.setMinimumContentsLength(12)
+        self.asset_scope.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.asset_scope.addItem(
+            self.tr("No assets"), AiAssetContextScope.NONE.value
+        )
+        self.asset_scope.addItem(
+            self.tr("Selected assets"),
+            AiAssetContextScope.SELECTION.value,
+        )
+        self.asset_scope.addItem(
+            self.tr("All project assets"),
+            AiAssetContextScope.PROJECT.value,
+        )
+        self.asset_scope.currentIndexChanged.connect(
+            self._on_asset_scope_changed
+        )
+        self.asset_summary = QLabel(self.asset_context_content)
+        self.asset_summary.setObjectName("movix-assistant-asset-summary")
+        self.asset_summary.setWordWrap(True)
+        self.asset_summary.setVisible(False)
+        scope_layout.addWidget(self.asset_scope_label)
+        scope_layout.addWidget(self.asset_scope)
+        context_layout.addWidget(self.asset_scope_row)
+        context_layout.addWidget(self.asset_summary)
         self.status = QLabel(self.footer)
         self.status.setObjectName("movix-assistant-status")
         self.status.setWordWrap(True)
@@ -317,6 +424,7 @@ class _WorkspaceAssistantPanel(QWidget):
         action_row.addWidget(self.retry_button)
         action_row.addWidget(self.send_button)
         footer_layout.addWidget(self.draft)
+        footer_layout.addWidget(self.asset_context_view)
         footer_layout.addLayout(action_row)
 
         # The settings page reuses this panel; there is no second settings
@@ -408,6 +516,243 @@ class _WorkspaceAssistantPanel(QWidget):
         self._ai_shutdown = True
         self.ai_session.shutdown()
 
+    # -- Asset read scope ----------------------------------------------------
+
+    def bind_asset_context_source(
+        self,
+        *,
+        project: Callable[[], object],
+        selected_asset_ids: Callable[[], tuple[str, ...]],
+    ) -> None:
+        """Bind this tab's Project and Media Panel selection sources.
+
+        The panel asks them only when it renders the summary or when the user
+        sends; it never caches them, so the snapshot a request uses is the state
+        the user authorized at that moment.
+        """
+
+        if not callable(project) or not callable(selected_asset_ids):
+            raise TypeError("asset context sources must be callables")
+        self._asset_context_project = project
+        self._asset_context_selection = selected_asset_ids
+        self.refresh_asset_context()
+
+    def asset_context_scope(self) -> str:
+        """Return the selected read scope token of this tab."""
+
+        value = self.asset_scope.currentData()
+        return AiAssetContextScope.NONE.value if value is None else str(value)
+
+    def refresh_asset_context(self, project: object | None = None) -> None:
+        """Re-render the scope counts and the pre-send data summary."""
+
+        if self._ai_shutdown:
+            return
+        if self._asset_context_project is None:
+            self.asset_context_view.setVisible(False)
+            return
+        self.asset_context_view.setVisible(True)
+        current = (
+            self._asset_context_project()
+            if project is None
+            else project
+        )
+        selection = self._authorized_selection(current)
+        assets = (
+            ()
+            if not hasattr(current, "assets")
+            else tuple(getattr(current, "assets"))
+        )
+        self.asset_scope.setItemText(
+            1,
+            self.tr("Selected assets ({count})").format(
+                count=len(selection)
+            ),
+        )
+        self.asset_scope.setItemText(
+            2,
+            self.tr("All project assets ({count})").format(
+                count=len(assets)
+            ),
+        )
+        scope = AiAssetContextScope(self.asset_context_scope())
+        if scope is AiAssetContextScope.NONE:
+            self._render_asset_context(scope, None, None)
+            return
+        try:
+            if not hasattr(current, "assets"):
+                raise AiAssetContextError(
+                    AiAssetContextErrorCode.PROJECT_EMPTY
+                )
+            snapshot = build_asset_context_snapshot(
+                scope,
+                project=current,
+                selected_asset_ids=selection,
+            )
+        except AiAssetContextError as error:
+            self._render_asset_context(scope, None, error)
+            return
+        self._render_asset_context(scope, snapshot, None)
+
+    def _on_asset_scope_changed(self, _index: int) -> None:
+        self.refresh_asset_context()
+        # A scope change replaces any scope-refusal line in the status with the
+        # current request/provider state; it never hides a running request.
+        self._update_status_text()
+
+    def _authorized_selection(self, project: object | None) -> tuple[str, ...]:
+        if self._asset_context_selection is None:
+            return ()
+        selected = tuple(self._asset_context_selection())
+        if not hasattr(project, "assets"):
+            return ()
+        present = {asset.id for asset in getattr(project, "assets")}
+        return tuple(
+            asset_id for asset_id in dict.fromkeys(selected)
+            if asset_id in present
+        )
+
+    def _render_asset_context(
+        self,
+        scope: AiAssetContextScope,
+        snapshot: AiAssetContextSnapshot | None,
+        error: AiAssetContextError | None,
+    ) -> None:
+        self.asset_summary.setText(
+            self._asset_context_summary(scope, snapshot, error)
+        )
+        self.asset_summary.setVisible(True)
+
+    def _asset_context_summary(
+        self,
+        scope: AiAssetContextScope,
+        snapshot: AiAssetContextSnapshot | None,
+        error: AiAssetContextError | None,
+    ) -> str:
+        # A failed request owns a frozen context that Retry will resend. The
+        # summary must explain both that frozen request and the *current* scope
+        # of a new message, so a changed or withdrawn scope can never be read as
+        # the explanation of what Retry sends.
+        retry_available = self.ai_session.can_retry
+        retry_context = (
+            self.ai_session.retry_context if retry_available else None
+        )
+        lines: list[str] = []
+        if retry_available:
+            lines.extend(self._retry_context_summary(retry_context))
+            lines.append(
+                self.tr(
+                    "The current scope applies to new messages only."
+                )
+            )
+        if scope is AiAssetContextScope.NONE:
+            lines.append(
+                self.tr(
+                    "No assets are attached. Only your message is sent."
+                )
+            )
+        elif error is not None:
+            lines.append(asset_context_error_text(error))
+        else:
+            count = 0 if snapshot is None else snapshot.asset_count
+            if scope is AiAssetContextScope.SELECTION:
+                lines.append(
+                    self.tr(
+                        "Assets attached: {count} (Media Panel selection)."
+                    ).format(count=count)
+                )
+                lines.append(
+                    self.tr(
+                        "Selected assets are the cards selected in the "
+                        "Media Panel, not Timeline clips."
+                    )
+                )
+            else:
+                lines.append(
+                    self.tr(
+                        "Assets attached: {count} (all project assets)."
+                    ).format(count=count)
+                )
+            lines.append(
+                self.tr(
+                    "Fields sent: asset identifier, display name, duration, "
+                    "media type, stream details, tags and notes."
+                )
+            )
+            lines.append(
+                self.tr("Unknown technical values stay unknown.")
+            )
+        status = self._provider_status
+        endpoint = "" if status is None else status.config.endpoint
+        if endpoint:
+            lines.append(
+                self.tr("Sent to {endpoint}.").format(endpoint=endpoint)
+            )
+        current_has_assets = (
+            scope is not AiAssetContextScope.NONE and error is None
+        )
+        if current_has_assets or retry_context is not None:
+            lines.append(
+                self.tr(
+                    "No media files, thumbnails, audio or video are uploaded."
+                )
+            )
+        return "\n".join(lines)
+
+    def _retry_context_summary(
+        self,
+        retry_context: AiAssetContextSnapshot | None,
+    ) -> list[str]:
+        """Explain what Retry resends instead of the current scope."""
+
+        lines: list[str] = []
+        if retry_context is None:
+            lines.append(
+                self.tr(
+                    "Retry resends the previous request with no attached "
+                    "assets."
+                )
+            )
+        else:
+            lines.append(
+                self.tr(
+                    "Retry resends the previous request; attached assets: "
+                    "{count} ({scope})."
+                ).format(
+                    count=retry_context.asset_count,
+                    scope=self._scope_label(retry_context.scope),
+                )
+            )
+        status = self._provider_status
+        endpoint = "" if status is None else status.config.endpoint
+        if endpoint:
+            lines.append(
+                self.tr("Retry sends to {endpoint}.").format(
+                    endpoint=endpoint
+                )
+            )
+        if retry_context is not None:
+            lines.append(
+                self.tr(
+                    "Retry fields: asset identifier, display name, duration, "
+                    "media type, stream details, tags and notes."
+                )
+            )
+        lines.append(
+            self.tr(
+                "Retry reuses that request's authorization; it does not use "
+                "the current asset scope."
+            )
+        )
+        return lines
+
+    def _scope_label(self, scope: AiAssetContextScope) -> str:
+        if scope is AiAssetContextScope.SELECTION:
+            return self.tr("Media Panel selection")
+        if scope is AiAssetContextScope.PROJECT:
+            return self.tr("all project assets")
+        return self.tr("no assets")
+
     def _refresh_settings_view(self) -> None:
         status = self.ai_session.status()
         self.settings_view.load_config(
@@ -430,6 +775,7 @@ class _WorkspaceAssistantPanel(QWidget):
             else self.tr("Open AI settings to configure a provider.")
         )
         self._sync_conversation()
+        self.refresh_asset_context()
 
     def _save_ai_settings(self) -> None:
         if self._ai_shutdown:
@@ -538,18 +884,58 @@ class _WorkspaceAssistantPanel(QWidget):
     def _send_message(self) -> None:
         if self._ai_shutdown:
             return
+        text = self.draft.toPlainText()
+        asset_context: AiAssetContextSnapshot | None = None
+        project: object | None = None
+        if text.strip() and self._asset_context_project is not None:
+            project = self._asset_context_project()
+        if text.strip():
+            scope = AiAssetContextScope(self.asset_context_scope())
+            if self._asset_context_project is None:
+                scope = AiAssetContextScope.NONE
+            if (
+                scope is not AiAssetContextScope.NONE
+                and not hasattr(project, "assets")
+            ):
+                self.status.setText(
+                    asset_context_error_text(
+                        AiAssetContextError(
+                            AiAssetContextErrorCode.PROJECT_EMPTY
+                        )
+                    )
+                )
+                return
+            try:
+                asset_context = build_asset_context_snapshot(
+                    scope,
+                    project=project,
+                    selected_asset_ids=self._authorized_selection(project),
+                )
+            except AiAssetContextError as error:
+                # The refusal is the authority: nothing was sent and the draft
+                # stays exactly as the user wrote it.
+                self.refresh_asset_context(project)
+                self.status.setText(asset_context_error_text(error))
+                return
+            # Re-render from the very Project the snapshot was built from, so
+            # the visible summary cannot describe a different authorization.
+            self.refresh_asset_context(project)
         try:
-            self.ai_session.send(self.draft.toPlainText())
+            self.ai_session.send(text, asset_context=asset_context)
         except AiConversationError as error:
             self.status.setText(conversation_error_text(error))
             return
         self.draft.clear()
         self._last_event = None
+        # A new Send consumes any pending retry state: its explanation must not
+        # describe the request that is now running.
+        self.refresh_asset_context(project)
         self._sync_conversation()
 
     def _cancel_request(self) -> None:
         if not self._ai_shutdown:
             self.ai_session.cancel()
+        self.refresh_asset_context()
         self._sync_conversation()
 
     def _retry_request(self) -> None:

@@ -4461,6 +4461,9 @@ class WorkspaceWindow(QMainWindow):
                             project,
                             tab.project_revision,
                         )
+                    runtime.workspace_layout.refresh_assistant_asset_context(
+                        project
+                    )
                     if runtime.source_runtime is not None:
                         runtime.source_runtime.refresh_project(project)
                     if runtime.preview_runtime is not None:
@@ -4996,6 +4999,21 @@ class WorkspaceWindow(QMainWindow):
                 "timeline_fit_selection"
             ],
             assistant_ai_gateway=self._assistant_ai_gateway,
+        )
+        # The Assistant can attach a read-only, user-authorized Asset context.
+        # The sources are this tab's own Project and the Media Panel selection
+        # owner; Timeline clips, the playhead and the viewport are deliberately
+        # not authorization inputs.
+        workspace_layout.bind_assistant_asset_context(
+            project=lambda owner=session_owner: owner.observe().project,
+            selected_asset_ids=lambda panel_runtime=media_panel_runtime: (
+                panel_runtime.selected_asset_ids
+            ),
+        )
+        media_panel_runtime.panel.asset_view.selection_set_changed.connect(
+            lambda _asset_ids, layout=workspace_layout: (
+                layout.refresh_assistant_asset_context()
+            )
         )
         runtime = _TabRuntime(
             tab.tab_id,
