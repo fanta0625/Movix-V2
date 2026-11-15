@@ -523,6 +523,7 @@ class _WorkspaceExportRuntime(QObject):
         self._current_task_id: str | None = None
         self._settled_task_ids: set[str] = set()
         self._sidecar_submitted: set[str] = set()
+        self._prepared_sidecars: dict[str, CaptionSidecarPlan] = {}
         self._sidecar_executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="movix-delivery-sidecar",
@@ -815,6 +816,10 @@ class _WorkspaceExportRuntime(QObject):
             )
             self._project_delivery_blocker(error)
             return (self.observe_export(), None, error)
+        # The Workspace already owns the app-wide slot for this task, so the
+        # revalidation below is real preflight work: the queue must not keep
+        # calling it "queued" while it holds the only active export slot.
+        task = self._delivery_owner.mark_preflight(task.task_id)
         revalidated = self._revalidate_frozen(task.request, "start")
         if revalidated is not None:
             self._fail_task_synchronously(task, revalidated)
@@ -1329,6 +1334,8 @@ class _WorkspaceExportRuntime(QObject):
                     )
                     first_error = authorization
                 else:
+                    self._delivery_owner.mark_preparing(task.task_id)
+                    self._prepare_delivery_outputs(task)
                     try:
                         state = self._coordinator.start(
                             program=request.program,
@@ -1380,6 +1387,8 @@ class _WorkspaceExportRuntime(QObject):
         current = self._delivery_owner.task(task.task_id)
         if current is not None and not current.state.is_terminal:
             # The video could not start; an independent sidecar may still run.
+            self._delivery_owner.mark_preparing(task.task_id)
+            self._prepare_delivery_outputs(task)
             self._advance_delivery(current)
             self.pump_delivery()
             self._notify_delivery_queue_changed()
@@ -1798,7 +1807,7 @@ class _WorkspaceExportRuntime(QObject):
         if state.job_id != task_id:
             return
         if state.status is ExportStatus.PREFLIGHT:
-            self._delivery_owner.mark_preflight(task_id)
+            self._delivery_owner.mark_preparing(task_id)
         elif state.status is ExportStatus.RUNNING:
             self._delivery_owner.mark_running(task_id)
         elif state.status is ExportStatus.CANCELLING:
@@ -1926,6 +1935,9 @@ class _WorkspaceExportRuntime(QObject):
         task_id = task.task_id
         if task_id in self._settled_task_ids:
             return
+        # A terminal task releases its prepared output plans; a retry or
+        # redelivery is always a new task with its own preparation.
+        self._prepared_sidecars.pop(task_id, None)
         failed = tuple(
             target
             for target in task.targets
@@ -1954,10 +1966,28 @@ class _WorkspaceExportRuntime(QObject):
         # would strand the terminal observation and leave the global slot held.
         self._timer.start()
 
-    def _submit_sidecar(self, task: DeliveryTask) -> None:
-        task_id = task.task_id
-        if task_id in self._sidecar_submitted:
+    def _prepare_delivery_outputs(self, task: DeliveryTask) -> None:
+        """Resolve the exact output plans before the RUNNING stage starts.
+
+        ``PREPARING`` is a real stage and not a decoration: the frozen caption
+        facts are turned into the one immutable SRT plan the publisher consumes,
+        and the coordinator (video paths) resolves its encoding plan, profile
+        and provider capabilities, validates the exact target and opens the
+        media/encoder resources before the first frame is rendered.
+        """
+
+        if not task.request.requests_sidecar:
             return
+        plan = self._build_sidecar_plan(task)
+        if plan is not None:
+            self._prepared_sidecars[task.task_id] = plan
+
+    def _build_sidecar_plan(
+        self,
+        task: DeliveryTask,
+    ) -> CaptionSidecarPlan | None:
+        """Build the one frozen SRT plan, or ``None`` when facts are unusable."""
+
         request = task.request
         if (
             request.sidecar_target_path is None
@@ -1966,17 +1996,9 @@ class _WorkspaceExportRuntime(QObject):
             or request.caption_language is None
             or not request.caption_cues
         ):
-            self._record_failed_target(
-                task,
-                DeliveryTargetKind.CAPTION_SIDECAR,
-                code="export_caption_sidecar_unrepresentable",
-            )
-            current = self._delivery_owner.task(task_id)
-            if current is not None:
-                self._finish_delivery_task(current)
-            return
-        plan = CaptionSidecarPlan(
-            job_id=task_id,
+            return None
+        return CaptionSidecarPlan(
+            job_id=task.task_id,
             project_id=request.project_id,
             timeline_id=request.timeline_id,
             project_revision=request.project_revision,
@@ -1987,6 +2009,24 @@ class _WorkspaceExportRuntime(QObject):
             target_path=request.sidecar_target_path,
             target_observation=request.sidecar_target_observation,
         )
+
+    def _submit_sidecar(self, task: DeliveryTask) -> None:
+        task_id = task.task_id
+        if task_id in self._sidecar_submitted:
+            return
+        plan = self._prepared_sidecars.pop(task_id, None)
+        if plan is None:
+            plan = self._build_sidecar_plan(task)
+        if plan is None:
+            self._record_failed_target(
+                task,
+                DeliveryTargetKind.CAPTION_SIDECAR,
+                code="export_caption_sidecar_unrepresentable",
+            )
+            current = self._delivery_owner.task(task_id)
+            if current is not None:
+                self._finish_delivery_task(current)
+            return
         self._sidecar_submitted.add(task_id)
         self._delivery_owner.mark_running(task_id)
         self._delivery_owner.report_progress(task_id, None, stage="publish")

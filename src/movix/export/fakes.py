@@ -17,6 +17,9 @@ class FakeExportBackend:
         self._requests: list[ExportBackendRequest] = []
         self._active: dict[str, tuple[ExportBackendRequest, ExportCallbacks]] = {}
         self._actions: dict[str, ExportBackendError | bool] = {}
+        self._hold_preflight = False
+        self._waiting_preflight: set[str] = set()
+        self._released_preflight: set[str] = set()
         self._closed = False
 
     @property
@@ -47,6 +50,7 @@ class FakeExportBackend:
             self._condition.notify_all()
         try:
             callbacks.phase_changed(ExportPhase.PREFLIGHT)
+            self._await_preflight_release(request.job_id)
             if callbacks.cancelled():
                 raise _cancelled(request)
             callbacks.phase_changed(ExportPhase.RENDER)
@@ -109,6 +113,51 @@ class FakeExportBackend:
                     raise TimeoutError("fake export job did not start")
                 self._condition.wait(remaining)
             return next(iter(self._active))
+
+    def hold_at_preflight(self) -> None:
+        """Keep every later job in preflight until it is released.
+
+        A real backend spends this stretch resolving its encoding plan and
+        opening media/encoder resources, so a test can observe the production
+        ``preparing`` delivery stage instead of guessing at its timing.
+        """
+
+        with self._condition:
+            self._hold_preflight = True
+
+    def wait_until_preflight(self, *, timeout: float = 2.0) -> str:
+        deadline = monotonic() + timeout
+        with self._condition:
+            while not self._waiting_preflight:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        "fake export job did not reach preflight"
+                    )
+                self._condition.wait(remaining)
+            return next(iter(self._waiting_preflight))
+
+    def release_preflight(self, job_id: str) -> None:
+        with self._condition:
+            if job_id not in self._waiting_preflight:
+                raise KeyError(job_id)
+            self._released_preflight.add(job_id)
+            self._condition.notify_all()
+
+    def _await_preflight_release(self, job_id: str) -> None:
+        with self._condition:
+            if not self._hold_preflight:
+                return
+            self._waiting_preflight.add(job_id)
+            self._condition.notify_all()
+            while (
+                job_id not in self._released_preflight
+                and job_id not in self._actions
+                and not self._closed
+            ):
+                self._condition.wait()
+            self._released_preflight.discard(job_id)
+            self._waiting_preflight.discard(job_id)
 
     def cancel(self, job_id: str) -> None:
         with self._condition:

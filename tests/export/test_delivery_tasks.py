@@ -21,6 +21,7 @@ from movix.export.delivery import (
     freeze_delivery_request,
 )
 from movix.export.delivery_tasks import (
+    DELIVERY_SUMMARY_DOCUMENT_UNREADABLE,
     DELIVERY_SUMMARY_LIMIT,
     DELIVERY_SUMMARY_MAX_AGE_MS,
     DeliverySummary,
@@ -201,10 +202,17 @@ def test_active_task_reaches_succeeded_only_after_all_targets_publish(
     scenario = make_export_scenario(duration=Time.seconds(2))
     owner = _owner()
     task = owner.enqueue(_request(scenario, tmp_path))
+    assert task.phases == (DeliveryTaskState.QUEUED.value,)
     owner.mark_preflight(task.task_id)
     owner.mark_preparing(task.task_id)
     owner.mark_running(task.task_id)
     assert owner.active_task().state is DeliveryTaskState.RUNNING
+    assert owner.active_task().phases == (
+        DeliveryTaskState.QUEUED.value,
+        DeliveryTaskState.PREFLIGHT.value,
+        DeliveryTaskState.PREPARING.value,
+        DeliveryTaskState.RUNNING.value,
+    )
     assert owner.next_queued() is None
     owner.record_target_result(
         task.task_id,
@@ -215,9 +223,29 @@ def test_active_task_reaches_succeeded_only_after_all_targets_publish(
     )
     finished = owner.finish(task.task_id)
     assert finished.state is DeliveryTaskState.SUCCEEDED
+    assert finished.phases[-1] == DeliveryTaskState.SUCCEEDED.value
     assert finished.output_paths == (task.request.video_target_path,)
     assert owner.active_task() is None
     assert owner.recent_summaries[0].state is DeliveryTaskState.SUCCEEDED
+
+
+def test_repeated_phase_marker_does_not_duplicate_a_phase(
+    tmp_path: Path,
+) -> None:
+    scenario = make_export_scenario(duration=Time.seconds(2))
+    owner = _owner()
+    task = owner.enqueue(_request(scenario, tmp_path))
+    owner.mark_preflight(task.task_id)
+    owner.mark_preflight(task.task_id)
+    owner.mark_preparing(task.task_id)
+    owner.mark_preparing(task.task_id)
+    assert owner.task(task.task_id).phases == (
+        DeliveryTaskState.QUEUED.value,
+        DeliveryTaskState.PREFLIGHT.value,
+        DeliveryTaskState.PREPARING.value,
+    )
+    cancelled = owner.finish(task.task_id, cancelled=True)
+    assert cancelled.phases[-1] == DeliveryTaskState.CANCELLED.value
 
 
 def test_multi_file_partial_success_is_not_reported_as_success(
@@ -410,6 +438,61 @@ def test_recent_summaries_are_bounded_cleared_and_never_pending(
     assert restored == owner.recent_summaries
     assert owner.clear_recent_summaries() == ()
     assert owner.summary_store.load(now_ms=1_000_000) == ()
+
+
+def test_unreadable_recent_document_restores_no_queue_and_keeps_bytes(
+    tmp_path: Path,
+) -> None:
+    """A restart never restores unfinished work and never crashes on bytes."""
+
+    scenario = make_export_scenario(duration=Time.seconds(2))
+    path = tmp_path / "delivery_summaries.json"
+    for index, text in enumerate(
+        (
+            "{not json",
+            '{"version": "movix.delivery_summary.v9", "summaries": []}',
+            '{"version": "movix.delivery_summary.v0.1", "summaries": [], '
+            '"pending": []}',
+        )
+    ):
+        path.write_text(text, encoding="utf-8")
+        store = DeliverySummaryStore(path)
+        owner = DeliveryTaskOwner(summary_store=store)
+        assert owner.tasks() == ()
+        assert owner.recent_summaries == ()
+        assert store.unreadable_reason == (
+            DELIVERY_SUMMARY_DOCUMENT_UNREADABLE
+        )
+        assert path.read_text(encoding="utf-8") == text, index
+
+    # The first real terminal task replaces the rejected document, and a fresh
+    # process restores only the bounded summary -- never a queued or running
+    # task and never an automatic re-run.
+    store = DeliverySummaryStore(path)
+    owner = DeliveryTaskOwner(summary_store=store)
+    task = owner.enqueue(
+        _request(scenario, tmp_path, base_name="recovered")
+    )
+    owner.mark_running(task.task_id)
+    owner.record_target_result(
+        task.task_id,
+        _published(
+            DeliveryTargetKind.VIDEO,
+            task.request.video_target_path,
+        ),
+    )
+    owner.finish(task.task_id)
+    assert store.unreadable_reason is None
+    restarted_store = DeliverySummaryStore(path)
+    restarted = DeliveryTaskOwner(summary_store=restarted_store)
+    assert restarted.tasks() == ()
+    assert restarted.queued_tasks() == ()
+    assert restarted.active_task() is None
+    assert [item.target_names for item in restarted.recent_summaries] == [
+        ("recovered.mp4",)
+    ]
+    assert restarted_store.unreadable_reason is None
+    assert all(not item.name.endswith(".tmp") for item in tmp_path.iterdir())
 
 
 def test_summary_pruning_drops_six_thirty_day_old_entries() -> None:

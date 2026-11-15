@@ -128,6 +128,7 @@ class DeliveryReport:
     error_message: str | None
     error_phase: str | None
     stale_reason: str | None
+    task_phases: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.report_version != DELIVERY_REPORT_VERSION:
@@ -192,6 +193,12 @@ class DeliveryReport:
                 "targets must contain DeliveryReportTarget values"
             )
         object.__setattr__(self, "targets", targets)
+        phases = tuple(self.task_phases)
+        if any(not isinstance(item, str) or not item for item in phases):
+            raise ValueError(
+                "task_phases must contain non-empty state tokens"
+            )
+        object.__setattr__(self, "task_phases", phases)
 
     @property
     def cleanup_failures(self) -> tuple[str, ...]:
@@ -317,6 +324,7 @@ def build_delivery_report(
         error_message=task.error_message,
         error_phase=task.error_phase,
         stale_reason=task.stale_reason,
+        task_phases=task.phases,
     )
 
 
@@ -331,6 +339,7 @@ def encode_delivery_report(report: DeliveryReport) -> str:
         "task": {
             "task_id": report.task_id,
             "state": report.task_state,
+            "phases": list(report.task_phases),
             "created_at_ms": report.created_at_ms,
             "finished_at_ms": report.finished_at_ms,
             "error_code": report.error_code,

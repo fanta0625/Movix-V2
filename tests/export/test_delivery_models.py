@@ -294,6 +294,56 @@ def test_preset_store_persists_only_user_presets(tmp_path: Path) -> None:
     DeliveryPresetStore(None).save((preset,))
 
 
+def test_unreadable_user_preset_document_keeps_builtins_and_user_bytes(
+    tmp_path: Path,
+) -> None:
+    """A bounded user document can never block the product from starting."""
+
+    library = DeliveryPresetLibrary()
+    preset = library.save_user(
+        replace(library.copy_builtin(REVIEW_SHARE_PRESET_ID), name="Mine")
+    )
+    valid = encode_user_presets((preset,))
+    unknown_version = json.dumps(
+        {
+            "version": "movix.delivery_presets.v9",
+            "presets": json.loads(valid)["presets"],
+        }
+    )
+    unsupported = json.loads(valid)
+    unsupported["presets"][0]["settings"]["container"] = "mkv"
+    for index, text in enumerate(
+        (
+            "{not json",
+            "",
+            unknown_version,
+            json.dumps(unsupported),
+            json.dumps({"version": DELIVERY_PRESET_CODEC_VERSION}),
+        )
+    ):
+        path = tmp_path / f"delivery_presets_{index}.json"
+        path.write_text(text, encoding="utf-8")
+        store = DeliveryPresetStore(path)
+        assert store.load() == ()
+        assert store.unreadable_reason == (
+            DeliveryIssueCode.PRESET_DOCUMENT_UNREADABLE.value
+        )
+        # Rejecting the document never rewrites or deletes the user's bytes.
+        assert path.read_text(encoding="utf-8") == text
+        assert DeliveryPresetLibrary(store.load()).builtins
+
+    # An explicit save replaces the rejected document atomically.
+    path = tmp_path / "delivery_presets_0.json"
+    store = DeliveryPresetStore(path)
+    assert store.load() == ()
+    store.save((preset,))
+    assert store.unreadable_reason is None
+    reloaded = DeliveryPresetStore(path)
+    assert [item.name for item in reloaded.load()] == ["Mine"]
+    assert reloaded.unreadable_reason is None
+    assert all(not item.name.endswith(".tmp") for item in tmp_path.iterdir())
+
+
 def test_unsupported_settings_are_rejected_before_start() -> None:
     with pytest.raises(TypeError):
         DeliverySettings(container="mp4")  # type: ignore[arg-type]

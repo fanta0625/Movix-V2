@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from uuid import uuid4
@@ -137,6 +137,7 @@ class DeliveryIssueCode(str, Enum):
     PRESET_BUILTIN_READONLY = "delivery_preset_builtin_readonly"
     PRESET_NAME_CONFLICT = "delivery_preset_name_conflict"
     PRESET_UNSUPPORTED_SETTINGS = "delivery_preset_unsupported_settings"
+    PRESET_DOCUMENT_UNREADABLE = "delivery_preset_document_unreadable"
     RANGE_REQUIRED = "delivery_range_required"
     RANGE_EMPTY = "delivery_range_empty"
     RANGE_REVERSED = "delivery_range_reversed"
@@ -634,9 +635,21 @@ def _decode_settings(value: object) -> DeliverySettings:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryPresetStore:
-    """Persist only user presets; ``None`` keeps the library session-only."""
+    """Persist only user presets; ``None`` keeps the library session-only.
+
+    A document that cannot be read or validated is rejected without blocking
+    the application: the library then starts from the read-only built-in
+    presets and :attr:`unreadable_reason` carries the stable token. The rejected
+    file is never rewritten by a load, so the user's bytes stay recoverable and
+    the next explicit save replaces it atomically.
+    """
 
     path: Path | None = None
+    unreadable_reason: str | None = field(
+        default=None,
+        init=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         if self.path is not None and not isinstance(self.path, Path):
@@ -644,10 +657,27 @@ class DeliveryPresetStore:
 
     def load(self) -> tuple[DeliveryPreset, ...]:
         if self.path is None or not self.path.exists():
+            object.__setattr__(self, "unreadable_reason", None)
             return ()
-        return decode_user_presets(
-            self.path.read_text(encoding="utf-8")
-        )
+        try:
+            presets = decode_user_presets(
+                self.path.read_text(encoding="utf-8")
+            )
+        except (
+            OSError,
+            UnicodeDecodeError,
+            ValueError,
+            TypeError,
+            DeliveryValidationError,
+        ):
+            object.__setattr__(
+                self,
+                "unreadable_reason",
+                DeliveryIssueCode.PRESET_DOCUMENT_UNREADABLE.value,
+            )
+            return ()
+        object.__setattr__(self, "unreadable_reason", None)
+        return presets
 
     def save(self, presets: tuple[DeliveryPreset, ...]) -> None:
         if self.path is None:
@@ -669,6 +699,7 @@ class DeliveryPresetStore:
             except OSError:
                 pass
             raise
+        object.__setattr__(self, "unreadable_reason", None)
 
 
 @dataclass(frozen=True, slots=True)

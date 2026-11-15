@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from fractions import Fraction
 from pathlib import Path
@@ -46,6 +46,7 @@ from .report import ExportPublicationReport
 
 DELIVERY_SUMMARY_LIMIT = 20
 DELIVERY_SUMMARY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+DELIVERY_SUMMARY_DOCUMENT_UNREADABLE = "delivery_summary_document_unreadable"
 
 
 class DeliveryTaskState(str, Enum):
@@ -89,6 +90,17 @@ _TERMINAL_STATES = frozenset(
 _RETRYABLE_STATES = frozenset(
     {DeliveryTaskState.FAILED, DeliveryTaskState.CANCELLED}
 )
+_PHASE_TOKENS = frozenset(state.value for state in DeliveryTaskState)
+
+
+def _reached_phase(
+    phases: tuple[str, ...],
+    state: DeliveryTaskState,
+) -> tuple[str, ...]:
+    """Append one reached phase; a repeated state is not a new phase."""
+
+    value = state.value
+    return phases if phases and phases[-1] == value else (*phases, value)
 
 
 class DeliveryTargetState(str, Enum):
@@ -178,6 +190,7 @@ class DeliveryTask:
     finished_at_ms: int | None = None
     progress: Fraction | None = None
     stage: str | None = None
+    phases: tuple[str, ...] = ()
     error_code: str | None = None
     error_message: str | None = None
     error_phase: str | None = None
@@ -222,6 +235,14 @@ class DeliveryTask:
                 "a terminal task must carry its finish time and a non-terminal "
                 "task must not"
             )
+        phases = tuple(self.phases)
+        if any(not isinstance(item, str) or not item for item in phases):
+            raise ValueError("phases must contain non-empty state tokens")
+        if any(item not in _PHASE_TOKENS for item in phases):
+            raise ValueError("phases must contain known delivery states")
+        if phases and phases[-1] != self.state.value:
+            raise ValueError("the last reached phase must be the task state")
+        object.__setattr__(self, "phases", phases)
 
     @property
     def published_targets(self) -> tuple[DeliveryTargetResult, ...]:
@@ -441,9 +462,21 @@ def prune_delivery_summaries(
 
 @dataclass(slots=True)
 class DeliverySummaryStore:
-    """Persist only bounded recent terminal summaries; never pending tasks."""
+    """Persist only bounded recent terminal summaries; never pending tasks.
+
+    A document that cannot be read or validated is rejected without blocking
+    the application: the session starts with no recent summaries and
+    :attr:`unreadable_reason` carries the stable token. A rejected document is
+    never rewritten by a load, so the next real terminal task replaces it
+    atomically instead of the load silently discarding the user's bytes.
+    """
 
     path: Path | None = None
+    unreadable_reason: str | None = field(
+        default=None,
+        init=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         if self.path is not None and not isinstance(self.path, Path):
@@ -451,10 +484,16 @@ class DeliverySummaryStore:
 
     def load(self, *, now_ms: int | None = None) -> tuple[DeliverySummary, ...]:
         if self.path is None or not self.path.exists():
+            self.unreadable_reason = None
             return ()
-        summaries = decode_delivery_summaries(
-            self.path.read_text(encoding="utf-8")
-        )
+        try:
+            summaries = decode_delivery_summaries(
+                self.path.read_text(encoding="utf-8")
+            )
+        except (OSError, UnicodeDecodeError, ValueError, TypeError):
+            self.unreadable_reason = DELIVERY_SUMMARY_DOCUMENT_UNREADABLE
+            return ()
+        self.unreadable_reason = None
         now = _clock_ms() if now_ms is None else now_ms
         pruned = prune_delivery_summaries(summaries, now_ms=now)
         if pruned != summaries:
@@ -502,6 +541,7 @@ class DeliverySummaryStore:
             except OSError:
                 pass
             raise
+        self.unreadable_reason = None
 
 
 class DeliveryTaskOwner:
@@ -643,6 +683,7 @@ class DeliveryTaskOwner:
             created_at_ms=now,
             updated_at_ms=now,
             targets=_initial_targets(request),
+            phases=(DeliveryTaskState.QUEUED.value,),
         )
         self._tasks[task_id] = task
         self._order.append(task_id)
@@ -692,6 +733,10 @@ class DeliveryTaskOwner:
             state=DeliveryTaskState.CANCELLED,
             updated_at_ms=now,
             finished_at_ms=now,
+            phases=_reached_phase(
+                task.phases,
+                DeliveryTaskState.CANCELLED,
+            ),
             targets=tuple(
                 replace(target, state=DeliveryTargetState.NOT_ATTEMPTED)
                 for target in task.targets
@@ -860,6 +905,7 @@ class DeliveryTaskOwner:
         updated = replace(
             task,
             state=state,
+            phases=_reached_phase(task.phases, state),
             targets=targets,
             updated_at_ms=now,
             finished_at_ms=now,
@@ -1046,6 +1092,7 @@ class DeliveryTaskOwner:
         updated = replace(
             task,
             state=state,
+            phases=_reached_phase(task.phases, state),
             updated_at_ms=self._now(),
         )
         self._tasks[task_id] = updated

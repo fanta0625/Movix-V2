@@ -6,7 +6,8 @@
 - Python 公共入口：`movix.export`（`movix.export.__all__` 是唯一名称 oracle）。
 - Qt 公共入口：`movix.ui.qt.ExportPanel`；产品 composition 是 `WorkspaceWindow` 与每标签 `_WorkspaceExportRuntime`。
 - 上位产品：`docs/product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md`（`EDL-REQ-001`–`EDL-REQ-150`、`EDL-SC-001`–`EDL-SC-043`）。
-- 本契约固定 FC-08 的用户可观察行为：交付用途/preset 生命周期、显式 Sequence In/Out、冻结请求、当前会话队列、多文件（成片 + SRT）交付、重试/当前工程新建/旧版本新目标、近期终态摘要、用户显式保存完整报告，以及这些行为与 Project/history/dirty、Workspace 生命周期和唯一 Export coordinator 的边界。
+- 本契约固定 FC-08 的用户可观察行为：交付用途/preset 生命周期、显式 Sequence In/Out、冻结请求、当前会话队列、多文件（一个视频成片 + 可选 SRT）交付、重试/当前工程新建/旧版本新目标、近期终态摘要、用户显式保存完整报告，以及这些行为与 Project/history/dirty、Workspace 生命周期和唯一 Export coordinator 的边界。
+- 一个请求只产生一个视频成片：`DeliveryCaptionPolicy` 的 `burn_in`/`burn_in_and_sidecar` 产出 Burn-in 成片，`none`/`sidecar` 产出 clean 成片。需要 clean 与 Burn-in 两种画面时用户分别创建两个交付任务；不存在“同一请求同时产出 clean + Burn-in + SRT”的目标模型。
 - 非目标：不定义新的编码 provider、云端上传、工程交换、embedded captions、通用命名版本工作台或跨工程批次；不改变 `ExportPlan`/backend/profile 契约已固定的编码语义。
 
 ## 2. owner 与依赖
@@ -56,6 +57,7 @@ captions       = none | burn_in | sidecar | burn_in_and_sidecar
 - `delete_user` 只删除用户 preset；
 - 恢复默认只重新选择内置 preset 的原始设置，不删除或覆盖用户 preset；
 - `DeliveryPresetStore` 只持久化用户 preset；文档严格校验字段集合、版本、枚举和设置支持性，任何未知/缺失字段都被拒绝；
+- 被拒绝的用户 preset 文档只使该文档失效：`load` 返回空用户 preset 并记录 `delivery_preset_document_unreadable`，产品仍以只读内置 preset 启动，且不经 load 改写或删除用户字节；只有下一次显式保存才以原子替换覆盖它；
 - 任务在入队时冻结的是 `settings` 值，而不是 preset 引用：之后修改、重命名或删除 preset 不改变任务。
 
 ## 4. 范围与冻结请求
@@ -116,7 +118,12 @@ video target path + observation
 `DeliveryTaskState`：`QUEUED`、`PREFLIGHT`、`PREPARING`、`RUNNING`、`CANCELLING`、`SUCCEEDED`、`PARTIALLY_SUCCEEDED`、`FAILED`、`CANCELLED`、`STALE`。`DeliveryTargetState` 逐文件：`PENDING`、`PUBLISHED`、`FAILED`、`CANCELLED`、`NOT_ATTEMPTED`。
 
 - 未完成队列只存在于当前应用会话；`DeliveryTaskOwner` 不持久化 pending/running 任务，重启后队列为空。
-- 全应用同时最多一个 active Export；`queued` 任务只在全局 slot 空闲且 origin 标签仍存活时由 Workspace 驱动启动。
+- 非终态转换固定为 `QUEUED → PREFLIGHT → PREPARING → RUNNING`，取消可从任一非终态进入 `CANCELLING`，terminal 由逐目标聚合得到：
+  - `QUEUED`：已冻结、等待全应用唯一 active Export slot；
+  - `PREFLIGHT`：已取得 slot，用冻结 Project/source context 重新证明 Program、媒体和 capability 仍有效（不一致即以 `delivery_program_changed` 阻止）；
+  - `PREPARING`：冻结事实已证明，正在做进入渲染前的真实准备工作——Burn-in 字体/字形环境观察、逐目标 observation 授权、sidecar 输出计划解析，以及 coordinator 侧的编码计划/profile/能力解析、目标复查和媒体/编码器打开；它不是装饰性阶段，生产路径必经它；
+  - `RUNNING`：backend 已进入渲染/写出等执行阶段。
+- `DeliveryTask.phases` 记录真实到达过的阶段序列（相邻重复不重复记录），报告据此解释 PREFLIGHT/PREPARING/RUNNING 事实；取得唯一活动 slot 后任务立即进入 `PREFLIGHT`，不会在占用 slot 期间继续显示为 `queued`；
 - 一个任务只有在其目标全部 `PUBLISHED` 时才是 `SUCCEEDED`；已发布 + 失败/取消/未尝试的混合结果是 `PARTIALLY_SUCCEEDED`，绝不显示为完整成功。
 - `DeliveryTargetOwner` 只由并发安全的 GUI 线程调用方驱动；后端事件仍只按 exact job identity 生效。
 - 取消是协作式的：`CANCELLING` 直到真实 terminal；已发布文件保持发布，其余项准确标为 `CANCELLED`/`NOT_ATTEMPTED`。
@@ -160,9 +167,9 @@ Queued 任务与 Retry 在启动前用冻结的 Project 值和 source context �
 
 ## 6. 多文件交付与发布
 
-同一冻结请求可以产生：
+同一冻结请求最多产生两个目标文件：
 
-- 一个 MP4 成片（`burn_in` 决定是否烧录主要字幕轨）；
+- 一个 MP4 成片：`none`/`sidecar` 为 clean（无字幕）成片，`burn_in`/`burn_in_and_sidecar` 为 Burn-in 成片；同一请求内不产出两份视频；
 - 当 `captions.sidecar` 时一个同目录同 stem 的 `.srt`。
 
 逐文件预检 → 临时写入 → 原子发布 → 逐项结果：
@@ -180,14 +187,15 @@ Queued 任务与 Retry 在启动前用冻结的 Project 值和 source context �
 - 最多 20 项且最长 30 天，任一边界先到即清理（`prune_delivery_summaries`）；
 - 摘要只记录 `project/sequence/purpose/preset/range/目标文件名/state/finished_at_ms/error_code`，不记录完整路径；
 - 用户可手动清除摘要；清除摘要不删除用户保存的完整报告；
-- 文档严格版本化并拒绝未知字段。
+- 文档严格版本化并拒绝未知字段；被拒绝的摘要文档同样只使该文档失效（`delivery_summary_document_unreadable`），会话从空摘要开始、产品照常启动，且 load 不改写原字节；未完成队列在任何情况下都不恢复。
 
-`DeliveryReport` 由 `build_delivery_report` 从任务自身 typed facts 生成，`write_delivery_report` 以 UTF-8、fsync、同目录临时文件和 `os.replace` 原子写入用户选择的 `.json`。报告至少包含：任务身份与终态、冻结时点/版本/dirty、Project/Sequence/Timeline、purpose/preset/设置、范围与帧数、画布/帧率/节目结束、Program 语义计数（video/audio/effects/color/LUT/transition/graphics/caption）、caption 选择与 cue 数、media requirements、provider/profile identity、逐目标任务路径/状态/大小/结果/清理/打开失败。报告不是 Project truth，不清 dirty，不进入 recovery。
+`DeliveryReport` 由 `build_delivery_report` 从任务自身 typed facts 生成，`write_delivery_report` 以 UTF-8、fsync、同目录临时文件和 `os.replace` 原子写入用户选择的 `.json`。报告至少包含：任务身份与终态、到达过的阶段序列（`task.phases`：`queued`/`preflight`/`preparing`/`running`/terminal）、冻结时点/版本/dirty、Project/Sequence/Timeline、purpose/preset/设置、范围与帧数、画布/帧率/节目结束、Program 语义计数（video/audio/effects/color/LUT/transition/graphics/caption）、caption 选择与 cue 数、media requirements、provider/profile identity、逐目标任务路径/状态/大小/结果/清理/打开失败。报告不是 Project truth，不清 dirty，不进入 recovery。
 
 ## 8. Qt 与 Workspace 边界
 
 - `ExportPanel` 只拥有草稿：用途、preset、设置、范围、caption 策略、目标路径与所选任务行；不创建任务、不写 Project、不执行 I/O。
 - `_WorkspaceExportRuntime` 唯一持有该标签的 `ExportCoordinator`；它消费 owner 的 queued 任务、投影 state 并发布 video/sidecar 结果。sidecar 发布在该 runtime 的私有单线程池执行，结果经 queued signal 回到 GUI 线程。
+- `PREPARING` 阶段的真实准备工作由 runtime 做：sidecar 目标在此时解析成唯一的 `CaptionSidecarPlan` 并被执行阶段直接消费，video 目标的编码计划/profile/能力解析与媒体/编码器打开由同一 coordinator 的 backend preflight 完成；Panel 只投影阶段文本，不参与准备或 I/O。
 - `WorkspaceWindow` 唯一持有应用级 `DeliveryTaskOwner`、preset 库/存储、queue driver timer，并负责 native 目标/报告对话框、Exit 队列摘要。
 - `EXPORT_START` 在全局 slot 被其他标签占用时不再被禁用：命令冻结并加入当前会话队列；slot 空闲但 origin 标签已有 active job 时同样排队。
 - Quick Export 复用同一冻结、preflight、coordinator、publication 和报告路径；它只把目标固定为工程同目录的 `<project-stem>-delivery.mp4`，存在时仍需显式覆盖确认。
@@ -199,11 +207,11 @@ Queued 任务与 Retry 在启动前用冻结的 Project 值和 source context �
 
 ## 10. 验证入口
 
-- `tests/export/test_delivery_models.py`：preset 生命周期/严格文档、设置拒绝、范围解析与拒绝矩阵、目标布局、冻结与范围平移、caption 裁剪/平移、目标 stale、冻结一致性。
-- `tests/export/test_delivery_tasks.py`：队列排序/移除/暂停、状态与逐目标聚合（含 partial）、失败未尝试、取消、stale、Retry/新目标身份、近期摘要 20/30 天与清除、摘要 codec 严格性。
-- `tests/export/test_delivery_report.py`：报告内容、严格编码、原子保存、摘要清除不影响报告、Open Output 独立状态。
+- `tests/export/test_delivery_models.py`：preset 生命周期/严格文档、设置拒绝、范围解析与拒绝矩阵、目标布局、冻结与范围平移、caption 裁剪/平移、目标 stale、冻结一致性；不可读/未知版本/不支持设置的用户 preset 文档只被拒绝（原字节保留、内置 preset 仍可用、显式保存原子替换）。
+- `tests/export/test_delivery_tasks.py`：队列排序/移除/暂停、状态与逐目标聚合（含 partial）、失败未尝试、取消、stale、Retry/新目标身份、近期摘要 20/30 天与清除、摘要 codec 严格性；`QUEUED → PREFLIGHT → PREPARING → RUNNING` 到达顺序与阶段序列（相邻重复不重复记录）、不可读摘要文档、重启后队列为空且只恢复有限终态摘要。
+- `tests/export/test_delivery_report.py`：报告内容、严格编码、原子保存、摘要清除不影响报告、Open Output 独立状态；报告携带阶段事实（`task.phases` 含 `preparing`/`running`）；同目录临时文件 + fsync + `os.replace` 的原子写入与替换失败后的临时文件清理。
 - `tests/export/test_delivery_backend.py`：真实 PyAV 显式范围导出（30 帧/1080p）与真实 SRT 平移时间。
-- `tests/ui/test_qt_delivery_semantic.py`：真实 Workspace 控件的检查、无主要字幕轨阻止、范围冻结与跨标签隔离、跨标签队列顺序执行、失败重试、Quick Export、报告保存/摘要清除、队列移除、preset 保存/删除/恢复。
+- `tests/ui/test_qt_delivery_semantic.py`：真实 Workspace 控件的检查、无主要字幕轨阻止、范围冻结与跨标签隔离、跨标签队列顺序执行、占用唯一活动 slot 的任务先进入 preflight 而非继续显示 queued、真实生产路径在渲染前经过并投影出 `preparing`（backend 停在 preflight 时任务与面板同时显示该阶段）、失败重试、Quick Export、报告保存/摘要清除、队列移除、preset 保存/删除/恢复；产品入口在损坏的 delivery 用户文档下仍以只读内置 preset 与空队列启动。
 - `tests/ui/test_qt_translation.py`：新增交付文案的 zh_CN catalogue 与英文回落。
 - 字体恢复回归（2026-11-01）：`tests/export/test_delivery_models.py` 断言 blocker 只存在于 preview、不进入冻结请求，
   `refreeze_failed_targets` 保持冻结事实；`tests/ui/test_qt_delivery_semantic.py` 以真实 Workspace 路径先让 burn-in

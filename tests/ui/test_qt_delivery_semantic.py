@@ -414,6 +414,111 @@ def test_second_tab_queues_and_runs_after_the_first_terminal(
     ]
 
 
+def test_a_delivery_holding_the_export_slot_is_not_projected_as_queued(
+    delivery_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Taking the only active slot is a real preflight, not a queued wait."""
+
+    window, backends, _app_instance = delivery_window
+    tab_a = _open_project(window, tmp_path, "slot-a")
+    tab_b = _open_project(window, tmp_path, "slot-b")
+    targets = iter(
+        [
+            (tmp_path / "slot-a.mp4").resolve(),
+            (tmp_path / "slot-b.mp4").resolve(),
+        ]
+    )
+    monkeypatch.setattr(window, "_choose_export_path", lambda: next(targets))
+    window.tab_widget.setCurrentWidget(window._tabs_by_id[tab_a].page)
+    _open_panel(window)
+    _driver(window).click_start()
+    job_a = backends[tab_a].wait_until_running()
+    window.tab_widget.setCurrentWidget(window._tabs_by_id[tab_b].page)
+    _open_panel(window)
+    _driver(window).click_start()
+    owner = window._tabs_by_id[tab_a].export_runtime.delivery_owner
+    queued = owner.queued_tasks()
+    assert len(queued) == 1
+
+    observed: list[DeliveryTaskState] = []
+    original = _WorkspaceExportRuntime._revalidate_frozen
+
+    def recording(runtime, request, phase):
+        task = runtime.delivery_owner.task(queued[0].task_id)
+        observed.append(task.state)
+        return original(runtime, request, phase)
+
+    monkeypatch.setattr(
+        _WorkspaceExportRuntime,
+        "_revalidate_frozen",
+        recording,
+    )
+    backends[tab_a].complete(job_a)
+    _wait_until(lambda: bool(observed))
+    assert observed[0] is DeliveryTaskState.PREFLIGHT
+    assert owner.queued_tasks() == ()
+    job_b = backends[tab_b].wait_until_running()
+    assert job_b == queued[0].task_id
+    window.tab_widget.setCurrentWidget(window._tabs_by_id[tab_b].page)
+    backends[tab_b].complete(job_b)
+    _wait_until(
+        lambda: owner.task(job_a).state is DeliveryTaskState.SUCCEEDED
+        and owner.task(job_b).state is DeliveryTaskState.SUCCEEDED
+    )
+
+
+def test_a_delivery_is_preparing_before_the_first_rendered_frame(
+    delivery_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``PREPARING`` is a real, observable production stage.
+
+    The backend is held where a real encoder resolves its plan and opens media
+    and encoder resources; the delivery task must already report ``preparing``
+    there, be visible in the panel, and only then move to rendering.
+    """
+
+    window, backends, _app_instance = delivery_window
+    tab = _open_project(window, tmp_path, "preparing")
+    backend = backends[tab]
+    backend.hold_at_preflight()
+    target = (tmp_path / "preparing.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    _open_panel(window)
+    driver = _driver(window)
+    driver.click_start()
+    job_id = backend.wait_until_preflight()
+    owner = window._tabs_by_id[tab].export_runtime.delivery_owner
+    _wait_until(
+        lambda: owner.task(job_id) is not None
+        and owner.task(job_id).state is DeliveryTaskState.PREPARING
+    )
+    task = owner.task(job_id)
+    assert owner.queued_tasks() == ()
+    assert task.phases == (
+        DeliveryTaskState.QUEUED.value,
+        DeliveryTaskState.PREFLIGHT.value,
+        DeliveryTaskState.PREPARING.value,
+    )
+    driver.wait_for(
+        lambda: driver.task_status_text().startswith("Preparing"),
+        description="the panel shows the preparing stage",
+        observe=driver.task_status_text,
+    )
+    assert backend.requests[-1].job_id == job_id
+    backend.release_preflight(job_id)
+    _wait_until(
+        lambda: owner.task(job_id).state is DeliveryTaskState.RUNNING
+    )
+    assert owner.task(job_id).phases[-1] == DeliveryTaskState.RUNNING.value
+    backend.complete(job_id)
+    _wait_until(lambda: owner.task(job_id).state.is_terminal)
+    assert owner.task(job_id).state is DeliveryTaskState.SUCCEEDED
+
+
 def test_failed_delivery_is_retryable_from_the_queue(
     delivery_window,
     tmp_path: Path,
@@ -1227,3 +1332,56 @@ def test_redelivering_the_failed_video_still_rejects_a_missing_font(
     assert runtime.delivery_owner.task(
         first.task_id
     ).state is DeliveryTaskState.PARTIALLY_SUCCEEDED
+
+
+def test_unreadable_delivery_user_documents_do_not_block_the_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rejected bounded user document keeps the product entry usable."""
+
+    import os
+
+    from movix.export.delivery import DeliveryIssueCode
+    from movix.export.delivery_tasks import (
+        DELIVERY_SUMMARY_DOCUMENT_UNREADABLE,
+    )
+
+    local = tmp_path / "local-app-data"
+    delivery = local / "Movix" / "delivery"
+    delivery.mkdir(parents=True)
+    presets_path = delivery / "delivery_presets.json"
+    summaries_path = delivery / "delivery_summaries.json"
+    presets_path.write_text("{not json", encoding="utf-8")
+    summaries_path.write_text(
+        '{"version": "movix.delivery_summary.v9", "summaries": []}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+
+    # Construction is the product entry: a rejected document must not raise.
+    window = WorkspaceWindow()
+    owner = window._delivery_owner
+    assert owner.tasks() == ()
+    assert owner.recent_summaries == ()
+    assert window._delivery_owner.summary_store.unreadable_reason == (
+        DELIVERY_SUMMARY_DOCUMENT_UNREADABLE
+    )
+    assert len(window._delivery_preset_library.user_presets) == 0
+    assert len(window._delivery_preset_library.builtins) == 3
+    assert window._delivery_preset_store.unreadable_reason == (
+        DeliveryIssueCode.PRESET_DOCUMENT_UNREADABLE.value
+    )
+    # Rejecting the documents never rewrites or deletes the user's bytes.
+    assert presets_path.read_text(encoding="utf-8") == "{not json"
+    assert summaries_path.read_text(encoding="utf-8").startswith(
+        '{"version": "movix.delivery_summary.v9"'
+    )
+
+    _open_project(window, tmp_path, "unreadable-documents")
+    _open_panel(window)
+    driver = _driver(window)
+    assert driver.preset_names() == tuple(
+        preset.name for preset in window._delivery_preset_library.builtins
+    )
+    assert driver.queue_task_ids() == ()

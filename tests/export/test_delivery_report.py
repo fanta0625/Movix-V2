@@ -84,6 +84,8 @@ def _terminal_task(tmp_path: Path):
         clock=lambda: 1_000,
     )
     task = owner.enqueue(request)
+    owner.mark_preflight(task.task_id)
+    owner.mark_preparing(task.task_id)
     owner.mark_running(task.task_id)
     artifact = ExportArtifact(
         ExportArtifactKind.TEMPORARY_OUTPUT,
@@ -118,6 +120,13 @@ def test_report_records_frozen_inputs_and_each_target(tmp_path: Path) -> None:
     )
     assert report.task_id == task.task_id
     assert report.task_state == "succeeded"
+    assert report.task_phases == (
+        "queued",
+        "preflight",
+        "preparing",
+        "running",
+        "succeeded",
+    )
     assert report.project_id == scenario.project.id
     assert report.project_name == "Export"
     assert report.project_dirty is True
@@ -146,6 +155,13 @@ def test_report_records_frozen_inputs_and_each_target(tmp_path: Path) -> None:
 
     payload = json.loads(encode_delivery_report(report))
     assert payload["version"] == report.report_version
+    assert payload["task"]["phases"] == [
+        "queued",
+        "preflight",
+        "preparing",
+        "running",
+        "succeeded",
+    ]
     assert payload["project"]["dirty"] is True
     assert payload["delivery"]["settings"]["captions"] == "none"
     assert payload["targets"][0]["cleanup_failures"] == [
@@ -184,6 +200,40 @@ def test_saved_report_survives_summary_clearing_and_is_strict(
     with pytest.raises(ValueError):
         write_delivery_report(Path("relative.json"), report)
     assert report_target_layout(report).base_name == "delivery"
+
+
+def test_saved_report_is_written_atomically_and_cleans_up_a_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task, _owner, _scenario = _terminal_task(tmp_path)
+    report = build_delivery_report(
+        task,
+        provider_id="libx264.reference",
+        profile_id="standard_h264_sdr_v2",
+    )
+    target = tmp_path / "reports" / "delivery-report.json"
+    write_delivery_report(target, report)
+    body = target.read_bytes()
+    assert sorted(item.name for item in target.parent.iterdir()) == [
+        target.name
+    ]
+
+    def _refuse_replace(source: object, destination: object) -> None:
+        raise OSError("replace refused")
+
+    monkeypatch.setattr(
+        "movix.export.delivery_report.os.replace",
+        _refuse_replace,
+    )
+    with pytest.raises(OSError):
+        write_delivery_report(target, report)
+    # The existing user-saved report stays byte-identical and the directory
+    # keeps no half-written temporary file.
+    assert target.read_bytes() == body
+    assert sorted(item.name for item in target.parent.iterdir()) == [
+        target.name
+    ]
 
 
 def test_report_keeps_an_honest_failed_open_result(tmp_path: Path) -> None:

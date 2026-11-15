@@ -67,6 +67,7 @@ from .delivery_report import (
     write_delivery_report,
 )
 from .delivery_tasks import (
+    DELIVERY_SUMMARY_DOCUMENT_UNREADABLE,
     DELIVERY_SUMMARY_LIMIT,
     DELIVERY_SUMMARY_MAX_AGE_MS,
     DeliverySummary,
@@ -212,6 +213,7 @@ __all__ = [
     "DELIVERY_CONTRACT_VERSION",
     "DELIVERY_PRESET_CODEC_VERSION",
     "DELIVERY_REPORT_VERSION",
+    "DELIVERY_SUMMARY_DOCUMENT_UNREADABLE",
     "DELIVERY_SUMMARY_LIMIT",
     "DELIVERY_SUMMARY_MAX_AGE_MS",
     "DELIVERY_SUMMARY_VERSION",
