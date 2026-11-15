@@ -1701,6 +1701,10 @@ Replace this exact file?
 <context>
     <name>_WorkspaceLayout</name>
     <message><source>Timeline zoom</source><translation>时间线缩放</translation></message>
+    <message>
+        <source>Not enough room to embed the assistant sidebar. It stays in the floating window; widen the workspace to embed it.</source>
+        <translation>空间不足，无法嵌入助手侧边栏。助手保持在浮窗中；请加宽工作区后再嵌入。</translation>
+    </message>
     <message><source>Timeline zoom: {scale}%</source><translation>时间线缩放：{scale}%</translation></message>
     <message><source>Handles</source><translation>转场余量</translation></message>
     <message><source>Inspect transition handles</source><translation>检查转场素材余量</translation></message>
@@ -6877,5 +6881,102 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <name>_TimecodeField</name>
     <message><source>Program position timecode</source><translation>节目位置时间码</translation></message>
     <message><source>Type HH:MM:SS:FF (or MM:SS:FF, SS:FF) and press Enter to move the Program position. Editing, selecting and moving the cursor never move it, and a rejected label keeps the current position.</source><translation>输入 HH:MM:SS:FF（或 MM:SS:FF、SS:FF）后按回车移动节目位置。编辑、选择或移动光标不会移动位置，被拒绝的文本会保留当前位置。</translation></message>
+</context>
+<context>
+    <name>_WorkspaceAssistantPanel</name>
+    <message>
+        <source>Movix Assistant</source>
+        <translation>Movix 助手</translation>
+    </message>
+    <message>
+        <source>Plan the edit in words.</source>
+        <translation>用文字规划这次剪辑。</translation>
+    </message>
+    <message>
+        <source>AI editing is not connected yet. Keep ideas and notes here; nothing is sent, and your Project stays untouched.</source>
+        <translation>AI 剪辑尚未接入。可以先在这里记录想法和笔记；不会发送任何内容，工程也保持不变。</translation>
+    </message>
+    <message>
+        <source>Writing ideas</source>
+        <translation>创作建议</translation>
+    </message>
+    <message>
+        <source>Highlight reel</source>
+        <translation>精彩集锦</translation>
+    </message>
+    <message>
+        <source>Turn these clips into a short highlight reel.</source>
+        <translation>把这些片段剪成一段简短精彩集锦。</translation>
+    </message>
+    <message>
+        <source>Opening hook</source>
+        <translation>开场钩子</translation>
+    </message>
+    <message>
+        <source>Suggest a tighter three-second opening hook.</source>
+        <translation>建议一个更紧凑的三秒开场钩子。</translation>
+    </message>
+    <message>
+        <source>Subtitle pass</source>
+        <translation>字幕梳理</translation>
+    </message>
+    <message>
+        <source>Describe the subtitles this sequence needs.</source>
+        <translation>描述这个序列需要的字幕。</translation>
+    </message>
+    <message>
+        <source>Describe the edit you want…</source>
+        <translation>描述你想要的剪辑效果…</translation>
+    </message>
+    <message>
+        <source>Assistant draft</source>
+        <translation>助手草稿</translation>
+    </message>
+    <message>
+        <source>AI editing is not connected, so Send stays disabled.</source>
+        <translation>AI 剪辑尚未接入，因此发送保持不可用。</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>发送</translation>
+    </message>
+    <message>
+        <source>AI editing is not connected in this build.</source>
+        <translation>当前版本尚未接入 AI 剪辑。</translation>
+    </message>
+    <message>
+        <source>Sidebar</source>
+        <translation>侧边栏</translation>
+    </message>
+    <message>
+        <source>Window</source>
+        <translation>浮窗</translation>
+    </message>
+    <message>
+        <source>Open in Sidebar</source>
+        <translation>在侧边栏打开</translation>
+    </message>
+    <message>
+        <source>Open in Window</source>
+        <translation>在独立窗口打开</translation>
+    </message>
+    <message>
+        <source>Collapse assistant</source>
+        <translation>收起助手</translation>
+    </message>
+</context>
+<context>
+    <name>_WorkspaceAssistantWindow</name>
+    <message>
+        <source>Movix Assistant</source>
+        <translation>Movix 助手</translation>
+    </message>
+</context>
+<context>
+    <name>_WorkspaceAssistantLauncher</name>
+    <message>
+        <source>Open the Movix assistant</source>
+        <translation>打开 Movix 助手</translation>
+    </message>
 </context>
 </TS>

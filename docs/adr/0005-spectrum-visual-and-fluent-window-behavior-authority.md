@@ -80,9 +80,9 @@ Project 持久化或 AI command。当前生产 consumer 恰为 Welcome New/Open�
 | Shared Chrome brand slot | 静态、非交互的 Movix mark/wordmark；当前为 16px mark | 当前生产 consumer；不使用 glow、shine、渐变背景胶囊或临时 Logo。 |
 | `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` | 真实主操作的受限五段渐变 | 当前生产 consumer；只使用既有 ramp 和固定 QSS 矩阵，不创建 generic primary selector。 |
 | `CommandId.EXPORT_START` | 真实主操作的受限五段渐变 | 当前生产 consumer；只使用既有 ramp 和固定 QSS 矩阵，不创建 generic primary selector。 |
-| Movix AI reserved shell | 静态身份、诚实不可用说明与 private 折叠控制 | 007B1 设计 Accepted；不是 AI drawer/chat、command 或交互 workflow。 |
-| 未来真实 AI workflow | 原位替换 reserved body | 仍是 FRONTIER；完成真实 Product/owner/command/Contract/实现后删除 reserved-only 路线。 |
-| AI drawer/chat | 不允许物化 | 不显示抽屉、聊天、在线点、快捷操作、typing、发送按钮或入口。 |
+| Movix AI reserved shell | 已由 2026-11-17 的助手按需呈现取代 | `AIE-REQ-198` 拥有当前用户结果（入口、浮窗、侧边栏、收起、草稿与禁用发送）；reserved shell 与 `36px` rail 路线已删除。 |
+| 未来真实 AI workflow | 在既有助手边界内接入真实执行 | 仍是 FRONTIER；完成真实 Product/owner/command/Contract/实现后才呈现执行状态，不恢复 reserved-only 路线。 |
+| AI 对话式执行 | 不允许物化 | 不显示消息历史、在线点、typing/生成中状态、provider 状态、AI command、任务、shortcut 或 `QAction`；草稿与写作建议只写草稿。 |
 | 通用控件 | 不允许 | 除 `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 两个精确例外外，其他菜单、Save、Export控制、transport、play、slider、tab selected 及 generic primary action 不使用渐变。 |
 | 专业状态区 | 不允许 | Monitor canvas、Timeline surface/grid、Clip、playhead、selection、linked cue、drag/trim、resource state 和 StatusBar 不使用该语义。 |
 

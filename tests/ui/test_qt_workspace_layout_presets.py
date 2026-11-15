@@ -19,10 +19,10 @@ from tests.ui.support.semantic import WorkspaceDriver
 from tests.ui.test_clip_compositing_editor_semantic import _project
 
 
-def _pane_sizes(layout: object) -> tuple[int, int, int, int]:
-    media = layout.workspace_splitter.sizes()[0]
+def _pane_sizes(layout: object) -> tuple[int, int, int]:
+    media = layout.workspace_splitter.sizes()[1]
     upper = layout.upper_splitter.sizes()
-    return (media, upper[0], upper[1], upper[2])
+    return (media, upper[0], upper[1])
 
 
 def _open(
@@ -87,10 +87,10 @@ def test_task_layout_menu_reorganizes_panes_without_touching_the_project(
         driver.process_events()
         assert layout.current_task_layout() == "color"
         assert window._task_layout_actions["color"].isChecked()
-        media, program, dock, ai = _pane_sizes(layout)
+        media, program, dock = _pane_sizes(layout)
         assert media < base[0]
         assert dock > base[2]
-        assert program > 0 and ai > 0
+        assert program > 0 and dock > 0
         after = session.observe()
         # Layout switching is a view operation: no Project, history, dirty,
         # revision, selection or playhead change.
@@ -153,7 +153,7 @@ def test_task_layout_is_persisted_for_later_tabs(
 def _panel_proportions(
     layout: object,
 ) -> tuple[float, float, float]:
-    media = layout.workspace_splitter.sizes()[0]
+    media = layout.workspace_splitter.sizes()[1]
     upper = layout.upper_splitter.sizes()
     available = media + sum(upper)
     root = layout.root_splitter.sizes()

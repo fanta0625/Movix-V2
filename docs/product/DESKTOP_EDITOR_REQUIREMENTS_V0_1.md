@@ -99,14 +99,14 @@ Product可观察结果；直接锚点为`WS-001`、`VIS-003`和`SET-001`：
 | Product锚点 | Accepted用户结果 |
 | --- | --- |
 | `WS-001` | 当前支持的桌面窗口宽度 `>=1024` logical px 中，Secondary Tool Dock 默认可见并继续承载 Settings/Inspector 与 Export；布局变化不改变 Project、dirty、history 或任务真相。 |
-| `VIS-003` | `1920`、`1280`和`1024` logical-px 档均保持 Settings 所在 Dock 可见；Program minimum `480`、Dock minimum `280`与 AI reserved shell rail `36` 可以在当前 `1024` 最小桌面窗口同时容纳。 |
+| `VIS-003` | `1920`、`1280` 与当前最小桌面窗口均保持 Settings 所在 Dock 可见；Program minimum `480`、Dock minimum `360` 与 Media minimum `196` 可以同时容纳。助手侧边栏按需呈现，只在空间允许时嵌入，否则以浮窗呈现（2026-11-17 取代原 AI reserved shell rail 规则）。 |
 | `SET-001` | 只有用户明确把 Dock 拖到折叠边界或使用既有 private 折叠控制，才形成 manual collapse 并按既有 application-private 偏好边界处理；窗口 resize、尺寸档变化和 Export 不写成手动折叠。 |
 
 本登记明确 `SUPERSEDE Secondary Tool Dock automatic collapse at 1280/1024 WITH visible-by-default
 Secondary Tool Dock at every currently supported desktop width >= 1024 logical px; manual collapse only`。
-Export 继续与 Program Settings 共享同一 Dock，不创建第二 Dock 或 owner；MEDIUM/COMPACT 的 AI
-reserved shell 仍可收为 `36px` rail，但不影响 Settings 常驻。手机或小于当前 `1024` logical px 的布局
-策略为`DEFERRED`。本登记只接受 Product 结果，不把 007D、007E 或完整 Workspace Redesign 写成完成。
+Export 继续与 Program Settings 共享同一 Dock，不创建第二 Dock 或 owner；助手侧边栏不属于
+Settings 常驻预算，空间不足时以浮窗呈现（2026-11-17 取代原 `36px` rail 规则）。手机或小于当前
+最小桌面窗口的布局策略为`DEFERRED`。本登记只接受 Product 结果，不把 007D、007E 或完整 Workspace Redesign 写成完成。
 
 `REPAIR-IMPL-DESKTOP-AI-SPLITTER-ADJACENT-BOUNDARY-007G2 = VERIFIED`（2026-08-26）只修复
 AI splitter 在相邻 Dock 边界上的当前 pointer 结果：有空间时保持 Program 几何不变、只移动相邻
@@ -128,8 +128,8 @@ Requirement、OPEN 决定、Product 场景或验收数量。
 | --- | --- | --- |
 | `NAV-003` | 主窗口清楚呈现 Project tabs、Program monitoring 与 Timeline 的工作区关系。 | 以全部当前真实区域的整屏构图为验收对象，可以重组其视觉比例、层级、排版和表现组件；参考稿左侧 Media/Effects/Transitions 区域及 Source Monitor 不在本批物化。 |
 | `WS-001` | Workspace 按任务组织，Settings/Export 继续由同一 Secondary Tool Dock 承载。 | 可以跨真实 Workspace 区域统一 surface hierarchy、标题、密度、间距、图标、分隔和视觉反馈；不创建第二 Dock、第二 layout owner 或新的工作流。 |
-| `VIS-002` | Light/Dark 下文字、控件、选择、离线与警告状态可读。 | 参考稿颜色映射到唯一 Theme owner；允许在该 owner 内增加或调整 private semantic tokens，但不复制 HTML 原始色值、不使用逐控件 raw color或建立第二套主题。静态 AI reserved shell 继续使用诚实不可用状态。 |
-| `VIS-003` | 当前支持的 `1024 x 680` 及更大桌面窗口保持主路径可用，次要内容可滚动。 | Program、Dock、AI rail、Timeline 与 splitter 的Accepted minimum仍是硬边界；边界以上的比例、留白和视觉构图可以调整。当前累计正式GUI范围已由`008G3 = VERIFIED`覆盖。 |
+| `VIS-002` | Light/Dark 下文字、控件、选择、离线与警告状态可读。 | 参考稿颜色映射到唯一 Theme owner；允许在该 owner 内增加或调整 private semantic tokens，但不复制 HTML 原始色值、不使用逐控件 raw color或建立第二套主题。助手入口、浮窗与侧边栏继续使用诚实不可用状态（发送禁用并说明 AI 尚未接入）。 |
+| `VIS-003` | 当前支持的最小桌面窗口及更大窗口保持主路径可用，次要内容可滚动。 | Program、Dock、Media、Timeline 与 splitter 的Accepted minimum仍是硬边界；助手侧边栏只在空间允许时嵌入；边界以上的比例、留白和视觉构图可以调整。当前累计正式GUI范围已由`008G3 = VERIFIED`覆盖。 |
 
 `[Movix][菜单]` Compact Menu 继续是当前菜单入口；本登记不恢复`QMenuBar`或 Main global
 toolbar。HTML 中的 AI 聊天、消息、输入、在线状态、快捷操作、未实现工具按钮和静态媒体内容

@@ -608,15 +608,12 @@ def test_workspace_layout_preference_codec_is_versioned_and_stable() -> None:
     )
 
     record = _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.3,
         dock_manual_collapsed=False,
         dock_last_visible_ratio=0.3,
-        ai_ratio=0.16,
-        ai_manual_collapsed=False,
-        ai_last_visible_ratio=0.16,
         media_ratio=0.2,
         task_layout="color",
     )
@@ -625,18 +622,16 @@ def test_workspace_layout_preference_codec_is_versioned_and_stable() -> None:
     assert serialized == (
         '{"root":{"last_visible_ratio":0.48,"ratio":0.48},'
         '"task_layout":"color",'
-        '"upper":{"ai":{"last_visible_ratio":0.16,'
-        '"manual_collapsed":false,"ratio":0.16},'
-        '"dock":{"last_visible_ratio":0.3,'
+        '"upper":{"dock":{"last_visible_ratio":0.3,'
         '"manual_collapsed":false,"ratio":0.3},'
-        '"media":{"ratio":0.2}},"version":4}'
+        '"media":{"ratio":0.2}},"version":5}'
     )
     decoded = _WorkspaceLayoutPreferencesCodec.decode(serialized)
     assert decoded == record
     assert _WorkspaceLayoutPreferencesCodec.encode(decoded) == serialized
 
 
-def test_workspace_layout_preference_codec_migrates_v2_without_write() -> None:
+def test_workspace_layout_preference_codec_rejects_retired_v2_without_write() -> None:
     from PySide6.QtCore import QSettings
     from movix.ui.qt._workspace_layout_preferences import (
         _SETTINGS_KEY,
@@ -675,24 +670,38 @@ def test_workspace_layout_preference_codec_migrates_v2_without_write() -> None:
 
     settings = _MemorySettings()
     adapter = _WorkspaceLayoutPreferences(_settings=settings)
-    migrated = adapter.read()
-    assert migrated is not None
-    assert migrated.version == 4
-    assert migrated.media_ratio == 0.28
+    # v2 is retired: it is not a migration input, the caller uses the safe
+    # default, and reading never rewrites or clears the stored value.
+    assert adapter.read() is None
     assert settings.write_calls == []
     assert settings.values[_SETTINGS_KEY] == v2
 
-    assert adapter.write(migrated)
+    # A legal layout operation writes only the one current v5 shape.
+    from movix.ui.qt._workspace_layout_preferences import (
+        _WorkspaceLayoutPreferenceRecord,
+    )
+
+    current = _WorkspaceLayoutPreferenceRecord(
+        version=5,
+        root_ratio=0.48,
+        root_last_visible_ratio=0.48,
+        dock_ratio=0.3,
+        dock_manual_collapsed=False,
+        dock_last_visible_ratio=0.3,
+        media_ratio=0.28,
+        task_layout="edit",
+    )
+    assert adapter.write(current)
     assert len(settings.write_calls) == 1
     written = settings.write_calls[0][1]
     assert isinstance(written, str)
     import json
 
     payload = json.loads(written)
-    assert payload["version"] == 4
+    assert payload["version"] == 5
     assert payload["task_layout"] == "edit"
-    assert set(payload["upper"]) == {"ai", "dock", "media"}
-    assert _WorkspaceLayoutPreferencesCodec.decode(written) == migrated
+    assert set(payload["upper"]) == {"dock", "media"}
+    assert _WorkspaceLayoutPreferencesCodec.decode(written) == current
 
 
 @pytest.mark.parametrize(
@@ -805,15 +814,12 @@ def test_workspace_layout_preferences_use_movix_ini_identity(
     )
     adapter = _WorkspaceLayoutPreferences()
     record = _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.44,
         root_last_visible_ratio=0.44,
         dock_ratio=0.34,
         dock_manual_collapsed=True,
         dock_last_visible_ratio=0.34,
-        ai_ratio=0.16,
-        ai_manual_collapsed=True,
-        ai_last_visible_ratio=0.16,
         media_ratio=0.2,
     )
 
@@ -864,15 +870,12 @@ def test_workspace_layout_preferences_failures_are_safe() -> None:
             return QSettings.Status.NoError
 
     record = _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.3,
         dock_manual_collapsed=False,
         dock_last_visible_ratio=0.3,
-        ai_ratio=0.16,
-        ai_manual_collapsed=False,
-        ai_last_visible_ratio=0.16,
         media_ratio=0.2,
     )
     settings = _FailingSettings()
@@ -882,15 +885,12 @@ def test_workspace_layout_preferences_failures_are_safe() -> None:
     assert adapter.write(record)
     settings.fail_next_sync = True
     changed = _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.4,
         root_last_visible_ratio=0.4,
         dock_ratio=0.35,
         dock_manual_collapsed=True,
         dock_last_visible_ratio=0.35,
-        ai_ratio=0.18,
-        ai_manual_collapsed=True,
-        ai_last_visible_ratio=0.18,
         media_ratio=0.22,
     )
     assert not adapter.write(changed)

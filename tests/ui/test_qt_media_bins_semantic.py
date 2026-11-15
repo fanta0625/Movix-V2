@@ -887,8 +887,12 @@ def test_narrow_panel_stacks_the_tree_and_keeps_navigation_usable(
         media.select_bin_scope_key("all")
         runtime = window._current_runtime()
         assert media.root._bin_tree_stacked is False
-        handle = runtime.workspace_layout.workspace_splitter.handle(1)
+        # The assistant column owns handle 1 and is collapsed by default, so
+        # the visible Media/Main boundary is the handle at index 2.
+        splitter = runtime.workspace_layout.workspace_splitter
+        handle = splitter.handle(runtime.workspace_layout._MAIN_PANE_INDEX)
         assert isinstance(handle, QSplitterHandle)
+        assert handle.isVisible()
         start = window.mapFromGlobal(
             handle.mapToGlobal(handle.rect().center())
         )

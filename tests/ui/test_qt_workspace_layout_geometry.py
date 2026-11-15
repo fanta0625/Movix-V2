@@ -116,14 +116,17 @@ def test_workspace_layout_contains_controls_at_pane_limits(
         check()
         back = driver.find_child(QToolButton, "movix-export-back-button")
         driver._click_widget(back, description="return from Export")
-        drag(layout.workspace_splitter.handle(1), QPoint(-1000, 0))
+        # Handle 1 belongs to the collapsed assistant column; the visible
+        # Media/Main boundary is handle 2.
+        media_handle = layout.workspace_splitter.handle(layout._MAIN_PANE_INDEX)
+        drag(media_handle, QPoint(-1000, 0))
         drag(layout.root_splitter.handle(1), QPoint(0, -1000))
         if driver.active_monitor_segment() != "both":
             driver.switch_monitor_segment("program")
             check()
             driver.switch_monitor_segment("source")
         drag(layout.root_splitter.handle(1), QPoint(0, 300))
-        drag(layout.workspace_splitter.handle(1), QPoint(160, 0))
+        drag(media_handle, QPoint(160, 0))
         window.resize(1920, 1080)
         check()
         assert session_owner.observe().state == initial_state

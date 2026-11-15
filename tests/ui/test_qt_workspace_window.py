@@ -119,8 +119,6 @@ def _drag_splitter_handle_at(
 
 
 def _drag_dock_to_width(layout: _WorkspaceLayout, width: int) -> None:
-    if not layout.is_ai_collapsed:
-        layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
     current_width = layout._layout_sizes()[layout._DOCK_INDEX]
     delta = current_width - width
@@ -132,14 +130,15 @@ def _drag_dock_to_width(layout: _WorkspaceLayout, width: int) -> None:
 def _drag_media_to_width(layout: _WorkspaceLayout, width: int) -> None:
     splitter = layout.workspace_splitter
     current_width = layout._layout_sizes()[layout._MEDIA_INDEX]
+    _drag_splitter_handle_at(splitter, 2, width - current_width)
+
+
+def _drag_assistant_to_width(layout: _WorkspaceLayout, width: int) -> None:
+    """Drag the assistant column boundary to one absolute width."""
+
+    splitter = layout.workspace_splitter
+    current_width = layout.assistant.width()
     _drag_splitter_handle_at(splitter, 1, width - current_width)
-
-
-def _drag_ai_to_width(layout: _WorkspaceLayout, width: int) -> None:
-    splitter = layout.upper_splitter
-    current_width = layout._layout_sizes()[layout._AI_INDEX]
-    delta = current_width - width
-    _drag_splitter_handle_at(splitter, 2, delta)
 
 
 def _run_splitter_drag(
@@ -197,68 +196,6 @@ def _run_splitter_drag(
     )
     _app().processEvents()
     return live_sizes, current()
-
-
-def _upper_ai_geometry_snapshot(
-    layout: _WorkspaceLayout,
-) -> tuple[tuple[int, ...], int, int, int, int, int]:
-    from PySide6.QtCore import QPoint
-
-    upper = layout.upper_splitter
-    settings_origin = layout.secondary_dock.mapTo(upper, QPoint(0, 0))
-    ai_handle_origin = upper.handle(2).mapTo(upper, QPoint(0, 0))
-    settings_left = settings_origin.x()
-    settings_width = layout.secondary_dock.width()
-    return (
-        tuple(layout._layout_sizes()),
-        layout.program_panel.width(),
-        settings_left,
-        settings_width,
-        settings_left + settings_width,
-        ai_handle_origin.x(),
-    )
-
-
-def _run_ai_drag_with_geometry(
-    layout: _WorkspaceLayout,
-    move_deltas: tuple[int, ...],
-    release_delta: int,
-) -> tuple[
-    list[tuple[tuple[int, ...], int, int, int, int, int]],
-    tuple[tuple[int, ...], int, int, int, int, int],
-]:
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
-
-    splitter = layout.upper_splitter
-    handle = splitter.handle(2)
-    start = QPoint(1, handle.height() // 2)
-    global_start = handle.mapToGlobal(start)
-
-    def point_for_delta(delta: int) -> QPoint:
-        target = global_start + QPoint(delta, 0)
-        return splitter.mapFromGlobal(target)
-
-    QTest.mousePress(
-        handle,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        start,
-    )
-    _app().processEvents()
-    live_geometry = []
-    for delta in move_deltas:
-        QTest.mouseMove(splitter, point_for_delta(delta), 20)
-        _app().processEvents()
-        live_geometry.append(_upper_ai_geometry_snapshot(layout))
-    QTest.mouseRelease(
-        splitter,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        point_for_delta(release_delta),
-    )
-    _app().processEvents()
-    return live_geometry, _upper_ai_geometry_snapshot(layout)
 
 
 @pytest.mark.parametrize("width", [1280, 1920])
@@ -322,17 +259,11 @@ def _workspace_splitter_case(
     if splitter_kind == "root":
         return layout.root_splitter, 1, 40
     if splitter_kind == "media":
-        return layout.workspace_splitter, 1, 40
+        return layout.workspace_splitter, 2, 40
     if splitter_kind == "dock":
-        if not layout.is_ai_collapsed:
-            layout._collapse_ai(automatic=False, temporary=True)
         if layout.is_dock_collapsed:
             layout.expand_dock()
         return layout.upper_splitter, 1, 40
-    if splitter_kind == "ai":
-        if layout.is_ai_collapsed:
-            layout._expand_ai(temporary=True)
-        return layout.upper_splitter, 2, 20
     raise AssertionError(f"unknown splitter kind: {splitter_kind}")
 
 
@@ -646,12 +577,12 @@ def _linked_move_intersection_project(path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("width", "height", "upper_ratio", "ai_collapsed"),
+    ("width", "height", "upper_ratio"),
     (
-        (1_920, 1_080, 0.56, False),
-        (1_280, 720, 0.48, True),
-        (1_200, 820, 0.55, True),
-        (1_024, 680, 0.48, True),
+        (1_920, 1_080, 0.56),
+        (1_280, 720, 0.48),
+        (1_200, 820, 0.55),
+        (1_024, 680, 0.48),
     ),
 )
 def test_workspace_splitter_topology_defaults_and_visibility(
@@ -659,7 +590,6 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     width: int,
     height: int,
     upper_ratio: float,
-    ai_collapsed: bool,
 ) -> None:
     app = _app()
     from PySide6.QtCore import QSize, Qt
@@ -684,17 +614,17 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert column.orientation() is Qt.Orientation.Horizontal
     assert root.orientation() is Qt.Orientation.Vertical
     assert upper.orientation() is Qt.Orientation.Horizontal
-    assert column.count() == 2
-    assert column.widget(0) is layout.media_reserved_shell
-    assert column.widget(1) is root
+    assert column.count() == 3
+    assert column.widget(0) is layout.assistant
+    assert column.widget(1) is layout.media_reserved_shell
+    assert column.widget(2) is root
     assert root.parent() is column
     assert root.count() == 2
     assert root.widget(0) is upper
     assert root.widget(1) is layout.timeline_panel
-    assert upper.count() == 3
+    assert upper.count() == 2
     assert upper.widget(0) is layout.program_panel
     assert upper.widget(1) is layout.secondary_dock
-    assert upper.widget(2) is layout.ai_reserved_shell
     assert layout.media_title.text() == "Media"
     assert layout.media_title.parent() is layout.media_reserved_shell
     assert layout.media_body.parent() is layout.library.stack
@@ -802,17 +732,10 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.dock_title.parent() is layout.secondary_dock
     assert layout.program_title.height() == 24
     assert layout.dock_title.height() == 24
-    assert layout.ai_title.height() == 24
     assert upper.handleWidth() == 8
     assert column.handleWidth() == 8
-    assert layout.ai_reserved_shell.objectName() == "movix-ai-reserved-shell"
-    assert layout.ai_title.objectName() == "movix-ai-reserved-title"
-    assert layout.ai_title.text() == "Movix AI"
-    assert layout.ai_unavailable.objectName() == (
-        "movix-ai-reserved-unavailable"
-    )
-    assert "unavailable" in layout.ai_unavailable.text().lower()
-    assert layout.ai_toggle.objectName() == "movix-ai-reserved-toggle"
+    assert layout.assistant.objectName() == "movix-assistant-sidebar"
+    assert not layout.assistant.isVisible()
     assert layout.program_panel.layout().itemAt(0).widget() is (
         layout._monitor_segmented_control
     )
@@ -845,18 +768,16 @@ def test_workspace_splitter_topology_defaults_and_visibility(
 
     assert not root.isCollapsible(0)
     assert not root.isCollapsible(1)
-    assert not column.isCollapsible(0)
+    assert column.isCollapsible(0)
     assert not column.isCollapsible(1)
+    assert not column.isCollapsible(2)
     assert not upper.isCollapsible(0)
     assert upper.isCollapsible(1)
-    assert not upper.isCollapsible(2)
     assert upper.minimumHeight() >= 220
     assert root.minimumHeight() >= 520
     assert runtime.preview_panel.minimumWidth() >= 480
     assert runtime.timeline.minimumHeight() >= 300
     assert layout.media_reserved_shell.minimumWidth() == 196
-    assert layout.ai_reserved_shell.minimumWidth() == 36
-    assert layout.ai_reserved_shell.maximumWidth() == 320
 
     assert root_sizes[0] >= 220
     assert root_sizes[1] >= 300
@@ -864,13 +785,8 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert upper_sizes[0] >= 196
     assert upper_sizes[1] >= 480
     assert not layout.is_dock_collapsed
-    assert upper_sizes[2] >= 280
-    if ai_collapsed:
-        assert layout.is_ai_collapsed
-        assert upper_sizes[3] == 36
-    else:
-        assert not layout.is_ai_collapsed
-        assert 280 <= upper_sizes[3] <= 320
+    assert upper_sizes[2] >= 360
+    assert layout.assistant_presentation() == "hidden"
 
     assert window.tab_widget.isVisible()
     assert window.statusBar().isVisible()
@@ -890,8 +806,8 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.timeline_title.isVisible()
     assert runtime.preview_panel.isVisible()
     assert runtime.timeline.isVisible()
-    assert layout.ai_reserved_shell.isVisible()
-    assert layout.ai_toggle.isVisible()
+    assert layout.assistant_launcher_widget().isVisible()
+    assert layout.assistant_launcher_widget().isEnabled()
     _dispose_window(window, app)
 
 
@@ -944,7 +860,10 @@ def test_workspace_activity_rail_switches_real_sections(tmp_path: Path) -> None:
     try:
         layout = window._current_runtime().workspace_layout
         assert layout.workspace_rail.objectName() == "movix-workspace-rail"
-        assert layout.workspace_splitter.widget(0) is layout.media_reserved_shell
+        assert (
+            layout.workspace_splitter.widget(1)
+            is layout.media_reserved_shell
+        )
         assert layout.library.stack.widget(0) is layout.media_body
         for section in ("media", "audio", "text", "captions", "transitions",
                         "effects", "color"):
@@ -1039,11 +958,10 @@ def test_media_splitter_pressure_switches_monitors_instead_of_clipping(
     # Widen Media until the Program pane can no longer host both monitors.
     media_width = layout._layout_sizes()[layout._MEDIA_INDEX]
     dock_width = layout._layout_sizes()[layout._DOCK_INDEX]
-    ai_width = layout._layout_sizes()[layout._AI_INDEX]
     available = layout._available_upper_width()
     _drag_media_to_width(
         layout,
-        available - (required - 40) - dock_width - ai_width,
+        available - (required - 40) - dock_width,
     )
     app.processEvents()
     assert layout._layout_sizes()[layout._PROGRAM_INDEX] < required
@@ -1104,7 +1022,7 @@ def test_monitor_layout_changes_never_touch_project_or_history(
     _dispose_window(window, app)
 
 
-def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
+def test_workspace_visual_shell_renders_media_program_and_dock_token_bands(
     tmp_path: Path,
 ) -> None:
     app = _app()
@@ -1144,7 +1062,6 @@ def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
     assert panel in colors(layout.media_body)
     assert divider in colors(layout.media_title)
     assert panel in colors(layout.dock_title)
-    assert panel in colors(layout.ai_reserved_shell)
     assert panel in colors(layout.program_title)
     assert divider in colors(layout.dock_title)
     assert layout.program_title.height() == 24
@@ -1153,216 +1070,10 @@ def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
     _dispose_window(window, app)
 
 
-def test_workspace_default_first_ai_toggle_consumes_pending_layout_refresh(
-    tmp_path: Path,
-) -> None:
-    app = _app()
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    window.resize(1_440, 820)
-    assert window.size().width() == 1_440
-    assert window.size().height() == 820
-    _new_named_project(
-        window,
-        tmp_path / "default-first-ai-toggle.movix",
-        "Default AI",
-    )
-    window.show()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-
-    sizes = layout._layout_sizes()
-    assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
-    assert sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
-    assert sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-    assert layout._AI_EXPANDED_MINIMUM_WIDTH <= sizes[3] <= (
-        layout._AI_EXPANDED_MAXIMUM_WIDTH
-    )
-    assert not layout.is_ai_collapsed
-    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
-    assert runtime.program_settings_panel.isVisible()
-    _dispose_window(window, app)
-
-
-@pytest.mark.parametrize(
-    "current_dock_width",
-    (
-        pytest.param(0, id="preference-wide"),
-        pytest.param(520, id="current-wide"),
-    ),
-)
-def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    current_dock_width: int,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt._workspace_layout_preferences import (
-        _WorkspaceLayoutPreferenceRecord,
-    )
-
-    preference = _WorkspaceLayoutPreferenceRecord(
-        version=4,
-        root_ratio=0.40,
-        root_last_visible_ratio=0.40,
-        dock_ratio=0.40,
-        dock_manual_collapsed=False,
-        dock_last_visible_ratio=0.40,
-        ai_ratio=0.25,
-        ai_manual_collapsed=True,
-        ai_last_visible_ratio=0.25,
-        media_ratio=0.20,
-    )
-    assert _workspace_layout_preferences_scope.write(preference)
-
-    app = _app()
-    window = WorkspaceWindow()
-    window.resize(1_440, 820)
-    _new_named_project(
-        window,
-        tmp_path / "ai-dock-reprojection.movix",
-        "AI Dock Reprojection",
-    )
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    available = layout._available_upper_width()
-    expected_restore_width = (
-        round(available * preference.dock_last_visible_ratio)
-        if current_dock_width < layout._DOCK_MINIMUM_WIDTH
-        else current_dock_width
-    )
-
-    media_width = layout._media_width_for_panes(
-        available,
-        dock_width=current_dock_width,
-        ai_width=layout._AI_RAIL_WIDTH,
-    )
-    assert media_width is not None
-    layout._set_layout_sizes(
-        [
-            media_width,
-            available
-            - media_width
-            - current_dock_width
-            - layout._AI_RAIL_WIDTH,
-            current_dock_width,
-            layout._AI_RAIL_WIDTH,
-        ],
-    )
-    if current_dock_width == 0:
-        expected_restore_width = round(
-            layout._available_upper_width()
-            * preference.dock_last_visible_ratio
-        )
-    assert not layout._manual_dock_collapsed
-    assert _workspace_layout_preferences_scope.read() == preference
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-    expanded_sizes = tuple(layout._layout_sizes())
-    assert expanded_sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
-    assert expanded_sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
-    assert expanded_sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-    assert expanded_sizes[2] < expected_restore_width
-    assert layout._AI_EXPANDED_MINIMUM_WIDTH <= expanded_sizes[3] <= (
-        layout._AI_EXPANDED_MAXIMUM_WIDTH
-    )
-    expanded_preference = _workspace_layout_preferences_scope.read()
-    assert expanded_preference is not None
-    assert expanded_preference.dock_ratio == preference.dock_ratio
-    assert expanded_preference.dock_last_visible_ratio == (
-        preference.dock_last_visible_ratio
-    )
-    assert not expanded_preference.dock_manual_collapsed
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-    collapsed_sizes = tuple(layout._layout_sizes())
-    assert collapsed_sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
-    assert collapsed_sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
-    assert collapsed_sizes[2] == expected_restore_width
-    assert collapsed_sizes[3] == layout._AI_RAIL_WIDTH
-    assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
-    collapsed_preference = _workspace_layout_preferences_scope.read()
-    assert collapsed_preference is not None
-    assert collapsed_preference.dock_ratio == preference.dock_ratio
-    assert collapsed_preference.dock_last_visible_ratio == (
-        preference.dock_last_visible_ratio
-    )
-    assert not collapsed_preference.dock_manual_collapsed
-    _dispose_window(window, app)
-
-
-def test_workspace_1024_ai_toggle_keeps_settings_and_rail(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-) -> None:
-    app = _app()
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    window.resize(1_024, 680)
-    _new_named_project(
-        window,
-        tmp_path / "ai-rail-1024.movix",
-        "AI Rail",
-    )
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    before_preferences = _workspace_layout_preferences_scope.read()
-    tab = window.workspace.observe().tabs[0]
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-
-    sizes = layout._layout_sizes()
-    assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
-    assert sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
-    assert sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-    assert sizes[3] == layout._AI_RAIL_WIDTH
-    assert layout.is_ai_collapsed
-    assert not layout.is_dock_collapsed
-    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
-    assert runtime.program_settings_panel.isVisible()
-    assert _workspace_layout_preferences_scope.read() == before_preferences
-    after = session.observe()
-    assert create_project_semantic_snapshot(after.project) == (
-        create_project_semantic_snapshot(before.project)
-    )
-    assert after.editing.history == before.editing.history
-    assert after.state.project_revision == before.state.project_revision
-    assert after.state.is_dirty is before.state.is_dirty
-    _dispose_window(window, app)
-
-
 @pytest.mark.parametrize("dock_expanded", (False, True))
-@pytest.mark.parametrize("ai_expanded", (False, True))
 def test_upper_panels_share_one_resize_boundary(
-    tmp_path: Path, dock_expanded: bool, ai_expanded: bool,
+    tmp_path: Path, dock_expanded: bool,
 ) -> None:
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
     from movix.ui.qt import WorkspaceWindow
 
     app = _app()
@@ -1374,34 +1085,23 @@ def test_upper_panels_share_one_resize_boundary(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    if layout.is_ai_collapsed == ai_expanded:
-        QTest.mouseClick(layout.ai_toggle, Qt.MouseButton.LeftButton)
-        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
     if dock_expanded:
         layout.expand_dock()
     else:
         layout.collapse_dock()
     app.processEvents()
-    expected_index = 1 if dock_expanded and not ai_expanded else 2
     for width in (1_920, 1_800, 1_920):
         window.resize(width, 1_080)
         app.processEvents()
-        handles = [layout.upper_splitter.handle(i) for i in (1, 2)]
-        assert sum(handle.width() for handle in handles) == (
-            layout._SPLITTER_HANDLE_WIDTH
-        )
-        for index, handle in enumerate(handles, start=1):
-            assert handle.isEnabled() == (index == expected_index)
-            if index != expected_index:
-                assert handle.width() == 0
-        assert layout.is_ai_collapsed != ai_expanded
+        handle = layout.upper_splitter.handle(1)
+        assert handle.isEnabled()
+        assert handle.width() == layout._SPLITTER_HANDLE_WIDTH
         assert layout.is_dock_collapsed != dock_expanded
-    if not dock_expanded and not ai_expanded:
-        _drag_splitter_handle_at(layout.upper_splitter, 2, -300)
-        assert not layout.is_ai_collapsed
-        assert sum(
-            layout.upper_splitter.handle(i).width() for i in (1, 2)
-        ) == layout._SPLITTER_HANDLE_WIDTH
+    if not dock_expanded:
+        # A collapsed Dock keeps its boundary reachable, so a real drag still
+        # reopens the same Secondary Dock pane.
+        _drag_splitter_handle_at(layout.upper_splitter, 1, -300)
+        assert not layout.is_dock_collapsed
     _dispose_window(window, app)
 
 
@@ -1425,7 +1125,6 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    layout._collapse_ai(automatic=False, temporary=True)
     root_handle = layout.root_splitter.handle(1)
     upper_handle = layout.upper_splitter.handle(1)
     root_geometry = root_handle.geometry()
@@ -1459,14 +1158,16 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     layout.collapse_dock()
     app.processEvents()
     assert layout.is_dock_collapsed
-    assert upper_handle.width() == 0
+    # The collapsed Dock keeps its one drag boundary, so the pane can always
+    # be reopened by the pointer instead of only by a menu command.
+    assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
     layout.expand_dock()
     assert not layout.is_dock_collapsed
     assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
     _dispose_window(window, app)
 
 
-@pytest.mark.parametrize("splitter_kind", ["root", "media", "dock", "ai"])
+@pytest.mark.parametrize("splitter_kind", ["root", "media", "dock"])
 @pytest.mark.parametrize("cancel", [False, True])
 @pytest.mark.parametrize("release_outside", [False, True])
 def test_splitter_window_events_restore_hover_after_drag(
@@ -1540,389 +1241,6 @@ def test_splitter_window_events_restore_hover_after_drag(
     _dispose_window(window, app)
 
 
-def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtWidgets import (
-        QComboBox,
-        QLineEdit,
-        QListWidget,
-        QPushButton,
-        QTextEdit,
-    )
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / "ai-toggle.movix", "AI Toggle")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    shell = layout.ai_reserved_shell
-
-    assert shell.findChildren(QLineEdit) == []
-    assert shell.findChildren(QTextEdit) == []
-    assert shell.findChildren(QListWidget) == []
-    assert shell.findChildren(QComboBox) == []
-    assert shell.findChildren(QPushButton) == []
-    assert shell.findChildren(type(layout.ai_toggle)) == [layout.ai_toggle]
-    assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
-    assert layout.ai_toggle.text() == ""
-    assert layout.ai_title.isVisible()
-    assert layout.ai_unavailable.isVisible()
-    assert _workspace_layout_preferences_scope.read() is None
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-    collapsed = _workspace_layout_preferences_scope.read()
-    assert collapsed is not None
-    assert collapsed.ai_manual_collapsed
-    assert layout.is_ai_collapsed
-    assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
-    assert layout.ai_toggle.arrowType() is Qt.ArrowType.LeftArrow
-    assert layout.ai_toggle.isVisible()
-    assert not layout.ai_title.isVisible()
-    assert not layout.ai_unavailable.isVisible()
-    assert layout.ai_toggle.width() <= layout.ai_reserved_shell.width()
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-    expanded = _workspace_layout_preferences_scope.read()
-    assert expanded is not None
-    assert not expanded.ai_manual_collapsed
-    assert not layout.is_ai_collapsed
-    assert 280 <= layout._layout_sizes()[3] <= 320
-    assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
-    assert layout.ai_title.isVisible()
-    assert layout.ai_unavailable.isVisible()
-    _dispose_window(window, app)
-
-
-def test_ai_toggle_motion_commits_once_for_each_completed_round_trip(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QAbstractAnimation, Qt
-    from movix.ui.qt import WorkspaceWindow
-    import movix.ui.qt._workspace_layout as workspace_layout_module
-
-    monkeypatch.setattr(
-        workspace_layout_module,
-        "QApplication",
-        SimpleNamespace(
-            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
-        ),
-    )
-    writes: list[object] = []
-    write = _workspace_layout_preferences_scope.write
-
-    def record_write(record) -> bool:
-        writes.append(record)
-        return write(record)
-
-    monkeypatch.setattr(
-        _workspace_layout_preferences_scope,
-        "write",
-        record_write,
-    )
-
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / "ai-motion-round-trips.movix", "AI")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-
-    for completed_round_trips, expected_collapsed in enumerate(
-        (True, False, True, False),
-        1,
-    ):
-        start_width = layout._layout_sizes()[3]
-        layout.ai_toggle.click()
-        app.processEvents()
-        assert layout._ai_geometry_animation.duration() == (
-            layout._AI_MOTION_DURATION_MS
-        )
-        assert (
-            layout._ai_geometry_animation.state()
-            is QAbstractAnimation.State.Running
-        )
-        assert layout._layout_sizes()[3] == start_width
-        assert len(writes) == completed_round_trips - 1
-        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 40)
-        assert layout._ai_geometry_animation.state() is (
-            QAbstractAnimation.State.Stopped
-        )
-        assert layout.is_ai_collapsed is expected_collapsed
-        assert layout.ai_title.isVisible() is not expected_collapsed
-        assert layout.ai_unavailable.isVisible() is not expected_collapsed
-        assert len(writes) == completed_round_trips
-
-    assert len(writes) == 4
-    assert [record.ai_manual_collapsed for record in writes] == [
-        True,
-        False,
-        True,
-        False,
-    ]
-    _dispose_window(window, app)
-
-
-def test_ai_toggle_cancellation_restores_confirmed_geometry_without_write(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QAbstractAnimation, Qt
-    from PySide6.QtTest import QTest
-    from movix.ui.qt import WorkspaceWindow
-    import movix.ui.qt._workspace_layout as workspace_layout_module
-
-    monkeypatch.setattr(
-        workspace_layout_module,
-        "QApplication",
-        SimpleNamespace(
-            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
-        ),
-    )
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / "ai-motion-cancel.movix", "AI")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    confirmed = tuple(layout._layout_sizes())
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    assert layout._ai_geometry_animation.state() is (
-        QAbstractAnimation.State.Running
-    )
-    QTest.qWait(45)
-    app.processEvents()
-    assert layout._ai_geometry_active
-    layout.ai_toggle.click()
-    app.processEvents()
-    assert layout._ai_geometry_animation.state() is (
-        QAbstractAnimation.State.Stopped
-    )
-    assert not layout._ai_geometry_active
-    assert tuple(layout._layout_sizes()) == confirmed
-    assert _workspace_layout_preferences_scope.read() is None
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    QTest.qWait(45)
-    app.processEvents()
-    assert layout._ai_geometry_active
-    handle = layout.upper_splitter.handle(2)
-    point = handle.rect().center()
-    press_global = handle.mapToGlobal(point)
-    QTest.mousePress(
-        handle,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        point,
-    )
-    app.processEvents()
-    assert not layout._ai_geometry_active
-    assert tuple(layout._layout_sizes()) == confirmed
-    QTest.mouseRelease(
-        handle,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-        handle.mapFromGlobal(press_global),
-    )
-    app.processEvents()
-    assert _workspace_layout_preferences_scope.read() is None
-    _dispose_window(window, app)
-
-
-@pytest.mark.parametrize(
-    "cancel_kind",
-    ("export", "close", "destroy"),
-)
-def test_ai_toggle_cancellation_boundaries_do_not_commit(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    monkeypatch: pytest.MonkeyPatch,
-    cancel_kind: str,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QAbstractAnimation, Qt
-    from PySide6.QtTest import QTest
-    from movix.ui.qt import WorkspaceWindow
-    import movix.ui.qt._workspace_layout as workspace_layout_module
-
-    monkeypatch.setattr(
-        workspace_layout_module,
-        "QApplication",
-        SimpleNamespace(
-            isEffectEnabled=lambda effect: effect is Qt.UIEffect.UI_General
-        ),
-    )
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / f"ai-{cancel_kind}.movix", "AI")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    layout.ai_toggle.click()
-    app.processEvents()
-    QTest.qWait(45)
-    app.processEvents()
-    assert layout._ai_geometry_animation.state() is (
-        QAbstractAnimation.State.Running
-    )
-
-    if cancel_kind == "export":
-        assert window._open_export_panel() is not None
-        app.processEvents()
-    elif cancel_kind == "close":
-        window._stop_workspace_layout_motion()
-    else:
-        _dispose_window(window, app)
-
-    assert _workspace_layout_preferences_scope.read() is None
-    if cancel_kind != "destroy":
-        assert layout._ai_geometry_animation.state() is (
-            QAbstractAnimation.State.Stopped
-        )
-        assert not layout._ai_geometry_active
-        _dispose_window(window, app)
-
-
-def test_ai_toggle_reduced_motion_completes_immediately_once(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = _app()
-    from PySide6.QtCore import QAbstractAnimation
-    from movix.ui.qt import WorkspaceWindow
-    import movix.ui.qt._workspace_layout as workspace_layout_module
-
-    monkeypatch.setattr(
-        workspace_layout_module,
-        "QApplication",
-        SimpleNamespace(isEffectEnabled=lambda _effect: False),
-    )
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / "ai-reduced-motion.movix", "AI")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-
-    layout.ai_toggle.click()
-    app.processEvents()
-    assert layout._ai_geometry_animation.duration() == 0
-    assert layout._ai_geometry_animation.state() is (
-        QAbstractAnimation.State.Stopped
-    )
-    assert not layout._ai_geometry_active
-    assert layout.is_ai_collapsed
-    saved = _workspace_layout_preferences_scope.read()
-    assert saved is not None
-    assert saved.ai_manual_collapsed
-    _dispose_window(window, app)
-
-
-def test_ai_splitter_release_commits_but_set_sizes_and_resize_do_not(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-) -> None:
-    app = _app()
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / "ai-drag.movix", "AI Drag")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-
-    _drag_ai_to_width(layout, 320)
-    saved = _workspace_layout_preferences_scope.read()
-    assert saved is not None
-    sizes = layout._layout_sizes()
-    assert not saved.ai_manual_collapsed
-    assert 280 <= sizes[3] <= 320
-    assert saved.ai_ratio == pytest.approx(
-        sizes[3] / sum(sizes),
-        abs=1e-6,
-    )
-
-    layout._set_layout_sizes([sizes[0], sizes[1], sizes[2], 36])
-    app.processEvents()
-    assert _workspace_layout_preferences_scope.read() == saved
-
-    window.resize(1_024, 680)
-    app.processEvents()
-    assert layout.is_ai_collapsed
-    assert _workspace_layout_preferences_scope.read() == saved
-    window.resize(1_920, 1_080)
-    app.processEvents()
-    assert not layout.is_ai_collapsed
-    assert _workspace_layout_preferences_scope.read() == saved
-    _dispose_window(window, app)
-
-
-def test_export_temporarily_forces_ai_rail_and_restores_without_write(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-) -> None:
-    app = _app()
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(window, tmp_path / "ai-export.movix", "AI Export")
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    _drag_ai_to_width(layout, 288)
-    saved = _workspace_layout_preferences_scope.read()
-    assert saved is not None
-    assert not layout.is_ai_collapsed
-
-    assert window._open_export_panel() is not None
-    app.processEvents()
-    assert layout.panel_stack.currentWidget() is runtime.export_panel
-    assert layout.is_ai_collapsed
-    assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
-    assert _workspace_layout_preferences_scope.read() == saved
-
-    window._actions["export"].trigger()
-    app.processEvents()
-    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
-    assert not layout.is_ai_collapsed
-    assert _workspace_layout_preferences_scope.read() == saved
-    _dispose_window(window, app)
-
-
 def test_workspace_splitter_opacity_motion_keeps_state_and_geometry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1950,7 +1268,7 @@ def test_workspace_splitter_opacity_motion_keeps_state_and_geometry(
     assert runtime is not None
     layout = runtime.workspace_layout
     root_handle = layout.root_splitter.handle(1)
-    upper_handle = layout.upper_splitter.handle(2)
+    upper_handle = layout.upper_splitter.handle(1)
     upper_sizes = layout._layout_sizes()
     upper_geometry = upper_handle.geometry()
 
@@ -2010,7 +1328,7 @@ def test_workspace_splitter_opacity_motion_reduced_and_drag_are_immediate(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    upper_handle = layout.upper_splitter.handle(2)
+    upper_handle = layout.upper_splitter.handle(1)
     motion = layout._handle_motion[upper_handle]
 
     layout._set_handle_visual_property(
@@ -2268,8 +1586,7 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
     assert runtime.export_panel.isVisible()
     assert runtime.program_settings_panel.isHidden()
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
-    assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
+    assert layout.assistant_presentation() == "hidden"
 
     window._actions["export"].trigger()
     app.processEvents()
@@ -2278,20 +1595,27 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
     assert runtime.export_panel.isHidden()
     assert not runtime.program_settings_panel.isHidden()
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
+    assert layout.assistant_presentation() == "hidden"
     assert not window._actions["export"].isChecked()
     _dispose_window(window, app)
 
 
 @pytest.mark.parametrize(
-    ("width", "height", "ai_mode", "manual_dock"),
+    ("width", "height", "assistant_mode", "manual_dock"),
     (
-        (1_440, 820, "rail", False),
-        (1_440, 820, "expanded", False),
-        (1_024, 680, "rail", False),
-        (1_440, 820, "rail", True),
+        (1_440, 820, "hidden", False),
+        (1_440, 820, "sidebar", False),
+        (1_440, 820, "window", False),
+        (1_024, 680, "hidden", False),
+        (1_440, 820, "hidden", True),
     ),
-    ids=("1440-rail", "1440-expanded", "1024-rail", "1440-manual-dock"),
+    ids=(
+        "1440-hidden",
+        "1440-sidebar",
+        "1440-window",
+        "1024-hidden",
+        "1440-manual-dock",
+    ),
 )
 def test_export_title_return_button_round_trips_through_existing_action(
     tmp_path: Path,
@@ -2299,7 +1623,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
     monkeypatch: pytest.MonkeyPatch,
     width: int,
     height: int,
-    ai_mode: str,
+    assistant_mode: str,
     manual_dock: bool,
 ) -> None:
     app = _app()
@@ -2315,7 +1639,8 @@ def test_export_title_return_button_round_trips_through_existing_action(
     window.resize(width, height)
     _new_named_project(
         window,
-        tmp_path / f"export-back-{width}-{ai_mode}-{manual_dock}.movix",
+        tmp_path
+        / f"export-back-{width}-{assistant_mode}-{manual_dock}.movix",
         "Export Back",
     )
     window.show()
@@ -2324,11 +1649,14 @@ def test_export_title_return_button_round_trips_through_existing_action(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    if ai_mode == "expanded":
-        layout.expand_ai()
+    if assistant_mode == "sidebar":
+        layout.show_assistant_in_sidebar()
         app.processEvents()
-        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-        assert not layout.is_ai_collapsed
+        assert layout.assistant_presentation() == "sidebar"
+    elif assistant_mode == "window":
+        layout.open_assistant()
+        app.processEvents()
+        assert layout.assistant_presentation() == "window"
     if manual_dock:
         layout.collapse_dock()
         app.processEvents()
@@ -2399,9 +1727,17 @@ def test_export_title_return_button_round_trips_through_existing_action(
         )
         assert export_action.isChecked()
         assert layout.export_return_button.isChecked()
-        assert not layout.ai_toggle.isEnabled()
-        assert layout.is_ai_collapsed
-        assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
+        # Export never squeezes the assistant: an already embedded sidebar keeps
+        # its column, and every accepted pane minimum still holds.
+        assert layout.assistant_presentation() == assistant_mode
+        if assistant_mode == "sidebar":
+            assert layout.assistant.is_embedded()
+            assert layout.assistant.isVisible()
+        export_sizes = layout._layout_sizes()
+        assert export_sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
+        assert export_sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
+        if export_sizes[2] > 0:
+            assert export_sizes[2] >= layout._DOCK_MINIMUM_WIDTH
 
         title_rect = layout.dock_title.geometry()
         button_rect = layout.export_return_button.geometry()
@@ -2429,14 +1765,13 @@ def test_export_title_return_button_round_trips_through_existing_action(
         assert runtime.export_panel.isHidden()
         assert runtime.program_settings_panel.isVisible()
         assert layout.export_return_button.isHidden()
-        assert layout.ai_toggle.isEnabled()
         assert not export_action.isChecked()
         assert not layout.export_return_button.isChecked()
         assert layout.export_return_button.defaultAction() is export_action
         assert id(layout.export_return_button.defaultAction()) == action_identity
         assert writes == []
         assert layout.is_dock_collapsed is manual_dock
-        assert layout.is_ai_collapsed
+        assert layout.assistant_presentation() == assistant_mode
 
     after = session.observe()
     assert create_project_semantic_snapshot(after.project) == before_project
@@ -2445,12 +1780,10 @@ def test_export_title_return_button_round_trips_through_existing_action(
     assert after.state.is_dirty is before.state.is_dirty
     assert _workspace_layout_preferences_scope.read() == before_preferences
 
-    if width == 1_440:
-        layout.ai_toggle.click()
-        app.processEvents()
-        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-        assert layout.ai_toggle.isEnabled()
-        assert not layout.is_ai_collapsed
+    if assistant_mode == "sidebar":
+        # Returning from Export keeps the same embedded panel instance.
+        assert layout.assistant.is_embedded() is True
+        assert layout.assistant.isVisible()
     _dispose_window(window, app)
 
 
@@ -2479,14 +1812,14 @@ def test_workspace_splitter_moves_preserve_noncollapsible_minimums(
 
     layout_sizes = layout._layout_sizes()
     layout.workspace_splitter.moveSplitter(
-        layout.workspace_splitter.sizes()[0] + 24,
-        1,
+        layout.workspace_splitter.sizes()[1] + 24,
+        2,
     )
     media_sizes = layout._layout_sizes()
     assert media_sizes != layout_sizes
     assert media_sizes[0] >= 196
     assert media_sizes[1] >= 480
-    assert media_sizes[2] >= 280
+    assert media_sizes[2] >= 360
 
     layout.collapse_dock()
     assert layout.is_dock_collapsed
@@ -2507,12 +1840,10 @@ def test_workspace_splitter_moves_preserve_noncollapsible_minimums(
         ("release-only", ()),
     ),
 )
-@pytest.mark.parametrize("handle_index", (2, 3), ids=("dock", "ai"))
 def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
     tmp_path: Path,
     profile: str,
     move_targets: tuple[int, ...],
-    handle_index: int,
 ) -> None:
     app = _app()
     from movix.ui.qt import WorkspaceWindow
@@ -2521,7 +1852,7 @@ def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
     window.resize(1_920, 1_080)
     _new_named_project(
         window,
-        tmp_path / f"upper-hard-stop-{handle_index}-{profile}.movix",
+        tmp_path / f"upper-hard-stop-dock-{profile}.movix",
         "Upper Hard Stop",
     )
     window.show()
@@ -2529,18 +1860,15 @@ def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    if handle_index == 2:
-        layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
     start_sizes = layout._layout_sizes()
-    start_width = start_sizes[handle_index]
+    start_width = start_sizes[layout._DOCK_INDEX]
     move_deltas = tuple(start_width - target for target in move_targets)
     release_delta = start_width - 200
-    widget_handle_index = 1 if handle_index == 2 else 2
 
     live_sizes, final_sizes = _run_splitter_drag(
         splitter,
-        widget_handle_index,
+        1,
         move_deltas,
         release_delta,
         layout=layout,
@@ -2550,329 +1878,24 @@ def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
         assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
         assert sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
         assert sizes[2] == 0 or sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-        assert sizes[3] == layout._AI_RAIL_WIDTH or (
-            layout._AI_EXPANDED_MINIMUM_WIDTH
-            <= sizes[3]
-            <= layout._AI_EXPANDED_MAXIMUM_WIDTH
-        )
-    assert final_sizes[handle_index] == (
-        layout._DOCK_MINIMUM_WIDTH
-        if handle_index == 2
-        else layout._AI_EXPANDED_MINIMUM_WIDTH
-    )
-    if handle_index == 2:
-        assert [sizes[2] for sizes in live_sizes] == [
-            0
-            if target < layout._DOCK_MINIMUM_WIDTH / 2
-            else max(target, layout._DOCK_MINIMUM_WIDTH)
-            for target in move_targets
-        ]
-    else:
-        assert [sizes[3] for sizes in live_sizes] == [
-            layout._AI_RAIL_WIDTH
-            if target
-            < (layout._AI_RAIL_WIDTH + layout._AI_EXPANDED_MINIMUM_WIDTH) / 2
-            else max(target, layout._AI_EXPANDED_MINIMUM_WIDTH)
-            for target in move_targets
-        ]
-    _dispose_window(window, app)
-
-
-@pytest.mark.parametrize(
-    "profile",
-    ("fast", "slow", "single", "multi-step", "release-only"),
-)
-def test_workspace_ai_handle_hard_stop_keeps_nonmanual_geometry(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    profile: str,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt._workspace_layout_preferences import (
-        _WorkspaceLayoutPreferenceRecord,
-    )
-
-    preference = _WorkspaceLayoutPreferenceRecord(
-        version=4,
-        root_ratio=0.48,
-        root_last_visible_ratio=0.48,
-        dock_ratio=0.30,
-        dock_manual_collapsed=False,
-        dock_last_visible_ratio=0.30,
-        ai_ratio=0.17,
-        ai_manual_collapsed=False,
-        ai_last_visible_ratio=0.17,
-        media_ratio=0.20,
-    )
-    assert _workspace_layout_preferences_scope.write(preference)
-
-    app = _app()
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(
-        window,
-        tmp_path / f"ai-handle-{profile}.movix",
-        "AI Handle",
-    )
-    window.show()
-    app.processEvents()
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    splitter = layout.upper_splitter
-    start_sizes = layout._layout_sizes()
-    assert start_sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-    assert start_sizes[3] == layout._AI_EXPANDED_MAXIMUM_WIDTH
-    assert not layout._manual_dock_collapsed
-    before_preferences = _workspace_layout_preferences_scope.read()
-    assert before_preferences == preference
-
-    if profile == "fast":
-        move_deltas = (-400,)
-        release_delta = -400
-    elif profile == "slow":
-        move_deltas = (-120, -280, -400)
-        release_delta = 0
-    elif profile == "single":
-        move_deltas = (-400,)
-        release_delta = 0
-    elif profile == "multi-step":
-        move_deltas = (-120, -280, -400, -480, 0)
-        release_delta = 0
-    else:
-        move_deltas = ()
-        release_delta = -400
-
-    live_sizes, final_sizes = _run_splitter_drag(
-        splitter,
-        2,
-        move_deltas,
-        release_delta,
-        layout=layout,
-    )
-
-    for sizes in live_sizes + [final_sizes]:
-        assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
-        assert sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
-        assert sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-        assert sizes[3] == start_sizes[3]
-    assert not layout.is_dock_collapsed
-    assert live_sizes == [start_sizes] * len(move_deltas)
-    assert final_sizes == start_sizes
-
-    after_preferences = _workspace_layout_preferences_scope.read()
-    assert after_preferences is not None
-    assert before_preferences is not None
-    assert after_preferences == before_preferences
-    _dispose_window(window, app)
-
-
-@pytest.mark.parametrize(
-    ("profile", "move_deltas", "release_delta"),
-    (
-        ("fast", (700,), 700),
-        ("slow", (240, 520, 900), 900),
-        ("multi-step", (160, 360, 720, 1_200), 1_200),
-        ("release-only", (), 900),
-    ),
-)
-@pytest.mark.parametrize("direction", (-1, 1), ids=("left", "right"))
-def test_workspace_ai_handle_1024_rail_hard_stop_preserves_press_geometry(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    monkeypatch: pytest.MonkeyPatch,
-    direction: int,
-    profile: str,
-    move_deltas: tuple[int, ...],
-    release_delta: int,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-
-    writes: list[object] = []
-    write = _workspace_layout_preferences_scope.write
-
-    def record_write(record: object) -> bool:
-        writes.append(record)
-        return write(record)
-
-    monkeypatch.setattr(
-        _workspace_layout_preferences_scope,
-        "write",
-        record_write,
-    )
-    app = _app()
-    window = WorkspaceWindow()
-    window.resize(1_024, 680)
-    _new_named_project(
-        window,
-        tmp_path / f"ai-rail-hard-stop-{direction}-{profile}.movix",
-        "AI Rail Hard Stop",
-    )
-    window.show()
-    app.processEvents()
-    writes.clear()
-
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    splitter = layout.upper_splitter
-    start = _upper_ai_geometry_snapshot(layout)
-    start_sizes = start[0]
-    assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
-    assert start_sizes[2] >= layout._DOCK_MINIMUM_WIDTH
-    assert start_sizes[3] == layout._AI_RAIL_WIDTH
-    assert (
-        sum(start_sizes)
-        - start_sizes[0]
-        - start_sizes[1]
-        - layout._DOCK_MINIMUM_WIDTH
-        < layout._AI_EXPANDED_MINIMUM_WIDTH
-    )
-
-    tab = window.workspace.observe().tabs[0]
-    session = window.workspace.get_project_session(
-        tab_id=tab.tab_id,
-        session_id=tab.session_id,
-    )
-    before = session.observe()
-    before_project = create_project_semantic_snapshot(before.project)
-    before_preferences = _workspace_layout_preferences_scope.read()
-
-    directed_moves = tuple(direction * delta for delta in move_deltas)
-    directed_release = direction * release_delta
-    live_geometry, release_geometry = _run_ai_drag_with_geometry(
-        layout,
-        directed_moves,
-        directed_release,
-    )
-
-    for observed in [*live_geometry, release_geometry]:
-        assert observed[0] == start[0]
-        assert observed[1] == start[1]
-        assert observed[2:] == start[2:]
-    assert live_geometry == [start] * len(move_deltas)
-    assert release_geometry == start
-    assert writes == []
-    assert _workspace_layout_preferences_scope.read() == before_preferences
-
-    after = session.observe()
-    assert create_project_semantic_snapshot(after.project) == before_project
-    assert after.editing.history == before.editing.history
-    assert after.state.project_revision == before.state.project_revision
-    assert after.state.is_dirty is before.state.is_dirty
-    _dispose_window(window, app)
-
-
-def test_workspace_ai_handle_freezes_program_and_moves_only_adjacent_boundary(
-    tmp_path: Path,
-    _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-
-    writes: list[object] = []
-    write = _workspace_layout_preferences_scope.write
-
-    def record_write(record: object) -> bool:
-        writes.append(record)
-        return write(record)
-
-    monkeypatch.setattr(
-        _workspace_layout_preferences_scope,
-        "write",
-        record_write,
-    )
-    app = _app()
-    window = WorkspaceWindow()
-    window.resize(1_920, 1_080)
-    _new_named_project(
-        window,
-        tmp_path / "ai-adjacent-boundary.movix",
-        "AI Adjacent Boundary",
-    )
-    window.show()
-    app.processEvents()
-    writes.clear()
-
-    runtime = window._current_runtime()
-    assert runtime is not None
-    layout = runtime.workspace_layout
-    available = layout._available_upper_width()
-    dock_width = 700
-    initial_ai_width = layout._AI_EXPANDED_MINIMUM_WIDTH + 10
-    media_width = layout._media_width_for_panes(
-        available,
-        dock_width=dock_width,
-        ai_width=initial_ai_width,
-    )
-    assert media_width is not None
-    program_width = available - media_width - dock_width - initial_ai_width
-    assert program_width >= layout._PROGRAM_MINIMUM_WIDTH
-    layout._set_layout_sizes(
-        [media_width, program_width, dock_width, initial_ai_width],
-    )
-    app.processEvents()
-
-    start = _upper_ai_geometry_snapshot(layout)
-    start_sizes = start[0]
-    assert not layout._manual_dock_collapsed
-    assert start_sizes[3] == initial_ai_width
-    targets = (
-        layout._AI_EXPANDED_MINIMUM_WIDTH,
-        layout._AI_EXPANDED_MAXIMUM_WIDTH,
-        400,
-        initial_ai_width,
-    )
-    move_deltas = tuple(initial_ai_width - target for target in targets)
-    live_geometry, release_geometry = _run_ai_drag_with_geometry(
-        layout,
-        move_deltas,
-        0,
-    )
-
-    expected_ai_widths = (
-        layout._AI_EXPANDED_MINIMUM_WIDTH,
-        layout._AI_EXPANDED_MAXIMUM_WIDTH,
-        layout._AI_EXPANDED_MAXIMUM_WIDTH,
-        initial_ai_width,
-    )
-    assert len(live_geometry) == len(expected_ai_widths)
-    for observed, expected_ai_width in zip(
-        live_geometry,
-        expected_ai_widths,
-        strict=True,
-    ):
-        sizes = observed[0]
-        expected_dock_width = (
-            start_sizes[2] + start_sizes[3] - expected_ai_width
-        )
-        assert sizes[0] == start_sizes[0]
-        assert sizes[1] == start_sizes[1]
-        assert sizes[2] == expected_dock_width
-        assert sizes[3] == expected_ai_width
-        assert observed[1] == start[1]
-        assert observed[2] == start[2]
-        assert observed[3] == expected_dock_width
-        assert observed[4] == observed[2] + observed[3]
-        assert observed[5] == start[5] + sizes[2] - start_sizes[2]
-
-    assert live_geometry[0][4] != start[4]
-    assert live_geometry[1][4] != start[4]
-    assert live_geometry[2] == live_geometry[1]
-    assert live_geometry[3] == start
-    assert release_geometry == start
-    assert writes == []
-    assert _workspace_layout_preferences_scope.read() is None
+    assert final_sizes[layout._DOCK_INDEX] == layout._DOCK_MINIMUM_WIDTH
+    assert [sizes[2] for sizes in live_sizes] == [
+        0
+        if target < layout._DOCK_MINIMUM_WIDTH / 2
+        else max(target, layout._DOCK_MINIMUM_WIDTH)
+        for target in move_targets
+    ]
     _dispose_window(window, app)
 
 
 @pytest.mark.parametrize("direction", (-1, 1), ids=("left", "right"))
-def test_manual_collapsed_dock_stays_zero_during_ai_drag(
+def test_manual_collapsed_dock_stays_zero_during_assistant_drag(
     tmp_path: Path,
     _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
     direction: int,
 ) -> None:
+    from PySide6.QtCore import QPoint
+
     from movix.ui.qt import WorkspaceWindow
 
     app = _app()
@@ -2880,14 +1903,17 @@ def test_manual_collapsed_dock_stays_zero_during_ai_drag(
     window.resize(1_920, 1_080)
     _new_named_project(
         window,
-        tmp_path / f"ai-manual-dock-{direction}.movix",
-        "AI Manual Dock",
+        tmp_path / f"assistant-manual-dock-{direction}.movix",
+        "Assistant Manual Dock",
     )
     window.show()
     app.processEvents()
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
+    layout.show_assistant_in_sidebar()
+    app.processEvents()
+    assert layout.assistant.is_embedded()
     layout.collapse_dock()
     app.processEvents()
     before_preferences = _workspace_layout_preferences_scope.read()
@@ -2896,16 +1922,23 @@ def test_manual_collapsed_dock_stays_zero_during_ai_drag(
     assert layout.is_dock_collapsed
 
     move_deltas = tuple(direction * delta for delta in (160, 400, 800))
-    live_geometry, release_geometry = _run_ai_drag_with_geometry(
-        layout,
+    live_sizes, final_sizes = _run_splitter_drag(
+        layout.workspace_splitter,
+        1,
         move_deltas,
         move_deltas[-1],
+        layout=layout,
     )
 
-    for observed in [*live_geometry, release_geometry]:
-        assert observed[0][2] == 0
-        assert observed[3] == 0
-        assert observed[4] == observed[2]
+    dock_left = layout.secondary_dock.mapTo(window, QPoint(0, 0)).x()
+    for sizes in live_sizes + [final_sizes]:
+        assert sizes[layout._DOCK_INDEX] == 0
+        assert layout.assistant.width() >= (
+            layout._ASSISTANT_EMBED_MINIMUM_WIDTH
+        )
+    # Dragging the assistant width only moves the media lane; the collapsed
+    # Dock keeps its own boundary and position.
+    assert layout.secondary_dock.mapTo(window, QPoint(0, 0)).x() == dock_left
     assert layout._manual_dock_collapsed
     after_preferences = _workspace_layout_preferences_scope.read()
     assert after_preferences is not None
@@ -2913,10 +1946,8 @@ def test_manual_collapsed_dock_stays_zero_during_ai_drag(
     _dispose_window(window, app)
 
 
-@pytest.mark.parametrize("handle_index", (2, 3), ids=("dock", "ai"))
 def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
     tmp_path: Path,
-    handle_index: int,
 ) -> None:
     app = _app()
     from movix.ui.qt import WorkspaceWindow
@@ -2925,7 +1956,7 @@ def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
     window.resize(1_920, 1_080)
     _new_named_project(
         window,
-        tmp_path / f"upper-hard-stop-return-{handle_index}.movix",
+        tmp_path / "upper-hard-stop-return.movix",
         "Upper Return",
     )
     window.show()
@@ -2933,39 +1964,27 @@ def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    if handle_index == 2:
-        layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
-    start_width = layout._layout_sizes()[handle_index]
-    return_width = 400 if handle_index == 2 else 300
+    start_width = layout._layout_sizes()[layout._DOCK_INDEX]
+    return_width = 400
     targets = (200, 100, 50, return_width)
     deltas = tuple(start_width - target for target in targets)
-    widget_handle_index = 1 if handle_index == 2 else 2
     live_sizes, final_sizes = _run_splitter_drag(
         splitter,
-        widget_handle_index,
+        1,
         deltas,
         deltas[-1],
         layout=layout,
     )
 
     assert len(live_sizes) == len(targets)
-    if handle_index == 2:
-        assert [sizes[2] for sizes in live_sizes] == [
-            layout._DOCK_MINIMUM_WIDTH,
-            0,
-            0,
-            return_width,
-        ]
-        assert final_sizes[2] == return_width
-    else:
-        assert [sizes[3] for sizes in live_sizes] == [
-            layout._AI_EXPANDED_MINIMUM_WIDTH,
-            layout._AI_RAIL_WIDTH,
-            layout._AI_RAIL_WIDTH,
-            return_width,
-        ]
-        assert final_sizes[3] == return_width
+    assert [sizes[2] for sizes in live_sizes] == [
+        layout._DOCK_MINIMUM_WIDTH,
+        0,
+        0,
+        return_width,
+    ]
+    assert final_sizes[2] == return_width
     _dispose_window(window, app)
 
 
@@ -3139,7 +2158,7 @@ def test_media_drag_noop_does_not_write_or_change_project_state(
 
     assert live_sizes == [start_sizes]
     assert final_sizes == start_sizes
-    assert QWidget.mouseGrabber() is not layout.workspace_splitter.handle(1)
+    assert QWidget.mouseGrabber() is not layout.workspace_splitter.handle(2)
     assert writes == []
     assert _workspace_layout_preferences_scope.read() == before_preferences
     after = session.observe()
@@ -3163,15 +2182,12 @@ def test_media_drag_write_failure_preserves_previous_ratio(
     )
 
     previous = _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.48,
         root_last_visible_ratio=0.48,
         dock_ratio=0.30,
         dock_manual_collapsed=False,
         dock_last_visible_ratio=0.30,
-        ai_ratio=0.16,
-        ai_manual_collapsed=False,
-        ai_last_visible_ratio=0.16,
         media_ratio=0.24,
     )
     assert _workspace_layout_preferences_scope.write(previous)
@@ -3236,7 +2252,7 @@ def test_media_drag_close_cancels_without_persisting_ratio(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    handle = layout.workspace_splitter.handle(1)
+    handle = layout.workspace_splitter.handle(2)
     start = handle.rect().center()
     moved = start + QPoint(60, 0)
     confirmed = tuple(layout._layout_sizes())
@@ -3263,7 +2279,7 @@ def test_media_drag_close_cancels_without_persisting_ratio(
 
 @pytest.mark.parametrize(
     "splitter_kind",
-    ("root", "media", "dock", "ai"),
+    ("root", "media", "dock"),
 )
 @pytest.mark.parametrize(
     "cancel_kind",
@@ -3392,7 +2408,7 @@ def test_workspace_splitter_cancel_blocks_late_qt_drag_and_allows_fresh_drag(
 
 @pytest.mark.parametrize(
     "splitter_kind",
-    ("root", "media", "dock", "ai"),
+    ("root", "media", "dock"),
 )
 def test_workspace_splitter_resize_cancel_blocks_late_qt_drag(
     tmp_path: Path,
@@ -3435,8 +2451,6 @@ def test_workspace_splitter_resize_cancel_blocks_late_qt_drag(
         splitter_kind,
     )
     if splitter_kind == "dock":
-        layout.collapse_ai()
-        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
         writes.clear()
     handle, start, moved = _splitter_handle_points(
         splitter,
@@ -3542,7 +2556,7 @@ def test_export_close_restores_dock_state_without_size_class_change(
     assert len(dispatches) == 1
     assert layout.panel_stack.currentWidget() is runtime.export_panel
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
+    assert layout.assistant_presentation() == "hidden"
 
     dispatches.clear()
     window.resize(width - 16, 680 if width < 1_600 else 1_080)
@@ -3550,7 +2564,7 @@ def test_export_close_restores_dock_state_without_size_class_change(
     assert dispatches == []
     assert layout.panel_stack.currentWidget() is runtime.export_panel
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
+    assert layout.assistant_presentation() == "hidden"
 
     window._actions["export"].trigger()
     app.processEvents()
@@ -3558,7 +2572,7 @@ def test_export_close_restores_dock_state_without_size_class_change(
     assert dispatches[0].command_id is CommandId.EXPORT_OPEN_PANEL
     assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed is (width < 1_600)
+    assert layout.assistant_presentation() == "hidden"
     _dispose_window(window, app)
 
 
@@ -3606,7 +2620,7 @@ def test_export_close_restores_current_size_class_after_resize(
     assert opened is not None
     assert layout.panel_stack.currentWidget() is runtime.export_panel
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
+    assert layout.assistant_presentation() == "hidden"
 
     dispatches.clear()
     window.resize(target_width, 680 if target_width < 1_600 else 1_080)
@@ -3614,7 +2628,7 @@ def test_export_close_restores_current_size_class_after_resize(
     assert dispatches == []
     assert layout.panel_stack.currentWidget() is runtime.export_panel
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed
+    assert layout.assistant_presentation() == "hidden"
 
     window._actions["export"].trigger()
     app.processEvents()
@@ -3622,7 +2636,7 @@ def test_export_close_restores_current_size_class_after_resize(
     assert dispatches[0].command_id is CommandId.EXPORT_OPEN_PANEL
     assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
     assert not layout.is_dock_collapsed
-    assert layout.is_ai_collapsed is (target_width < 1_600)
+    assert layout.assistant_presentation() == "hidden"
     _dispose_window(window, app)
 
 
@@ -3908,7 +2922,6 @@ def test_real_dock_drag_persists_manual_collapse_and_restore(
             final_sizes[0],
             final_sizes[1] + final_sizes[2],
             0,
-            final_sizes[3],
         ],
     )
     app.processEvents()
@@ -3976,15 +2989,12 @@ def test_invalid_or_minimum_conflicting_preferences_use_safe_defaults(
     )
 
     invalid_record = _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.9,
         root_last_visible_ratio=0.9,
         dock_ratio=0.9,
         dock_manual_collapsed=False,
         dock_last_visible_ratio=0.9,
-        ai_ratio=0.9,
-        ai_manual_collapsed=False,
-        ai_last_visible_ratio=0.9,
         media_ratio=0.9,
     )
     assert _workspace_layout_preferences_scope.write(invalid_record)
@@ -4006,7 +3016,7 @@ def test_invalid_or_minimum_conflicting_preferences_use_safe_defaults(
     dock_sizes = runtime.workspace_layout._layout_sizes()
     assert dock_sizes[0] >= 196
     assert dock_sizes[1] >= 480
-    assert dock_sizes[2] >= 280
+    assert dock_sizes[2] >= 360
     assert dock_sizes[2] / sum(dock_sizes) < 0.8
     _dispose_window(window, app)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import weakref
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Protocol
 
 from PySide6.QtCore import QCoreApplication, QSettings
@@ -14,7 +14,7 @@ from PySide6.QtCore import QCoreApplication, QSettings
 _ORGANIZATION_NAME = "Movix"
 _APPLICATION_NAME = "Movix"
 _SETTINGS_KEY = "workspace/layout_preferences"
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 _DEFAULT_MEDIA_RATIO = 0.28
 _DEFAULT_TASK_LAYOUT = "edit"
 _TASK_LAYOUT_MAX_LENGTH = 32
@@ -48,9 +48,6 @@ class _WorkspaceLayoutPreferenceRecord:
     dock_ratio: float
     dock_manual_collapsed: bool
     dock_last_visible_ratio: float
-    ai_ratio: float
-    ai_manual_collapsed: bool
-    ai_last_visible_ratio: float
     media_ratio: float
     task_layout: str = _DEFAULT_TASK_LAYOUT
 
@@ -60,14 +57,6 @@ class _WorkspaceLayoutPreferencesCodec:
 
     @staticmethod
     def encode(record: _WorkspaceLayoutPreferenceRecord) -> str:
-        if record.version == 3:
-            # In-memory v3 records (legacy callers and fixtures) upgrade to the
-            # current shape; only the current version is ever written.
-            record = replace(
-                record,
-                version=_SCHEMA_VERSION,
-                task_layout=_DEFAULT_TASK_LAYOUT,
-            )
         if record.version != _SCHEMA_VERSION:
             raise ValueError("unsupported workspace layout preference version")
         payload = {
@@ -79,15 +68,6 @@ class _WorkspaceLayoutPreferencesCodec:
             },
             "task_layout": _require_task_layout(record.task_layout),
             "upper": {
-                "ai": {
-                    "last_visible_ratio": _require_ratio(
-                        record.ai_last_visible_ratio
-                    ),
-                    "manual_collapsed": _require_bool(
-                        record.ai_manual_collapsed
-                    ),
-                    "ratio": _require_ratio(record.ai_ratio),
-                },
                 "dock": {
                     "last_visible_ratio": _require_ratio(
                         record.dock_last_visible_ratio
@@ -122,24 +102,19 @@ class _WorkspaceLayoutPreferencesCodec:
 
 
 def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
-    """Decode strict legacy migration input or the current v4 shape."""
+    """Decode the one current v5 shape; every other record is not one.
+
+    Under the pre-release compatibility policy the current shape is the only
+    reader/writer: retired v2/v3/v4 records, unknown versions and damaged
+    values are not migration inputs. They decode to ``None`` so the caller uses
+    the safe default, and reading never rewrites what is stored.
+    """
 
     if not isinstance(payload, dict):
         return None
     version = payload.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
         return None
-    if version == 2:
-        if set(payload) != {"root", "upper", "version"}:
-            return None
-        return _decode_v2_payload(payload)
-    if version == 3:
-        # v3 carried no task layout; it opens as the default built-in one.
-        if set(payload) != {"root", "upper", "version"}:
-            return None
-        return _decode_sizes_payload(
-            payload, version=3, task_layout=_DEFAULT_TASK_LAYOUT
-        )
     if version != _SCHEMA_VERSION:
         return None
     if set(payload) != {"root", "task_layout", "upper", "version"}:
@@ -147,18 +122,15 @@ def _decode_payload(payload: object) -> _WorkspaceLayoutPreferenceRecord | None:
     task_layout = payload["task_layout"]
     if not _task_layout_is_valid(task_layout):
         return None
-    return _decode_sizes_payload(
-        payload, version=version, task_layout=task_layout
-    )
+    return _decode_sizes_payload(payload, task_layout=task_layout)
 
 
 def _decode_sizes_payload(
     payload: dict[object, object],
     *,
-    version: int,
     task_layout: str,
 ) -> _WorkspaceLayoutPreferenceRecord | None:
-    """Decode the shared v3/v4 splitter size shape."""
+    """Decode the shared splitter size shape of the current record."""
 
     root = payload["root"]
     if not isinstance(root, dict) or set(root) != {
@@ -167,18 +139,7 @@ def _decode_sizes_payload(
     }:
         return None
     upper = payload["upper"]
-    if not isinstance(upper, dict) or set(upper) != {
-        "ai",
-        "dock",
-        "media",
-    }:
-        return None
-    ai = upper["ai"]
-    if not isinstance(ai, dict) or set(ai) != {
-        "last_visible_ratio",
-        "manual_collapsed",
-        "ratio",
-    }:
+    if not isinstance(upper, dict) or set(upper) != {"dock", "media"}:
         return None
     dock = upper["dock"]
     if not isinstance(dock, dict) or set(dock) != {
@@ -193,100 +154,28 @@ def _decode_sizes_payload(
 
     root_ratio = _optional_ratio(root["ratio"])
     root_last_visible_ratio = _optional_ratio(root["last_visible_ratio"])
-    ai_ratio = _optional_ratio(ai["ratio"])
-    ai_last_visible_ratio = _optional_ratio(ai["last_visible_ratio"])
     dock_ratio = _optional_ratio(dock["ratio"])
     dock_last_visible_ratio = _optional_ratio(dock["last_visible_ratio"])
     media_ratio = _optional_ratio(media["ratio"])
     manual_collapsed = dock["manual_collapsed"]
-    ai_manual_collapsed = ai["manual_collapsed"]
     if (
         root_ratio is None
         or root_last_visible_ratio is None
-        or ai_ratio is None
-        or ai_last_visible_ratio is None
         or dock_ratio is None
         or dock_last_visible_ratio is None
         or media_ratio is None
         or not isinstance(manual_collapsed, bool)
-        or not isinstance(ai_manual_collapsed, bool)
     ):
         return None
     return _WorkspaceLayoutPreferenceRecord(
-        version=version,
+        version=_SCHEMA_VERSION,
         root_ratio=root_ratio,
         root_last_visible_ratio=root_last_visible_ratio,
         dock_ratio=dock_ratio,
         dock_manual_collapsed=manual_collapsed,
         dock_last_visible_ratio=dock_last_visible_ratio,
-        ai_ratio=ai_ratio,
-        ai_manual_collapsed=ai_manual_collapsed,
-        ai_last_visible_ratio=ai_last_visible_ratio,
         media_ratio=media_ratio,
         task_layout=task_layout,
-    )
-
-
-def _decode_v2_payload(
-    payload: dict[object, object],
-) -> _WorkspaceLayoutPreferenceRecord | None:
-    """Decode the exact v2 record and upgrade it in memory."""
-
-    root = payload["root"]
-    if not isinstance(root, dict) or set(root) != {
-        "last_visible_ratio",
-        "ratio",
-    }:
-        return None
-    upper = payload["upper"]
-    if not isinstance(upper, dict) or set(upper) != {"ai", "dock"}:
-        return None
-    ai = upper["ai"]
-    if not isinstance(ai, dict) or set(ai) != {
-        "last_visible_ratio",
-        "manual_collapsed",
-        "ratio",
-    }:
-        return None
-    dock = upper["dock"]
-    if not isinstance(dock, dict) or set(dock) != {
-        "last_visible_ratio",
-        "manual_collapsed",
-        "ratio",
-    }:
-        return None
-
-    root_ratio = _optional_ratio(root["ratio"])
-    root_last_visible_ratio = _optional_ratio(root["last_visible_ratio"])
-    ai_ratio = _optional_ratio(ai["ratio"])
-    ai_last_visible_ratio = _optional_ratio(ai["last_visible_ratio"])
-    dock_ratio = _optional_ratio(dock["ratio"])
-    dock_last_visible_ratio = _optional_ratio(dock["last_visible_ratio"])
-    dock_manual_collapsed = dock["manual_collapsed"]
-    ai_manual_collapsed = ai["manual_collapsed"]
-    if (
-        root_ratio is None
-        or root_last_visible_ratio is None
-        or ai_ratio is None
-        or ai_last_visible_ratio is None
-        or dock_ratio is None
-        or dock_last_visible_ratio is None
-        or not isinstance(dock_manual_collapsed, bool)
-        or not isinstance(ai_manual_collapsed, bool)
-    ):
-        return None
-    return _WorkspaceLayoutPreferenceRecord(
-        version=_SCHEMA_VERSION,
-        task_layout=_DEFAULT_TASK_LAYOUT,
-        root_ratio=root_ratio,
-        root_last_visible_ratio=root_last_visible_ratio,
-        dock_ratio=dock_ratio,
-        dock_manual_collapsed=dock_manual_collapsed,
-        dock_last_visible_ratio=dock_last_visible_ratio,
-        ai_ratio=ai_ratio,
-        ai_manual_collapsed=ai_manual_collapsed,
-        ai_last_visible_ratio=ai_last_visible_ratio,
-        media_ratio=_DEFAULT_MEDIA_RATIO,
     )
 
 

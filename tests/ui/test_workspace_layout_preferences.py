@@ -44,23 +44,35 @@ class _FakeSettings:
 
 def _record(task_layout: str = "edit") -> _WorkspaceLayoutPreferenceRecord:
     return _WorkspaceLayoutPreferenceRecord(
-        version=4,
+        version=5,
         root_ratio=0.52,
         root_last_visible_ratio=0.53,
         dock_ratio=0.31,
         dock_manual_collapsed=False,
         dock_last_visible_ratio=0.32,
-        ai_ratio=0.2,
-        ai_manual_collapsed=True,
-        ai_last_visible_ratio=0.21,
         media_ratio=0.26,
         task_layout=task_layout,
     )
 
 
-def _v3_payload() -> str:
-    return json.dumps(
-        {
+def _legacy_payload(version: int) -> str:
+    """Return one retired record shape this build must never migrate."""
+
+    if version == 2:
+        payload: dict[str, object] = {
+            "root": {"last_visible_ratio": 0.53, "ratio": 0.52},
+            "upper": {
+                "ai": {"ratio": 0.2},
+                "dock": {
+                    "last_visible_ratio": 0.32,
+                    "manual_collapsed": False,
+                    "ratio": 0.31,
+                },
+            },
+            "version": 2,
+        }
+    elif version == 3:
+        payload = {
             "root": {"last_visible_ratio": 0.53, "ratio": 0.52},
             "upper": {
                 "ai": {
@@ -76,49 +88,58 @@ def _v3_payload() -> str:
                 "media": {"ratio": 0.26},
             },
             "version": 3,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+        }
+    else:
+        # v4 already carried the Media ratio and the task layout identity, so
+        # only the version distinguishes it from the current record.
+        payload = json.loads(
+            _WorkspaceLayoutPreferencesCodec.encode(_record("color"))
+        )
+        payload["version"] = version
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
 def test_current_record_round_trips_the_task_layout() -> None:
     record = _record("color")
-    decoded = _WorkspaceLayoutPreferencesCodec.decode(
-        _WorkspaceLayoutPreferencesCodec.encode(record)
-    )
+    encoded = _WorkspaceLayoutPreferencesCodec.encode(record)
+    assert json.loads(encoded)["version"] == 5
+    decoded = _WorkspaceLayoutPreferencesCodec.decode(encoded)
     assert decoded == record
 
 
-def test_v3_record_migrates_to_the_default_task_layout() -> None:
-    decoded = _WorkspaceLayoutPreferencesCodec.decode(_v3_payload())
-    assert decoded is not None
-    # The in-memory migration keeps the source version and is upgraded when
-    # the owner next writes the current shape.
-    assert decoded.version == 3
-    assert decoded.task_layout == "edit"
-    assert decoded.media_ratio == pytest.approx(0.26)
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 6, 99])
+def test_only_the_current_version_is_a_reader_input(version: int) -> None:
+    """Retired, unknown and future records safe-fail to the default layout."""
+
+    payload = _legacy_payload(version) if version in (2, 3, 4) else json.dumps(
+        {"version": version}
+    )
+    assert _WorkspaceLayoutPreferencesCodec.decode(payload) is None
 
 
-def test_v3_in_memory_record_is_upgraded_when_written() -> None:
-    v3 = _WorkspaceLayoutPreferenceRecord(
-        version=3,
+def test_retired_records_are_never_rewritten_by_a_read() -> None:
+    settings = _FakeSettings()
+    preferences = _WorkspaceLayoutPreferences(_settings=settings)
+    for version in (2, 3, 4):
+        stored = _legacy_payload(version)
+        settings.values["workspace/layout_preferences"] = stored
+        assert preferences.read() is None
+        # Reading never migrates, rewrites or clears the stored value.
+        assert settings.values["workspace/layout_preferences"] == stored
+
+
+def test_non_current_in_memory_record_is_never_written() -> None:
+    retired = _WorkspaceLayoutPreferenceRecord(
+        version=4,
         root_ratio=0.52,
         root_last_visible_ratio=0.53,
         dock_ratio=0.31,
         dock_manual_collapsed=False,
         dock_last_visible_ratio=0.32,
-        ai_ratio=0.2,
-        ai_manual_collapsed=True,
-        ai_last_visible_ratio=0.21,
         media_ratio=0.26,
     )
-    decoded = _WorkspaceLayoutPreferencesCodec.decode(
-        _WorkspaceLayoutPreferencesCodec.encode(v3)
-    )
-    assert decoded is not None
-    assert decoded.version == 4
-    assert decoded.task_layout == "edit"
+    with pytest.raises(ValueError):
+        _WorkspaceLayoutPreferencesCodec.encode(retired)
 
 
 @pytest.mark.parametrize("value", ["", "contains space", "x" * 33, 7])
@@ -133,9 +154,6 @@ def test_invalid_task_layout_is_never_encoded(value: object) -> None:
                 dock_ratio=record.dock_ratio,
                 dock_manual_collapsed=record.dock_manual_collapsed,
                 dock_last_visible_ratio=record.dock_last_visible_ratio,
-                ai_ratio=record.ai_ratio,
-                ai_manual_collapsed=record.ai_manual_collapsed,
-                ai_last_visible_ratio=record.ai_last_visible_ratio,
                 media_ratio=record.media_ratio,
                 task_layout=value,  # type: ignore[arg-type]
             )

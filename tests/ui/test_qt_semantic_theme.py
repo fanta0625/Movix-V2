@@ -573,18 +573,18 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
 
     normal = block(
         "QSplitterHandle#movix-workspace-root-handle,\n"
+        "QSplitterHandle#movix-workspace-assistant-handle,\n"
         "QSplitterHandle#movix-workspace-media-handle,\n"
-        "QSplitterHandle#movix-workspace-upper-handle,\n"
-        "QSplitterHandle#movix-workspace-ai-handle"
+        "QSplitterHandle#movix-workspace-upper-handle"
     )
     hover = block(
         "QSplitterHandle#movix-workspace-root-handle"
         "[movixWorkspaceHover=\"true\"],\n"
+        "QSplitterHandle#movix-workspace-assistant-handle"
+        "[movixWorkspaceHover=\"true\"],\n"
         "QSplitterHandle#movix-workspace-media-handle"
         "[movixWorkspaceHover=\"true\"],\n"
         "QSplitterHandle#movix-workspace-upper-handle"
-        "[movixWorkspaceHover=\"true\"],\n"
-        "QSplitterHandle#movix-workspace-ai-handle"
         "[movixWorkspaceHover=\"true\"]"
     )
     assert "background: {{window}};" in normal
@@ -794,30 +794,9 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
     stack.addWidget(QWidget(stack))
     dock_layout.addWidget(stack, 1)
 
-    ai_shell = QWidget(host)
-    ai_shell.setObjectName("movix-ai-reserved-shell")
-    ai_shell.setMinimumWidth(200)
-    ai_layout = QVBoxLayout(ai_shell)
-    ai_layout.setContentsMargins(4, 4, 4, 4)
-    ai_layout.setSpacing(4)
-    ai_title = QLabel("Movix AI", ai_shell)
-    ai_title.setObjectName("movix-ai-reserved-title")
-    ai_title.setFixedHeight(24)
-    ai_layout.addWidget(ai_title)
-    unavailable = QLabel("AI is unavailable in this build.", ai_shell)
-    unavailable.setObjectName("movix-ai-reserved-unavailable")
-    unavailable.setWordWrap(True)
-    ai_layout.addWidget(unavailable)
-    ai_layout.addStretch(1)
-    toggle = QToolButton(ai_shell)
-    toggle.setObjectName("movix-ai-reserved-toggle")
-    toggle.setFixedSize(24, 24)
-    ai_layout.addWidget(toggle, 0, Qt.AlignmentFlag.AlignHCenter)
-
     host_layout.addWidget(media_panel)
     host_layout.addWidget(program_panel, 1)
     host_layout.addWidget(dock)
-    host_layout.addWidget(ai_shell)
     host.resize(920, 320)
     host.show()
     application.processEvents()
@@ -836,13 +815,12 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
     assert contains_color(media_body, owner.tokens.panel)
     assert contains_color(program_panel, owner.tokens.panel)
     assert contains_color(dock, owner.tokens.panel)
-    assert contains_color(ai_shell, owner.tokens.panel)
     assert contains_color(program_title, owner.tokens.panel)
     assert contains_color(dock_title, owner.tokens.divider)
     host.close()
 
 
-def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
+def test_assistant_panel_uses_neutral_tokens_without_gradient() -> None:
     qss = _resource_text("movix.qss")
 
     def block(selector: str) -> str:
@@ -854,49 +832,85 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
         assert match is not None
         return match.group("body")
 
-    shell = block("QWidget#movix-ai-reserved-shell")
-    media_shell = block("QWidget#movix-media-reserved-shell")
-    media_body = block("QWidget#movix-media-reserved-body")
-    title = block("QLabel#movix-ai-reserved-title")
-    unavailable = block("QLabel#movix-ai-reserved-unavailable")
-    toggle = block("QToolButton#movix-ai-reserved-toggle")
-    toggle_hover = block("QToolButton#movix-ai-reserved-toggle:hover")
-    toggle_pressed = block("QToolButton#movix-ai-reserved-toggle:pressed")
-    ai_handle = block("QSplitterHandle#movix-workspace-ai-handle")
-    ai_handle_hover = block(
-        'QSplitterHandle#movix-workspace-ai-handle'
+    panel = block(
+        "QWidget#movix-assistant-sidebar,\n"
+        "QWidget#movix-assistant-window,\n"
+        "QWidget#movix-assistant-panel"
+    )
+    entry = block("QToolButton#movix-assistant-entry")
+    entry_hover = block("QToolButton#movix-assistant-entry:hover")
+    entry_pressed = block("QToolButton#movix-assistant-entry:pressed")
+    entry_focus = block("QToolButton#movix-assistant-entry:focus")
+    header = block("QFrame#movix-assistant-header")
+    suggestion = block('QToolButton[assistantSuggestion="true"]')
+    suggestion_hover = block(
+        'QToolButton[assistantSuggestion="true"]:hover'
+    )
+    muted = block(
+        "QLabel#movix-assistant-intro,\n"
+        "QLabel#movix-assistant-status"
+    )
+    draft = block("QPlainTextEdit#movix-assistant-draft")
+    draft_focus = block("QPlainTextEdit#movix-assistant-draft:focus")
+    send_disabled = block("QPushButton#movix-assistant-send:disabled")
+    assistant_handle = block(
+        "QSplitterHandle#movix-workspace-root-handle,\n"
+        "QSplitterHandle#movix-workspace-assistant-handle,\n"
+        "QSplitterHandle#movix-workspace-media-handle,\n"
+        "QSplitterHandle#movix-workspace-upper-handle"
+    )
+    assistant_handle_hover = block(
+        'QSplitterHandle#movix-workspace-root-handle'
+        '[movixWorkspaceHover="true"],\n'
+        'QSplitterHandle#movix-workspace-assistant-handle'
+        '[movixWorkspaceHover="true"],\n'
+        'QSplitterHandle#movix-workspace-media-handle'
+        '[movixWorkspaceHover="true"],\n'
+        'QSplitterHandle#movix-workspace-upper-handle'
         '[movixWorkspaceHover="true"]'
     )
 
     combined = "".join(
         (
-            shell,
-            media_shell,
-            media_body,
-            title,
-            unavailable,
-            toggle,
-            toggle_hover,
-            toggle_pressed,
-            ai_handle,
-            ai_handle_hover,
+            panel,
+            entry,
+            entry_hover,
+            entry_pressed,
+            entry_focus,
+            header,
+            suggestion,
+            suggestion_hover,
+            muted,
+            draft,
+            draft_focus,
+            send_disabled,
+            assistant_handle,
+            assistant_handle_hover,
         )
     )
     assert "qlineargradient" not in combined
     assert "#" not in combined
     for token in (
-        "window",
         "panel",
+        "surface",
         "divider",
         "text_primary",
         "text_secondary",
+        "text_disabled",
         "hover_overlay",
         "pressed_overlay",
+        "focus_ring",
     ):
         assert f"{{{{{token}}}}}" in combined
-    assert "background: {{window}};" in ai_handle
-    assert "border: none;" in ai_handle
-    assert "border-color: {{accent_hover}};" in ai_handle_hover
+    assert "border: 1px solid {{focus_ring}};" in entry_focus
+    assert "border: 1px solid {{focus_ring}};" in draft_focus
+    assert "color: {{text_disabled}};" in send_disabled
+    assert "background: {{window}};" in assistant_handle
+    assert "border: none;" in assistant_handle
+    assert "border-color: {{accent_hover}};" in assistant_handle_hover
+    # The replaced right-side reserved shell route is gone from the theme.
+    assert "movix-ai-reserved" not in qss
+    assert "movix-workspace-ai-handle" not in qss
 
 
 def test_form_and_dialog_control_states_use_semantic_tokens() -> None:

@@ -151,8 +151,9 @@ WorkspaceWindow
 │   ├── Feature Library（全高）
 │   │   ├── 横排素材 / 音频 / 文本 / 字幕 / 转场 / 特效 / 调色
 │   │   └── 当前素材面板，或搜索 + 分类 + 自适应卡片网格
+│   ├── Assistant 侧边栏（默认隐藏；助手嵌入时占最左全高列）
 │   └── Vertical splitter
-│       ├── Central player + 单一 Inspector/Export Dock + 既有 AI rail
+│       ├── Central player + 单一 Inspector/Export Dock
 │       └── Timeline
 └── StatusBar
 ```
@@ -262,18 +263,21 @@ checked 状态与 tooltip 上都不混用。工具区宽度由实际按钮与分
 
 `2026-10-02` 参考稿布局返修（应产品要求靠近剪映的工作区构图与中性灰色）。本节记录当前运行时事实；本节
 的顶部结构取代 `4.1` 两份旧线框图中「Media、Source、Program 与 Secondary Dock 同处上层横向
-splitter」的描述，两份 ASCII 线框保留为形成时的历史。本次改动不改 Region owner、命令 identity、
-preference schema 或 Project/history/revision：
+splitter」的描述，两份 ASCII 线框保留为形成时的历史。本次改动不改 Region owner、命令 identity 或
+Project/history/revision：
 
-- 左侧全高列：`movix-media-reserved-shell` 从 `movix-workspace-upper-splitter` 移入新的外层横向
-  `movix-workspace-column-splitter` 的第一个 pane，与 `movix-workspace-root-splitter`（依旧竖直，
-  仍然拥有 upper/timeline 比例）同高；因此 Timeline 只占用主列宽度，左侧 Media 列到底。上层
-  `movix-workspace-upper-splitter` 为三个 pane（Program / Dock / AI）。
-  `_WorkspaceLayout` 仍只暴露一个 `(media, program, dock, ai)` 几何元组：`_layout_sizes()` /
-  `_set_layout_sizes()` 同时写入两个 splitter，`_available_upper_width()` 仍返回四者合计宽度，因此
-  既有 hard-stop、dock/AI 目标尺寸、`media_ratio`/`dock_ratio`/`ai_ratio`/`root_ratio` 与 preference
-  round-trip 语义不变；`media` handle 改属 column splitter（仍为 `movix-workspace-media-handle`），
-dock/AI handle 仍属 upper splitter。左侧列在每个 size class 都保留，不自动隐藏。
+- 左侧全高列：`movix-media-reserved-shell` 位于外层横向 `movix-workspace-column-splitter`，
+  与 `movix-workspace-root-splitter`（依旧竖直，仍然拥有 upper/timeline 比例）同高；因此 Timeline
+  只占用主列宽度，左侧 Media 列到底。同一列 splitter 的第一个 pane
+  （`movix-assistant-sidebar`）是助手嵌入位置，默认隐藏；隐藏时它不占宽度、不接收指针。
+  上层 `movix-workspace-upper-splitter` 为两个 pane（Program / Dock）。
+  `_WorkspaceLayout` 只暴露一个 `(media, program, dock)` 几何元组：`_layout_sizes()` /
+  `_set_layout_sizes()` 同时写入两个 splitter，`_available_upper_width()` 返回
+  media/program/dock 的合计可用宽度；助手列（存在时）与该列多出的分隔条先从可用宽度中扣除，
+  因此既有 hard-stop、dock 目标尺寸、`media_ratio`/`dock_ratio`/`root_ratio` 与 preference
+  round-trip 语义不变；`media` handle 为 `movix-workspace-media-handle`（column splitter
+  handle 2），`assistant` handle 为 `movix-workspace-assistant-handle`（handle 1），dock handle
+  仍属 upper splitter。左侧列在每个 size class 都保留，不自动隐藏。
 - 左侧 Activity rail：作为唯一左侧 `movix-media-reserved-shell` 内部的一列新增
   `movix-workspace-rail`；rail 只列出当前真实存在的工作区 section（`素材` / `源监视器` /
   `节目监视器`），不物化音频、文本、特效、转场、字幕、滤镜等未实现工具，不新增命令、
@@ -295,6 +299,32 @@ dock/AI handle 仍属 upper splitter。左侧列在每个 size class 都保留�
 测试自己的临时文件；此前未绑定该 scope 的 UI 测试会读取开发者真实的 `Movix.ini`，现在不再依赖
 本机保存的 splitter ratio。
 
+#### 4.3.0a 助手按需呈现（2026-11-17）
+
+2026-11-17 起，长期占用 Upper splitter 最右侧的 `movix-ai-reserved-shell` 与 `36px` rail
+整体退役，其 `(media, program, dock, ai)` 几何、折叠/展开动画、Export 临时收起和
+`ai_ratio`/`ai_manual_collapsed`/`ai_last_visible_ratio` 偏好同批删除（布局偏好推进为 v5）。
+替代物是唯一私有 `_workspace_assistant.py`，它只有一个内容实例和两种呈现，不创建第二
+assistant owner、第二个 Theme、translator、通用 Dock 系统或 AI 状态 owner：
+
+| 用户结果 | 当前实现 |
+| --- | --- |
+| 默认收起 | 右侧不再为 AI 预留面板或 rail。编辑区内只有一个可拖动的悬浮入口 `movix-assistant-entry`（`40×40` 圆形按钮，默认贴工作区左下）：它是 tab page 的唯一子控件入口，不是透明覆盖层，按钮矩形外的素材卡片、滚动条、Timeline、分隔条与拖放目标照常接收指针。Timeline renderer 是 `QWidget.createWindowContainer` 的 `QQuickView` 原生子窗口，普通 Qt 子控件永远绘制在其下方并会把指针交给它，因此入口自身是**原生子窗口**（`WA_NativeWindow`，仍是 page 的子控件，不新增窗口、不是 second entry）：只有同类原生窗口之间的 `raise_()` 才有意义，按下也才获得 OS 级鼠标捕获。入口在布局投影、标签激活、Timeline 原生表面新增/移除/显示后重新钳制；按钮仍只占自身 `40×40`，Timeline 矩形是硬边界，按钮可停留在完整 Media 列（包括其下半部），不会进入或被 Timeline 覆盖。位置只属当前会话，窗口缩放、Timeline 高度变化或布局切换后仍完整可见、可点击。 |
+| 点击与拖动 | 使用 Qt 拖动阈值区分两种手势：未超过阈值的按下/释放是点击，用于打开或激活助手；越过阈值的拖动只移动按钮，释放不会打开助手，也不会产生第二次点击。一次按下到释放之间，入口安装**自身的有界 application 级捕获**（不做 Workspace 级状态猜测）：平台若把 move/release 交给其他表面，捕获仍把该手势完成在按钮上，并在按钮自身窗口正常收到事件时直接放行；捕获在 release、Escape、应用失活、page 隐藏、外部按下或丢失按位状态时立即移除，因此按钮不会停在 pressed/dragging。Escape 在 `ShortcutOverride` 与 `KeyPress` 两阶段都归该手势，不会顺带触发其他 Workspace 快捷键。入口保留 tooltip、status tip、可访问名称、键盘焦点与 Space/Enter 激活。 |
+| 独立浮窗 | 首次点击在入口旁打开 `movix-assistant-window`（限制在工作区窗口内）：非模态、可拖动（面板头部是拖动面）、由 `movix-assistant-size-grip` 调整大小，最小 `360×420`。外层由顶层窗口自身绘制：`WA_TranslucentBackground` + 唯一 `PE_Widget` QSS 投影给出单圈 `1px` 边框与 `8px` 圆角，窗口外四角真实透明；面板 header 只在浮窗呈现时圆化自身顶角，resize row 圆化底角，因此内部 header/body/footer 不会露出矩形背景角，也没有第二道描边。body 的通用 `QScrollArea` 边框已移除。 |
+| 左侧嵌入 | 同一面板实例移入 `movix-assistant-sidebar`：它是 column splitter 最左、全高的一列，位于素材/功能库左侧，不覆盖 Program Monitor、Inspector 或 Timeline；`movix-workspace-assistant-handle` 可调整宽度（会话内 `240–420`）。 |
+| 返回浮窗/收起 | 嵌入状态提供 `Window` 与收起；浮窗关闭只收起助手，不关闭 Workspace，不丢弃草稿。切换呈现复用同一实例，因此草稿、滚动位置与控件状态保持。 |
+| 窄窗口回退 | 嵌入需要同时容纳助手 `240` 与 Media `196`/Program `480`/Dock `360` 的 Accepted minimum（另加两个 column handle 与 Dock handle；Dock 折叠时为 `0`）。点击侧边栏时先按同一预算尝试扩大 Workspace 顶层窗口；有可用屏幕空间就自动扩宽并嵌入，不挤压主编辑控件。系统屏幕或最大化状态无法扩展时，同一面板保持浮窗且不弹出阻塞提示；空间恢复后再嵌入。`assistant_presented()` 报告真实呈现，`requested` 状态不得当作结果展示。 |
+| 生命周期 | 每个工程标签拥有自己的助手面板、浮窗与其入口（`page` 的子控件/子窗口）。切换标签只隐藏非当前标签的浮窗与入口，不显示其他标签内容；关闭标签随 `page` 销毁浮窗，不留孤立窗口或回调。 |
+
+助手没有 runtime：它只有会话内的草稿和三个写作建议（只填入草稿），发送按钮保持 disabled
+并说明 AI 尚未接入；不出现 provider、网络、模型、工具执行、自动剪辑、历史、技能、模式或
+附件入口，不调用 AI，也不写 Project/history/dirty/revision/recovery/Export。呈现模式、
+嵌入宽度与草稿都只存在于当前会话，不新增持久化 schema。所有新增静态文案沿用唯一 Qt
+i18n 路径（`i18n/movix_zh_CN.ts` 与重建的 `.qm`），图标沿用 `_workspace_icons.py`，颜色与
+focus/disabled 状态只消费既有 semantic token。自动证据见
+`tests/ui/test_qt_workspace_assistant_semantic.py`。
+
 ### 4.3.1 内置任务布局（2026-11-01）
 
 Product `WS-001` 已锁定“首次 P1 采用受控 Dock 与内置工作区预设，不承诺任意多窗口
@@ -302,15 +332,17 @@ topology”，并明确用户自定义范围由 P1 详细需求决定。当前�
 不建立用户自定义布局、任意 Dock、浮动窗口或第二持久化系统。
 
 - owner：唯一 `_WorkspaceLayout` 拥有布局比例投影；唯一 application-private
-  `_WorkspaceLayoutPreferences`（v4）拥有当前布局 identity 与既有 splitter 比例。
+  `_WorkspaceLayoutPreferences`（v5）拥有当前布局 identity 与既有 splitter 比例。
   Project、history、dirty、selection、playhead、任务与导出事实都不参与。
 - 预设：`edit` 是既有默认（不写死比例，沿用 size-class 默认）、`color`、`audio`、
   `delivery`。每个预设只调整同一组 Media / Program / Dock / Timeline 面板比例并确保
   Dock 可见；不新增 Panel、不隐藏任务、不改 Program/Sequence、不清选择或播放头。
 - 入口：Product Menu 的 `Workspace` 子菜单（四个可勾选内置布局 + `Restore Default
   Layout`）。没有新增快捷键。切换对当前窗口所有标签生效；新增标签沿用持久 identity 与比例。
-- 持久化：preference 记录新增 `task_layout` 字段（v2/v3 文档在读取时安全迁移为
-  `edit`，只有当前 v4 形状会被写出）。未知/损坏 identity 不影响工程打开，回落到 `edit`；
+- 持久化：唯一当前形状是 v5（`version`/`root`/`upper.dock`/`upper.media`/
+  `task_layout`），它同时是唯一 reader 与 writer。已退役的 v2/v3/v4、未知版本、额外或缺失
+  key、损坏 JSON 与非法 ratio 都不是 migration input：读取安全回落到尺寸档默认，不迁移、
+  不回写、不清除原记录，也不阻止工程打开。未知/损坏 `task_layout` identity 同样回落 `edit`；
   写入失败沿用既有“恢复旧值并保留会话内结果”的政策。
 - 用户手动拖动 splitter 后仍保留所选布局 identity，比例以用户拖动为准（不新增
   “custom”第五状态）；再次选择预设或恢复默认会重新投影该预设比例。切换布局不写
@@ -321,7 +353,12 @@ topology”，并明确用户自定义范围由 P1 详细需求决定。当前�
 当前尺寸下限（2026-10-22）：按用户授权，主窗口最小为 `1200×720` logical px，
 展开的属性 Dock 最小宽度为 `360`，默认宽度为 `380`。本条取代本文旧批次中的
 `1024×680` 窗口与 `280` Dock 下限；旧尺寸的人工记录只描述当时验证范围。
-Media `196`、Program `480`、AI rail `36` 及 splitter 的 owner 和折叠规则不变。
+Media `196`、Program `480`、Dock `360` 及 splitter 的 owner 和折叠规则不变；助手侧边栏
+额外要求 `240`，另加两个 column handle 与 Dock handle（Dock 折叠时为 `0`），因此展开 Dock 时
+嵌入需要页面宽度至少 `1300` logical px。助手是按需呈现：当前列布局无法在不挤压上述
+minimum 的前提下容纳它时，助手改以浮窗呈现并在面板内给出 i18n 回退说明（见 `4.3.0a`）；
+悬浮入口是浮在编辑区之上的唯一例外控件，不参与该最小宽度预算，也不得引入覆盖编辑区的
+透明层。
 特效属性采用分行操作、按当前效果显示参数标签、带标签的遮罩表单和纵向滚动，
 不以忽略按钮最小宽度来容纳文字。中英文与放大字体的控件可达性由
 `tests/ui/test_qt_context_inspector.py` 经真实 Workspace 控件验证。
@@ -336,9 +373,8 @@ Project owner；尺寸档与明确折叠行为继续由 `_WorkspaceLayout` 拥�
   `contentsRect` 等比缩放，既有 pixmap 不得反向抬高布局最小尺寸。
 - 几何预算包括布局 margin、spacing、字体、QStyle metric 和 QSS border/padding。
   稳定外部尺寸由代码/layout 拥有；QSS 不为同一控件重复指定冲突的外部尺寸。
-- Preview 右侧 Dock/AI 区域始终只有一个可见且可拖动的分隔条。AI 展开时使用
-  AI 左侧边界；AI 折叠而 Dock 展开时使用 Dock 左侧边界。两者均折叠时仍保留
-  AI 左侧分隔条，可拖动展开 AI；非活动边界宽度为零且不接收鼠标输入。
+- Preview 右侧 Dock 区域始终只有一条可见且可拖动的分隔条（`movix-workspace-upper-handle`）。
+  Dock 折叠时该边界仍可拖动以重新展开同一 Dock，不引入第二边界或第二 Dock。
 - 一行放不下时使用明确的分行、滚动或既有视图切换。不得靠控件重叠、静默裁切
   操作区、隐藏错误或压缩静态按钮文字使布局表面成立。响应阈值从实际控件需求
   推导，缩小与恢复不得改变 selection、source patch、transport 或工程状态。
@@ -386,13 +422,13 @@ Settings/Export 切换、多音频流和长提示。采用既有语义 Driver �
 | Shared Chrome brand slot | 已实现的当前生产 consumer 为静态、非交互的 16px Movix mark；它不是 Window Chrome 背景、胶囊、glow 或通用品牌填充，也不物化 shine、渐变背景或临时 Logo。 |
 | `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` | 已实现的当前生产 consumer；真实主操作只消费受限五段渐变与固定 QSS 矩阵。 |
 | `CommandId.EXPORT_START` | 已实现的当前生产 consumer；真实主操作只消费受限五段渐变与固定 QSS 矩阵。 |
-| Movix AI reserved shell | 007B1 设计 Accepted；只允许静态身份、诚实不可用说明和 private 折叠控制。 |
-| 未来真实 AI workflow | 仍为 FRONTIER；未来原位替换 reserved body，并删除 reserved-only 路线。 |
+| Movix AI reserved shell | 已由 2026-11-17 的助手按需呈现取代（见 `4.3.0a`）；该静态 shell、`36px` rail 与 reserved-only 路线不再存在。 |
+| 未来真实 AI workflow | 仍为 FRONTIER；将来只在该助手边界内接入真实执行，不恢复 reserved-only 路线。 |
 | 页面、通用 action 与专业状态区 | 除 `CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 两个已实现的精确例外外，受限渐变不扩散到页面、其他普通 action 或专业状态；菜单、Save、其他 Export控制、transport、play、slider、tab selected、generic primary action、Monitor、Timeline、Clip、playhead、selection、linked cue、resource state 与 StatusBar 继续保持稳定 Spectrum 与各自语义。 |
 
-AI drawer/chat 仍是未物化条件槽：不得出现抽屉、聊天、在线点、快捷操作、typing、发送按钮、入口、shortcut 或 `QAction`。该视觉决定不物化 AI workflow。渐变不能表达 focus、pending、success、warning、error、offline、changed、missing、stale、disabled 或 online；focus、错误与 resource state 保持独立 2px focus ring 和既有非颜色提示。相关装饰过渡在 reduced motion 下为 `0 ms`，不得 pulse、shine、hue rotation、循环或延迟 owner state。
+真实 AI 执行仍是未物化条件槽：2026-11-17 起只允许已接受的助手入口、浮窗/侧边栏呈现、草稿与写作建议，发送保持 disabled；不得出现在线点、消息历史、typing/生成中状态、AI command、任务、provider 或网络状态，也不得出现 shortcut 或 `QAction`。该视觉决定不物化 AI workflow。渐变不能表达 focus、pending、success、warning、error、offline、changed、missing、stale、disabled 或 online；focus、错误与 resource state 保持独立 2px focus ring 和既有非颜色提示。相关装饰过渡在 reduced motion 下为 `0 ms`，不得 pulse、shine、hue rotation、循环或延迟 owner state。
 
-007C 已实现固定 normal/hover/pressed/disabled/focus/reduced-motion QSS 矩阵：两个真实主操作只消费既有五段 brand ramp、既有 disabled semantic 与独立 focus ring，不新增 token、hex 或 generic selector。007B1 的 shell 位于 Upper splitter 最右侧，WIDE 展开约 `280–320px`，MEDIUM/COMPACT 保留 `36px` rail；shell 不含 AI command、输入、发送、消息、任务、provider、网络或 Project 状态，也不创建第二 AI panel、`QAction`、`CommandId`、公共 API 或页面 stylesheet。
+007C 已实现固定 normal/hover/pressed/disabled/focus/reduced-motion QSS 矩阵：两个真实主操作只消费既有五段 brand ramp、既有 disabled semantic 与独立 focus ring，不新增 token、hex 或 generic selector。007B1 的 reserved shell 位置描述属于形成时历史；其 `36px` rail 与 reserved-only 路线已由 `4.3.0a` 取代。当前助手只消费既有 `panel`/`surface`/`divider`/`text_*`/`hover_overlay`/`pressed_overlay`/`focus_ring` token，不含 AI command、provider、网络或 Project 状态，也不创建第二 AI panel、`QAction`、`CommandId`、公共 API 或页面 stylesheet。
 
 | 状态 | 007C 固定 QSS 结果 |
 | --- | --- |
@@ -956,9 +992,9 @@ pixel 固定，不通过缩小字体换空间。
 | --- | --- | --- | --- |
 | `1920x1080` | `48% / 52%`；Timeline 保持第 4.3 节的 45%–55% 初始范围 | 已物化 Media 为 `260`–`300`；真实 Source 与 Program 并排；Secondary Dock 默认 `320`–`380` | Upper `>=220`，Timeline `>=300`；Media `>=220`、Source `>=320`、Program `>=480`、Dock `>=280`。Project tabs 使用可滚动 overflow，不压缩标题或关闭入口。 |
 | `1280x720` | `44% / 56%` | 已物化 Media 最低 `220`；Source/Program 在同一 monitor cell 切换；Dock 默认可见 | Upper `>=220`，Timeline `>=300`，Program cell `>=480`，Dock `>=280`。Dock 内容内部滚动，不把 Timeline 推出可视区。 |
-| `1024x680` 最小支持窗口 | `40% / 60%` | 当前 Upper 只保留 Program；Dock 默认可见并与 Program、AI rail 同时满足最小宽度。未来 Media/Source 已交付后仍先进入辅助区或 monitor 切换，不并排挤压 Program | Timeline `>=300`、Upper `>=220`、Program `>=480`、Dock `>=280`、AI rail `36`；不显示全局横向滚动条。标题、当前工程、Program、Timeline、Settings/Dock、关键错误和任务状态始终可见。 |
+| `1024x680` 最小支持窗口（当前 production 最小为 `1200x720`） | `40% / 60%` | Upper 只保留 Program；Dock 默认可见并与 Program、Media 同时满足最小宽度。助手侧边栏按需呈现，不参与该最小宽度预算 | Timeline `>=300`、Upper `>=220`、Program `>=480`、Dock `>=360`、Media `>=196`；不显示全局横向滚动条。标题、当前工程、Program、Timeline、Settings/Dock、关键错误和任务状态始终可见。 |
 
-当前支持的 `>=1024` logical px 窗口可以同时容纳 Program `480`、Dock `280` 与 AI `36` 的最小边界，
+当前支持的 `>=1200` logical px 窗口可以同时容纳 Program `480`、Dock `360` 与 Media `196` 的最小边界，
 因此不因尺寸档自动隐藏 Secondary Tool Dock。空间压力由 Dock 内容内部滚动、Source/Program monitor
 切换和未物化条件槽处理；不得把 Dock 的尺寸档变化写成 manual collapse。只有用户明确把 Dock 拖到
 折叠边界或使用既有 private 折叠控制时才折叠，且只恢复该用户选择的 `last-visible ratio`。窗口 resize、
@@ -1216,11 +1252,9 @@ Product 锚点为 `AIE-REQ-198` 与 `AIE-SC-041`。它只登记设计 Accepted�
   ADR-0005 的 normal/hover/pressed/disabled/focus/reduced-motion QSS 矩阵，并只消费
   既有五段 ramp、既有 disabled semantic 与独立 focus ring；不新增 token、hex 或
   generic selector。
-- `VERIFIED`：Upper splitter 最右侧允许长期可见的 Movix AI reserved shell；当前实现由`007D`/`007D1`
-  标记为`VERIFIED`。WIDE 展开约`280–320px`，MEDIUM/COMPACT 保留 `36px` rail。shell 本体非交互，唯一允许的 UI
-  控制是 private 折叠控制；只显示静态身份和诚实不可用说明，不含 AI command、输入、发送、消息、任务、provider、网络
-  或 Project 状态；不创建第二 AI panel、`QAction`、`CommandId`、公共 API 或页面
-  stylesheet。
+- `HISTORICAL / SUPERSEDED`（2026-11-17）：该登记中的 Movix AI reserved shell（Upper splitter
+  最右侧、`280–320px` 展开 / `36px` rail、唯一 private 折叠控制、不含输入）已由 `4.3.0a` 的助手按需
+  呈现取代；`007D`/`007D1` 只保留当时的实现身份，不再是当前 UI 规范。
 - `VERIFIED`：当前不物化 AI workflow。未来真实 AI workflow 必须原位替换 reserved body，
   并删除 reserved-only 路线；这是独立 `FRONTIER`，不因本登记获得实现授权。
 - `VERIFIED`（007B2/007D/007D1 形成时的历史范围）：007B2 规定 layout preference 使用 v2
@@ -1387,14 +1421,14 @@ Settings / Secondary Tool Dock 常驻与统一 pointer hard-stop 设计，并同
 - `DECIDED`：当前支持的 `1920`、`1280` 和 `1024` logical-px 档均不得因窗口尺寸档自动隐藏
   Settings 所在的 Secondary Tool Dock。Dock 仍是 Program Settings/Inspector 与 Export 的唯一共享容器；
   Export 页面切换不创建第二 Dock 或 owner。
-- `DECIDED`：当前 `1024` 最小桌面窗口同时容纳 Program minimum `480` logical px、Dock minimum
-  `280` logical px 与 AI reserved shell rail `36` logical px。Dock 内容内部滚动，Source/Program 继续
-  使用已接受的 monitor 切换边界；不得以尺寸档自动隐藏 Settings。
+- `DECIDED`：当前最小桌面窗口同时容纳 Program minimum `480` logical px 与 Dock minimum
+  `360` logical px；Dock 内容内部滚动，Source/Program 继续使用已接受的 monitor 切换边界；
+  不得以尺寸档自动隐藏 Settings。助手侧边栏只在空间允许时呈现（见 `4.3.0a`）。
 - `DECIDED`：只有用户明确把 Dock pointer 拖到折叠边界，或使用既有 private 折叠控制，才设置
   `manual collapse`。window resize、size class 变化和 Export 都不是手动折叠，也不得写入或清除该偏好。
-- `DECIDED`：AI reserved shell 在 MEDIUM/COMPACT 仍可自动收为 `36px` rail；这是 AI shell 自身的
-  可见投影，不改变 Settings 常驻或 Secondary Tool Dock owner。手机和小于当前 `1024` logical px 的
-  布局策略为`DEFERRED`。
+- `SUPERSEDED`（2026-11-17）：AI reserved shell 的 `36px` rail 投影已由助手按需呈现取代
+  （见 `4.3.0a`）；助手不改变 Settings 常驻或 Secondary Tool Dock owner。手机和小于当前
+  `1024` logical px 的布局策略为`DEFERRED`。
 
 #### 20.11.2 统一 pointer hard-stop
 
@@ -1433,7 +1467,7 @@ UI 只能消费真实 owner 给出的边界，不复制 Project、collision、so
 | 正常 | `VERIFIED`：Dock 在 `>=1024` logical px 可见；007H的同轨 body move hard-stop只改变 transient proposal，成功 release 才经既有 Project transaction 提交一次。 |
 | 失败 | `DECIDED`：owner 无法证明当前同轨 bounds、Project/graph失效或最终校验失败时取消；Project、history、dirty、revision与最后确认几何不变。不存在的跨轨或track-lock路径不伪造为当前失败分支。 |
 | 取消 | `DECIDED`：Escape、cancel、stale、close、owner失效释放 capture并恢复最后确认状态；无动画回弹。 |
-| 降级 | `DECIDED`：AI shell可降为`36px` rail，Dock内容可内部滚动；小于`1024` logical px/手机策略为`DEFERRED`。当前不存在cross-track或track-lock pointer降级路线；两项能力分别保持`DEFERRED`。 |
+| 降级 | `DECIDED`：Dock 内容可内部滚动；助手侧边栏在空间不足时改以浮窗呈现（`4.3.0a`）；小于当前支持窗口/手机策略为`DEFERRED`。当前不存在cross-track或track-lock pointer降级路线；两项能力分别保持`DEFERRED`。 |
 | 隐私 | `DECIDED`：本登记不增加数据流；布局偏好不含Project、路径、媒体或任务identity，pointer transient不进入Project JSON、日志上传或网络。 |
 
 现状必须保持可区分：
@@ -1562,7 +1596,7 @@ Requirement、OPEN 决定、Product 场景、公共 API、Project/schema 或模�
 | Project / workspace tabs | `WorkspaceWindow._tabs`（`QTabWidget`） | 可调整真实 Project tabs 的层级、尺寸、分隔、排版和选中态；参考稿左侧素材浏览区不转化为 tabs 或 pane。 |
 | 中央 Program 画布 | `_WorkspaceLayout.program_panel`、`ReferencePreviewPanel`、`movix-program-monitor` | 可与相邻区域共同调整真实 Program Monitor 的比例、framing、标题带、控制密度与表现组件；不增加 Source Monitor、调色或音频 monitor tabs。 |
 | Settings / Export Dock | `_WorkspaceLayout.secondary_dock`、`panel_stack`、`_ProgramSettingsPanel`、`ExportPanel` | 保持同一真实 Dock，按真实内容切换`Program Settings`与`Export`标题；不创建第二 Dock、第二 stack 或参考稿资产面板。 |
-| AI 区域 | `movix-ai-reserved-shell` | 可重新设计静态`Movix AI`身份、诚实不可用表达、rail与既有 private toggle 的视觉构图；不映射聊天、消息、输入、在线状态或快捷操作。 |
+| AI 区域 | 已由 `movix-assistant-entry` / `movix-assistant-sidebar` / `movix-assistant-window` 取代（见 `4.3.0a`）；`movix-ai-reserved-shell` 不再存在 | 可调整既有助手入口、浮窗与侧边栏的层级、密度与状态表达；不映射消息历史、在线状态或真实执行。 |
 | Timeline | `_WorkspaceLayout.timeline_panel`、当前私有 Qt Quick adapter/container（008C形成时为`TimelineView`、`TimelineScene`） | 可把外围 surface、标题带、真实工具、标尺、轨头、网格、Clip presentation和framing作为同一编辑工作面收敛；008B 的单卡构图、grip/hit几何、placeholder诚实性与交互状态保持。 |
 | StatusBar | `WorkspaceWindow` 的 `QStatusBar` 与既有状态投影 | 可调整现有 StatusBar 的层级、分隔、排版与密度；不把参考稿中的保存、GPU、AI 或其他静态文案伪造为新状态。 |
 
@@ -1834,6 +1868,11 @@ WITH: the same application-private owner, schema v3, and one normalized
 不是第二 preference policy、第二 store 或第二 writer。
 
 #### 20.15.1 唯一 owner 与当前 record
+
+`HISTORICAL`（`009A1` 形成时）：本节及其下方的 v3 shape / v2 -> v3 迁移登记只保留当时身份；
+`v2`/`v3`/`v4` 均已退役，不再是 migration input。当前唯一 record 形状、reader/writer 与失败
+规则由 `4.3.1` 与 `4.4` 拥有（当前 v5，唯一 reader/writer；退役与未知记录安全回落默认且
+不回写）。
 
 - 唯一 owner 仍是 `_WorkspaceLayoutPreferences`，由
   `_workspace_layout_preferences_for_current_application()` 绑定当前 application-private `QSettings`

@@ -391,63 +391,193 @@ QWidget#movix-secondary-tool-dock {
     border: none;
 }
 
-QWidget#movix-ai-reserved-shell {
+QWidget#movix-assistant-sidebar,
+QWidget#movix-assistant-window,
+QWidget#movix-assistant-panel {
     background: {{panel}};
     border: none;
 }
 
-QWidget#movix-ai-rail-control {
-    background: {{surface}};
-    border: none;
-    border-radius: 4px;
+/*
+ * The floating window paints its own single outer frame: the top-level widget
+ * is translucent, this 1px divider border is the only outline, and both
+ * regions that reach a rounded corner round themselves so no square corner
+ * shows through. Nothing inside repeats that border.
+ */
+QWidget#movix-assistant-window {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    border-radius: 8px;
 }
 
-QLabel#movix-ai-reserved-title {
+QFrame#movix-assistant-header {
     background: {{panel}};
     border-bottom: 1px solid {{divider}};
+}
+
+QFrame#movix-assistant-header[assistantFloating="true"] {
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+}
+
+QLabel#movix-assistant-title {
     color: {{text_primary}};
     font-weight: 700;
-    padding: 0 6px;
 }
 
-QLabel#movix-ai-reserved-unavailable {
-    background: {{panel}};
-    color: {{text_secondary}};
-    padding: 4px 6px;
-}
-
-QLabel#movix-ai-reserved-rail-label {
-    background: transparent;
-    border: none;
-    color: {{accent_hover}};
-    font-size: 10px;
-    font-weight: 700;
-}
-
-QToolButton#movix-ai-reserved-toggle {
-    background: transparent;
-    border: none;
-    border-top: 1px solid {{divider}};
-    border-radius: 0 0 3px 3px;
-    color: {{text_secondary}};
-    min-width: 24px;
+QToolButton#movix-assistant-entry {
+    background: {{elevated_surface}};
+    border: 1px solid {{divider}};
+    border-radius: 20px;
+    color: {{text_primary}};
     padding: 0;
 }
 
-QToolButton#movix-ai-reserved-toggle:hover {
+QToolButton#movix-assistant-entry:hover {
     background: {{hover_overlay}};
     color: {{text_primary}};
 }
 
-QToolButton#movix-ai-reserved-toggle:pressed {
+QToolButton#movix-assistant-entry:pressed {
     background: {{pressed_overlay}};
     color: {{text_primary}};
 }
 
-QToolButton#movix-ai-reserved-toggle:focus {
-    background: {{elevated_surface}};
+QToolButton#movix-assistant-entry:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#movix-assistant-mode-toggle {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    padding: 2px 6px;
+}
+
+QToolButton#movix-assistant-mode-toggle:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-mode-toggle:pressed {
+    background: {{pressed_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-mode-toggle:focus {
     border: 1px solid {{focus_ring}};
     color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-collapse {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    padding: 0;
+}
+
+QToolButton#movix-assistant-collapse:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-collapse:pressed {
+    background: {{pressed_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-collapse:focus {
+    border: 1px solid {{focus_ring}};
+    color: {{text_primary}};
+}
+
+QLabel#movix-assistant-welcome {
+    color: {{text_primary}};
+    font-weight: 700;
+}
+
+QLabel#movix-assistant-intro,
+QLabel#movix-assistant-status {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-assistant-suggestions-title {
+    color: {{text_secondary}};
+    font-weight: 600;
+}
+
+QToolButton[assistantSuggestion="true"] {
+    background: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 6px 8px;
+    text-align: left;
+}
+
+QToolButton[assistantSuggestion="true"]:hover {
+    background: {{hover_overlay}};
+    border-color: {{accent_hover}};
+}
+
+QToolButton[assistantSuggestion="true"]:pressed {
+    background: {{pressed_overlay}};
+}
+
+QToolButton[assistantSuggestion="true"]:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QWidget#movix-assistant-resize-row {
+    background: {{window}};
+    border-top: 1px solid {{divider}};
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+}
+
+QLabel#movix-assistant-notice {
+    background: {{surface}};
+    border-bottom: 1px solid {{divider}};
+    color: {{text_primary}};
+    padding: 6px 10px;
+}
+
+QScrollArea#movix-assistant-body {
+    background: {{panel}};
+    border: none;
+}
+
+QWidget#movix-assistant-footer {
+    background: {{panel}};
+    border-top: 1px solid {{divider}};
+}
+
+QPlainTextEdit#movix-assistant-draft {
+    background: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 4px;
+}
+
+QPlainTextEdit#movix-assistant-draft:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QPushButton#movix-assistant-send {
+    background: {{elevated_surface}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 4px 12px;
+}
+
+QPushButton#movix-assistant-send:disabled {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    color: {{text_disabled}};
 }
 
 QToolButton#movix-export-back-button {
@@ -798,9 +928,9 @@ QToolButton#timeline-blade-button:focus {
 }
 
 QSplitterHandle#movix-workspace-root-handle,
+QSplitterHandle#movix-workspace-assistant-handle,
 QSplitterHandle#movix-workspace-media-handle,
-QSplitterHandle#movix-workspace-upper-handle,
-QSplitterHandle#movix-workspace-ai-handle {
+QSplitterHandle#movix-workspace-upper-handle {
     background: {{window}};
     border: none;
     border-radius: 0;
@@ -812,30 +942,30 @@ QSplitterHandle#movix-workspace-root-handle:horizontal {
     border-bottom: 1px solid {{divider}};
 }
 
+QSplitterHandle#movix-workspace-assistant-handle:vertical,
 QSplitterHandle#movix-workspace-media-handle:vertical,
-QSplitterHandle#movix-workspace-upper-handle:vertical,
-QSplitterHandle#movix-workspace-ai-handle:vertical {
+QSplitterHandle#movix-workspace-upper-handle:vertical {
     background: {{window}};
     border-left: 1px solid {{divider}};
     border-right: 1px solid {{divider}};
 }
 
 QSplitterHandle#movix-workspace-root-handle[movixWorkspaceHover="true"],
+QSplitterHandle#movix-workspace-assistant-handle[movixWorkspaceHover="true"],
 QSplitterHandle#movix-workspace-media-handle[movixWorkspaceHover="true"],
-QSplitterHandle#movix-workspace-upper-handle[movixWorkspaceHover="true"],
-QSplitterHandle#movix-workspace-ai-handle[movixWorkspaceHover="true"] {
+QSplitterHandle#movix-workspace-upper-handle[movixWorkspaceHover="true"] {
     background: {{window}};
     border-color: {{accent_hover}};
 }
 
 QSplitterHandle#movix-workspace-root-handle[movixWorkspacePressed="true"],
+QSplitterHandle#movix-workspace-assistant-handle[movixWorkspacePressed="true"],
 QSplitterHandle#movix-workspace-media-handle[movixWorkspacePressed="true"],
 QSplitterHandle#movix-workspace-upper-handle[movixWorkspacePressed="true"],
-QSplitterHandle#movix-workspace-ai-handle[movixWorkspacePressed="true"],
 QSplitterHandle#movix-workspace-root-handle[movixWorkspaceDragging="true"],
+QSplitterHandle#movix-workspace-assistant-handle[movixWorkspaceDragging="true"],
 QSplitterHandle#movix-workspace-media-handle[movixWorkspaceDragging="true"],
-QSplitterHandle#movix-workspace-upper-handle[movixWorkspaceDragging="true"],
-QSplitterHandle#movix-workspace-ai-handle[movixWorkspaceDragging="true"] {
+QSplitterHandle#movix-workspace-upper-handle[movixWorkspaceDragging="true"] {
     background: {{window}};
     border-color: {{accent}};
 }

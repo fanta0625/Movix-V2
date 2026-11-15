@@ -126,13 +126,6 @@ def test_properties_keep_readable_width_during_drag_and_page_switch(
             assert dock.isVisible()
             assert dock.width() >= 360
             assert driver.layout_violations() == ()
-        # Finish any AI motion before measuring the dock handle position.
-        if not layout.is_ai_collapsed:
-            driver._click_widget(layout.ai_toggle, description="collapse AI")
-            driver.wait_for(
-                lambda: layout.is_ai_collapsed and not layout._ai_geometry_active,
-                description="AI rail geometry settled",
-            )
         # A full collapse remains legal; the original library entry reopens it.
         current = layout.upper_splitter.sizes()[1]
         _, accepted = _run_splitter_drag(

@@ -100,6 +100,7 @@ class _WorkspaceIcon(Enum):
     CAPTIONS = "captions"
     EFFECTS = "effects"
     COLOR = "color"
+    ASSISTANT = "assistant"
 
 
 def workspace_icon(
@@ -546,6 +547,17 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
                 [QPointF(7.4, 5.6), QPointF(11.9, 7.8), QPointF(7.4, 10.0)]
             )
         )
+        return
+
+    if kind is _WorkspaceIcon.ASSISTANT:
+        # One speech surface with a small spark: the assistant entry reads as
+        # "talk to Movix" without implying an online state or a chat history.
+        painter.drawRoundedRect(QRectF(2.5, 4.0, 13.0, 9.5), 2.4, 2.4)
+        painter.drawLine(QPointF(6.0, 13.5), QPointF(5.2, 16.0))
+        painter.drawLine(QPointF(6.0, 13.5), QPointF(9.0, 13.5))
+        painter.drawLine(QPointF(9.0, 6.2), QPointF(9.0, 11.2))
+        painter.drawLine(QPointF(6.5, 8.7), QPointF(11.5, 8.7))
+        painter.drawPoint(QPointF(13.4, 6.0))
         return
 
     raise ValueError(f"unsupported workspace icon: {kind!r}")

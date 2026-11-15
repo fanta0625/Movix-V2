@@ -349,10 +349,12 @@ AI Editing
 `REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted` 又正式接受
 007C 的 gradient 子集实现；当前 consumer 为 Welcome New/Open、Chrome 静态 16px
 mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`。
+2026-11-17 的助手按需呈现取代了该登记的 reserved shell 与 `36px` rail 当前规范；
+007B/007B1/007B2 的登记身份保留，`AIE-REQ-198` 的当前产品行为以本表为准。
 
 | 详细要求 | 产品行为 |
 | --- | --- |
-| `AIE-REQ-198` | Desktop 可长期保留右侧 Movix AI reserved shell；shell 本体不可交互，唯一允许的 UI 控制是 private 折叠控制，只显示静态身份和诚实不可用说明；不得出现 AI command、输入、发送、消息、任务、provider、网络或 Project 状态。受限五段 brand ramp 当前由 Welcome New/Open、Chrome 16px mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 消费；两个主操作的 QSS 接线已由 007CR 接受，且不扩散为 generic gradient。WIDE shell 展开约 `280–320px`，MEDIUM/COMPACT 保留 `36px` rail。布局偏好以 v2 为唯一 reader/writer；v1、未知版本、损坏值或非法 ratio 直接使用当前尺寸档默认值，不迁移、不回写、不使用 fallback。未来真实 AI workflow 原位替换 reserved body，并删除 reserved-only 路线。` |
+| `AIE-REQ-198` | Desktop 助手按需呈现（2026-11-17 取代原右侧 AI reserved shell / `36px` rail）：默认不为助手占用编辑区空间，只在左侧素材/功能库左下角保留一个可发现的助手入口；激活后呈现属于当前 Workspace 的非模态浮窗（可拖动、可调整大小、有合理最小尺寸，顶部显示身份、切换为侧边栏与收起），并可切换为主工作区最左侧、位于素材/功能库左侧的全高侧边栏（分隔条可调整宽度并保留编辑区最小空间）。窄窗口无法在保留 Program/Inspector/Timeline 最小空间的同时容纳侧边栏时，同一助手以浮窗呈现。浮窗关闭只收起助手，不退出 Workspace、不丢弃草稿；所有呈现复用同一内容实例，草稿与可见状态保持；Workspace 关闭与标签切换不留下孤立窗口或其他标签内容。AI 执行尚未接入：允许草稿输入和只写入草稿的创作建议，发送保持禁用并给出可翻译说明；不得出现 provider、网络、模型、工具执行、自动剪辑、消息历史、技能、模式、附件、在线状态或生成中状态，不得修改 Project/history/dirty/revision。呈现模式、侧边栏宽度与草稿只属于当前会话，不新增持久化 schema；静态文案沿用唯一 Qt i18n 路径，图标与颜色沿用既有 owner。真实 AI workflow 将来在该助手边界内接入，不恢复 reserved shell / `36px` rail 路线。 |
 
 ### 12.6 视频剪辑 Agent 与检索证据
 

@@ -734,8 +734,11 @@ class QtSemanticDriver:
     def layout_violations(self) -> tuple[str, ...]:
         """Observe containment and separation of native layout children.
 
-        Stacks, scroll viewports and the documented preview status overlay
-        have their own geometry semantics and are deliberately excluded.
+        Stacks, scroll viewports, the documented preview status overlay and
+        the floating assistant entry have their own geometry semantics and are
+        deliberately excluded from the overlap rule. The entry is a small
+        overlay on purpose: it is the one control that is allowed to sit above
+        the editing columns, and it is always fully inside its page.
         """
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import (
@@ -767,8 +770,14 @@ class QtSemanticDriver:
                     )
             if name == "movix-preview-stage":
                 continue
+            floating = {
+                child for child in children
+                if child.objectName() == "movix-assistant-entry"
+            }
             for index, child in enumerate(children):
                 for other in children[index + 1:]:
+                    if child in floating or other in floating:
+                        continue
                     overlap = child.geometry().intersected(other.geometry())
                     if overlap.width() > 0 and overlap.height() > 0:
                         findings.append(
@@ -1358,6 +1367,252 @@ class WorkspaceDriver(QtSemanticDriver):
         if button is None:
             raise AssertionError("missing library add entry")
         return button
+
+    def open_assistant(self) -> None:
+        """Activate the one floating assistant entry of the current tab.
+
+        The entry is the one product entry for the assistant; activating it
+        twice must not create a second assistant. A drag uses
+        :meth:`drag_assistant_launcher` instead, because a drag must never be
+        mistaken for this activation.
+        """
+
+        self._click_widget(
+            self.assistant_launcher(),
+            description="floating assistant entry",
+        )
+
+    def assistant_panel(self) -> Any:
+        """Return the current tab's one real assistant panel instance."""
+
+        from PySide6.QtWidgets import QWidget
+
+        page = self._tabs.currentWidget()
+        panel = page.findChild(QWidget, "movix-assistant-panel")
+        if panel is None:
+            raise AssertionError("current tab has no assistant panel")
+        return panel
+
+    def assistant_windows(self) -> tuple[Any, ...]:
+        """Return every floating assistant window under the Workspace."""
+
+        from PySide6.QtWidgets import QWidget
+
+        return tuple(self.root.findChildren(QWidget, "movix-assistant-window"))
+
+    def assistant_window(self) -> Any:
+        """Return the current tab's floating assistant window."""
+
+        from PySide6.QtWidgets import QWidget
+
+        windows = self.assistant_windows()
+        page = self._tabs.currentWidget()
+        for window in windows:
+            if window.parentWidget() is page:
+                return window
+        raise AssertionError("current tab has no assistant window")
+
+    def assistant_button(self, object_name: str) -> Any:
+        """Return one assistant control by its stable object name."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.assistant_panel().findChild(QToolButton, object_name)
+        if button is None:
+            raise AssertionError(f"missing assistant control: {object_name}")
+        return button
+
+    def click_assistant_mode(self) -> None:
+        """Switch the assistant between the window and the sidebar."""
+
+        self._click_widget(
+            self.assistant_button("movix-assistant-mode-toggle"),
+            description="assistant presentation switch",
+        )
+
+    def click_assistant_collapse(self) -> None:
+        """Collapse the assistant from its own header."""
+
+        self._click_widget(
+            self.assistant_button("movix-assistant-collapse"),
+            description="assistant collapse",
+        )
+
+    def click_assistant_suggestion(self, index: int) -> None:
+        """Fill the draft from one writing suggestion."""
+
+        self._click_widget(
+            self.assistant_button(f"movix-assistant-suggestion-{index}"),
+            description="assistant suggestion",
+        )
+
+    def type_assistant_draft(self, text: str) -> None:
+        """Type into the assistant draft through real keyboard input."""
+
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        editor = self.assistant_panel().findChild(
+            QPlainTextEdit, "movix-assistant-draft"
+        )
+        if editor is None:
+            raise AssertionError("missing assistant draft editor")
+        self._replace_editor_text(
+            editor,
+            text,
+            description="assistant draft",
+        )
+
+    def assistant_draft_text(self) -> str:
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        editor = self.assistant_panel().findChild(
+            QPlainTextEdit, "movix-assistant-draft"
+        )
+        if editor is None:
+            raise AssertionError("missing assistant draft editor")
+        return editor.toPlainText()
+
+    def assistant_launcher(self) -> Any:
+        """Return the one floating assistant entry of the current tab."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._tabs.currentWidget().findChild(
+            QToolButton, "movix-assistant-entry"
+        )
+        if button is None:
+            raise AssertionError("missing floating assistant entry")
+        return button
+
+    def assistant_presented(self) -> str:
+        """Return the assistant presentation the panel is really shown in."""
+
+        return self._assistant_layout().assistant_presented()
+
+    def assistant_sidebar_space(self) -> tuple[int, int]:
+        """Return ``(available, required)`` width for the sidebar column."""
+
+        return self._assistant_layout().assistant_sidebar_space()
+
+    def _assistant_layout(self) -> Any:
+        runtime = self.root._current_runtime()
+        if runtime is None:
+            raise AssertionError("current tab has no workspace layout")
+        return runtime.workspace_layout
+
+    def assistant_notice_text(self) -> str:
+        """Return the visible fallback notice of the assistant, if any."""
+
+        from PySide6.QtWidgets import QLabel
+
+        notice = self.assistant_panel().findChild(
+            QLabel, "movix-assistant-notice"
+        )
+        if notice is None:
+            raise AssertionError("missing assistant notice")
+        return notice.text() if notice.isVisible() else ""
+
+    def drag_assistant_launcher(self, offset: Any) -> Any:
+        """Drag the floating entry by one global offset with real input.
+
+        The press travels less than the Qt drag distance, then one move crosses
+        the threshold, and the release ends the gesture. Returns the final
+        position of the entry in its parent coordinates.
+        """
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        button = self.assistant_launcher()
+        start = button.rect().center()
+        target = start + offset
+        QTest.mousePress(
+            button, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            start,
+        )
+        self.process_events()
+        QTest.mouseMove(button, target, 20)
+        self.process_events()
+        QTest.mouseRelease(
+            button, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            target,
+        )
+        self.process_events()
+        return QPoint(button.pos())
+
+    def assistant_launcher_rect(self) -> Any:
+        """Return the floating entry rectangle in global screen pixels."""
+
+        from PySide6.QtCore import QPoint, QRect
+
+        button = self.assistant_launcher()
+        return QRect(button.mapToGlobal(QPoint(0, 0)), button.size())
+
+    def click_assistant_launcher(self) -> None:
+        """Click the entry through the window surface, like a physical mouse.
+
+        The event is dispatched at the entry's real screen position to the
+        Workspace window surface, so the platform (not the test) decides which
+        surface and widget own that point.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.root.mapFromGlobal(self.assistant_launcher_rect().center())
+        QTest.mouseClick(
+            self.root.windowHandle(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def drag_assistant_launcher_to(self, target: Any) -> Any:
+        """Press on the entry and drop it on one global point, like a mouse.
+
+        Every event is dispatched to the Workspace window surface at its real
+        screen position, so the release travels over whatever surface the
+        pointer passes. Returns the final entry position in parent coordinates.
+        """
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        button = self.assistant_launcher()
+        surface = self.root.windowHandle()
+        start = self.root.mapFromGlobal(self.assistant_launcher_rect().center())
+        end = self.root.mapFromGlobal(target)
+        QTest.mousePress(
+            surface, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            start,
+        )
+        self.process_events()
+        QTest.mouseMove(surface, end, 20)
+        self.process_events()
+        QTest.mouseRelease(
+            surface, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            end,
+        )
+        self.process_events()
+        return QPoint(button.pos())
+
+    def press_assistant_launcher_and_drag(self, target: Any) -> None:
+        """Hold a real press on the entry and drag it, without releasing."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        surface = self.root.windowHandle()
+        start = self.root.mapFromGlobal(self.assistant_launcher_rect().center())
+        end = self.root.mapFromGlobal(target)
+        QTest.mousePress(
+            surface, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+            start,
+        )
+        self.process_events()
+        QTest.mouseMove(surface, end, 20)
+        self.process_events()
 
     def drag_library_card_to_clip(
         self, section: str, tool: str, timeline: Any, clip_id: str | None,
