@@ -55,6 +55,8 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.app._ai_provider import AiProviderGateway
+
 from movix.app import (
     AddCaptionCueCommandPayload,
     apply_media_validation_update,
@@ -1353,6 +1355,7 @@ class WorkspaceWindow(QMainWindow):
         _delivery_preset_store: DeliveryPresetStore | None = None,
         _timeline_filmstrip_cache_directory: Path | None = None,
         _media_observation_cache_directory: Path | None = None,
+        _assistant_ai_gateway: AiProviderGateway | None = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1449,6 +1452,14 @@ class WorkspaceWindow(QMainWindow):
         )
         self._media_audition_device_factory = _media_audition_device_factory
         self._media_audition_decoder = _media_audition_decoder
+        # The Assistant AI gateway is application-level: one non-secret
+        # provider configuration document and one secure credential store are
+        # shared by every tab, while each tab owns its own conversation.
+        self._assistant_ai_gateway = (
+            AiProviderGateway.default()
+            if _assistant_ai_gateway is None
+            else _assistant_ai_gateway
+        )
         self._source_audio_device_factory = _source_audio_device_factory
         self._source_audio_decoder = _source_audio_decoder
         self._voiceover_admissions: dict[str, _VoiceoverAdmissionToken] = {}
@@ -4389,6 +4400,8 @@ class WorkspaceWindow(QMainWindow):
                     self._keyframe_selection_by_tab.pop(tab_id, None)
                     self._keyframe_navigation_pending.pop(tab_id, None)
                     self._cancel_clip_paste_admission(tab_id)
+                    # A closed tab can never accept a late AI answer.
+                    runtime.workspace_layout.shutdown_assistant()
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
                     self._pending_overwrite_tokens.pop(tab_id, None)
@@ -4982,6 +4995,7 @@ class WorkspaceWindow(QMainWindow):
             timeline_fit_selection_action=self._actions[
                 "timeline_fit_selection"
             ],
+            assistant_ai_gateway=self._assistant_ai_gateway,
         )
         runtime = _TabRuntime(
             tab.tab_id,

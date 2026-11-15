@@ -40,6 +40,19 @@ def _app():
 
 
 @pytest.fixture(autouse=True)
+def _assistant_ai_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No test may read or write the developer's real AI directories."""
+
+    monkeypatch.setenv("MOVIX_AI_SETTINGS_DIR", str(tmp_path / "ai-settings"))
+    monkeypatch.setenv(
+        "MOVIX_AI_CREDENTIAL_DIR", str(tmp_path / "ai-credentials")
+    )
+
+
+@pytest.fixture(autouse=True)
 def _workspace_layout_preferences_scope(
     tmp_path: Path,
 ) -> object:
@@ -1231,15 +1244,21 @@ def test_assistant_copy_focus_and_disabled_send(
                 "title": "Movix 助手",
                 "mode": "侧边栏",
                 "send": "发送",
-                "status": "AI 剪辑尚未接入，因此发送保持不可用。",
+                "settings": "AI 设置",
+                "status": (
+                    "请先在“AI 设置”中选择服务商、模型、接口地址并填写 "
+                    "API 密钥。"
+                ),
             }
             if locale == "zh_CN"
             else {
                 "title": "Movix Assistant",
                 "mode": "Sidebar",
                 "send": "Send",
+                "settings": "AI settings",
                 "status": (
-                    "AI editing is not connected, so Send stays disabled."
+                    "Choose a provider, model, endpoint and API key in AI "
+                    "settings first."
                 ),
             }
         )
@@ -1247,6 +1266,8 @@ def test_assistant_copy_focus_and_disabled_send(
         assert panel.mode_button.text() == expected["mode"]
         assert send.text() == expected["send"]
         assert panel.status.text() == expected["status"]
+        assert panel.settings_button.accessibleName() == expected["settings"]
+        assert panel.settings_button.toolTip() == expected["settings"]
         assert panel.mode_button.accessibleName() == (
             "在侧边栏打开" if locale == "zh_CN" else "Open in Sidebar"
         )
@@ -1269,15 +1290,20 @@ def test_assistant_copy_focus_and_disabled_send(
             "收起助手" if locale == "zh_CN" else "Collapse assistant"
         )
         assert send.toolTip() == (
-            "当前版本尚未接入 AI 剪辑。"
+            "打开“AI 设置”以配置服务商。"
             if locale == "zh_CN"
-            else "AI editing is not connected in this build."
+            else "Open AI settings to configure a provider."
         )
 
         driver.click_assistant_suggestion(0)
         assert driver.assistant_draft_text() != ""
         # The suggestion only wrote the draft: nothing was submitted.
         assert send.isEnabled() is False
+        # The AI settings page is reachable from this one panel.
+        driver.open_assistant_ai_settings()
+        assert driver.assistant_ai_settings_visible() is True
+        driver.click_assistant_ai_back()
+        assert driver.assistant_ai_settings_visible() is False
     finally:
         _dispose_window(window, application)
         translation.close()

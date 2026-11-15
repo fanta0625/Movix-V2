@@ -1,15 +1,21 @@
 """Private Workspace assistant presentation: entry, window and sidebar host.
 
-The assistant has no runtime. It owns one session-local draft and one set of
-local writing suggestions; suggestions only fill that draft, and the Send
-entry stays disabled because no AI execution path exists in this build.
+The assistant owns one session-local draft, one set of local writing
+suggestions and one AI conversation per tab. Suggestions only fill that draft;
+Send is enabled only while a provider is configured and no request is running,
+and a chat message is never treated as an editing command in this build.
+
+Conversation state belongs to this tab's panel: switching tabs never mixes
+messages or streaming text, closing a tab shuts the conversation down so a late
+provider event cannot revive a message, and nothing here touches Project,
+history, dirty, revision, selection, playhead, media state, recovery or Export.
+Neither the presentation nor the conversation is persisted.
 
 One panel instance is reused for both presentations. Moving between the
-floating window and the left sidebar therefore keeps the draft, the scroll
-position and every control state. The same module owns the one floating entry
-of a tab, its non-modal window and the sidebar host that moves the panel
-between them. Nothing here touches Project, history, dirty, revision, recovery
-or Export, and no presentation state is persisted.
+floating window and the left sidebar therefore keeps the draft, the messages,
+the scroll position and every control state. The same module owns the one
+floating entry of a tab, its non-modal window and the sidebar host that moves
+the panel between them.
 """
 
 from __future__ import annotations
@@ -35,6 +41,34 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from movix.app._ai_conversation import (
+    AiConversationError,
+    AiConversationMessage,
+    AiMessageState,
+)
+from movix.app._ai_provider import (
+    AiFailure,
+    AiFailureCode,
+    AiProviderSettingsFailureCode,
+    AiProviderConfigError,
+    AiProviderConfigErrorCode,
+    AiProviderFailure,
+    AiProviderGateway,
+    AiProviderSettingsFailure,
+    AiProviderStatus,
+    AiStreamEvent,
+)
+
+from ._workspace_assistant_ai import (
+    _AssistantAiSession,
+    _AssistantMessageRow,
+    _AssistantSettingsView,
+    conversation_error_text,
+    failure_text,
+    message_state_text,
+    provider_problem_text,
+    stream_status_text,
+)
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 
 
@@ -61,11 +95,25 @@ class _WorkspaceAssistantPanel(QWidget):
     window_requested = Signal()
     collapse_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        ai_gateway: AiProviderGateway,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("movix-assistant-panel")
         self.setMinimumWidth(0)
         self._presentation = _AssistantPresentation.SIDEBAR
+        # One conversation session per tab. It is closed when this tab's
+        # assistant is shut down, so a late provider event owns nothing.
+        self.ai_session = _AssistantAiSession(ai_gateway, self)
+        self.ai_session.event_posted.connect(self._on_ai_event)
+        self.ai_session.probe_finished.connect(self._on_probe_finished)
+        self._ai_shutdown = False
+        self._provider_status: AiProviderStatus | None = None
+        self._message_rows: list[_AssistantMessageRow] = []
+        self._last_event: AiStreamEvent | None = None
+        self._feedback_text = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -96,6 +144,25 @@ class _WorkspaceAssistantPanel(QWidget):
         # the header rounds its own top corners there and stays square while
         # the same panel is a flush sidebar column.
         self.header.setProperty(_FLOATING_FRAME_PROPERTY, False)
+        self.settings_button = QToolButton(self.header)
+        self.settings_button.setObjectName(
+            "movix-assistant-ai-settings-toggle"
+        )
+        self.settings_button.setAutoRaise(True)
+        self.settings_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.settings_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+        )
+        self.settings_button.setIcon(
+            workspace_icon(_WorkspaceIcon.SETTINGS, self.palette())
+        )
+        self.settings_button.setIconSize(QSize(18, 18))
+        self.settings_button.setFixedSize(26, 26)
+        settings_label = self.tr("AI settings")
+        self.settings_button.setToolTip(settings_label)
+        self.settings_button.setStatusTip(settings_label)
+        self.settings_button.setAccessibleName(settings_label)
+        self.settings_button.clicked.connect(self.toggle_ai_settings)
         self.mode_button = QToolButton(self.header)
         self.mode_button.setObjectName("movix-assistant-mode-toggle")
         self.mode_button.setAutoRaise(True)
@@ -114,6 +181,7 @@ class _WorkspaceAssistantPanel(QWidget):
             self.collapse_requested.emit
         )
         header_layout.addWidget(self.title, 1)
+        header_layout.addWidget(self.settings_button)
         header_layout.addWidget(self.mode_button)
         header_layout.addWidget(self.collapse_button)
 
@@ -136,13 +204,23 @@ class _WorkspaceAssistantPanel(QWidget):
         self.welcome.setWordWrap(True)
         self.intro = QLabel(
             self.tr(
-                "AI editing is not connected yet. Keep ideas and notes here; "
-                "nothing is sent, and your Project stays untouched."
+                "Ask about this cut. Replies come from the provider you "
+                "configure in AI settings, and nothing is written to your "
+                "Project."
             ),
             content,
         )
         self.intro.setObjectName("movix-assistant-intro")
         self.intro.setWordWrap(True)
+        # The transcript lives inside the one scrolling body, below the intro
+        # and above the writing ideas, so a long conversation scrolls with the
+        # panel instead of adding a second scroll owner.
+        self.transcript = QWidget(content)
+        self.transcript.setObjectName("movix-assistant-transcript")
+        self.transcript_layout = QVBoxLayout(self.transcript)
+        self.transcript_layout.setContentsMargins(0, 0, 0, 0)
+        self.transcript_layout.setSpacing(10)
+        self.transcript.setVisible(False)
         self.suggestions_title = QLabel(
             self.tr("Writing ideas"),
             content,
@@ -152,6 +230,7 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         content_layout.addWidget(self.welcome)
         content_layout.addWidget(self.intro)
+        content_layout.addWidget(self.transcript)
         content_layout.addWidget(self.suggestions_title)
         # Suggestion copy is a UI writing aid only. Activating one writes the
         # draft and never dispatches a task, command or AI request.
@@ -210,26 +289,44 @@ class _WorkspaceAssistantPanel(QWidget):
         self.draft.setTabChangesFocus(True)
         self.status = QLabel(self.footer)
         self.status.setObjectName("movix-assistant-status")
-        self.status.setText(
-            self.tr(
-                "AI editing is not connected, so Send stays disabled."
-            )
-        )
         self.status.setWordWrap(True)
         self.send_button = QPushButton(self.tr("Send"), self.footer)
         self.send_button.setObjectName("movix-assistant-send")
         self.send_button.setEnabled(False)
         self.send_button.setAccessibleName(self.tr("Send"))
-        self.send_button.setToolTip(
-            self.tr("AI editing is not connected in this build.")
-        )
+        self.send_button.clicked.connect(self._send_message)
+        # Cancel and Retry are real request lifecycle entries: Cancel withdraws
+        # the acceptance of the running request, Retry re-sends the failed one.
+        self.cancel_button = QPushButton(self.tr("Stop"), self.footer)
+        self.cancel_button.setObjectName("movix-assistant-cancel")
+        self.cancel_button.setAccessibleName(self.tr("Stop the response"))
+        self.cancel_button.setToolTip(self.tr("Stop the response"))
+        self.cancel_button.setVisible(False)
+        self.cancel_button.clicked.connect(self._cancel_request)
+        self.retry_button = QPushButton(self.tr("Retry"), self.footer)
+        self.retry_button.setObjectName("movix-assistant-retry")
+        self.retry_button.setAccessibleName(self.tr("Retry the request"))
+        self.retry_button.setToolTip(self.tr("Retry the last failed request"))
+        self.retry_button.setVisible(False)
+        self.retry_button.clicked.connect(self._retry_request)
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
         action_row.addWidget(self.status, 1)
+        action_row.addWidget(self.cancel_button)
+        action_row.addWidget(self.retry_button)
         action_row.addWidget(self.send_button)
         footer_layout.addWidget(self.draft)
         footer_layout.addLayout(action_row)
+
+        # The settings page reuses this panel; there is no second settings
+        # window and no second configuration owner.
+        self.settings_view = _AssistantSettingsView(self)
+        self.settings_view.setVisible(False)
+        self.settings_view.back_requested.connect(self.close_ai_settings)
+        self.settings_view.save_requested.connect(self._save_ai_settings)
+        self.settings_view.delete_key_requested.connect(self._delete_api_key)
+        self.settings_view.test_requested.connect(self._test_connection)
 
         # One restrained inline notice band. It is the visible answer when an
         # explicit presentation request cannot be honoured, and it never covers
@@ -241,9 +338,11 @@ class _WorkspaceAssistantPanel(QWidget):
 
         root.addWidget(self.header)
         root.addWidget(self.notice)
+        root.addWidget(self.settings_view, 1)
         root.addWidget(self.body, 1)
         root.addWidget(self.footer)
         self._apply_presentation_copy()
+        self._refresh_provider_state()
 
     def set_presentation(self, presentation: _AssistantPresentation) -> None:
         """Label the mode switch for the presentation the panel is shown in."""
@@ -263,6 +362,289 @@ class _WorkspaceAssistantPanel(QWidget):
     def clear_notice(self) -> None:
         self.notice.clear()
         self.notice.setVisible(False)
+
+    # -- AI settings ---------------------------------------------------------
+
+    def settings_visible(self) -> bool:
+        """Return whether the settings page currently owns the panel.
+
+        ``isHidden`` is the explicit page state: the panel itself may be
+        collapsed, so a plain visibility query would describe the host.
+        """
+
+        return not self.settings_view.isHidden()
+
+    def open_ai_settings(self) -> None:
+        """Show the provider settings page inside this one panel."""
+
+        self._refresh_settings_view()
+        self.settings_view.clear_feedback()
+        self.body.setVisible(False)
+        self.footer.setVisible(False)
+        self.settings_view.setVisible(True)
+        self.settings_view.focus_input()
+
+    def close_ai_settings(self) -> None:
+        """Return from settings to the conversation without losing it."""
+
+        self.settings_view.setVisible(False)
+        self.settings_view.set_busy(False)
+        self.body.setVisible(True)
+        self.footer.setVisible(True)
+        self._refresh_provider_state()
+        self.draft.setFocus()
+
+    def toggle_ai_settings(self) -> None:
+        if not self.settings_view.isHidden():
+            self.close_ai_settings()
+        else:
+            self.open_ai_settings()
+
+    def shutdown_ai(self) -> None:
+        """End this tab's conversation so a late event changes nothing."""
+
+        if self._ai_shutdown:
+            return
+        self._ai_shutdown = True
+        self.ai_session.shutdown()
+
+    def _refresh_settings_view(self) -> None:
+        status = self.ai_session.status()
+        self.settings_view.load_config(
+            status.config,
+            has_api_key=status.has_api_key,
+            key_problem=status.problem,
+        )
+
+    def _refresh_provider_state(self) -> None:
+        if self._ai_shutdown:
+            return
+        # The configuration document and the credential presence are read once
+        # per configuration change and per request end, not per streamed delta.
+        status = self.ai_session.status()
+        self._provider_status = status
+        self.send_button.setEnabled(status.ready and self.ai_session.can_send)
+        self.send_button.setToolTip(
+            self.tr("Send this message")
+            if status.ready
+            else self.tr("Open AI settings to configure a provider.")
+        )
+        self._sync_conversation()
+
+    def _save_ai_settings(self) -> None:
+        if self._ai_shutdown:
+            return
+        view = self.settings_view
+        try:
+            config = view.config_from_form().validated()
+        except AiProviderConfigError as error:
+            view.show_feedback(self._config_error_text(error), error=True)
+            return
+        api_key = view.api_key_text()
+        try:
+            # One fail-closed write: a rejected key leaves the previous
+            # configuration/credential pair untouched instead of pairing the
+            # new endpoint with an older key.
+            status = self.ai_session.save_settings(
+                config,
+                api_key=api_key or None,
+            )
+        except AiProviderSettingsFailure as error:
+            view.show_feedback(self._settings_failure_text(error), error=True)
+            return
+        except AiProviderFailure as error:
+            view.show_feedback(self._failure_feedback(error), error=True)
+            return
+        view.clear_api_key()
+        view.load_config(
+            status.config,
+            has_api_key=status.has_api_key,
+            key_problem=status.problem,
+        )
+        view.show_feedback(self.tr("AI settings saved."))
+        self._refresh_provider_state()
+
+    def _delete_api_key(self) -> None:
+        if self._ai_shutdown:
+            return
+        view = self.settings_view
+        try:
+            status = self.ai_session.delete_api_key()
+        except AiProviderFailure as error:
+            view.show_feedback(self._failure_feedback(error), error=True)
+            return
+        view.set_key_present(
+            status.has_api_key,
+            problem=status.problem,
+        )
+        view.show_feedback(self.tr("The saved API key was deleted."))
+        self._refresh_provider_state()
+
+    def _test_connection(self) -> None:
+        if self._ai_shutdown:
+            return
+        view = self.settings_view
+        try:
+            config = view.config_from_form().validated()
+        except AiProviderConfigError as error:
+            view.show_feedback(self._config_error_text(error), error=True)
+            return
+        stored = self.ai_session.status().config
+        if config != stored or view.api_key_text():
+            view.show_feedback(
+                self.tr(
+                    "Save the settings before testing the connection."
+                ),
+                error=True,
+            )
+            return
+        if not self.ai_session.start_probe():
+            return
+        view.set_busy(True)
+        view.show_feedback(self.tr("Testing the connection…"))
+
+    def _on_probe_finished(self, failure: object) -> None:
+        if self._ai_shutdown:
+            return
+        view = self.settings_view
+        view.set_busy(False)
+        if failure is None:
+            view.show_feedback(self.tr("Connection succeeded."))
+            return
+        view.show_feedback(failure_text(failure), error=True)
+
+    def _config_error_text(self, error: AiProviderConfigError) -> str:
+        if error.code is AiProviderConfigErrorCode.INVALID_MODEL:
+            return self.tr("Enter a model name.")
+        if error.code is AiProviderConfigErrorCode.INVALID_ENDPOINT:
+            return self.tr("Enter an http or https endpoint.")
+        return self.tr(
+            "Enter an http or https endpoint and a model name."
+        )
+
+    def _settings_failure_text(
+        self,
+        error: AiProviderSettingsFailure,
+    ) -> str:
+        if error.code is AiProviderSettingsFailureCode.UNAVAILABLE:
+            return self.tr("No AI settings directory is available.")
+        return self.tr("The AI settings could not be saved.")
+
+    def _failure_feedback(self, error: AiProviderFailure) -> str:
+        return failure_text(error.failure)
+
+    # -- conversation --------------------------------------------------------
+
+    def _send_message(self) -> None:
+        if self._ai_shutdown:
+            return
+        try:
+            self.ai_session.send(self.draft.toPlainText())
+        except AiConversationError as error:
+            self.status.setText(conversation_error_text(error))
+            return
+        self.draft.clear()
+        self._last_event = None
+        self._sync_conversation()
+
+    def _cancel_request(self) -> None:
+        if not self._ai_shutdown:
+            self.ai_session.cancel()
+        self._sync_conversation()
+
+    def _retry_request(self) -> None:
+        if self._ai_shutdown:
+            return
+        try:
+            self.ai_session.retry()
+        except AiConversationError as error:
+            self.status.setText(conversation_error_text(error))
+            return
+        self._last_event = None
+        self._sync_conversation()
+
+    def _on_ai_event(self, event: object) -> None:
+        """Apply one marshalled provider event on the GUI thread."""
+
+        if self._ai_shutdown or not isinstance(event, AiStreamEvent):
+            return
+        self._last_event = None if event.is_terminal else event
+        if event.is_terminal:
+            self._refresh_provider_state()
+            return
+        self._sync_conversation()
+
+    def _sync_conversation(self) -> None:
+        if self._ai_shutdown:
+            return
+        messages = self.ai_session.messages
+        if len(messages) != len(self._message_rows):
+            self._rebuild_transcript(messages)
+        for row, message in zip(self._message_rows, messages):
+            row.update_message(
+                message,
+                state_text=message_state_text(message),
+            )
+        self.transcript.setVisible(bool(messages))
+        self.cancel_button.setVisible(self.ai_session.can_cancel)
+        self.retry_button.setVisible(self.ai_session.can_retry)
+        status = self._provider_status
+        ready = False if status is None else status.ready
+        self.send_button.setEnabled(ready and self.ai_session.can_send)
+        self._update_status_text()
+        bar = self.body.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def _rebuild_transcript(
+        self,
+        messages: tuple[AiConversationMessage, ...],
+    ) -> None:
+        layout = self.transcript_layout
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._message_rows = []
+        for message in messages:
+            row = _AssistantMessageRow(message, self.transcript)
+            layout.addWidget(row)
+            self._message_rows.append(row)
+
+    def _update_status_text(self) -> None:
+        if self.ai_session.can_cancel:
+            event = self._last_event
+            self.status.setText(
+                self.tr("Waiting for the provider…")
+                if event is None
+                else stream_status_text(event)
+            )
+            return
+        if self.ai_session.can_retry:
+            self.status.setText(failure_text(self._failed_failure()))
+            return
+        messages = self.ai_session.messages
+        if messages and messages[-1].state is AiMessageState.CANCELLED:
+            self.status.setText(self.tr("The response was cancelled."))
+            return
+        status = self._provider_status
+        if status is not None and status.ready:
+            self.status.setText(
+                self.tr("Ready to talk about this cut.")
+            )
+            return
+        problem = (
+            AiFailureCode.NOT_CONFIGURED
+            if status is None or status.problem is None
+            else status.problem
+        )
+        self.status.setText(provider_problem_text(problem))
+
+    def _failed_failure(self) -> AiFailure | None:
+        for message in reversed(self.ai_session.messages):
+            if message.is_assistant:
+                return message.failure
+        return None
 
     def _apply_frame_rounding(self) -> None:
         floating = self._presentation is _AssistantPresentation.WINDOW
@@ -805,7 +1187,11 @@ class _WorkspaceAssistantHost(QWidget):
     window_requested = Signal()
     collapse_requested = Signal()
 
-    def __init__(self, page: QWidget) -> None:
+    def __init__(
+        self,
+        page: QWidget,
+        ai_gateway: AiProviderGateway,
+    ) -> None:
         super().__init__(page)
         self.setObjectName("movix-assistant-sidebar")
         self.setMinimumWidth(0)
@@ -814,7 +1200,7 @@ class _WorkspaceAssistantHost(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.panel = _WorkspaceAssistantPanel(self)
+        self.panel = _WorkspaceAssistantPanel(ai_gateway, self)
         layout.addWidget(self.panel)
         self.floating_window = _WorkspaceAssistantWindow(page)
         self.panel.sidebar_requested.connect(self.sidebar_requested.emit)
@@ -853,6 +1239,12 @@ class _WorkspaceAssistantHost(QWidget):
         self._presented = _AssistantPresentation.HIDDEN
         self.floating_window.hide()
         self.hide()
+
+    def shutdown(self) -> None:
+        """Retire this tab's assistant conversation with its tab."""
+
+        self.panel.shutdown_ai()
+        self.floating_window.hide()
 
     def hide_for_page(self) -> None:
         """Keep the presentation but remove the floating window from view."""

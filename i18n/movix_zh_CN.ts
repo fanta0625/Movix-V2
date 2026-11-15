@@ -6893,8 +6893,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>用文字规划这次剪辑。</translation>
     </message>
     <message>
-        <source>AI editing is not connected yet. Keep ideas and notes here; nothing is sent, and your Project stays untouched.</source>
-        <translation>AI 剪辑尚未接入。可以先在这里记录想法和笔记；不会发送任何内容，工程也保持不变。</translation>
+        <source>Ask about this cut. Replies come from the provider you configure in AI settings, and nothing is written to your Project.</source>
+        <translation>就这段剪辑提问。回复来自你在“AI 设置”里配置的服务商，不会写入你的工程。</translation>
     </message>
     <message>
         <source>Writing ideas</source>
@@ -6933,16 +6933,92 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>助手草稿</translation>
     </message>
     <message>
-        <source>AI editing is not connected, so Send stays disabled.</source>
-        <translation>AI 剪辑尚未接入，因此发送保持不可用。</translation>
-    </message>
-    <message>
         <source>Send</source>
         <translation>发送</translation>
     </message>
     <message>
-        <source>AI editing is not connected in this build.</source>
-        <translation>当前版本尚未接入 AI 剪辑。</translation>
+        <source>Send this message</source>
+        <translation>发送此消息</translation>
+    </message>
+    <message>
+        <source>Open AI settings to configure a provider.</source>
+        <translation>打开“AI 设置”以配置服务商。</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>停止</translation>
+    </message>
+    <message>
+        <source>Stop the response</source>
+        <translation>停止回复</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Retry the request</source>
+        <translation>重试请求</translation>
+    </message>
+    <message>
+        <source>Retry the last failed request</source>
+        <translation>重试上一次失败的请求</translation>
+    </message>
+    <message>
+        <source>AI settings</source>
+        <translation>AI 设置</translation>
+    </message>
+    <message>
+        <source>AI settings saved.</source>
+        <translation>已保存 AI 设置。</translation>
+    </message>
+    <message>
+        <source>The saved API key was deleted.</source>
+        <translation>已删除保存的 API 密钥。</translation>
+    </message>
+    <message>
+        <source>Save the settings before testing the connection.</source>
+        <translation>请先保存设置，再测试连接。</translation>
+    </message>
+    <message>
+        <source>Testing the connection…</source>
+        <translation>正在测试连接…</translation>
+    </message>
+    <message>
+        <source>Connection succeeded.</source>
+        <translation>连接成功。</translation>
+    </message>
+    <message>
+        <source>Enter an http or https endpoint and a model name.</source>
+        <translation>请输入 http 或 https 接口地址以及模型名称。</translation>
+    </message>
+    <message>
+        <source>The AI settings could not be saved.</source>
+        <translation>无法保存 AI 设置。</translation>
+    </message>
+    <message>
+        <source>Enter a model name.</source>
+        <translation>请输入模型名称。</translation>
+    </message>
+    <message>
+        <source>Enter an http or https endpoint.</source>
+        <translation>请输入 http 或 https 接口地址。</translation>
+    </message>
+    <message>
+        <source>No AI settings directory is available.</source>
+        <translation>没有可用的 AI 设置目录。</translation>
+    </message>
+    <message>
+        <source>Waiting for the provider…</source>
+        <translation>正在等待服务商…</translation>
+    </message>
+    <message>
+        <source>The response was cancelled.</source>
+        <translation>本次回复已取消。</translation>
+    </message>
+    <message>
+        <source>Ready to talk about this cut.</source>
+        <translation>可以开始讨论这段剪辑。</translation>
     </message>
     <message>
         <source>Sidebar</source>
@@ -6977,6 +7053,212 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Open the Movix assistant</source>
         <translation>打开 Movix 助手</translation>
+    </message>
+</context>
+<context>
+    <name>_AssistantSettingsView</name>
+    <message>
+        <source>Default model</source>
+        <translation>默认模型</translation>
+    </message>
+    <message>
+        <source>Search or enter a model</source>
+        <translation>搜索或输入模型名称</translation>
+    </message>
+    <message>
+        <source>Save to use this model by default in future requests.</source>
+        <translation>保存后，后续对话将默认使用此模型。</translation>
+    </message>
+    <message>
+        <source>Custom (OpenAI-compatible)</source>
+        <translation>自定义（OpenAI 兼容）</translation>
+    </message>
+    <message>
+        <source>Advanced settings</source>
+        <translation>高级设置</translation>
+    </message>
+    <message>
+        <source>Enter the model and endpoint for your service.</source>
+        <translation>填写服务商提供的模型名称和接口地址。</translation>
+    </message>
+    <message>
+        <source>Paste your API key to use the default model.</source>
+        <translation>粘贴 API 密钥即可使用默认模型。</translation>
+    </message>
+    <message>
+        <source>OpenCode Go is intended for coding agents. Access from this assistant depends on the service's client policy.</source>
+        <translation>OpenCode Go 面向编程助手，当前助手能否使用取决于服务商的客户端政策。</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>返回对话</translation>
+    </message>
+    <message>
+        <source>AI settings</source>
+        <translation>AI 设置</translation>
+    </message>
+    <message>
+        <source>Provider</source>
+        <translation>服务商</translation>
+    </message>
+    <message>
+        <source>API key</source>
+        <translation>API 密钥</translation>
+    </message>
+    <message>
+        <source>Authentication</source>
+        <translation>认证方式</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>模型</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>模型名称</translation>
+    </message>
+    <message>
+        <source>Endpoint</source>
+        <translation>接口地址</translation>
+    </message>
+    <message>
+        <source>https://api.openai.com/v1</source>
+        <translation>https://api.openai.com/v1</translation>
+    </message>
+    <message>
+        <source>Paste a key to save it</source>
+        <translation>粘贴密钥以保存</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Delete key</source>
+        <translation>删除密钥</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>测试连接</translation>
+    </message>
+    <message>
+        <source>An API key is saved for this provider.</source>
+        <translation>已为此服务商保存 API 密钥。</translation>
+    </message>
+    <message>
+        <source>The saved API key belongs to a different endpoint.</source>
+        <translation>已保存的 API 密钥属于另一个接口地址。</translation>
+    </message>
+    <message>
+        <source>No API key is saved yet.</source>
+        <translation>尚未保存 API 密钥。</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>隐藏</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>显示</translation>
+    </message>
+    <message>
+        <source>Hide the API key</source>
+        <translation>隐藏 API 密钥</translation>
+    </message>
+    <message>
+        <source>Show the API key</source>
+        <translation>显示 API 密钥</translation>
+    </message>
+</context>
+<context>
+    <name>_AssistantAiSession</name>
+    <message>
+        <source>Choose a provider, model, endpoint and API key in AI settings first.</source>
+        <translation>请先在“AI 设置”中选择服务商、模型、接口地址并填写 API 密钥。</translation>
+    </message>
+    <message>
+        <source>The provider settings are incomplete.</source>
+        <translation>服务商设置不完整。</translation>
+    </message>
+    <message>
+        <source>No API key is saved for this provider yet.</source>
+        <translation>此服务商尚未保存 API 密钥。</translation>
+    </message>
+    <message>
+        <source>The saved API key cannot be used on this system.</source>
+        <translation>已保存的 API 密钥在当前系统上无法使用。</translation>
+    </message>
+    <message>
+        <source>The API key could not be saved on this system.</source>
+        <translation>无法在当前系统上保存 API 密钥。</translation>
+    </message>
+    <message>
+        <source>The saved API key belongs to a different endpoint.</source>
+        <translation>已保存的 API 密钥属于另一个接口地址。</translation>
+    </message>
+    <message>
+        <source>The saved API key could not be removed.</source>
+        <translation>无法删除已保存的 API 密钥。</translation>
+    </message>
+    <message>
+        <source>The provider rejected the API key.</source>
+        <translation>服务商拒绝了此 API 密钥。</translation>
+    </message>
+    <message>
+        <source>The provider could not be reached.</source>
+        <translation>无法连接服务商。</translation>
+    </message>
+    <message>
+        <source>The provider did not answer in time.</source>
+        <translation>服务商未及时响应。</translation>
+    </message>
+    <message>
+        <source>The request was cancelled.</source>
+        <translation>请求已取消。</translation>
+    </message>
+    <message>
+        <source>The provider sent a response this build cannot read.</source>
+        <translation>服务商返回了当前版本无法读取的响应。</translation>
+    </message>
+    <message>
+        <source>The provider reported an error.</source>
+        <translation>服务商报告了一个错误。</translation>
+    </message>
+    <message>
+        <source>The provider endpoint redirected the request, which is refused.</source>
+        <translation>服务商接口地址重定向了请求，已拒绝该重定向。</translation>
+    </message>
+    <message>
+        <source>This provider is not available in this build.</source>
+        <translation>当前版本不提供此服务商。</translation>
+    </message>
+    <message>
+        <source>Type a message before sending.</source>
+        <translation>发送前请输入消息。</translation>
+    </message>
+    <message>
+        <source>A request is already running.</source>
+        <translation>已有请求正在运行。</translation>
+    </message>
+    <message>
+        <source>This assistant session is closed.</source>
+        <translation>此助手会话已关闭。</translation>
+    </message>
+    <message>
+        <source>There is no failed request to retry.</source>
+        <translation>没有可重试的失败请求。</translation>
+    </message>
+    <message>
+        <source>Waiting for the provider…</source>
+        <translation>正在等待服务商…</translation>
+    </message>
+    <message>
+        <source>Streaming the response…</source>
+        <translation>正在接收回复…</translation>
+    </message>
+    <message>
+        <source>Cancelled.</source>
+        <translation>已取消。</translation>
     </message>
 </context>
 </TS>

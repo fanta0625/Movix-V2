@@ -43,6 +43,8 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.app._ai_provider import AiProviderGateway
+
 from ._workspace_layout_preferences import (
     _DEFAULT_MEDIA_RATIO,
     _SCHEMA_VERSION as _LAYOUT_PREFERENCE_VERSION,
@@ -198,6 +200,7 @@ class _WorkspaceLayout(QObject):
         timeline_zoom_in_action: QAction,
         timeline_fit_sequence_action: QAction,
         timeline_fit_selection_action: QAction,
+        assistant_ai_gateway: AiProviderGateway,
     ) -> None:
         super().__init__(page)
         self._page = page
@@ -316,7 +319,7 @@ class _WorkspaceLayout(QObject):
         # The assistant column is the leftmost workspace column and spans the
         # whole editing height, left of the asset/library lane. It stays hidden
         # whenever the assistant is collapsed or floating.
-        self.assistant = _WorkspaceAssistantHost(page)
+        self.assistant = _WorkspaceAssistantHost(page, assistant_ai_gateway)
         self.assistant.setVisible(False)
         self.assistant.sidebar_requested.connect(
             self._on_assistant_sidebar_requested
@@ -1342,6 +1345,11 @@ class _WorkspaceLayout(QObject):
         """Return the one floating assistant entry this tab owns."""
 
         return self.assistant_launcher
+
+    def shutdown_assistant(self) -> None:
+        """Retire the assistant and its conversation with this tab."""
+
+        self.assistant.shutdown()
 
     def assistant_panel(self) -> QWidget:
         """Return the one assistant panel instance this tab owns."""

@@ -1512,6 +1512,285 @@ class WorkspaceDriver(QtSemanticDriver):
             raise AssertionError("missing assistant notice")
         return notice.text() if notice.isVisible() else ""
 
+    # -- assistant AI settings and conversation -----------------------------
+
+    def _assistant_ai_widget(self, object_name: str, kind: Any) -> Any:
+        widget = self.assistant_panel().findChild(kind, object_name)
+        if widget is None:
+            raise AssertionError(f"missing assistant AI control: {object_name}")
+        return widget
+
+    def assistant_ai_entry(self) -> Any:
+        """Return the header entry that opens the AI settings page."""
+
+        return self.assistant_button("movix-assistant-ai-settings-toggle")
+
+    def open_assistant_ai_settings(self) -> None:
+        self._click_widget(
+            self.assistant_ai_entry(),
+            description="assistant AI settings entry",
+        )
+
+    def assistant_ai_settings_visible(self) -> bool:
+        return self.assistant_panel().settings_visible()
+
+    def select_assistant_ai_provider(self, identity: str) -> None:
+        """Select a service preset using the settings combo's keyboard path."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-ai-provider", QComboBox,
+        )
+        target = combo.findData(identity)
+        if target < 0:
+            raise AssertionError(f"unknown assistant provider: {identity}")
+        self._click_widget(combo, description="assistant provider preset")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+
+    def toggle_assistant_ai_advanced(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        self._click_widget(
+            self._assistant_ai_widget(
+                "movix-assistant-ai-advanced", QToolButton,
+            ),
+            description="assistant advanced settings",
+        )
+
+    def type_assistant_ai_model(self, text: str) -> None:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-ai-model", QComboBox,
+        )
+        self._replace_editor_text(
+            combo.lineEdit(), text, description="assistant model field",
+        )
+
+    def choose_assistant_ai_model(self, query: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        self.type_assistant_ai_model(query)
+        combo = self._assistant_ai_widget(
+            "movix-assistant-ai-model", QComboBox,
+        )
+        self.wait_for(
+            lambda: combo.completer().popup().isVisible(),
+            description="matching assistant models",
+        )
+        popup = combo.completer().popup()
+        index = popup.model().index(0, 0)
+        QTest.mouseClick(
+            popup.viewport(), Qt.MouseButton.LeftButton,
+            pos=popup.visualRect(index).center(),
+        )
+
+    def type_assistant_ai_endpoint(self, text: str) -> None:
+        from PySide6.QtWidgets import QLineEdit
+
+        self._replace_editor_text(
+            self._assistant_ai_widget(
+                "movix-assistant-ai-endpoint", QLineEdit
+            ),
+            text,
+            description="assistant endpoint field",
+        )
+
+    def type_assistant_ai_api_key(self, text: str) -> None:
+        from PySide6.QtWidgets import QLineEdit
+
+        self._replace_editor_text(
+            self._assistant_ai_widget(
+                "movix-assistant-ai-api-key", QLineEdit
+            ),
+            text,
+            description="assistant API key field",
+        )
+
+    def assistant_ai_model_text(self) -> str:
+        from PySide6.QtWidgets import QComboBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-ai-model", QComboBox,
+        ).currentText()
+
+    def assistant_ai_endpoint_text(self) -> str:
+        from PySide6.QtWidgets import QLineEdit
+
+        return self._assistant_ai_widget(
+            "movix-assistant-ai-endpoint", QLineEdit
+        ).text()
+
+    def assistant_ai_api_key_text(self) -> str:
+        from PySide6.QtWidgets import QLineEdit
+
+        return self._assistant_ai_widget(
+            "movix-assistant-ai-api-key", QLineEdit
+        ).text()
+
+    def assistant_ai_api_key_hidden(self) -> bool:
+        from PySide6.QtWidgets import QLineEdit
+
+        return self._assistant_ai_widget(
+            "movix-assistant-ai-api-key", QLineEdit
+        ).echoMode() is QLineEdit.EchoMode.Password
+
+    def toggle_assistant_ai_api_key_visibility(self) -> None:
+        self._click_widget(
+            self.assistant_button(
+                "movix-assistant-ai-api-key-visibility"
+            ),
+            description="assistant API key visibility switch",
+        )
+
+    def assistant_ai_visibility_text(self) -> str:
+        return self.assistant_button(
+            "movix-assistant-ai-api-key-visibility"
+        ).text()
+
+    def click_assistant_ai_save(self) -> None:
+        self._click_widget(
+            self.assistant_ai_button("movix-assistant-ai-save"),
+            description="assistant AI settings save",
+        )
+
+    def click_assistant_ai_delete_key(self) -> None:
+        self._click_widget(
+            self.assistant_ai_button("movix-assistant-ai-delete-key"),
+            description="assistant API key delete",
+        )
+
+    def click_assistant_ai_test(self) -> None:
+        self._click_widget(
+            self.assistant_ai_button("movix-assistant-ai-test"),
+            description="assistant connection test",
+        )
+
+    def click_assistant_ai_back(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        self._click_widget(
+            self._assistant_ai_widget(
+                "movix-assistant-ai-settings-back", QToolButton
+            ),
+            description="assistant AI settings back",
+        )
+
+    def assistant_ai_button(self, object_name: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(object_name, QPushButton)
+
+    def assistant_ai_feedback_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self._assistant_ai_widget(
+            "movix-assistant-ai-feedback", QLabel
+        ).text()
+
+    def assistant_ai_key_status_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self._assistant_ai_widget(
+            "movix-assistant-ai-key-status", QLabel
+        ).text()
+
+    def assistant_send_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-send", QPushButton
+        )
+
+    def assistant_cancel_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-cancel", QPushButton
+        )
+
+    def assistant_retry_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-retry", QPushButton
+        )
+
+    def click_assistant_send(self) -> None:
+        self._click_widget(
+            self.assistant_send_button(),
+            description="assistant send",
+        )
+
+    def click_assistant_cancel(self) -> None:
+        self._click_widget(
+            self.assistant_cancel_button(),
+            description="assistant stop",
+        )
+
+    def click_assistant_retry(self) -> None:
+        self._click_widget(
+            self.assistant_retry_button(),
+            description="assistant retry",
+        )
+
+    def assistant_status_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        return self._assistant_ai_widget(
+            "movix-assistant-status", QLabel
+        ).text()
+
+    def assistant_transcript(self) -> tuple[tuple[str, str], ...]:
+        """Return every projected conversation turn as (text, state)."""
+
+        from PySide6.QtWidgets import QLabel, QWidget
+
+        transcript = self.assistant_panel().findChild(
+            QWidget, "movix-assistant-transcript"
+        )
+        if transcript is None:
+            raise AssertionError("missing assistant transcript")
+        rows: list[tuple[str, str]] = []
+        for bubble in transcript.findChildren(
+            QLabel, "movix-assistant-message"
+        ):
+            state = bubble.parentWidget().findChild(
+                QLabel, "movix-assistant-message-state"
+            )
+            rows.append(
+                (
+                    bubble.text(),
+                    "" if state is None else state.text(),
+                )
+            )
+        return tuple(rows)
+
+    def assistant_transcript_texts(self) -> tuple[str, ...]:
+        return tuple(text for text, _state in self.assistant_transcript())
+
+    def wait_for_assistant_transcript(
+        self,
+        predicate: Callable[[tuple[tuple[str, str], ...]], bool],
+        *,
+        description: str,
+    ) -> None:
+        """Wait for the projected conversation to reach one observable state."""
+
+        self.wait_for(
+            lambda: predicate(self.assistant_transcript()),
+            description=description,
+            observe=self.assistant_transcript,
+        )
+
     def drag_assistant_launcher(self, offset: Any) -> Any:
         """Drag the floating entry by one global offset with real input.
 

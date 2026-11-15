@@ -531,10 +531,15 @@ QToolButton[assistantSuggestion="true"]:focus {
 }
 
 QWidget#movix-assistant-resize-row {
-    background: {{window}};
-    border-top: 1px solid {{divider}};
+    background: {{panel}};
+    border: none;
     border-bottom-left-radius: 7px;
     border-bottom-right-radius: 7px;
+}
+
+QSizeGrip#movix-assistant-size-grip {
+    background: transparent;
+    border: none;
 }
 
 QLabel#movix-assistant-notice {
@@ -578,6 +583,154 @@ QPushButton#movix-assistant-send:disabled {
     background: {{panel}};
     border: 1px solid {{divider}};
     color: {{text_disabled}};
+}
+
+/*
+ * AI settings page and conversation transcript. Both are projections of the
+ * private AI runtime inside the one assistant panel: no second window, no
+ * parallel settings window, and no colour outside the shared tokens.
+ */
+QScrollArea#movix-assistant-ai-settings-scroll,
+QScrollArea#movix-assistant-ai-settings-scroll > QWidget,
+QWidget#movix-assistant-ai-settings-content,
+QWidget#movix-assistant-ai-advanced-fields,
+QWidget#movix-assistant-ai-settings {
+    background: {{panel}};
+    border: none;
+}
+
+QLabel#movix-assistant-ai-heading {
+    color: {{text_primary}};
+    font-weight: 700;
+}
+
+QWidget#movix-assistant-ai-settings QLabel {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-assistant-ai-key-status,
+QLabel#movix-assistant-ai-feedback {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-assistant-ai-feedback[assistantError="true"],
+QLabel#movix-assistant-message-state[assistantError="true"] {
+    color: {{warning}};
+}
+
+QWidget#movix-assistant-ai-settings QLineEdit,
+QWidget#movix-assistant-ai-settings QComboBox {
+    background: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 3px 4px;
+}
+
+QWidget#movix-assistant-ai-settings QLineEdit:focus,
+QWidget#movix-assistant-ai-settings QComboBox:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#movix-assistant-ai-api-key-visibility,
+QToolButton#movix-assistant-ai-settings-back {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    padding: 2px 6px;
+}
+
+QToolButton#movix-assistant-ai-api-key-visibility:hover,
+QToolButton#movix-assistant-ai-settings-back:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-ai-api-key-visibility:focus,
+QToolButton#movix-assistant-ai-settings-back:focus {
+    border: 1px solid {{focus_ring}};
+    color: {{text_primary}};
+}
+
+QPushButton#movix-assistant-ai-save,
+QPushButton#movix-assistant-ai-delete-key,
+QPushButton#movix-assistant-ai-test,
+QPushButton#movix-assistant-cancel,
+QPushButton#movix-assistant-retry {
+    background: {{elevated_surface}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 4px 10px;
+}
+
+QPushButton#movix-assistant-ai-save:hover,
+QPushButton#movix-assistant-ai-delete-key:hover,
+QPushButton#movix-assistant-ai-test:hover,
+QPushButton#movix-assistant-cancel:hover,
+QPushButton#movix-assistant-retry:hover {
+    background: {{hover_overlay}};
+}
+
+QPushButton#movix-assistant-ai-save:disabled,
+QPushButton#movix-assistant-ai-delete-key:disabled,
+QPushButton#movix-assistant-ai-test:disabled,
+QPushButton#movix-assistant-cancel:disabled,
+QPushButton#movix-assistant-retry:disabled {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    color: {{text_disabled}};
+}
+
+QPushButton#movix-assistant-ai-save:focus,
+QPushButton#movix-assistant-ai-delete-key:focus,
+QPushButton#movix-assistant-ai-test:focus,
+QPushButton#movix-assistant-cancel:focus,
+QPushButton#movix-assistant-retry:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#movix-assistant-ai-settings-toggle {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: {{text_secondary}};
+    padding: 0;
+}
+
+QToolButton#movix-assistant-ai-settings-toggle:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-ai-settings-toggle:pressed {
+    background: {{pressed_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-assistant-ai-settings-toggle:focus {
+    border: 1px solid {{focus_ring}};
+    color: {{text_primary}};
+}
+
+QLabel#movix-assistant-message {
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 6px 8px;
+}
+
+QLabel#movix-assistant-message[assistantRole="user"] {
+    background: {{surface}};
+}
+
+QLabel#movix-assistant-message[assistantRole="assistant"] {
+    background: {{elevated_surface}};
+}
+
+QLabel#movix-assistant-message-state {
+    color: {{text_secondary}};
 }
 
 QToolButton#movix-export-back-button {

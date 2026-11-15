@@ -101,6 +101,7 @@ class _WorkspaceIcon(Enum):
     EFFECTS = "effects"
     COLOR = "color"
     ASSISTANT = "assistant"
+    SETTINGS = "settings"
 
 
 def workspace_icon(
@@ -211,6 +212,22 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
             QPointF(11, 11), QPointF(9, 16), QPointF(7, 11),
             QPointF(2, 9), QPointF(7, 7),
         ]))
+        return
+    if kind is _WorkspaceIcon.SETTINGS:
+        # One gear: an open ring with four lugs, drawn on the shared grid so it
+        # reads next to the assistant and mode entries at the same weight.
+        painter.drawEllipse(QRectF(5.5, 5.5, 7.0, 7.0))
+        for start, end in (
+            (QPointF(9.0, 1.5), QPointF(9.0, 4.0)),
+            (QPointF(9.0, 14.0), QPointF(9.0, 16.5)),
+            (QPointF(1.5, 9.0), QPointF(4.0, 9.0)),
+            (QPointF(14.0, 9.0), QPointF(16.5, 9.0)),
+            (QPointF(3.7, 3.7), QPointF(5.5, 5.5)),
+            (QPointF(12.5, 12.5), QPointF(14.3, 14.3)),
+            (QPointF(14.3, 3.7), QPointF(12.5, 5.5)),
+            (QPointF(5.5, 12.5), QPointF(3.7, 14.3)),
+        ):
+            painter.drawLine(start, end)
         return
     if kind is _WorkspaceIcon.COLOR:
         painter.drawEllipse(QRectF(2, 2, 14, 14))
