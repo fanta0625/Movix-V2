@@ -337,6 +337,14 @@ Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久
    永久损坏文件在每个 Project revision 反复整片解码），同一文件的新一轮校验只由显式 Retry
    （Media Panel Recheck）触发。`FULL_SCAN_PENDING` 则会在工程重开或该标签 refresh 时继续。
 
+全片校验不能耗尽快速观察的执行资源。`MediaObservationOwner` 在 `max_workers >= 2`
+时从同一总预算保留一个 worker 给 `CadenceProbeMode.NONE`，其余 worker 执行 `FULL_SCAN`。
+默认两个 worker 因此为一个快速观察槽和一个全片校验槽；显式配置一个 worker 时仍为串行。
+此隔离覆盖 Media Panel 的代理预判与 Source/Timeline 放置准入，不绕过 fresh observation、
+不降低证据等级、不取消或重启正在运行的扫描。两类工作仍共用同一 owner 的去重、缓存、
+订阅、取消、stale 与关闭边界。回归见 `tests/media/test_observation_owner.py` 与
+`tests/ui/test_qt_media_quick_admission_semantic.py`。
+
 ### 9.4 freshness 与 stale
 
 - 完整校验结果只有在 Asset 仍等于订阅时捕获的 `semantic_media_target` 与

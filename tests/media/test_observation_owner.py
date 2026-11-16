@@ -18,6 +18,7 @@ from movix.core import (
 )
 from movix.media import (
     AssetUnresolvedMedia,
+    CadenceProbeMode,
     MediaObservationBatchDelivery,
     MediaObservationDelivery,
     MediaObservationBatchRequest,
@@ -77,6 +78,48 @@ def _request(
 
 def _batch(*requests: MediaObservationRequest) -> MediaObservationBatchRequest:
     return MediaObservationBatchRequest(tuple(sorted(requests, key=lambda value: value.asset_id)))
+
+
+def test_quick_observation_does_not_wait_for_full_scan_backlog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_started = Event()
+    release_scans = Event()
+    quick_finished = Event()
+    results = []
+
+    def observe(_asset_id, _target, **kwargs):
+        if kwargs["cadence_probe_mode"] is CadenceProbeMode.FULL_SCAN:
+            scan_started.set()
+            assert release_scans.wait(10)
+        return _observed(_baseline())
+
+    def accept(delivery):
+        results.append(delivery)
+        quick_finished.set()
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    owner = MediaObservationOwner(max_workers=2)
+    try:
+        for index in range(3):
+            target = LocalSemanticMediaTarget(
+                MediaPathFlavor.POSIX, f"/media/long-{index}.mp4"
+            )
+            owner.subscribe_batch(
+                _batch(_request(f"scan-{index}", target=target)), lambda _: None
+            )
+        assert scan_started.wait(2)
+        request = replace(
+            _request("quick"), cadence_probe_mode=CadenceProbeMode.NONE
+        )
+        owner.subscribe_batch(_batch(request), accept)
+        assert quick_finished.wait(2), "quick admission waits for full scans"
+        assert results[0].lifecycle is MediaObservationLifecycle.READY
+        assert owner.worker_limit == 2
+        assert not release_scans.is_set()
+    finally:
+        release_scans.set()
+        owner.close()
 
 
 def _assert_terminal_released(
@@ -943,8 +986,18 @@ def test_late_member_callback_is_dropped_without_second_revision(
     owner.close()
 
 
+@pytest.mark.parametrize(
+    ("mode", "workers"),
+    [
+        (CadenceProbeMode.FULL_SCAN, 1),
+        (CadenceProbeMode.FULL_SCAN, 2),
+        (CadenceProbeMode.NONE, 2),
+    ],
+)
 def test_close_releases_batches_work_subscribers_and_continuations(
     monkeypatch: pytest.MonkeyPatch,
+    mode: CadenceProbeMode,
+    workers: int,
 ) -> None:
     started = Event()
     release = Event()
@@ -958,8 +1011,9 @@ def test_close_releases_batches_work_subscribers_and_continuations(
         return _observed(_baseline())
 
     monkeypatch.setattr(owner_module, "observe_media_target", observe_until_release)
-    owner = MediaObservationOwner(max_workers=1)
-    owner.subscribe_batch(_batch(_request("close-release")), results.append)
+    owner = MediaObservationOwner(max_workers=workers)
+    request = replace(_request("close-release"), cadence_probe_mode=mode)
+    owner.subscribe_batch(_batch(request), results.append)
     assert started.wait(1.0)
 
     owner.close()
@@ -972,6 +1026,7 @@ def test_close_releases_batches_work_subscribers_and_continuations(
 
     release.set()
     assert finished.wait(1.0)
+    assert len(results) == 1
 
 
 @pytest.mark.parametrize(
@@ -1253,7 +1308,8 @@ def test_consecutive_forced_requests_run_independent_physical_scans(
         "_retained_observation_is_current",
         lambda observation, request: True,
     )
-    owner = MediaObservationOwner(max_workers=2)
+    # Two scan workers plus the reserved interactive slot.
+    owner = MediaObservationOwner(max_workers=3)
     try:
         first_gate = add_gate(0)
         first_results: list[MediaObservationBatchDelivery] = []

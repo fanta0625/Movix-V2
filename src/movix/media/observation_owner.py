@@ -524,9 +524,22 @@ class MediaObservationOwner:
                 "max_retained_observations must be a non-negative integer"
             )
         self._lock = RLock()
+        # Reserve one slot for quick, interactive observations. Full scans can
+        # take hours on long recordings and must not occupy every slot needed
+        # by placement admission or import-time proxy prediction. The total
+        # thread budget remains max_workers; explicit single-worker owners
+        # intentionally retain serial execution.
         self._executor = ThreadPoolExecutor(
-            max_workers=max_workers,
+            max_workers=max(1, max_workers - 1),
             thread_name_prefix="movix-media-observation",
+        )
+        self._quick_executor = (
+            self._executor
+            if max_workers == 1
+            else ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="movix-media-quick-observation",
+            )
         )
         if disk_cache_directory is not None and not isinstance(
             disk_cache_directory, Path
@@ -563,6 +576,8 @@ class MediaObservationOwner:
 
     @property
     def worker_limit(self) -> int:
+        """Total worker budget, including the reserved quick-observation slot."""
+
         return self._max_workers
 
     @property
@@ -809,7 +824,12 @@ class MediaObservationOwner:
         # The submitted task performs the finish itself, so the finish (and any
         # consumer continuation) always runs on an executor worker thread and
         # never synchronously on a caller thread while the owner lock is held.
-        work.future = self._executor.submit(self._run_work_and_finish, work)
+        executor = (
+            self._quick_executor
+            if work.key.cadence_probe_mode is CadenceProbeMode.NONE
+            else self._executor
+        )
+        work.future = executor.submit(self._run_work_and_finish, work)
 
     def _observe_work(
         self,
@@ -864,6 +884,8 @@ class MediaObservationOwner:
             self._retained.clear()
             self._subscribers.clear()
             self._executor.shutdown(wait=False, cancel_futures=True)
+            if self._quick_executor is not self._executor:
+                self._quick_executor.shutdown(wait=False, cancel_futures=True)
 
     def _on_batch_member(
         self,
