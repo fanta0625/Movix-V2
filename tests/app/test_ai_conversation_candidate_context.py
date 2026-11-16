@@ -22,8 +22,15 @@ from movix.app._ai_assistant_identity import ASSISTANT_IDENTITY
 from movix.app._ai_candidate_plan import (
     AiCandidateContext,
     build_candidate_request_context,
+    candidate_preview_project,
+    parse_candidate_response,
     resolve_candidate_snapshot,
     resolve_candidate_target,
+)
+from movix.app._ai_incremental_candidate import (
+    AiIncrementalContext,
+    build_incremental_request_context,
+    resolve_incremental_target,
 )
 from movix.app._ai_conversation import AiConversationOwner, AiMessageState
 from movix.app._ai_provider import AiChatRole, AiFailureCode
@@ -34,10 +41,12 @@ from movix.app._ai_provider_fakes import (
 )
 from movix.core import (
     AudioStream,
+    ContainerStreamBinding,
     FrameRate,
     ProgramCanvas,
     ProgramSettings,
     Project,
+    StreamKind,
     Time,
     VideoStream,
 )
@@ -76,7 +85,10 @@ def _project() -> Project:
         ),
         streams=(
             VideoStream(
-                "stream-v", Time.seconds(20), frame_rate=_RATE
+                "stream-v",
+                Time.seconds(20),
+                frame_rate=_RATE,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
             ),
             AudioStream("stream-a1", Time.seconds(20), 48_000),
         ),
@@ -194,4 +206,98 @@ def test_retry_reuses_the_frozen_candidate_context() -> None:
         f"{ASSISTANT_IDENTITY}\n\n{context.prompt}"
     )
     assert owner.retry_context is None
+    owner.close()
+
+
+def _filled_project() -> Project:
+    """The same project after one applied rough cut: a non-empty Timeline."""
+
+    import json
+
+    project = _project()
+    snapshot = _snapshot(project)
+    target = resolve_candidate_target(
+        snapshot, scope=AiAssetContextScope.PROJECT
+    )
+    context = build_candidate_request_context(
+        target=target, scope=AiAssetContextScope.PROJECT
+    )
+    document = {
+        "schema": "movix.ai.rough-cut.v1",
+        "segments": [
+            {
+                "asset_id": "asset-1",
+                "stream_id": "stream-v",
+                "source_in_seconds": "0",
+                "source_out_seconds": "4",
+                "audio": "original",
+            }
+        ],
+        "assumptions": [],
+        "unsupported": [],
+    }
+    plan = parse_candidate_response(
+        "```json\n" + json.dumps(document) + "\n```",
+        context=context,
+        project=project,
+        request_id="request-1",
+    )
+    return candidate_preview_project(plan, project=project)
+
+
+def _incremental_context() -> AiIncrementalContext:
+    project = _filled_project()
+    target = resolve_incremental_target(
+        _snapshot(project), scope=AiAssetContextScope.PROJECT
+    )
+    return build_incremental_request_context(
+        target=target, scope=AiAssetContextScope.PROJECT
+    )
+
+
+def test_incremental_context_is_one_system_turn_of_its_own_kind() -> None:
+    owner, provider, recording = _owner(
+        FakeChatScript(deltas=("Edit.",))
+    )
+    context = _incremental_context()
+    owner.send("Remove the first clip.", asset_context=context)
+    _wait(recording, "the finished incremental request")
+
+    request = provider.requests[-1]
+    assert request.messages[0].role is AiChatRole.SYSTEM
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{context.prompt}"
+    )
+    assert request.messages[-1].content == "Remove the first clip."
+    # A rough cut and an incremental edit are different authorizations, so
+    # neither can be carried into the other's provider history.
+    assert context.epoch != _candidate_context().epoch
+    owner.close()
+
+
+def test_retry_reuses_the_frozen_incremental_context() -> None:
+    provider = FakeChatProvider(
+        FakeChatScript(
+            deltas=(),
+            failure=provider_failure(AiFailureCode.NETWORK, "offline"),
+        )
+    )
+    recording = _Recording()
+    owner = AiConversationOwner(
+        provider_factory=lambda: provider,
+        emit=recording.emit,
+    )
+    context = _incremental_context()
+    owner.send("Remove the first clip.", asset_context=context)
+    _wait(recording, "the failed incremental request")
+
+    assert owner.retry_context is context
+    provider.script = FakeChatScript(deltas=("Edit.",))
+    recording.reset()
+    owner.retry()
+    _wait(recording, "the retried incremental request")
+    request = provider.requests[-1]
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{context.prompt}"
+    )
     owner.close()

@@ -83,6 +83,7 @@ from ._frame_time import floor_time_to_frame
 from .placement import placement_video_transform
 
 if TYPE_CHECKING:  # avoids the visual-analysis/candidate import cycle
+    from ._ai_incremental_candidate import AiIncrementalPlan
     from ._ai_visual_analysis import AiVisualAnalysis
 
 __all__ = ()
@@ -153,6 +154,26 @@ class AiCandidateErrorCode(str, Enum):
     MEDIA_DISPLAY_UNKNOWN = "ai_candidate_media_display_unknown"
     TARGET_SEQUENCE_NOT_EMPTY = "ai_candidate_target_sequence_not_empty"
     TARGET_TRACK_UNAVAILABLE = "ai_candidate_target_track_unavailable"
+    # Incremental edit of a non-empty Timeline. The vocabulary stays one closed
+    # set: a reviewer never has to learn a second refusal table.
+    TARGET_SEQUENCE_EMPTY = "ai_candidate_target_sequence_empty"
+    TARGET_TRACK_LOCKED = "ai_candidate_target_track_locked"
+    UNKNOWN_CLIP = "ai_candidate_unknown_clip"
+    UNAUTHORIZED_CLIP = "ai_candidate_unauthorized_clip"
+    CLIP_RANGE_MISMATCH = "ai_candidate_clip_range_mismatch"
+    TRACK_MISMATCH = "ai_candidate_track_mismatch"
+    OPERATION_EMPTY = "ai_candidate_operation_empty"
+    OPERATION_LIMIT = "ai_candidate_operation_limit"
+    UNKNOWN_OPERATION = "ai_candidate_unknown_operation"
+    DUPLICATE_OPERATION = "ai_candidate_duplicate_operation"
+    OPERATION_CONFLICT = "ai_candidate_operation_conflict"
+    UNKNOWN_DEPENDENCY = "ai_candidate_unknown_dependency"
+    DEPENDENCY_ORDER = "ai_candidate_dependency_order"
+    ILLEGAL_OPERATION = "ai_candidate_illegal_operation"
+    ILLEGAL_LAYOUT = "ai_candidate_illegal_layout"
+    AUTHORIZATION_MISMATCH = "ai_candidate_authorization_mismatch"
+    TIMELINE_CONTEXT_LIMIT = "ai_candidate_timeline_context_limit"
+    UNSUPPORTED_OPERATION = "ai_candidate_unsupported_operation"
     STALE = "ai_candidate_stale"
     APPLIED = "ai_candidate_applied"
     REJECTED = "ai_candidate_rejected"
@@ -167,6 +188,7 @@ class AiCandidateError(Exception):
         code: AiCandidateErrorCode,
         *,
         segment_index: int | None = None,
+        operation_index: int | None = None,
         details: str = "",
     ) -> None:
         if not isinstance(code, AiCandidateErrorCode):
@@ -174,7 +196,25 @@ class AiCandidateError(Exception):
         super().__init__(code.value)
         self.code = code
         self.segment_index = segment_index
+        self.operation_index = operation_index
         self.details = details
+
+    @property
+    def item_index(self) -> int | None:
+        """The refused item of the candidate, whichever format it came from."""
+
+        return (
+            self.segment_index
+            if self.segment_index is not None
+            else self.operation_index
+        )
+
+
+class AiCandidateKind(str, Enum):
+    """Which closed candidate format one presented candidate uses."""
+
+    ROUGH_CUT = "rough_cut"
+    TIMELINE_EDIT = "timeline_edit"
 
 
 class AiCandidateAudioMode(str, Enum):
@@ -408,6 +448,10 @@ class AiCandidatePlan:
             self.analysis, _visual_analysis_type()
         ):
             raise TypeError("analysis must be an AiVisualAnalysis or None")
+
+    @property
+    def kind(self) -> AiCandidateKind:
+        return AiCandidateKind.ROUGH_CUT
 
     @property
     def asset_ids(self) -> tuple[str, ...]:
@@ -1348,64 +1392,100 @@ def _sequence_has_content(project: Project) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _incremental_plan_type() -> type:
+    """The incremental plan type, imported late to keep the module graph flat."""
+
+    from ._ai_incremental_candidate import AiIncrementalPlan
+
+    return AiIncrementalPlan
+
+
+def candidate_kind(
+    plan: "AiCandidatePlan | AiIncrementalPlan",
+) -> AiCandidateKind:
+    """The closed format of one presented candidate."""
+
+    if isinstance(plan, AiCandidatePlan):
+        return AiCandidateKind.ROUGH_CUT
+    if isinstance(plan, _incremental_plan_type()):
+        return AiCandidateKind.TIMELINE_EDIT
+    raise TypeError("plan must be a presented candidate plan")
+
+
 def candidate_edit_operations(
-    plan: AiCandidatePlan,
+    plan: "AiCandidatePlan | AiIncrementalPlan",
 ) -> tuple[ProjectEditOperation, ...]:
     """The one ordered operation batch this candidate means.
 
     The same tuple feeds the isolated preview Project and the single Apply
-    transaction, so a reviewed rough cut and a committed rough cut can never
-    describe different Clips.
+    transaction, so a reviewed candidate and a committed candidate can never
+    describe different Clips. An incremental plan's batch was expanded and
+    validated locally when its response was parsed, and is re-expanded at Apply
+    against the current state before anything is committed.
     """
 
-    if not isinstance(plan, AiCandidatePlan):
-        raise TypeError("plan must be an AiCandidatePlan")
-    operations: list[ProjectEditOperation] = []
-    if plan.create_track:
-        operations.append(
-            AddTrackEdit(
-                kind=TrackKind.MEDIA,
-                name=plan.target_track_name,
-                track_id=plan.target_track_id,
+    if isinstance(plan, AiCandidatePlan):
+        operations: list[ProjectEditOperation] = []
+        if plan.create_track:
+            operations.append(
+                AddTrackEdit(
+                    kind=TrackKind.MEDIA,
+                    name=plan.target_track_name,
+                    track_id=plan.target_track_id,
+                )
             )
-        )
-    for clip in plan.clips:
-        operations.append(
-            PlaceClipsEdit(
-                components=clip.components,
-                clip_id=clip.clip_id,
-                name=clip.name,
-                track_id=plan.target_track_id,
-                at=clip.record_range.start,
-                primary_element_id=clip.primary_element_id,
+        for clip in plan.clips:
+            operations.append(
+                PlaceClipsEdit(
+                    components=clip.components,
+                    clip_id=clip.clip_id,
+                    name=clip.name,
+                    track_id=plan.target_track_id,
+                    at=clip.record_range.start,
+                    primary_element_id=clip.primary_element_id,
+                )
             )
-        )
-    if plan.create_track:
-        operations.append(SetMainMediaTrackEdit(plan.target_track_id))
-    return tuple(operations)
+        if plan.create_track:
+            operations.append(SetMainMediaTrackEdit(plan.target_track_id))
+        return tuple(operations)
+    if isinstance(plan, _incremental_plan_type()):
+        return plan.edits
+    raise TypeError("plan must be a presented candidate plan")
 
 
 def build_candidate_edit_request(
-    plan: AiCandidatePlan,
+    plan: "AiCandidatePlan | AiIncrementalPlan",
     *,
     expected: ProjectEditVersion,
 ) -> ProjectEditRequest:
     """Turn one fresh candidate into exactly one editing transaction."""
 
-    if not isinstance(plan, AiCandidatePlan):
-        raise TypeError("plan must be an AiCandidatePlan")
     if not isinstance(expected, ProjectEditVersion):
         raise TypeError("expected must be a ProjectEditVersion")
+    kind = candidate_kind(plan)
+    if kind is AiCandidateKind.ROUGH_CUT:
+        assert isinstance(plan, AiCandidatePlan)
+        return ProjectEditRequest(
+            expected=expected,
+            operations=candidate_edit_operations(plan),
+            name="AI rough cut",
+            impact_summary=tuple(clip.clip_id for clip in plan.clips),
+        )
+    assert not isinstance(plan, AiCandidatePlan)
     return ProjectEditRequest(
         expected=expected,
-        operations=candidate_edit_operations(plan),
-        name="AI rough cut",
-        impact_summary=tuple(clip.clip_id for clip in plan.clips),
+        operations=plan.edits,
+        name="AI timeline edit",
+        impact_summary=tuple(
+            clip_id
+            for operation in plan.operations
+            for clip_id in operation.clip_ids
+        ),
     )
 
 
 def candidate_preview_project(
-    plan: AiCandidatePlan,
+    plan: "AiCandidatePlan | AiIncrementalPlan",
     *,
     project: Project,
 ) -> Project:
@@ -1417,24 +1497,27 @@ def candidate_preview_project(
     a session and never becomes the Project truth.
     """
 
-    if not isinstance(plan, AiCandidatePlan):
-        raise TypeError("plan must be an AiCandidatePlan")
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
     return build_edit_candidate(project, candidate_edit_operations(plan))
 
 
 def validate_candidate_against(
-    plan: AiCandidatePlan,
+    plan: "AiCandidatePlan | AiIncrementalPlan",
     *,
     snapshot: AiCandidateSnapshot,
 ) -> AiCandidateErrorCode | None:
     """Re-check every fact Apply depends on against the current state."""
 
-    if not isinstance(plan, AiCandidatePlan):
-        raise TypeError("plan must be an AiCandidatePlan")
     if not isinstance(snapshot, AiCandidateSnapshot):
         raise TypeError("snapshot must be an AiCandidateSnapshot")
+    if candidate_kind(plan) is AiCandidateKind.TIMELINE_EDIT:
+        from ._ai_incremental_candidate import (
+            validate_incremental_candidate_against,
+        )
+
+        return validate_incremental_candidate_against(plan, snapshot=snapshot)
+    assert isinstance(plan, AiCandidatePlan)
     binding = plan.binding
     identity = snapshot.identity
     project = snapshot.project
@@ -1527,9 +1610,14 @@ def validate_candidate_against(
 
 @dataclass(frozen=True, slots=True)
 class AiCandidateStatus:
-    """One read-only projection of the tab's candidate state."""
+    """One read-only projection of the tab's candidate state.
 
-    plan: AiCandidatePlan | None
+    ``plan`` is the presented candidate whichever closed format it uses; the
+    tab holds at most one, so a rough cut and an incremental edit can never be
+    reviewed or applied at the same time.
+    """
+
+    plan: "AiCandidatePlan | AiIncrementalPlan | None"
     applicable: bool
     blocked: AiCandidateErrorCode | None
     applied: bool
@@ -1561,7 +1649,7 @@ class AiCandidateOwner:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._plan: AiCandidatePlan | None = None
+        self._plan: "AiCandidatePlan | AiIncrementalPlan | None" = None
         self._blocked: AiCandidateErrorCode | None = None
         self._applied = False
         self._rejected = False
@@ -1594,11 +1682,12 @@ class AiCandidateOwner:
             preview_active=self._preview_active,
         )
 
-    def present(self, plan: AiCandidatePlan) -> AiCandidateStatus:
+    def present(
+        self, plan: "AiCandidatePlan | AiIncrementalPlan"
+    ) -> AiCandidateStatus:
         """Replace the current candidate with a freshly validated one."""
 
-        if not isinstance(plan, AiCandidatePlan):
-            raise TypeError("plan must be an AiCandidatePlan")
+        candidate_kind(plan)
         with self._lock:
             if self._closed:
                 raise AiCandidateError(AiCandidateErrorCode.CLOSED)
@@ -1795,11 +1884,18 @@ class AiCandidateReview:
     analysis_unsupported: tuple[str, ...] = ()
 
 
-def review_candidate(plan: AiCandidatePlan) -> AiCandidateReview:
+def review_candidate(
+    plan: "AiCandidatePlan | AiIncrementalPlan",
+) -> "AiCandidateReview | AiIncrementalReview":
     """Reduce one candidate to the facts its review surface shows."""
 
-    if not isinstance(plan, AiCandidatePlan):
-        raise TypeError("plan must be an AiCandidatePlan")
+    if candidate_kind(plan) is AiCandidateKind.TIMELINE_EDIT:
+        from ._ai_incremental_candidate import (
+            review_incremental_candidate,
+        )
+
+        return review_incremental_candidate(plan)
+    assert isinstance(plan, AiCandidatePlan)
     analysis_by_asset = (
         {}
         if plan.analysis is None

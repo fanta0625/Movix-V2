@@ -1,0 +1,818 @@
+"""Private Assistant edit-mode task: step order, frozen inputs and phases.
+
+Owner: ``movix.app``. This module owns exactly one thing: the ordering of the
+steps of one explicit edit request started from the Assistant's Edit mode, the
+inputs that request frozen, and the phase a user can see. It is deliberately
+narrow:
+
+- it never sends a provider request (that is ``AiConversationOwner``),
+- it never decodes, encodes or uploads a frame (that is
+  ``AiVisualAnalysisOwner`` plus the media owner),
+- it never mints a candidate, evaluates a Project or writes history (that is
+  ``AiCandidateOwner`` and the one editing transaction),
+- it holds no widget, no thread and no timer.
+
+The panel drives the steps: it asks :meth:`AiEditTaskOwner.confirm` what to do
+first and reports each terminal result back with the task identity it started.
+A result that belongs to a replaced, cancelled or closed task changes nothing,
+so a late answer can never advance a newer task.
+
+Two authorizations are kept apart here exactly as the Product requires them:
+
+- choosing assets and entering Edit mode authorizes a text/metadata request
+  only, and
+- attaching ``visual_plan`` is the *separate* image authorization the user
+  confirmed in the review. When it is absent the task is metadata-only and the
+  review must say so; this module never downgrades one into the other, and
+  there is no third "try the analysis quietly" step.
+
+The *sending target* is frozen too: ``AiEditTask.service`` is the validated
+non-secret service selection (provider kind, endpoint, text model and image
+model) the user confirmed. Changing it is changing the destination of the
+authorized data, so the panel re-checks it at the confirmation, before each
+step that really sends and before a retry; a mismatch ends the task as
+``TARGET_CHANGED`` instead of sending the confirmed data somewhere new. This
+module never stores, copies or compares an API key: the secret stays with the
+credential owner.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from enum import Enum
+import threading
+
+from movix.core import Time
+
+from ._ai_asset_context import AiAssetContextScope
+from ._ai_candidate_plan import AiCandidateBinding, AiCandidateTarget
+from ._ai_provider import AiProviderConfig
+from ._ai_visual_analysis import AiVisualSamplingPlan, format_exact_seconds
+
+__all__ = ()
+
+#: Prefix of every minted task identity. Identities are minted here so the
+#: provider never influences which task a later result belongs to.
+_TASK_ID_PREFIX = "ai-edit-task"
+
+
+class AiAssistantMode(str, Enum):
+    """Which routing the Assistant's input currently uses."""
+
+    CHAT = "chat"
+    EDIT = "edit"
+
+
+class AiEditAudioPolicy(str, Enum):
+    """The audio requirement the user confirmed for the whole task."""
+
+    ORIGINAL = "original"
+    SILENT = "silent"
+    ASSISTANT = "assistant"
+
+
+class AiEditTaskPhase(str, Enum):
+    """The one phase a user can see, always backed by a real step."""
+
+    IDLE = "idle"
+    REVIEW = "review"
+    ANALYZING = "analyzing"
+    GENERATING = "generating"
+    CANDIDATE = "candidate"
+    APPLIED = "applied"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    STALE = "stale"
+    TARGET_CHANGED = "target_changed"
+
+
+class AiEditFailureStage(str, Enum):
+    """Which step of the task failed, so Retry can repeat only that step."""
+
+    FRAMES = "frames"
+    GENERATION = "generation"
+    APPLY = "apply"
+
+
+class AiEditTaskStep(str, Enum):
+    """The one step the panel must drive next."""
+
+    NONE = "none"
+    ANALYZE = "analyze"
+    GENERATE = "generate"
+
+
+class AiEditTaskErrorCode(str, Enum):
+    """Typed refusals of this owner; the panel renders them, it never digs."""
+
+    CLOSED = "ai_edit_task_closed"
+    BUSY = "ai_edit_task_busy"
+    PHASE = "ai_edit_task_phase"
+    EMPTY_REQUEST = "ai_edit_task_empty_request"
+    ILLEGAL_DURATION = "ai_edit_task_illegal_duration"
+    AUTHORIZATION_MISMATCH = "ai_edit_task_authorization_mismatch"
+    SERVICE_TARGET_CHANGED = "ai_edit_task_service_target_changed"
+
+
+class AiEditTaskError(Exception):
+    """One typed refusal of the edit-task owner."""
+
+    def __init__(
+        self,
+        code: AiEditTaskErrorCode,
+        *,
+        details: str = "",
+    ) -> None:
+        if not isinstance(code, AiEditTaskErrorCode):
+            raise TypeError("code must be an AiEditTaskErrorCode")
+        self.code = code
+        self.details = details
+        super().__init__(code.value if not details else f"{code.value}: {details}")
+
+
+@dataclass(frozen=True, slots=True)
+class AiEditServiceTarget:
+    """The non-secret service destination one confirmed task may send to.
+
+    It freezes exactly the values that decide *where* the authorized text and
+    pictures go: the provider kind, the validated endpoint, the text model and
+    the image model. It never holds an API key or any other secret, so it can be
+    compared and displayed without touching the credential owner.
+    """
+
+    provider: str
+    endpoint: str
+    model: str
+    vision_model: str
+
+    def __post_init__(self) -> None:
+        for name in ("provider", "endpoint", "model"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise TypeError(f"{name} must be a non-empty string")
+        if not isinstance(self.vision_model, str):
+            raise TypeError("vision_model must be a string")
+
+
+def service_target_from_config(
+    config: AiProviderConfig,
+) -> AiEditServiceTarget:
+    """Freeze the validated service target of one provider configuration.
+
+    The configuration is normalized exactly like the saved one (trimmed model
+    names, endpoint without a trailing slash), so a merely cosmetic difference
+    is not reported as a change of destination. A configuration that no longer
+    validates raises ``AiProviderConfigError``: the caller treats that as a
+    changed target, never as "keep using the old one".
+    """
+
+    if not isinstance(config, AiProviderConfig):
+        raise TypeError("config must be an AiProviderConfig")
+    validated = config.validated()
+    return AiEditServiceTarget(
+        provider=validated.provider.value,
+        endpoint=validated.endpoint,
+        model=validated.model,
+        vision_model=validated.vision_model,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AiEditTaskRequirements:
+    """What the user confirmed about duration and audio.
+
+    Both values are reviewable before the task starts and are sent as explicit
+    requirements in the request text, so the model never has to guess a user
+    decision. ``target_seconds = None`` means "let the assistant decide from
+    the authorized material", which the review states in words rather than
+    silently defaulting to a number.
+    """
+
+    target_seconds: Time | None = None
+    audio: AiEditAudioPolicy = AiEditAudioPolicy.ORIGINAL
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.audio, AiEditAudioPolicy):
+            raise TypeError("audio must be an AiEditAudioPolicy")
+        if self.target_seconds is None:
+            return
+        if not isinstance(self.target_seconds, Time):
+            raise TypeError("target_seconds must be a Time or None")
+        if self.target_seconds <= Time.zero():
+            raise AiEditTaskError(AiEditTaskErrorCode.ILLEGAL_DURATION)
+
+
+@dataclass(frozen=True, slots=True)
+class AiEditFailure:
+    """The typed end of the failed step, and whether Retry may repeat it."""
+
+    stage: AiEditFailureStage
+    code: str
+    retryable: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.stage, AiEditFailureStage):
+            raise TypeError("stage must be an AiEditFailureStage")
+        if not isinstance(self.code, str) or not self.code:
+            raise TypeError("code must be a non-empty string")
+        if not isinstance(self.retryable, bool):
+            raise TypeError("retryable must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class AiEditTask:
+    """One frozen edit request: identity, authorization and exact inputs.
+
+    ``target`` holds the tab identity, the authorized Asset set and the Project
+    value the request was frozen against, so the generation step never rereads
+    the current selection. Changing the selection mid-task therefore cannot
+    widen or narrow what the provider is asked about.
+    """
+
+    task_id: str
+    target: AiCandidateTarget
+    scope: AiAssetContextScope
+    selected_asset_ids: tuple[str, ...]
+    request_text: str
+    message: str
+    requirements: AiEditTaskRequirements
+    service: AiEditServiceTarget
+    visual_plan: AiVisualSamplingPlan | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.task_id, str) or not self.task_id:
+            raise TypeError("task_id must be a non-empty string")
+        if not isinstance(self.target, AiCandidateTarget):
+            raise TypeError("target must be an AiCandidateTarget")
+        if not isinstance(self.scope, AiAssetContextScope):
+            raise TypeError("scope must be an AiAssetContextScope")
+        if self.scope is AiAssetContextScope.NONE:
+            raise ValueError("an edit task always authorizes a scope")
+        if not isinstance(self.selected_asset_ids, tuple):
+            raise TypeError("selected_asset_ids must be a tuple")
+        if not isinstance(self.request_text, str) or not self.request_text.strip():
+            raise TypeError("request_text must be non-empty")
+        if not isinstance(self.message, str) or not self.message.strip():
+            raise TypeError("message must be non-empty")
+        if not isinstance(self.requirements, AiEditTaskRequirements):
+            raise TypeError("requirements must be an AiEditTaskRequirements")
+        if not isinstance(self.service, AiEditServiceTarget):
+            raise TypeError("service must be an AiEditServiceTarget")
+        if self.visual_plan is not None:
+            if not isinstance(self.visual_plan, AiVisualSamplingPlan):
+                raise TypeError("visual_plan must be an AiVisualSamplingPlan")
+            if self.visual_plan.identity != self.binding.identity:
+                raise ValueError("the plan belongs to another tab or revision")
+            if self.visual_plan.is_local:
+                raise ValueError("an edit task authorizes a whole-asset plan")
+            if self.visual_plan.authorized_asset_ids != (
+                self.binding.authorized_asset_ids
+            ):
+                raise ValueError(
+                    "the plan must describe exactly the authorized assets"
+                )
+            if (
+                self.visual_plan.endpoint != self.service.endpoint
+                or self.visual_plan.vision_model != self.service.vision_model
+            ):
+                raise ValueError(
+                    "the analysis plan must use the frozen service target"
+                )
+
+    @property
+    def binding(self) -> AiCandidateBinding:
+        return self.target.binding
+
+    @property
+    def authorized_asset_ids(self) -> tuple[str, ...]:
+        return self.binding.authorized_asset_ids
+
+    @property
+    def analyze_frames(self) -> bool:
+        return self.visual_plan is not None
+
+    @property
+    def vision_model(self) -> str:
+        return "" if self.visual_plan is None else self.visual_plan.vision_model
+
+    @property
+    def endpoint(self) -> str:
+        return "" if self.visual_plan is None else self.visual_plan.endpoint
+
+
+def plan_matches_authorization(
+    target: AiCandidateTarget,
+    plan: AiVisualSamplingPlan | None,
+) -> bool:
+    """Whether this analysis plan may be attached to this candidate target.
+
+    A plan only samples Assets with exactly one confirmed, bound video Stream
+    and a persisted media baseline; any other authorized Asset is listed in
+    ``excluded``. A candidate request must carry an analysis of *all* the
+    Assets it authorizes, so a plan that covers fewer Assets cannot be attached
+    and the review has to say that plainly instead of dropping it silently.
+    """
+
+    if plan is None:
+        return False
+    if not isinstance(target, AiCandidateTarget):
+        raise TypeError("target must be an AiCandidateTarget")
+    if not isinstance(plan, AiVisualSamplingPlan):
+        raise TypeError("plan must be an AiVisualSamplingPlan or None")
+    return (
+        plan.identity == target.binding.identity
+        and not plan.is_local
+        and plan.authorized_asset_ids == target.binding.authorized_asset_ids
+        and tuple(plan.excluded) == ()
+    )
+
+
+def compose_edit_request_text(
+    text: str,
+    requirements: AiEditTaskRequirements,
+) -> str:
+    """The exact user turn of the generation request.
+
+    The user's own words come first and are never rewritten. The confirmed
+    requirements follow as explicit constraint lines, so a review that says
+    "keep the original audio" and a request that asks for it are the same
+    fact; the model is never asked to infer either one.
+    """
+
+    if not isinstance(requirements, AiEditTaskRequirements):
+        raise TypeError("requirements must be an AiEditTaskRequirements")
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    body = text.strip()
+    if not body:
+        raise AiEditTaskError(AiEditTaskErrorCode.EMPTY_REQUEST)
+    lines = [
+        body,
+        "",
+        "Requirements confirmed by the user in Movix:",
+    ]
+    if requirements.target_seconds is not None:
+        lines.append(
+            "- Target total duration: about "
+            f"{format_exact_seconds(requirements.target_seconds)} s. If the "
+            "authorized material cannot reach it, say so in assumptions "
+            "instead of padding, repeating source ranges or inventing media."
+        )
+    if requirements.audio is AiEditAudioPolicy.ORIGINAL:
+        lines.append(
+            "- Audio: keep each clip's own original audio streams."
+        )
+    elif requirements.audio is AiEditAudioPolicy.SILENT:
+        lines.append(
+            "- Audio: make every segment silent and add no audio at all."
+        )
+    else:
+        lines.append(
+            "- Audio: choose the audio handling per segment and state that "
+            "choice in each note."
+        )
+    return "\n".join(lines)
+
+
+class AiEditTaskOwner:
+    """The one edit-task session of a Workspace tab (session-only)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._mode = AiAssistantMode.CHAT
+        self._phase = AiEditTaskPhase.IDLE
+        self._task: AiEditTask | None = None
+        self._failure: AiEditFailure | None = None
+        self._closed = False
+        self._counter = 0
+
+    # -- projection ---------------------------------------------------------
+
+    @property
+    def closed(self) -> bool:
+        with self._lock:
+            return self._closed
+
+    @property
+    def mode(self) -> AiAssistantMode:
+        with self._lock:
+            return self._mode
+
+    @property
+    def phase(self) -> AiEditTaskPhase:
+        with self._lock:
+            return self._phase
+
+    @property
+    def task(self) -> AiEditTask | None:
+        with self._lock:
+            return self._task
+
+    @property
+    def failure(self) -> AiEditFailure | None:
+        with self._lock:
+            return self._failure
+
+    @property
+    def in_flight(self) -> bool:
+        """Whether a step of this task is still running."""
+
+        with self._lock:
+            return self._phase in {
+                AiEditTaskPhase.ANALYZING,
+                AiEditTaskPhase.GENERATING,
+            }
+
+    @property
+    def review_open(self) -> bool:
+        with self._lock:
+            return self._phase is AiEditTaskPhase.REVIEW
+
+    @property
+    def retry_available(self) -> bool:
+        with self._lock:
+            return (
+                self._phase is AiEditTaskPhase.FAILED
+                and self._failure is not None
+                and self._failure.retryable
+            )
+
+    # -- intents ------------------------------------------------------------
+
+    def set_mode(self, mode: AiAssistantMode) -> AiAssistantMode:
+        """Switch the input routing; a running task keeps its step.
+
+        The mode is presentation/routing only: it never starts, stops, widens
+        or authorizes anything by itself. A mode change while a step is in
+        flight is ignored so a running task cannot lose its visible surface.
+        """
+
+        if not isinstance(mode, AiAssistantMode):
+            raise TypeError("mode must be an AiAssistantMode")
+        with self._lock:
+            if self._closed:
+                raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
+            if self._in_flight_locked():
+                return self._mode
+            self._mode = mode
+            return self._mode
+
+    def begin(
+        self,
+        *,
+        target: AiCandidateTarget,
+        scope: AiAssetContextScope,
+        selected_asset_ids: tuple[str, ...],
+        request_text: str,
+        requirements: AiEditTaskRequirements,
+        service: AiEditServiceTarget,
+        visual_plan: AiVisualSamplingPlan | None,
+    ) -> AiEditTask:
+        """Freeze one reviewed task; nothing is requested here.
+
+        The analysis plan is the second authorization: passing it declares
+        that the user confirmed the image review, and leaving it out declares
+        a metadata-only task. The two are never inferred from each other.
+        ``service`` is the destination the same review showed; it is frozen here
+        so a later settings change cannot redirect the confirmed data.
+        """
+
+        if not isinstance(target, AiCandidateTarget):
+            raise TypeError("target must be an AiCandidateTarget")
+        if not isinstance(requirements, AiEditTaskRequirements):
+            raise TypeError("requirements must be an AiEditTaskRequirements")
+        if not isinstance(service, AiEditServiceTarget):
+            raise TypeError("service must be an AiEditServiceTarget")
+        with self._lock:
+            if self._closed:
+                raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
+            if self._in_flight_locked():
+                raise AiEditTaskError(AiEditTaskErrorCode.BUSY)
+            self._counter += 1
+            task = AiEditTask(
+                task_id=f"{_TASK_ID_PREFIX}-{self._counter}",
+                target=target,
+                scope=scope,
+                selected_asset_ids=tuple(selected_asset_ids),
+                request_text=request_text.strip(),
+                message=compose_edit_request_text(request_text, requirements),
+                requirements=requirements,
+                service=service,
+                visual_plan=visual_plan,
+            )
+            self._task = task
+            self._failure = None
+            self._phase = AiEditTaskPhase.REVIEW
+            return task
+
+    def update_review(
+        self,
+        *,
+        requirements: AiEditTaskRequirements,
+        visual_plan: AiVisualSamplingPlan | None,
+    ) -> AiEditTask:
+        """Replace the review's own values before the user confirms them."""
+
+        if not isinstance(requirements, AiEditTaskRequirements):
+            raise TypeError("requirements must be an AiEditTaskRequirements")
+        with self._lock:
+            if self._closed:
+                raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
+            task = self._require_phase(AiEditTaskPhase.REVIEW)
+            if visual_plan is not None and (
+                visual_plan.endpoint != task.service.endpoint
+                or visual_plan.vision_model != task.service.vision_model
+            ):
+                # A review may only attach the analysis of the service it was
+                # frozen for; the destination is not decided here.
+                raise AiEditTaskError(
+                    AiEditTaskErrorCode.SERVICE_TARGET_CHANGED
+                )
+            self._task = replace(
+                task,
+                message=compose_edit_request_text(
+                    task.request_text, requirements
+                ),
+                requirements=requirements,
+                visual_plan=visual_plan,
+            )
+            return self._task
+
+    def confirm(self, task_id: str) -> AiEditTaskStep:
+        """Close the review and name the first step to run."""
+
+        with self._lock:
+            task = self._require_task(task_id)
+            self._require_phase(AiEditTaskPhase.REVIEW)
+            if task.visual_plan is None:
+                self._phase = AiEditTaskPhase.GENERATING
+                return AiEditTaskStep.GENERATE
+            self._phase = AiEditTaskPhase.ANALYZING
+            return AiEditTaskStep.ANALYZE
+
+    def frames_succeeded(self, task_id: str) -> AiEditTaskStep:
+        """The authorized frames were analyzed: continue with the candidate.
+
+        The analysis itself stays with ``AiVisualAnalysisOwner``; this owner
+        only advances the step, so a generation that fails later never
+        discards the analysis the user already paid for.
+        """
+
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.ANALYZING:
+                return AiEditTaskStep.NONE
+            if task.visual_plan is None:  # pragma: no cover - guarded above
+                return AiEditTaskStep.NONE
+            self._phase = AiEditTaskPhase.GENERATING
+            return AiEditTaskStep.GENERATE
+
+    def frames_failed(
+        self,
+        task_id: str,
+        code: str,
+        *,
+        retryable: bool,
+    ) -> bool:
+        """End the frames step: no candidate may be generated after this."""
+
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.ANALYZING:
+                return False
+            if task.visual_plan is None:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.FRAMES,
+                code=code,
+                retryable=retryable,
+            )
+            return True
+
+    def generation_succeeded(self, task_id: str) -> bool:
+        """A validated candidate is presented: the task is now reviewable."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.GENERATING:
+                return False
+            self._phase = AiEditTaskPhase.CANDIDATE
+            self._failure = None
+            return True
+
+    def generation_failed(
+        self,
+        task_id: str,
+        code: str,
+        *,
+        retryable: bool,
+    ) -> bool:
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.GENERATING:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.GENERATION,
+                code=code,
+                retryable=retryable,
+            )
+            return True
+
+    def retry(self, task_id: str) -> AiEditTaskStep:
+        """Repeat the failed step with its frozen input, nothing newer."""
+
+        with self._lock:
+            task = self._require_task(task_id)
+            self._require_phase(AiEditTaskPhase.FAILED)
+            failure = self._failure
+            if failure is None or not failure.retryable:
+                raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+            if failure.stage is AiEditFailureStage.FRAMES:
+                if task.visual_plan is None:
+                    raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+                self._phase = AiEditTaskPhase.ANALYZING
+                self._failure = None
+                return AiEditTaskStep.ANALYZE
+            self._phase = AiEditTaskPhase.GENERATING
+            self._failure = None
+            return AiEditTaskStep.GENERATE
+
+    def applied(self, task_id: str) -> bool:
+        """The reviewed candidate was committed by the one editing transaction."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.CANDIDATE:
+                return False
+            self._phase = AiEditTaskPhase.APPLIED
+            self._failure = None
+            return True
+
+    def apply_failed(self, task_id: str, code: str) -> bool:
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.CANDIDATE:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.APPLY,
+                code=code,
+                retryable=False,
+            )
+            return True
+
+    def mark_stale(self, task_id: str | None = None) -> bool:
+        """The frozen baseline no longer describes this tab's Project."""
+
+        with self._lock:
+            task = self._task
+            if task is None:
+                return False
+            if task_id is not None and task_id != task.task_id:
+                return False
+            if self._phase in {
+                AiEditTaskPhase.IDLE,
+                AiEditTaskPhase.APPLIED,
+                AiEditTaskPhase.CANCELLED,
+                AiEditTaskPhase.STALE,
+                AiEditTaskPhase.TARGET_CHANGED,
+            }:
+                return False
+            self._phase = AiEditTaskPhase.STALE
+            self._failure = None
+            return True
+
+    def cancel(self, task_id: str | None = None) -> bool:
+        """Withdraw this task's acceptance right; nothing can revive it."""
+
+        with self._lock:
+            task = self._task
+            if task is None:
+                return False
+            if task_id is not None and task_id != task.task_id:
+                return False
+            if self._phase in {
+                AiEditTaskPhase.IDLE,
+                AiEditTaskPhase.APPLIED,
+                AiEditTaskPhase.CANCELLED,
+                AiEditTaskPhase.TARGET_CHANGED,
+            }:
+                return False
+            self._phase = AiEditTaskPhase.CANCELLED
+            self._failure = None
+            return True
+
+    def clear(self) -> None:
+        """End the task and return to an idle, unbound state."""
+
+        with self._lock:
+            self._task = None
+            self._failure = None
+            self._phase = AiEditTaskPhase.IDLE
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._task = None
+            self._failure = None
+            self._phase = AiEditTaskPhase.IDLE
+
+    def abandon_target_changed(self, task_id: str) -> bool:
+        """End a live task because its confirmed destination is gone.
+
+        Used when the stored configuration no longer validates at all (nothing
+        can be compared) and when a failed step could only be retried to the old
+        destination. A settled, cancelled or applied task is never rewritten.
+        """
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase not in {
+                AiEditTaskPhase.REVIEW,
+                AiEditTaskPhase.ANALYZING,
+                AiEditTaskPhase.GENERATING,
+                AiEditTaskPhase.FAILED,
+            }:
+                return False
+            self._phase = AiEditTaskPhase.TARGET_CHANGED
+            self._failure = None
+            return True
+
+    def require_service(
+        self,
+        task_id: str,
+        service: AiEditServiceTarget,
+    ) -> None:
+        """Refuse to send when the confirmed destination is no longer current.
+
+        Called at every boundary that really sends (confirmation, step
+        advancement, retry). A mismatch ends the task as ``TARGET_CHANGED``:
+        the confirmed text, assets, frames and analysis belong to the target
+        the user reviewed and are never redirected to a different one.
+        """
+
+        if not isinstance(service, AiEditServiceTarget):
+            raise TypeError("service must be an AiEditServiceTarget")
+        with self._lock:
+            task = self._require_task(task_id)
+            if task.service == service:
+                return
+            self.abandon_target_changed(task_id)
+            raise AiEditTaskError(
+                AiEditTaskErrorCode.SERVICE_TARGET_CHANGED
+            )
+
+    # -- frozen-input checks ------------------------------------------------
+
+    def accepts_binding(self, target: AiCandidateTarget) -> bool:
+        """Whether a freshly read target is still exactly the frozen one."""
+
+        if not isinstance(target, AiCandidateTarget):
+            raise TypeError("target must be an AiCandidateTarget")
+        with self._lock:
+            task = self._task
+            return task is not None and target.binding == task.binding
+
+    def accepts_task(self, task_id: str) -> bool:
+        with self._lock:
+            task = self._task
+            return task is not None and task.task_id == task_id
+
+    # -- internals ----------------------------------------------------------
+
+    def _in_flight_locked(self) -> bool:
+        return self._phase in {
+            AiEditTaskPhase.ANALYZING,
+            AiEditTaskPhase.GENERATING,
+        }
+
+    def _require_task(self, task_id: str) -> AiEditTask:
+        if self._closed:
+            raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
+        task = self._task
+        if task is None:
+            raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+        if not isinstance(task_id, str) or task.task_id != task_id:
+            # A result of a replaced task owns nothing: it is not an error the
+            # user sees, so it is reported as a refusal the caller drops.
+            raise AiEditTaskError(
+                AiEditTaskErrorCode.PHASE,
+                details="result of another task",
+            )
+        return task
+
+    def _require_phase(
+        self,
+        phase: AiEditTaskPhase,
+    ) -> AiEditTask:
+        if self._phase is not phase:
+            raise AiEditTaskError(
+                AiEditTaskErrorCode.PHASE,
+                details=self._phase.value,
+            )
+        current = self._task
+        if current is None:  # pragma: no cover - phase implies a task
+            raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+        return current

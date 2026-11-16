@@ -422,7 +422,7 @@ QFrame#movix-assistant-header[assistantFloating="true"] {
 
 QLabel#movix-assistant-title {
     color: {{text_primary}};
-    font-weight: 700;
+    font-weight: 600;
 }
 
 QToolButton#movix-assistant-entry {
@@ -495,7 +495,8 @@ QToolButton#movix-assistant-collapse:focus {
 
 QLabel#movix-assistant-welcome {
     color: {{text_primary}};
-    font-weight: 700;
+    font-size: 18px;
+    font-weight: 500;
 }
 
 QLabel#movix-assistant-intro,
@@ -509,11 +510,11 @@ QLabel#movix-assistant-suggestions-title {
 }
 
 QToolButton[assistantSuggestion="true"] {
-    background: {{surface}};
-    border: 1px solid {{divider}};
+    background: transparent;
+    border: 1px solid transparent;
     border-radius: 4px;
     color: {{text_primary}};
-    padding: 6px 8px;
+    padding: 4px 8px;
     text-align: left;
 }
 
@@ -554,13 +555,71 @@ QScrollArea#movix-assistant-body {
     border: none;
 }
 
+QScrollArea#movix-assistant-body > QWidget,
+QWidget#movix-assistant-content,
+QWidget#movix-assistant-transcript,
+QWidget#movix-assistant-task-bar {
+    background: {{panel}};
+    border: none;
+}
+
+QPushButton[assistantTask="true"] {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    padding: 2px 4px;
+    color: {{text_secondary}};
+}
+
+QPushButton[assistantTask="true"]:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QPushButton[assistantTask="true"]:disabled {
+    color: {{text_disabled}};
+}
+
+QPushButton[assistantTask="true"]:focus,
+QToolButton#movix-assistant-context-toggle:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#movix-assistant-context-toggle {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 4px;
+    color: {{text_secondary}};
+}
+
+QToolButton#movix-assistant-context-toggle:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QLabel#movix-assistant-context-brief,
+QLabel#movix-assistant-asset-summary {
+    color: {{text_secondary}};
+    font-size: 12px;
+}
+
+QWidget#movix-assistant-asset-scope-row QComboBox {
+    min-height: 24px;
+    padding: 0px 4px;
+}
+
+QLabel#movix-assistant-asset-scope-label {
+    color: {{text_secondary}};
+}
+
 QWidget#movix-assistant-footer {
     background: {{panel}};
     border-top: 1px solid {{divider}};
 }
 
 /*
- * The authorization text is a bounded scroll region inside the footer: the
+ * The expanded authorization text is a bounded region in the reading area: the
  * scroll area, its viewport and its content all paint the panel colour so a
  * small floating window never shows a black band behind the text.
  */
@@ -575,9 +634,9 @@ QWidget#movix-assistant-asset-scope-row {
 QPlainTextEdit#movix-assistant-draft {
     background: {{surface}};
     border: 1px solid {{divider}};
-    border-radius: 4px;
+    border-radius: 8px;
     color: {{text_primary}};
-    padding: 4px;
+    padding: 8px;
 }
 
 QPlainTextEdit#movix-assistant-draft:focus {
@@ -585,10 +644,10 @@ QPlainTextEdit#movix-assistant-draft:focus {
 }
 
 QPushButton#movix-assistant-send {
-    background: {{elevated_surface}};
+    background: {{accent}};
     border: 1px solid {{divider}};
     border-radius: 4px;
-    color: {{text_primary}};
+    color: {{text_on_accent}};
     padding: 4px 12px;
 }
 

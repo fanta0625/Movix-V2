@@ -58,6 +58,8 @@ from movix.app._ai_candidate_plan import (
     AiCandidateSnapshot,
     AiCandidateStatus,
 )
+from movix.app._ai_incremental_candidate import AiIncrementalPlan
+from movix.app._ai_edit_task import AiEditTaskOwner
 from movix.app._ai_visual_analysis import (
     AiVisualAnalysis,
     AiVisualAnalysisOwner,
@@ -115,6 +117,10 @@ class _AssistantAiSession(QObject):
         # One candidate session per tab. It owns at most one reviewed plan and
         # its applicability; it never writes the Project.
         self.candidates = AiCandidateOwner()
+        # One edit-task session per tab: the Edit mode, the frozen inputs of the
+        # running task and the phase a user sees. It drives the same analysis
+        # and candidate owners; it is not a second request runner or writer.
+        self.edits = AiEditTaskOwner()
         # One analysis session per tab: at most one validated representative-
         # frame analysis, its applicability and nothing else.
         self.analyses = AiVisualAnalysisOwner()
@@ -134,6 +140,18 @@ class _AssistantAiSession(QObject):
 
     def status(self) -> AiProviderStatus:
         return self.gateway.status()
+
+    def provider_config(self) -> AiProviderConfig:
+        """The non-secret configuration currently stored for this application.
+
+        It is the only value an edit task freezes about its destination: the API
+        key stays in the credential store and is never read, copied or compared
+        here. A damaged settings document reads as "not configured".
+        """
+
+        if self._closed:
+            return AiProviderConfig()
+        return self.gateway.config()
 
     @property
     def messages(self) -> tuple[AiConversationMessage, ...]:
@@ -162,6 +180,12 @@ class _AssistantAiSession(QObject):
     @property
     def candidate_status(self) -> AiCandidateStatus:
         return self.candidates.status
+
+    @property
+    def edit_task(self) -> AiEditTaskOwner:
+        """The one Edit-mode task session of this tab."""
+
+        return self.edits
 
     @property
     def analysis_status(self) -> AiVisualStatus:
@@ -199,7 +223,9 @@ class _AssistantAiSession(QObject):
     def retry(self) -> str:
         return self._conversation.retry()
 
-    def present_candidate(self, plan: AiCandidatePlan) -> AiCandidateStatus:
+    def present_candidate(
+        self, plan: AiCandidatePlan | AiIncrementalPlan
+    ) -> AiCandidateStatus:
         return self.candidates.present(plan)
 
     def refresh_candidate(
@@ -314,6 +340,7 @@ class _AssistantAiSession(QObject):
         self._conversation.close()
         self._probe.close()
         self.candidates.close()
+        self.edits.close()
         self.analyses.close()
         if self._sampler is not None:
             self._sampler.close()
@@ -1076,6 +1103,59 @@ def candidate_error_text(error: AiCandidateError) -> str:
         return _translate("This candidate was rejected.")
     if code is AiCandidateErrorCode.CLOSED:
         return _translate("This assistant session is closed.")
+    if code is AiCandidateErrorCode.TARGET_SEQUENCE_EMPTY:
+        return _translate(
+            "This timeline is empty. Use Rough cut to build a first pass from "
+            "authorized assets."
+        )
+    if code is AiCandidateErrorCode.TARGET_TRACK_LOCKED:
+        return _translate(
+            "The timeline track is locked. Unlock it and try again; nothing "
+            "was generated or applied."
+        )
+    if code in (
+        AiCandidateErrorCode.UNKNOWN_CLIP,
+        AiCandidateErrorCode.CLIP_RANGE_MISMATCH,
+    ):
+        return _translate(
+            "The plan refers to a clip state that no longer matches this "
+            "timeline. Generate a new plan from the current timeline."
+        )
+    if code is AiCandidateErrorCode.UNAUTHORIZED_CLIP:
+        return _translate(
+            "The plan changes a clip that was not authorized for this request."
+        )
+    if code is AiCandidateErrorCode.TRACK_MISMATCH:
+        return _translate(
+            "The plan names a track that does not own that clip or was not "
+            "authorized."
+        )
+    if code in (
+        AiCandidateErrorCode.UNKNOWN_OPERATION,
+        AiCandidateErrorCode.OPERATION_EMPTY,
+        AiCandidateErrorCode.OPERATION_LIMIT,
+        AiCandidateErrorCode.DUPLICATE_OPERATION,
+        AiCandidateErrorCode.OPERATION_CONFLICT,
+        AiCandidateErrorCode.UNKNOWN_DEPENDENCY,
+        AiCandidateErrorCode.DEPENDENCY_ORDER,
+        AiCandidateErrorCode.ILLEGAL_OPERATION,
+        AiCandidateErrorCode.ILLEGAL_LAYOUT,
+        AiCandidateErrorCode.UNSUPPORTED_OPERATION,
+    ):
+        return _translate(
+            "The plan is not a legal set of timeline operations (conflicting, "
+            "unsupported, out of order or overlapping). Nothing was applied."
+        )
+    if code is AiCandidateErrorCode.AUTHORIZATION_MISMATCH:
+        return _translate(
+            "The answer does not belong to the authorized timeline snapshot. "
+            "Generate a new plan from the current timeline."
+        )
+    if code is AiCandidateErrorCode.TIMELINE_CONTEXT_LIMIT:
+        return _translate(
+            "This timeline is too large to authorize in one request. Select "
+            "fewer assets or edit it manually."
+        )
     return _translate("The rough cut could not be generated or applied.")
 
 

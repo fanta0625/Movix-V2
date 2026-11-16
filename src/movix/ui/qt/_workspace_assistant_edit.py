@@ -1,0 +1,477 @@
+"""Private Assistant surface for one Edit-mode task.
+
+Owner: ``movix.ui.qt``. This module owns one presentation surface: the review
+that precedes an edit task, its phase line, its typed failure and the actions
+that belong to it. It holds no workflow state, sends nothing, decodes nothing
+and never writes the Project; the panel freezes the values and drives every
+step.
+
+The surface exists because one Send in Edit mode authorizes more than a chat
+message: the request text, the authorized assets and - only when the user keeps
+that choice checked - the low-resolution representative frames of the confirmed
+analysis review. The review therefore lists the target Sequence, the authorized
+assets, the confirmed duration and audio requirements, the exact request text,
+and either the full frame-analysis disclosure or an explicit statement that
+this task has no visual evidence to work from.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QCoreApplication, Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from movix.app._ai_edit_task import (
+    AiEditAudioPolicy,
+    AiEditFailureStage,
+    AiEditTask,
+    AiEditFailure,
+    AiEditTaskPhase,
+)
+
+__all__ = ()
+
+
+def _tr(source: str) -> str:
+    return QCoreApplication.translate("_AssistantEditTaskView", source)
+
+
+_AUDIO_LABELS: tuple[tuple[AiEditAudioPolicy, str], ...] = (
+    (AiEditAudioPolicy.ORIGINAL, "Keep the original audio"),
+    (AiEditAudioPolicy.SILENT, "Make the result silent"),
+    (AiEditAudioPolicy.ASSISTANT, "Let the assistant choose"),
+)
+
+_STAGE_TEXT: dict[AiEditFailureStage, str] = {
+    AiEditFailureStage.FRAMES: "frame analysis",
+    AiEditFailureStage.GENERATION: "candidate generation",
+    AiEditFailureStage.APPLY: "applying the candidate",
+}
+
+_PHASE_TEXT: dict[AiEditTaskPhase, str] = {
+    AiEditTaskPhase.IDLE: "No edit task",
+    AiEditTaskPhase.REVIEW: "Review the task before it starts",
+    AiEditTaskPhase.ANALYZING: (
+        "Analyzing the authorized representative frames…"
+    ),
+    AiEditTaskPhase.GENERATING: "Generating a previewable candidate…",
+    AiEditTaskPhase.CANDIDATE: "Candidate ready for review",
+    AiEditTaskPhase.APPLIED: "Applied to the timeline in one undoable step",
+    AiEditTaskPhase.FAILED: "The task did not complete",
+    AiEditTaskPhase.CANCELLED: "The task was cancelled",
+    AiEditTaskPhase.STALE: "This task no longer matches the current Project",
+    AiEditTaskPhase.TARGET_CHANGED: (
+        "The AI service this task was confirmed for changed"
+    ),
+}
+
+
+def edit_task_phase_text(phase: AiEditTaskPhase) -> str:
+    """One honest phase line: a real step, never a fabricated percentage."""
+
+    if not isinstance(phase, AiEditTaskPhase):
+        raise TypeError("phase must be an AiEditTaskPhase")
+    return _tr(_PHASE_TEXT[phase])
+
+
+def edit_task_stage_text(stage: AiEditFailureStage) -> str:
+    if not isinstance(stage, AiEditFailureStage):
+        raise TypeError("stage must be an AiEditFailureStage")
+    return _tr(_STAGE_TEXT[stage])
+
+
+class _AssistantEditTaskView(QWidget):
+    """One review, phase and recovery surface for the Edit-mode task."""
+
+    start_requested = Signal()
+    cancel_requested = Signal()
+    retry_requested = Signal()
+    regenerate_requested = Signal()
+    suggest_requested = Signal()
+    requirements_changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-assistant-task")
+        self._updating = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.title = QLabel(self.tr("Edit task (not started)"), self)
+        self.title.setObjectName("movix-assistant-task-title")
+        self.title.setWordWrap(True)
+        self.summary = QLabel("", self)
+        self.summary.setObjectName("movix-assistant-task-summary")
+        self.summary.setWordWrap(True)
+        self.summary.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        # The two reviewable requirements that change the result. They are
+        # editable only while the review is open; afterwards the frozen values
+        # are displayed and a new task is the only way to change them.
+        self.controls = QWidget(self)
+        self.controls.setObjectName("movix-assistant-task-requirements")
+        grid = QGridLayout(self.controls)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        self.duration_label = QLabel(self.tr("Target length (s)"), self.controls)
+        self.duration_label.setObjectName("movix-assistant-task-duration-label")
+        self.duration_edit = QLineEdit(self.controls)
+        self.duration_edit.setObjectName("movix-assistant-task-duration")
+        self.duration_edit.setAccessibleName(self.tr("Target length in seconds"))
+        self.duration_edit.setPlaceholderText(
+            self.tr("Assistant decides")
+        )
+        self.duration_edit.setToolTip(
+            self.tr(
+                "Leave empty to let the assistant choose a length from the "
+                "authorized material. A value here is sent as a requirement."
+            )
+        )
+        self.audio_label = QLabel(self.tr("Audio"), self.controls)
+        self.audio_label.setObjectName("movix-assistant-task-audio-label")
+        self.audio_combo = QComboBox(self.controls)
+        self.audio_combo.setObjectName("movix-assistant-task-audio")
+        self.audio_combo.setAccessibleName(self.tr("Audio requirement"))
+        for policy, source in _AUDIO_LABELS:
+            self.audio_combo.addItem(_tr(source), policy.value)
+        self.analysis_check = QCheckBox(
+            self.tr("Analyze representative frames first"), self.controls
+        )
+        self.analysis_check.setObjectName("movix-assistant-task-frames")
+        self.analysis_check.setToolTip(
+            self.tr(
+                "This step uploads low-resolution representative pictures to "
+                "the configured image model. Unchecking it keeps the task "
+                "metadata-only, with no visual evidence."
+            )
+        )
+        grid.addWidget(self.duration_label, 0, 0)
+        grid.addWidget(self.duration_edit, 0, 1)
+        grid.addWidget(self.audio_label, 1, 0)
+        grid.addWidget(self.audio_combo, 1, 1)
+        grid.addWidget(self.analysis_check, 2, 0, 1, 2)
+        self.state = QLabel("", self)
+        self.state.setObjectName("movix-assistant-task-status")
+        self.state.setWordWrap(True)
+        self.state.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
+        self.start_button = QPushButton(self.tr("Start"), self)
+        self.start_button.setObjectName("movix-assistant-task-start")
+        self.start_button.clicked.connect(self.start_requested.emit)
+        self.cancel_button = QPushButton(self.tr("Cancel"), self)
+        self.cancel_button.setObjectName("movix-assistant-task-cancel")
+        self.cancel_button.clicked.connect(self.cancel_requested.emit)
+        self.retry_button = QPushButton(self.tr("Retry step"), self)
+        self.retry_button.setObjectName("movix-assistant-task-retry")
+        self.retry_button.clicked.connect(self.retry_requested.emit)
+        self.regenerate_button = QPushButton(self.tr("Start over"), self)
+        self.regenerate_button.setObjectName("movix-assistant-task-regenerate")
+        self.regenerate_button.clicked.connect(self.regenerate_requested.emit)
+        self.suggest_button = QPushButton(
+            self.tr("Suggest timeline edits instead"), self
+        )
+        self.suggest_button.setObjectName("movix-assistant-task-suggest")
+        self.suggest_button.clicked.connect(self.suggest_requested.emit)
+        for widget in (
+            self.start_button,
+            self.cancel_button,
+            self.retry_button,
+            self.regenerate_button,
+            self.suggest_button,
+        ):
+            widget.setMinimumHeight(26)
+            buttons.addWidget(widget)
+        buttons.addStretch(1)
+        layout.addWidget(self.title)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.controls)
+        layout.addWidget(self.state)
+        layout.addLayout(buttons)
+        self.duration_edit.textEdited.connect(self._on_requirement_changed)
+        self.audio_combo.currentIndexChanged.connect(
+            self._on_requirement_changed
+        )
+        self.analysis_check.toggled.connect(self._on_requirement_changed)
+        self.setVisible(False)
+
+    # -- values --------------------------------------------------------------
+
+    def duration_text(self) -> str:
+        return self.duration_edit.text().strip()
+
+    def audio_policy(self) -> AiEditAudioPolicy:
+        value = self.audio_combo.currentData()
+        try:
+            return AiEditAudioPolicy(value)
+        except ValueError:  # pragma: no cover - closed combo above
+            return AiEditAudioPolicy.ORIGINAL
+
+    def analysis_checked(self) -> bool:
+        return self.analysis_check.isChecked()
+
+    def set_duration_text(self, text: str) -> None:
+        if self.duration_edit.text() == text:
+            return
+        self._updating = True
+        try:
+            self.duration_edit.setText(text)
+        finally:
+            self._updating = False
+
+    def show_review(
+        self,
+        task: AiEditTask,
+        *,
+        summary: str,
+        can_start: bool,
+        analysis_available: bool,
+        note: str = "",
+    ) -> None:
+        """Show exactly what starting the task would send."""
+
+        self.setVisible(True)
+        self.title.setText(self.tr("Edit task (not started)"))
+        self.summary.setText(summary)
+        self.controls.setVisible(True)
+        self._set_controls_enabled(True)
+        self.analysis_check.setText(
+            self.tr("Analyze representative frames first")
+            if analysis_available
+            else self.tr(
+                "Analyze representative frames first (unavailable: metadata "
+                "only)"
+            )
+        )
+        self.analysis_check.setEnabled(analysis_available)
+        if not analysis_available and self.analysis_check.isChecked():
+            self._updating = True
+            try:
+                self.analysis_check.setChecked(False)
+            finally:
+                self._updating = False
+        self.state.setText(
+            "\n".join(
+                part
+                for part in (
+                    note,
+                    edit_task_phase_text(AiEditTaskPhase.REVIEW),
+                    self.tr(
+                        "Nothing has been sent yet. Starting the task sends "
+                        "the request text above and, if frames stay enabled, "
+                        "the listed stills. Apply stays a separate action."
+                    )
+                    if analysis_available
+                    else self.tr(
+                        "Nothing has been sent yet. Starting the task sends "
+                        "the request text above and no pictures; the result "
+                        "will have no visual evidence."
+                    ),
+                )
+                if part
+            )
+        )
+        self.start_button.setVisible(True)
+        self.start_button.setEnabled(can_start)
+        self.cancel_button.setVisible(True)
+        self.cancel_button.setEnabled(True)
+        self.retry_button.setVisible(False)
+        self.regenerate_button.setVisible(False)
+        self.suggest_button.setVisible(False)
+
+    def show_progress(
+        self,
+        phase: AiEditTaskPhase,
+        *,
+        summary: str,
+        note: str = "",
+    ) -> None:
+        self.setVisible(True)
+        self.title.setText(self.tr("Edit task (running)"))
+        self.summary.setText(summary)
+        self.controls.setVisible(True)
+        self._set_controls_enabled(False)
+        self.state.setText(
+            "\n".join(
+                part
+                for part in (note, edit_task_phase_text(phase))
+                if part
+            )
+        )
+        self.start_button.setVisible(False)
+        self.cancel_button.setVisible(False)
+        self.retry_button.setVisible(False)
+        self.regenerate_button.setVisible(False)
+        self.suggest_button.setVisible(False)
+
+    def show_failure(
+        self,
+        phase: AiEditTaskPhase,
+        failure: AiEditFailure | None,
+        *,
+        summary: str,
+        code_text: str,
+        detail: str = "",
+        retry_available: bool,
+        can_retry: bool,
+    ) -> None:
+        self.setVisible(True)
+        self.title.setText(self.tr("Edit task not completed"))
+        self.summary.setText(summary)
+        self.controls.setVisible(True)
+        self._set_controls_enabled(False)
+        lines = [edit_task_phase_text(phase)]
+        if failure is not None:
+            lines.append(
+                self.tr("Step that failed: {step}").format(
+                    step=edit_task_stage_text(failure.stage)
+                )
+            )
+        if code_text:
+            lines.append(code_text)
+        if detail:
+            lines.append(detail)
+        if failure is not None and failure.stage is AiEditFailureStage.FRAMES:
+            lines.append(
+                self.tr(
+                    "No candidate was generated: a failed or cancelled frame "
+                    "analysis never continues into generation."
+                )
+            )
+        elif (
+            failure is not None
+            and failure.stage is AiEditFailureStage.GENERATION
+        ):
+            lines.append(
+                self.tr(
+                    "A valid frame analysis, if the task had one, is kept; "
+                    "Retry repeats only the generation request."
+                )
+            )
+        self.state.setText("\n".join(lines))
+        self.start_button.setVisible(False)
+        self.cancel_button.setVisible(False)
+        self.retry_button.setVisible(retry_available)
+        self.retry_button.setEnabled(retry_available and can_retry)
+        self.regenerate_button.setVisible(True)
+        self.regenerate_button.setEnabled(can_retry)
+        self.suggest_button.setVisible(False)
+
+    def show_result(
+        self,
+        phase: AiEditTaskPhase,
+        *,
+        summary: str,
+        note: str = "",
+        can_regenerate: bool = False,
+        can_suggest: bool = False,
+    ) -> None:
+        """A settled phase: candidate ready, applied, cancelled or stale."""
+
+        self.setVisible(True)
+        self.title.setText(
+            self.tr("Edit task (applied)")
+            if phase is AiEditTaskPhase.APPLIED
+            else self.tr("Edit task")
+        )
+        self.summary.setText(summary)
+        self.controls.setVisible(True)
+        self._set_controls_enabled(False)
+        lines = [part for part in (note, edit_task_phase_text(phase)) if part]
+        if phase is AiEditTaskPhase.CANDIDATE:
+            lines.append(
+                self.tr(
+                    "Preview and Apply belong to the candidate below; nothing "
+                    "is written until you apply it."
+                )
+            )
+        elif phase is AiEditTaskPhase.APPLIED:
+            lines.append(
+                self.tr(
+                    "One transaction, one Undo. This task keeps no second "
+                    "copy of the timeline."
+                )
+            )
+        elif phase is AiEditTaskPhase.STALE:
+            lines.append(
+                self.tr(
+                    "The Project changed after this task was frozen. Generate "
+                    "a new task from the current Project; this one is never "
+                    "rebased onto it."
+                )
+            )
+        elif phase is AiEditTaskPhase.CANCELLED:
+            lines.append(
+                self.tr(
+                    "Late results of this task are discarded. Start a new task "
+                    "to try again."
+                )
+            )
+        elif phase is AiEditTaskPhase.TARGET_CHANGED:
+            lines.append(
+                self.tr(
+                    "The provider, endpoint or model changed after this task "
+                    "was confirmed. Nothing of the confirmed request was sent "
+                    "to the new destination; review a new task to use it."
+                )
+            )
+        self.state.setText("\n".join(lines))
+        self.start_button.setVisible(False)
+        self.cancel_button.setVisible(False)
+        self.retry_button.setVisible(False)
+        self.regenerate_button.setVisible(
+            phase
+            in {
+                AiEditTaskPhase.CANDIDATE,
+                AiEditTaskPhase.APPLIED,
+                AiEditTaskPhase.CANCELLED,
+                AiEditTaskPhase.STALE,
+                AiEditTaskPhase.TARGET_CHANGED,
+            }
+        )
+        self.regenerate_button.setEnabled(can_regenerate)
+        self.suggest_button.setVisible(can_suggest)
+
+    def show_refusal(self, *, state: str, can_suggest: bool) -> None:
+        """The task never started; the reason and the alternative are visible."""
+
+        self.setVisible(True)
+        self.title.setText(self.tr("Edit task (not started)"))
+        self.summary.setText("")
+        self.controls.setVisible(False)
+        self.state.setText(state)
+        self.start_button.setVisible(False)
+        self.cancel_button.setVisible(False)
+        self.retry_button.setVisible(False)
+        self.regenerate_button.setVisible(False)
+        self.suggest_button.setVisible(can_suggest)
+        self.suggest_button.setEnabled(can_suggest)
+
+    def hide_surface(self) -> None:
+        self.setVisible(False)
+
+    # -- internals -----------------------------------------------------------
+
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        self.duration_edit.setEnabled(enabled)
+        self.audio_combo.setEnabled(enabled)
+        self.analysis_check.setEnabled(enabled)
+
+    def _on_requirement_changed(self, *_args: object) -> None:
+        if self._updating:
+            return
+        self.requirements_changed.emit()

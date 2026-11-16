@@ -1765,6 +1765,19 @@ class WorkspaceDriver(QtSemanticDriver):
             description="assistant generate rough cut",
         )
 
+    def assistant_incremental_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-incremental", QPushButton
+        )
+
+    def click_assistant_incremental(self) -> None:
+        self._click_widget(
+            self.assistant_incremental_button(),
+            description="assistant suggest timeline edits",
+        )
+
     def assistant_candidate_visible(self) -> bool:
         from PySide6.QtWidgets import QWidget
 
@@ -1911,13 +1924,186 @@ class WorkspaceDriver(QtSemanticDriver):
             description=f"assistant local re-analysis {index}",
         )
 
+    # -- assistant edit-mode task -------------------------------------------
+
+    _EDIT_TASK_BUTTONS = {
+        "start": "movix-assistant-task-start",
+        "cancel": "movix-assistant-task-cancel",
+        "retry": "movix-assistant-task-retry",
+        "regenerate": "movix-assistant-task-regenerate",
+        "suggest": "movix-assistant-task-suggest",
+    }
+
+    def select_assistant_mode(self, mode: str) -> None:
+        """Choose Chat or Edit through the real mode combo."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget("movix-assistant-mode", QComboBox)
+        target = combo.findData(mode)
+        if target < 0:
+            raise AssertionError(f"unknown assistant mode: {mode}")
+        self._click_widget(combo, description="assistant mode")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.wait_for(
+            lambda: combo.currentData() == mode,
+            description=f"the assistant mode {mode}",
+        )
+
+    def assistant_mode(self) -> str:
+        from PySide6.QtWidgets import QComboBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-mode", QComboBox
+        ).currentData()
+
+    def assistant_mode_enabled(self) -> bool:
+        from PySide6.QtWidgets import QComboBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-mode", QComboBox
+        ).isEnabled()
+
+    def assistant_send_text(self) -> str:
+        return self.assistant_send_button().text()
+
+    def assistant_edit_task_visible(self) -> bool:
+        from PySide6.QtWidgets import QWidget
+
+        view = self.assistant_panel().findChild(
+            QWidget, "movix-assistant-task"
+        )
+        if view is None:
+            raise AssertionError("missing assistant edit-task view")
+        return view.isVisible()
+
+    def assistant_edit_task_texts(self) -> tuple[str, str, str]:
+        """Return the edit-task surface's (title, summary, state) text."""
+
+        from PySide6.QtWidgets import QLabel
+
+        panel = self.assistant_panel()
+        texts: list[str] = []
+        for name in (
+            "movix-assistant-task-title",
+            "movix-assistant-task-summary",
+            "movix-assistant-task-status",
+        ):
+            label = panel.findChild(QLabel, name)
+            if label is None:
+                raise AssertionError(f"missing assistant edit-task {name}")
+            texts.append(label.text())
+        return (texts[0], texts[1], texts[2])
+
+    def assistant_edit_task_text(self) -> str:
+        return "\n".join(self.assistant_edit_task_texts())
+
+    def assistant_edit_task_button(self, action: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        object_name = self._EDIT_TASK_BUTTONS[action]
+        return self._assistant_ai_widget(object_name, QPushButton)
+
+    def reveal_assistant_edit_task(self, action: str) -> None:
+        """Scroll the reading area so one task action is user-reachable."""
+
+        button = self.assistant_edit_task_button(action)
+        self._scroll_to_widget(
+            button, description=f"assistant edit task {action}"
+        )
+
+    def click_assistant_edit_task(self, action: str) -> None:
+        self._click_widget(
+            self.assistant_edit_task_button(action),
+            description=f"assistant edit task {action}",
+        )
+
+    def assistant_edit_task_button_state(
+        self, action: str
+    ) -> tuple[bool, bool]:
+        button = self.assistant_edit_task_button(action)
+        return (button.isVisible(), button.isEnabled())
+
+    def type_assistant_edit_duration(self, text: str) -> None:
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self._assistant_ai_widget(
+            "movix-assistant-task-duration", QLineEdit
+        )
+        self._replace_editor_text(
+            editor, text, description="edit task target length"
+        )
+
+    def assistant_edit_duration_text(self) -> str:
+        from PySide6.QtWidgets import QLineEdit
+
+        return self._assistant_ai_widget(
+            "movix-assistant-task-duration", QLineEdit
+        ).text()
+
+    def choose_assistant_edit_audio(self, policy: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-task-audio", QComboBox
+        )
+        target = combo.findData(policy)
+        if target < 0:
+            raise AssertionError(f"unknown edit audio policy: {policy}")
+        self._click_widget(combo, description="edit task audio")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.wait_for(
+            lambda: combo.currentData() == policy,
+            description=f"the edit task audio {policy}",
+        )
+
+    def assistant_edit_audio(self) -> str:
+        from PySide6.QtWidgets import QComboBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-task-audio", QComboBox
+        ).currentData()
+
+    def assistant_edit_analysis_checked(self) -> bool:
+        from PySide6.QtWidgets import QCheckBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-task-frames", QCheckBox
+        ).isChecked()
+
+    def assistant_edit_analysis_enabled(self) -> bool:
+        from PySide6.QtWidgets import QCheckBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-task-frames", QCheckBox
+        ).isEnabled()
+
+    def click_assistant_edit_analysis(self) -> None:
+        from PySide6.QtWidgets import QCheckBox
+
+        self._click_widget(
+            self._assistant_ai_widget(
+                "movix-assistant-task-frames", QCheckBox
+            ),
+            description="edit task frame analysis",
+        )
+
     def assistant_status_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 
         return self._assistant_ai_widget(
             "movix-assistant-status", QLabel
         ).text()
-
     def assistant_transcript(self) -> tuple[tuple[str, str], ...]:
         """Return every projected conversation turn as (text, state)."""
 
@@ -1994,7 +2180,9 @@ class WorkspaceDriver(QtSemanticDriver):
         )
 
     def assistant_asset_summary_text(self) -> str:
-        """Return the visible pre-send data summary of the assistant."""
+        """Open and read the complete pre-send data disclosure."""
+
+        self.show_assistant_data_permissions()
 
         from PySide6.QtWidgets import QLabel
 
@@ -2003,8 +2191,27 @@ class WorkspaceDriver(QtSemanticDriver):
         )
         return label.text() if label.isVisible() else ""
 
+    def show_assistant_data_permissions(self) -> None:
+        """Expand the data disclosure through its real keyboard focus target."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QToolButton
+
+        toggle = self._assistant_ai_widget(
+            "movix-assistant-context-toggle", QToolButton
+        )
+        if not toggle.isChecked():
+            toggle.setFocus()
+            QTest.keyClick(toggle, Qt.Key.Key_Space)
+            self.wait_for(
+                toggle.isChecked, description="the expanded data disclosure"
+            )
+
     def assistant_asset_context_scrollable_area(self) -> Any:
         """Return the bounded scroll area that owns the authorization text."""
+
+        self.show_assistant_data_permissions()
 
         from PySide6.QtWidgets import QScrollArea
 

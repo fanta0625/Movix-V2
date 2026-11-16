@@ -6886,16 +6886,132 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
 <context>
     <name>_WorkspaceAssistantPanel</name>
     <message>
+        <source>Suggest edits sends the authorized timeline structure (tracks and clips with their exact record and source ranges), even without attached assets.</source>
+        <translation>建议剪辑会发送已授权的时间线结构（轨道与片段及其精确记录和源区间），即使未附带素材。</translation>
+    </message>
+    <message>
+        <source>No assets are attached: Send sends only your message.</source>
+        <translation>未附带素材：Send 只发送你的消息。</translation>
+    </message>
+    <message>
+        <source>No media files, thumbnails, audio or video are uploaded by Send, Rough cut or Suggest edits.</source>
+        <translation>Send、粗剪和建议剪辑都不会上传媒体文件、缩略图、音频或视频。</translation>
+    </message>
+    <message>
+        <source>That applies to Send, Rough cut and Suggest edits. Analyzing frames is a separate, explicitly confirmed request that uploads low-resolution stills.</source>
+        <translation>这适用于 Send、粗剪和建议剪辑。分析画面是另行明确确认的请求，会上传低分辨率静帧。</translation>
+    </message>
+    <message>
+        <source>Suggest edits needs a timeline with content; an empty sequence uses Rough cut.</source>
+        <translation>建议剪辑需要已有内容的时间线；空序列请使用粗剪。</translation>
+    </message>
+    <message>
+        <source>Suggest edits is unavailable while the timeline track is locked.</source>
+        <translation>时间线轨道已锁定时无法使用建议剪辑。</translation>
+    </message>
+    <message>
+        <source>Suggest edits is unavailable for the current timeline.</source>
+        <translation>当前时间线无法使用建议剪辑。</translation>
+    </message>
+    <message>
+        <source>Suggest edits sends the current timeline structure, even without attached assets: {tracks} editable track(s), {clips} clip(s).</source>
+        <translation>建议剪辑会发送当前时间线结构（即使未附带素材）：{tracks} 条可编辑轨道、{clips} 个片段。</translation>
+    </message>
+    <message>
+        <source>Timeline fields sent: track and clip identifiers, names, kinds, lock and sync-lock state, and exact record and source ranges.</source>
+        <translation>发送的时间线字段：轨道与片段标识、名称、类型、锁定与同步锁状态，以及逐片段/逐元素的精确记录与源区间。</translation>
+    </message>
+    <message>
+        <source>Rough cut and Suggest edits write nothing until you review the candidate and apply it.</source>
+        <translation>粗剪与建议剪辑在你审阅候选并点击应用之前不会写入任何内容。</translation>
+    </message>
+    <message>
+        <source>Suggest edits</source>
+        <translation>建议剪辑</translation>
+    </message>
+    <message>
+        <source>Suggest timeline edits</source>
+        <translation>建议时间线剪辑</translation>
+    </message>
+    <message>
+        <source>Propose operations on the current Timeline as a reviewable candidate. Nothing is written to the Project until you apply it.</source>
+        <translation>基于当前时间线生成可审阅的候选操作。在你点击“应用”之前不会写入工程。</translation>
+    </message>
+    <message>
+        <source>Describe the timeline edit you want first, for example which clips to remove or trim.</source>
+        <translation>请先描述你想做的时间线剪辑，例如要删除或裁剪哪些片段。</translation>
+    </message>
+    <message>
+        <source>The timeline edit cannot be proposed from the current Timeline and authorization.</source>
+        <translation>无法基于当前时间线和授权提出时间线剪辑候选。</translation>
+    </message>
+    <message>
+        <source>Describe the timeline edit you want first.</source>
+        <translation>请先描述你想做的时间线剪辑。</translation>
+    </message>
+    <message>
+        <source>Candidate timeline edit (applied)</source>
+        <translation>时间线剪辑候选（已应用）</translation>
+    </message>
+    <message>
+        <source>Candidate timeline edit (not applied)</source>
+        <translation>时间线剪辑候选（未应用）</translation>
+    </message>
+    <message>
+        <source>{count} operation(s) on the current timeline. Nothing is applied until you press Apply.</source>
+        <translation>当前时间线共 {count} 项操作。点击“应用”之前不会写入。</translation>
+    </message>
+    <message>
+        <source>{index}. {kind} on track {track}  |  timeline {before} s -&gt; {after} s</source>
+        <translation>{index}. {kind}，轨道 {track}  |  时间线 {before} 秒 -&gt; {after} 秒</translation>
+    </message>
+    <message>
+        <source>    Depends on: {ids}</source>
+        <translation>    依赖于：{ids}</translation>
+    </message>
+    <message>
+        <source>    {name}: record {record_before} s -&gt; {record_after} s; source {source_before} s -&gt; {source_after} s</source>
+        <translation>    {name}：记录 {record_before} 秒 -&gt; {record_after} 秒；源 {source_before} 秒 -&gt; {source_after} 秒</translation>
+    </message>
+    <message>
+        <source>    Gaps on this track: {before} s -&gt; {after} s</source>
+        <translation>    该轨道空隙：{before} 秒 -&gt; {after} 秒</translation>
+    </message>
+    <message>
+        <source>    Closes gaps on this track: {before} s -&gt; {after} s</source>
+        <translation>    闭合该轨道空隙：{before} 秒 -&gt; {after} 秒</translation>
+    </message>
+    <message>
+        <source>    Other tracks are not shifted (no sync lock or magnetism is applied): {tracks}</source>
+        <translation>    其他轨道不移动（不应用同步锁或磁性）：{tracks}</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>警告：</translation>
+    </message>
+    <message>
+        <source>Authorized: {tracks} track(s), {clips} clip(s), {assets} asset(s).</source>
+        <translation>已授权：{tracks} 条轨道、{clips} 个片段、{assets} 个素材。</translation>
+    </message>
+    <message>
+        <source>Generated for project {project}, sequence {sequence}, timeline {timeline}, revision {revision}, edit rate {rate}.</source>
+        <translation>生成依据：工程 {project}、序列 {sequence}、时间线 {timeline}、修订 {revision}、编辑帧率 {rate}。</translation>
+    </message>
+    <message>
+        <source>No media was watched for this candidate: the operations are structural and their times come from the Project.</source>
+        <translation>本候选未观看任何素材：操作都是结构性编辑，时间来自工程。</translation>
+    </message>
+    <message>
         <source>Movix Assistant</source>
         <translation>Movix 助手</translation>
     </message>
     <message>
-        <source>Plan the edit in words.</source>
-        <translation>用文字规划这次剪辑。</translation>
+        <source>Plan your next cut</source>
+        <translation>规划这次剪辑</translation>
     </message>
     <message>
-        <source>Ask about this cut. Replies come from the provider you configure in AI settings, and nothing is written to your Project.</source>
-        <translation>就这段剪辑提问。回复来自你在“AI 设置”里配置的服务商，不会写入你的工程。</translation>
+        <source>Start with an idea. Review and preview every candidate before applying.</source>
+        <translation>说说你的想法。候选方案先审阅、预览，再应用。</translation>
     </message>
     <message>
         <source>Writing ideas</source>
@@ -7365,6 +7481,202 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Waiting for the local re-analysis result. The earlier analysis stays available until a new one arrives.</source>
         <translation>正在等待局部二次分析结果。新结果到达前，之前的分析结果仍然可用。</translation>
     </message>
+    <message>
+        <source>Data &amp; permissions</source>
+        <translation>数据与授权</translation>
+    </message>
+    <message>
+        <source>message only</source>
+        <translation>仅消息</translation>
+    </message>
+    <message>
+        <source>{count} assets</source>
+        <translation>{count} 项素材</translation>
+    </message>
+    <message>
+        <source>Send: {scope} · {provider}</source>
+        <translation>发送：{scope} · {provider}</translation>
+    </message>
+    <message>
+        <source>Review data sent to {provider}</source>
+        <translation>查看发送至 {provider} 的数据</translation>
+    </message>
+    <message>
+        <source>your provider</source>
+        <translation>服务商</translation>
+    </message>
+    <message>
+        <source>Suggest edits shares {count} timeline clips</source>
+        <translation>建议剪辑会附带 {count} 个时间线片段</translation>
+    </message>
+    <message>
+        <source>Rough cut starts an empty timeline</source>
+        <translation>粗剪用于空时间线</translation>
+    </message>
+    <message>
+        <source>Chat only talks about the cut. Edit starts one reviewed task that can generate a previewable candidate.</source>
+        <translation>聊天只会讨论这次剪辑；剪辑模式会启动一个可生成可预览候选的受审阅任务。</translation>
+    </message>
+    <message>
+        <source>a custom service</source>
+        <translation>自定义服务</translation>
+    </message>
+    <message>
+        <source>Text request to {provider} at {endpoint}, model {model}.</source>
+        <translation>文本请求发往 {provider}（{endpoint}），模型 {model}。</translation>
+    </message>
+    <message>
+        <source>Image request to {provider} at {endpoint}, image model {model}.</source>
+        <translation>图像请求发往 {provider}（{endpoint}），图像模型 {model}。</translation>
+    </message>
+    <message>
+        <source>The AI service this task was confirmed for changed.</source>
+        <translation>该任务确认时使用的 AI 服务已改变。</translation>
+    </message>
+    <message>
+        <source>Assistant mode</source>
+        <translation>助手模式</translation>
+    </message>
+    <message>
+        <source>Audio: {value}</source>
+        <translation>音频：{value}</translation>
+    </message>
+    <message>
+        <source>Authorized assets ({count}): {names}</source>
+        <translation>已授权素材（{count}）：{names}</translation>
+    </message>
+    <message>
+        <source>Chat</source>
+        <translation>聊天</translation>
+    </message>
+    <message>
+        <source>Describe the edit you want first, for example a 60 second highlight reel with the original audio.</source>
+        <translation>请先描述你想要的剪辑，例如“用这些素材剪一个 60 秒集锦，保留原声”。</translation>
+    </message>
+    <message>
+        <source>Describe the edit you want, for example a 60 second highlight reel with the original audio.</source>
+        <translation>描述你想要的剪辑，例如“用这些素材剪一个 60 秒集锦，保留原声”。</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>剪辑</translation>
+    </message>
+    <message>
+        <source>Enter the target length as an exact number of seconds, or leave it empty to let the assistant choose.</source>
+        <translation>请用精确的秒数填写目标时长，或留空让助手决定。</translation>
+    </message>
+    <message>
+        <source>Generation basis: {value}</source>
+        <translation>生成依据：{value}</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>模式</translation>
+    </message>
+    <message>
+        <source>No image model is configured, so no frames can be analyzed.</source>
+        <translation>尚未配置图像模型，因此无法分析画面。</translation>
+    </message>
+    <message>
+        <source>Request text sent to the provider:</source>
+        <translation>发送给服务商的请求文本：</translation>
+    </message>
+    <message>
+        <source>Review and start one edit task</source>
+        <translation>审阅并启动一个剪辑任务</translation>
+    </message>
+    <message>
+        <source>Send the message</source>
+        <translation>发送消息</translation>
+    </message>
+    <message>
+        <source>Some authorized assets have no single confirmed video stream or no known media baseline, so an analysis of exactly these assets cannot be produced.</source>
+        <translation>部分已授权素材没有唯一已确认的视频流或没有已知媒体基线，因此无法生成正好覆盖这些素材的画面分析。</translation>
+    </message>
+    <message>
+        <source>Start edit</source>
+        <translation>发起剪辑</translation>
+    </message>
+    <message>
+        <source>Target Sequence: {name}</source>
+        <translation>目标 Sequence：{name}</translation>
+    </message>
+    <message>
+        <source>Target length: {value}</source>
+        <translation>目标时长：{value}</translation>
+    </message>
+    <message>
+        <source>Target track: {track}</source>
+        <translation>目标轨道：{track}</translation>
+    </message>
+    <message>
+        <source>The authorized assets cannot be analyzed right now.</source>
+        <translation>当前无法分析已授权素材。</translation>
+    </message>
+    <message>
+        <source>The edit task could not be prepared: {reason}</source>
+        <translation>无法准备剪辑任务：{reason}</translation>
+    </message>
+    <message>
+        <source>The target length must be longer than 0 s.</source>
+        <translation>目标时长必须大于 0 秒。</translation>
+    </message>
+    <message>
+        <source>a new Media track</source>
+        <translation>一条新的 Media 轨</translation>
+    </message>
+    <message>
+        <source>keep the original audio</source>
+        <translation>保留原声</translation>
+    </message>
+    <message>
+        <source>metadata only - no pictures and no visual evidence</source>
+        <translation>仅按元数据 - 不含画面，也没有内容依据</translation>
+    </message>
+    <message>
+        <source>metadata only - {reason}</source>
+        <translation>仅按元数据 - {reason}</translation>
+    </message>
+    <message>
+        <source>not set - the assistant decides from the material (default)</source>
+        <translation>未指定 - 由助手按素材决定（默认）</translation>
+    </message>
+    <message>
+        <source>silent</source>
+        <translation>静音</translation>
+    </message>
+    <message>
+        <source>the assistant chooses per segment</source>
+        <translation>由助手逐段决定</translation>
+    </message>
+    <message>
+        <source>{frames} authorized representative frames of {assets} asset(s), analyzed by {model}</source>
+        <translation>{assets} 个素材的 {frames} 张已授权代表帧，由 {model} 分析</translation>
+    </message>
+    <message>
+        <source>{frames} authorized representative frames that were already analyzed for exactly these assets (reused, not re-sent)</source>
+        <translation>正好覆盖这些素材的 {frames} 张已授权代表帧（复用已分析结果，不重新发送）</translation>
+    </message>
+    <message>
+        <source>{seconds} s</source>
+        <translation>{seconds} 秒</translation>
+    </message>
+    <message>
+        <source>This tab already has an edit task running.</source>
+        <translation>该标签已有正在运行的剪辑任务。</translation>
+    </message>
+    <message>
+        <source>The task is not in a state that allows that action.</source>
+        <translation>当前任务状态不允许该操作。</translation>
+    </message>
+    <message>
+        <source>Describe the edit you want first.</source>
+        <translation>请先描述你想要的剪辑。</translation>
+    </message>
+    <message>
+        <source>The frame analysis does not cover exactly the authorized assets.</source>
+        <translation>画面分析没有正好覆盖已授权的素材。</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -7509,6 +7821,38 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
 </context>
 <context>
     <name>_AssistantAiSession</name>
+    <message>
+        <source>This timeline is empty. Use Rough cut to build a first pass from authorized assets.</source>
+        <translation>当前时间线是空的。先用“粗剪”从已授权素材生成第一版。</translation>
+    </message>
+    <message>
+        <source>The timeline track is locked. Unlock it and try again; nothing was generated or applied.</source>
+        <translation>时间线轨道已锁定。请解锁后重试；未生成也未应用任何内容。</translation>
+    </message>
+    <message>
+        <source>The plan refers to a clip state that no longer matches this timeline. Generate a new plan from the current timeline.</source>
+        <translation>方案引用的片段状态与当前时间线不一致。请基于当前时间线重新生成。</translation>
+    </message>
+    <message>
+        <source>The plan changes a clip that was not authorized for this request.</source>
+        <translation>方案要修改的片段不在本次授权范围内。</translation>
+    </message>
+    <message>
+        <source>The plan names a track that does not own that clip or was not authorized.</source>
+        <translation>方案指定的轨道不拥有该片段，或不在本次授权范围内。</translation>
+    </message>
+    <message>
+        <source>The plan is not a legal set of timeline operations (conflicting, unsupported, out of order or overlapping). Nothing was applied.</source>
+        <translation>方案不是合法的时间线操作集合（冲突、不支持、顺序错误或重叠）。未应用任何内容。</translation>
+    </message>
+    <message>
+        <source>The answer does not belong to the authorized timeline snapshot. Generate a new plan from the current timeline.</source>
+        <translation>该回复不属于已授权的时间线快照。请基于当前时间线重新生成。</translation>
+    </message>
+    <message>
+        <source>This timeline is too large to authorize in one request. Select fewer assets or edit it manually.</source>
+        <translation>当前时间线过大，无法在一次请求中授权。请减少选中素材，或手动编辑。</translation>
+    </message>
     <message>
         <source>Choose a provider, model, endpoint and API key in AI settings first.</source>
         <translation>请先在“AI 设置”中选择服务商、模型、接口地址并填写 API 密钥。</translation>
@@ -7915,6 +8259,190 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>{name}: added frames at {times} s, on both sides of the suspected change.</source>
         <translation>{name}：新增帧时间为 {times} 秒，取疑似变化的两侧。</translation>
+    </message>
+</context>
+<context>
+    <name>_AssistantEditTaskView</name>
+    <message>
+        <source>The AI service this task was confirmed for changed</source>
+        <translation>该任务确认时使用的 AI 服务已改变</translation>
+    </message>
+    <message>
+        <source>The provider, endpoint or model changed after this task was confirmed. Nothing of the confirmed request was sent to the new destination; review a new task to use it.</source>
+        <translation>该任务确认后服务商、endpoint 或模型发生了改变。已确认的请求内容没有发送到新目标；如需使用新目标，请重新审阅一个任务。</translation>
+    </message>
+
+    <message>
+        <source>A valid frame analysis, if the task had one, is kept; Retry repeats only the generation request.</source>
+        <translation>若本次任务已有有效画面分析，该分析会被保留；Retry 只重试生成请求。</translation>
+    </message>
+    <message>
+        <source>Analyze representative frames first</source>
+        <translation>先分析代表帧</translation>
+    </message>
+    <message>
+        <source>Analyze representative frames first (unavailable: metadata only)</source>
+        <translation>先分析代表帧（不可用：仅按元数据）</translation>
+    </message>
+    <message>
+        <source>Assistant decides</source>
+        <translation>由助手决定</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>Audio requirement</source>
+        <translation>音频要求</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Edit task</source>
+        <translation>剪辑任务</translation>
+    </message>
+    <message>
+        <source>Edit task (applied)</source>
+        <translation>剪辑任务（已应用）</translation>
+    </message>
+    <message>
+        <source>Edit task (not started)</source>
+        <translation>剪辑任务（尚未开始）</translation>
+    </message>
+    <message>
+        <source>Edit task (running)</source>
+        <translation>剪辑任务（运行中）</translation>
+    </message>
+    <message>
+        <source>Edit task not completed</source>
+        <translation>剪辑任务未完成</translation>
+    </message>
+    <message>
+        <source>Late results of this task are discarded. Start a new task to try again.</source>
+        <translation>本任务的迟到结果会被丢弃。请重新发起一个任务再试。</translation>
+    </message>
+    <message>
+        <source>Leave empty to let the assistant choose a length from the authorized material. A value here is sent as a requirement.</source>
+        <translation>留空则由助手按已授权素材决定时长；填写后会作为要求发送。</translation>
+    </message>
+    <message>
+        <source>No candidate was generated: a failed or cancelled frame analysis never continues into generation.</source>
+        <translation>未生成候选：画面分析失败或取消后不会继续生成。</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet. Starting the task sends the request text above and no pictures; the result will have no visual evidence.</source>
+        <translation>尚未发送任何内容。启动任务只发送上面的请求文本、不发送图片；结果没有画面依据。</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet. Starting the task sends the request text above and, if frames stay enabled, the listed stills. Apply stays a separate action.</source>
+        <translation>尚未发送任何内容。启动任务会发送上面的请求文本，并在保留抽帧时发送列出的静帧。Apply 仍是独立动作。</translation>
+    </message>
+    <message>
+        <source>One transaction, one Undo. This task keeps no second copy of the timeline.</source>
+        <translation>一次事务、一次 Undo。本任务不保留时间线的第二份副本。</translation>
+    </message>
+    <message>
+        <source>Preview and Apply belong to the candidate below; nothing is written until you apply it.</source>
+        <translation>预览与 Apply 属于下方的候选；在你应用之前不会写入任何内容。</translation>
+    </message>
+    <message>
+        <source>Retry step</source>
+        <translation>重试该步骤</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>开始</translation>
+    </message>
+    <message>
+        <source>Start over</source>
+        <translation>重新开始</translation>
+    </message>
+    <message>
+        <source>Step that failed: {step}</source>
+        <translation>失败的步骤：{step}</translation>
+    </message>
+    <message>
+        <source>Suggest timeline edits instead</source>
+        <translation>改为建议时间线编辑</translation>
+    </message>
+    <message>
+        <source>Target length (s)</source>
+        <translation>目标时长（秒）</translation>
+    </message>
+    <message>
+        <source>Target length in seconds</source>
+        <translation>目标时长（秒）</translation>
+    </message>
+    <message>
+        <source>The Project changed after this task was frozen. Generate a new task from the current Project; this one is never rebased onto it.</source>
+        <translation>本任务冻结后工程已变化。请基于当前工程重新发起任务；该任务不会自动 rebase。</translation>
+    </message>
+    <message>
+        <source>This step uploads low-resolution representative pictures to the configured image model. Unchecking it keeps the task metadata-only, with no visual evidence.</source>
+        <translation>该步骤会把低分辨率代表帧上传到已配置的图像模型。取消勾选则任务只按元数据生成，没有画面依据。</translation>
+    </message>
+    <message>
+        <source>Keep the original audio</source>
+        <translation>保留原声</translation>
+    </message>
+    <message>
+        <source>Make the result silent</source>
+        <translation>结果静音</translation>
+    </message>
+    <message>
+        <source>Let the assistant choose</source>
+        <translation>由助手决定</translation>
+    </message>
+    <message>
+        <source>frame analysis</source>
+        <translation>画面分析</translation>
+    </message>
+    <message>
+        <source>candidate generation</source>
+        <translation>候选生成</translation>
+    </message>
+    <message>
+        <source>applying the candidate</source>
+        <translation>应用候选</translation>
+    </message>
+    <message>
+        <source>No edit task</source>
+        <translation>无剪辑任务</translation>
+    </message>
+    <message>
+        <source>Review the task before it starts</source>
+        <translation>启动前审阅任务</translation>
+    </message>
+    <message>
+        <source>Analyzing the authorized representative frames…</source>
+        <translation>正在分析已授权代表帧…</translation>
+    </message>
+    <message>
+        <source>Generating a previewable candidate…</source>
+        <translation>正在生成可预览候选…</translation>
+    </message>
+    <message>
+        <source>Candidate ready for review</source>
+        <translation>候选已就绪，可审阅</translation>
+    </message>
+    <message>
+        <source>Applied to the timeline in one undoable step</source>
+        <translation>已通过一次可撤销操作应用到时间线</translation>
+    </message>
+    <message>
+        <source>The task did not complete</source>
+        <translation>任务未完成</translation>
+    </message>
+    <message>
+        <source>The task was cancelled</source>
+        <translation>任务已取消</translation>
+    </message>
+    <message>
+        <source>This task no longer matches the current Project</source>
+        <translation>该任务已不再匹配当前工程</translation>
     </message>
 </context>
 </TS>

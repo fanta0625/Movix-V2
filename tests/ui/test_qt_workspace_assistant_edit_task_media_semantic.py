@@ -1,0 +1,405 @@
+"""One Edit-mode request over real decoded media, end to end.
+
+Only the provider is scripted. The frame analysis is decoded by the production
+media owner from the real 160x96 ``preview_25fps.mp4`` fixture, the candidate is
+validated and previewed on the production Program/Monitor/editing stack, and
+Apply is the one editing transaction.
+
+Pinned here: one Send in Edit mode runs the authorized frames step and then
+continues into candidate generation without a second confirmation; the review
+decodes nothing before it is confirmed; the generation request carries the
+frozen analysis and no picture; the candidate preview shows the candidate's own
+decoded source frame while the Project stays untouched; Apply is one
+transaction with one Undo and one Redo; and a generation that fails after a
+successful analysis keeps that analysis and retries only the generation.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Callable
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not (
+        importlib.util.find_spec("PySide6") is not None
+        and importlib.util.find_spec("av") is not None
+    ),
+    reason="PySide6 and PyAV are required for the decoded edit-task path",
+)
+
+from movix.app._ai_provider import (  # noqa: E402
+    AiChatRequest,
+    AiChatRole,
+    AiFailure,
+    AiFailureCode,
+    AiStreamEvent,
+    AiStreamEventKind,
+)
+from movix.core import Time  # noqa: E402
+from tests.ui.support.semantic import WorkspaceDriver  # noqa: E402
+from tests.ui.test_qt_workspace_assistant_candidate_media_semantic import (  # noqa: E402
+    _ASSET_ID,
+    _STREAM_ID,
+    _candidate_frame_at,
+    _open_workspace,
+    _reference_frame_colors,
+)
+from tests.ui.test_qt_workspace_assistant_candidate_semantic import (  # noqa: F401
+    _assistant_ai_scope,
+    _project_baseline,
+    _workspace_layout_preferences_scope,
+)
+from tests.ui.test_qt_workspace_window import _dispose_window  # noqa: E402
+
+_WAIT_MS = 40_000
+_FRAME_IDS = ("a1f1", "a1f2", "a1f3", "a1f4")
+
+
+def _open_assistant(driver: WorkspaceDriver) -> None:
+    driver.open_assistant()
+    driver.wait_for(
+        lambda: driver.assistant_presented() == "window",
+        description="the assistant window",
+    )
+
+
+def _fence(document: dict[str, object]) -> str:
+    return (
+        "Here it is.\n\n```json\n"
+        + json.dumps(document)
+        + "\n```"
+    )
+
+
+def _analysis_text() -> str:
+    return _fence(
+        {
+            "schema": "movix.ai.visual-analysis.v1",
+            "assets": [
+                {
+                    "asset_id": _ASSET_ID,
+                    "stream_id": _STREAM_ID,
+                    "frames": [
+                        {
+                            "frame_id": frame_id,
+                            "visible": f"colour ramp {frame_id}",
+                        }
+                        for frame_id in _FRAME_IDS
+                    ],
+                    "description": "A synthetic colour ramp.",
+                    "tags": ["abstract"],
+                    "suggested_ranges": [
+                        {
+                            "start_seconds": "0",
+                            "end_seconds": "1",
+                            "reason": "the ramp is visible here",
+                        }
+                    ],
+                    "limits": ["four static frames only"],
+                }
+            ],
+            "unsupported": [],
+        }
+    )
+
+
+def _plan_text() -> str:
+    return _fence(
+        {
+            "schema": "movix.ai.rough-cut.v1",
+            "segments": [
+                {
+                    "asset_id": _ASSET_ID,
+                    "stream_id": _STREAM_ID,
+                    "source_in_seconds": "0",
+                    "source_out_seconds": "1",
+                    "audio": "silent",
+                    "note": "the analyzed opening",
+                }
+            ],
+            "assumptions": [],
+            "unsupported": [],
+        }
+    )
+
+
+def _system_text(request: AiChatRequest) -> str:
+    return "\n".join(
+        message.content
+        for message in request.messages
+        if message.role is AiChatRole.SYSTEM
+    )
+
+
+def _images(request: AiChatRequest) -> list[object]:
+    return [
+        image
+        for message in request.messages
+        for image in message.images
+    ]
+
+
+class _AnsweringProvider:
+    """Answer the analysis and generation requests from their own context."""
+
+    def __init__(self, owner: "_AnsweringProviders") -> None:
+        self.owner = owner
+        self.requests: list[AiChatRequest] = []
+
+    def stream(
+        self,
+        request: AiChatRequest,
+        *,
+        emit: Callable[[AiStreamEvent], None],
+        is_cancelled: Callable[[], bool],
+    ) -> None:
+        self.requests.append(request)
+        system = _system_text(request)
+        if "movix.ai.visual-analysis.v1" in system:
+            text = self.owner.analysis_text
+        elif self.owner.fail_generation:
+            emit(
+                AiStreamEvent(
+                    AiStreamEventKind.REQUEST_FAILED,
+                    request.request_id,
+                    failure=AiFailure(
+                        AiFailureCode.PROVIDER, "the gateway refused"
+                    ),
+                )
+            )
+            return
+        else:
+            text = self.owner.plan_text
+        emit(
+            AiStreamEvent(
+                AiStreamEventKind.TEXT_DELTA,
+                request.request_id,
+                text=text,
+            )
+        )
+        emit(
+            AiStreamEvent(
+                AiStreamEventKind.REQUEST_FINISHED,
+                request.request_id,
+                status="finished",
+            )
+        )
+
+    def probe(self, *, timeout_seconds: float) -> None:
+        raise AssertionError("the edit-task flow never probes")
+
+
+class _AnsweringProviders:
+    """One provider factory per request, answering from the sent context."""
+
+    def __init__(self) -> None:
+        self.analysis_text = _analysis_text()
+        self.plan_text = _plan_text()
+        self.fail_generation = False
+        self.providers: list[_AnsweringProvider] = []
+
+    def factory(self, config, api_key) -> _AnsweringProvider:
+        provider = _AnsweringProvider(self)
+        self.providers.append(provider)
+        return provider
+
+    @property
+    def requests(self) -> list[AiChatRequest]:
+        return [
+            request for provider in self.providers
+            for request in provider.requests
+        ]
+
+
+def _gateway(tmp_path: Path):
+    from tests.ui.support.assistant_ai_fakes import make_assistant_gateway
+
+    providers = _AnsweringProviders()
+    gateway, owner, keys = make_assistant_gateway(
+        tmp_path, providers=providers, vision_model="vision-test"
+    )
+    return gateway, owner, keys
+
+
+def _start_edit_task(driver: WorkspaceDriver, text: str) -> None:
+    driver.select_assistant_mode("edit")
+    driver.select_assistant_asset_scope("project")
+    driver.type_assistant_draft(text)
+    driver.click_assistant_send()
+    driver.wait_for(
+        driver.assistant_edit_task_visible,
+        description="the edit-task review",
+        timeout_ms=_WAIT_MS,
+    )
+
+
+def _project_facts(baseline: dict) -> dict:
+    return {
+        key: value for key, value in baseline.items() if key != "playhead"
+    }
+
+
+def test_one_request_runs_the_authorized_frames_and_the_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = _gateway(tmp_path)
+    app, window, source, driver, preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    session = window.workspace.get_project_session(
+        tab_id=window._current_runtime().tab_id,
+        session_id=window._current_runtime().session_id,
+    )
+    before = _project_baseline(window, source)
+    reference = _reference_frame_colors()
+    try:
+        _open_assistant(driver)
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        summary = driver.assistant_edit_task_texts()[1]
+        assert "Representative frames: 4" in summary
+        assert "This request uploads low-resolution pictures." in summary
+        # Reviewing decodes and sends nothing.
+        assert providers.requests == []
+        assert window.workspace.media_thumbnail_owner.active_work_count == 0
+        assert _project_baseline(window, source) == before
+
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            driver.assistant_candidate_visible,
+            description="the candidate after the analysis",
+            timeout_ms=_WAIT_MS,
+        )
+        requests = providers.requests
+        assert len(requests) == 2
+        analysis_request, plan_request = requests
+        # The first request is the authorized frames, with pictures.
+        assert len(_images(analysis_request)) == 4
+        assert all(
+            image.media_type == "image/png"
+            for image in _images(analysis_request)
+        )
+        assert "movix.ai.visual-analysis.v1" in _system_text(analysis_request)
+        # The second is the candidate, which carries the frozen analysis and no
+        # picture at all.
+        assert _images(plan_request) == []
+        system = _system_text(plan_request)
+        assert "movix.ai.rough-cut.v1" in system
+        assert "A synthetic colour ramp." in system
+        assert "a1f1" in system
+        candidate_text = driver.assistant_candidate_texts()
+        assert "not applied" in candidate_text[0]
+        assert "Basis: 4 authorized representative frames" in candidate_text[1]
+        for key, value in before.items():
+            assert _project_baseline(window, source)[key] == value, key
+
+        # The review shows the candidate's own decoded frame.
+        driver.click_assistant_candidate("preview")
+        driver.wait_for(
+            lambda: window._current_runtime().preview_runtime
+            .candidate_preview_active,
+            description="the candidate preview",
+            timeout_ms=_WAIT_MS,
+        )
+        _candidate_frame_at(
+            driver,
+            preview,
+            program_time=Time.zero(),
+            source_frame=0,
+            reference=reference,
+        )
+        # The Monitor is showing the candidate, so its own timecode readout is
+        # the candidate's; every Project fact stays exactly as it was.
+        for key, value in _project_facts(before).items():
+            assert _project_baseline(window, source)[key] == value, key
+
+        driver.click_assistant_candidate("apply")
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="one edit-task history entry",
+            timeout_ms=_WAIT_MS,
+        )
+        state = session.observe()
+        assert state.editing.history.next_undo.name == "AI rough cut"
+        assert state.state.is_dirty is True
+        assert state.project.timeline.duration == Time.seconds(1)
+
+        window._actions["undo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor == 0,
+            description="the whole task to undo",
+            timeout_ms=_WAIT_MS,
+        )
+        window._actions["redo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor == 1,
+            description="the same task to redo",
+            timeout_ms=_WAIT_MS,
+        )
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose_window(window, app)
+
+
+def test_a_failed_generation_keeps_the_analysis_and_retries_only_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = _gateway(tmp_path)
+    app, window, source, driver, _preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    session = window.workspace.get_project_session(
+        tab_id=window._current_runtime().tab_id,
+        session_id=window._current_runtime().session_id,
+    )
+    panel = driver.assistant_panel()
+    try:
+        _open_assistant(driver)
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        providers.fail_generation = True
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: "Edit task not completed"
+            == driver.assistant_edit_task_texts()[0],
+            description="the failed generation step",
+            timeout_ms=_WAIT_MS,
+        )
+        state_text = driver.assistant_edit_task_texts()[2]
+        assert "Step that failed: candidate generation" in state_text
+        # The analysis the user already paid for is kept.
+        assert panel.analysis_status().analysis is not None
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
+        assert driver.assistant_edit_task_button_state("retry") == (
+            True,
+            True,
+        )
+        analysis_requests = [
+            request for request in providers.requests if _images(request)
+        ]
+        assert len(analysis_requests) == 1
+
+        # Retry repeats the frozen generation request: no new frames, no new
+        # review, and the same authorized evidence.
+        providers.fail_generation = False
+        driver.click_assistant_edit_task("retry")
+        driver.wait_for(
+            driver.assistant_candidate_visible,
+            description="the candidate after the retry",
+            timeout_ms=_WAIT_MS,
+        )
+        assert provider_analysis_request_count(providers) == 1
+        retry_request = providers.requests[-1]
+        assert _images(retry_request) == []
+        assert "A synthetic colour ramp." in _system_text(retry_request)
+        assert "movix.ai.rough-cut.v1" in _system_text(retry_request)
+        assert session.observe().editing.history.entry_count == 0
+    finally:
+        _dispose_window(window, app)
+
+
+def provider_analysis_request_count(providers: _AnsweringProviders) -> int:
+    return len([request for request in providers.requests if _images(request)])

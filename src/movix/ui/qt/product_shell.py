@@ -67,8 +67,10 @@ from movix.app._ai_candidate_plan import (
     resolve_candidate_snapshot,
     validate_candidate_against,
 )
+from movix.app._ai_incremental_candidate import AiIncrementalPlan
 from movix.app import (
     ApplyAiCandidateCommandPayload,
+    ApplyAiIncrementalCandidatePayload,
     AddCaptionCueCommandPayload,
     apply_media_validation_update,
     media_validation_candidate_is_admissible,
@@ -10416,14 +10418,20 @@ class WorkspaceWindow(QMainWindow):
         runtime: _TabRuntime,
         plan: object,
     ) -> None:
-        """Show or leave the isolated candidate preview of this tab."""
+        """Show or leave the isolated candidate preview of this tab.
+
+        A rough cut and an incremental edit share this one path: both are
+        candidates of the same owner, both preview through
+        ``candidate_preview_project`` and both commit through the same Router
+        command, so there is exactly one preview engine and one writer.
+        """
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         if plan is None:
             self._end_assistant_candidate_preview(runtime)
             return
-        if not isinstance(plan, AiCandidatePlan):
+        if not isinstance(plan, (AiCandidatePlan, AiIncrementalPlan)):
             return
         preview = runtime.preview_runtime
         if preview is None:
@@ -10458,7 +10466,7 @@ class WorkspaceWindow(QMainWindow):
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
-        if not isinstance(plan, AiCandidatePlan):
+        if not isinstance(plan, (AiCandidatePlan, AiIncrementalPlan)):
             return
         refusal = runtime.workspace_layout.begin_assistant_candidate_apply(
             plan.candidate_id
@@ -10503,7 +10511,7 @@ class WorkspaceWindow(QMainWindow):
         self,
         runtime: _TabRuntime,
         request: object,
-        plan: AiCandidatePlan,
+        plan: AiCandidatePlan | AiIncrementalPlan,
     ) -> WorkspaceCommandResult | None:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
@@ -10534,8 +10542,14 @@ class WorkspaceWindow(QMainWindow):
                 CommandId.EDIT_APPLY_AI_CANDIDATE,
                 snapshot.workspace_revision,
                 target=target,
-                payload=ApplyAiCandidateCommandPayload(
-                    request, plan.candidate_id
+                payload=(
+                    ApplyAiIncrementalCandidatePayload(
+                        request, plan, plan.candidate_id
+                    )
+                    if isinstance(plan, AiIncrementalPlan)
+                    else ApplyAiCandidateCommandPayload(
+                        request, plan.candidate_id
+                    )
                 ),
             )
         )

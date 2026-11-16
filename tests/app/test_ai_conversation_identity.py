@@ -68,6 +68,10 @@ def test_plain_chat_actually_sends_the_movix_identity() -> None:
         "not tools you can call",
         "read the read-only Asset metadata",
         "Rough cut",
+        "Chat mode",
+        "Edit mode",
+        "previewable candidate",
+        "never say the cut was made",
         "undoable edit",
         "representative frames",
         "Frame analysis is a separate authorization from metadata chat",
@@ -216,3 +220,52 @@ def test_identity_does_not_change_the_authorization_epoch() -> None:
     )
     assert first is not None and second is not None
     assert first.epoch == second.epoch
+
+
+def test_identity_and_both_explicit_entries_share_one_statement() -> None:
+    """Captured provider requests prove the statement is what is really sent.
+
+    A plain message and an incremental timeline-edit request must carry the
+    same fixed identity (so the model never learns a second capability story),
+    and that statement must describe the explicit Suggest edits loop with its
+    review, isolated preview, single undoable Apply and its limits.
+    """
+
+    from tests.app.test_ai_conversation_candidate_context import (
+        _incremental_context,
+    )
+
+    owner, provider, recording = _owner(
+        FakeChatScript(deltas=("Answer.",))
+    )
+    owner.send("What can you do?")
+    _wait(recording, "the plain answer")
+    plain_system = _system_turns(provider.requests[-1])[0]
+
+    context = _incremental_context()
+    recording.reset()
+    owner.send("Remove the first clip.", asset_context=context)
+    _wait(recording, "the incremental answer")
+    incremental_system = _system_turns(provider.requests[-1])[0]
+
+    # One identity, composed the same way in both requests.
+    assert plain_system == ASSISTANT_IDENTITY
+    assert incremental_system == f"{ASSISTANT_IDENTITY}\n\n{context.prompt}"
+    assert incremental_system.startswith(ASSISTANT_IDENTITY)
+
+    for request_system in (plain_system, incremental_system):
+        assert "Suggest edits" in request_system
+        assert "timeline that already has content" in request_system
+        assert "one undoable edit" in request_system
+        assert "review" in request_system
+        assert "previewed in isolation" in request_system
+        # Unsupported operations stay named instead of implied.
+        assert "reordering a whole timeline" in request_system
+        assert "cross-track or cross-sequence" in request_system
+        assert "accepting only part of a plan" in request_system
+        assert "automatic export" in request_system
+    # The plain request still carries no timeline facts at all: only the
+    # explicit entry adds the authorized structure after the same statement.
+    assert "record_start_seconds" not in plain_system
+    assert "record_start_seconds" in incremental_system
+    owner.close()

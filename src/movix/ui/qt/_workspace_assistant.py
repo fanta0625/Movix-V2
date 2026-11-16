@@ -1,13 +1,16 @@
 """Private Workspace assistant presentation: entry, window and sidebar host.
 
 The assistant owns one session-local draft, one set of local writing
-suggestions, one read scope over the tab's already-imported Assets and one AI
-conversation per tab. Suggestions only fill that draft; Send is enabled only
-while a provider is configured and no request is running, and a chat message is
-never treated as an editing command in this build. The read scope attaches only
-metadata of Assets the user authorized for that one request: it never uploads
-media, never infers an authorization from Timeline clips or the playhead, and
-never writes to the Project.
+suggestions, one read scope over the tab's already-imported Assets, one AI
+conversation and one Edit-mode task per tab. Suggestions only fill that draft.
+The visible Chat/Edit mode decides what Send does: in Chat it sends a read-only
+message, in Edit it opens one reviewed task instead of sending anything, and
+that review is the only place an edit request becomes a provider request. A chat
+message is therefore still never treated as an editing command, and the text of
+a message never switches the routing. The read scope attaches only metadata of
+Assets the user authorized for that one request: it never uploads media, never
+infers an authorization from Timeline clips or the playhead, and never writes to
+the Project.
 
 Conversation state belongs to this tab's panel: switching tabs never mixes
 messages or streaming text, closing a tab shuts the conversation down so a late
@@ -27,12 +30,27 @@ from __future__ import annotations
 from enum import Enum
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter, QTextCursor
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QPoint,
+    QRect,
+    QSize,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import (
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QResizeEvent,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -56,12 +74,15 @@ from movix.app._ai_asset_context import (
 )
 from movix.app._ai_conversation import (
     AiConversationError,
+    AiConversationErrorCode,
     AiConversationMessage,
     AiMessageState,
 )
 from movix.app._ai_provider import (
+    AI_PROVIDER_PRESETS,
     AiFailure,
     AiFailureCode,
+    AiProviderConfigError,
     AiProviderSettingsFailureCode,
     AiProviderConfigError,
     AiProviderConfigErrorCode,
@@ -75,8 +96,10 @@ from movix.app._ai_provider import (
 
 from ._workspace_assistant_analysis import (
     _AssistantAnalysisView,
+    _plan_text,
     analysis_error_text,
 )
+from ._workspace_assistant_edit import _AssistantEditTaskView
 from ._workspace_assistant_ai import (
     _AssistantAiSession,
     _AssistantMessageRow,
@@ -95,6 +118,7 @@ from movix.app._ai_candidate_plan import (
     AiCandidateContext,
     AiCandidateError,
     AiCandidateErrorCode,
+    AiCandidateKind,
     AiCandidatePlan,
     AiCandidateSnapshot,
     AiCandidateStatus,
@@ -103,6 +127,31 @@ from movix.app._ai_candidate_plan import (
     parse_candidate_response,
     resolve_candidate_target,
     review_candidate,
+)
+from movix.app._ai_edit_task import (
+    AiAssistantMode,
+    AiEditAudioPolicy,
+    AiEditFailure,
+    AiEditFailureStage,
+    AiEditServiceTarget,
+    AiEditTask,
+    AiEditTaskError,
+    AiEditTaskErrorCode,
+    AiEditTaskPhase,
+    AiEditTaskRequirements,
+    AiEditTaskStep,
+    plan_matches_authorization,
+    service_target_from_config,
+)
+from movix.core import CoreError, Time
+from movix.app._ai_incremental_candidate import (
+    AiIncrementalContext,
+    AiIncrementalPlan,
+    AiIncrementalTarget,
+    build_incremental_request_context,
+    parse_incremental_response,
+    resolve_incremental_target,
+    review_incremental_candidate,
 )
 from movix.app._ai_visual_analysis import (
     AiVisualAnalysis,
@@ -121,6 +170,7 @@ from movix.app._ai_visual_analysis import (
     parse_visual_analysis,
     refine_sampling_plan_with_scene_hints,
     scene_analysis_from,
+    format_exact_seconds,
     scene_probe_plan_for_analysis,
     validate_sampling_against,
 )
@@ -189,7 +239,11 @@ class _WorkspaceAssistantPanel(QWidget):
         ) = None
         # The frozen request context of the running (or last failed) rough-cut
         # generation. Retry resends exactly this; Regenerate builds a new one.
+        # The incremental entry keeps its own frozen context so Retry can never
+        # mix the two closed candidate formats.
         self._candidate_context: AiCandidateContext | None = None
+        self._incremental_context: AiIncrementalContext | None = None
+        self._candidate_kind: AiCandidateKind | None = None
         self._candidate_request_id: str | None = None
         self._candidate_failure: AiCandidateError | None = None
         self._candidate_retryable = False
@@ -217,6 +271,23 @@ class _WorkspaceAssistantPanel(QWidget):
         # review then owns the surface. After confirmation the frozen plan stays
         # only for a sampling retry.
         self._review_active = False
+        # One Edit-mode task of this tab. It owns the mode routing, the frozen
+        # inputs and the visible phase; the analysis and candidate steps stay
+        # with their existing owners, and the panel is the only thing that
+        # drives the sequence.
+        self._task_plan: AiVisualSamplingPlan | None = None
+        self._task_plan_error = ""
+        self._task_reuses_analysis = False
+        self._task_owns_analysis = False
+        self._task_generation = False
+        self._task_detail = ""
+        self._task_refusal: AiCandidateError | None = None
+        self._task_updating = False
+        # One Apply of this task's candidate is reserved: the commit itself
+        # moves the Project revision, so the freshness re-check of that same
+        # commit must not turn the task stale before it reports "applied". A
+        # real later change is re-checked after the apply settles.
+        self._task_applying = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -283,7 +354,26 @@ class _WorkspaceAssistantPanel(QWidget):
         self.collapse_button.clicked.connect(
             self.collapse_requested.emit
         )
+        # The mode is the one routing control of this panel: Chat keeps every
+        # Send read-only, Edit turns one Send into one reviewed editing task.
+        # It lives in the header so it never shortens the reading area at the
+        # documented 360x420 minimum; it is session-only state of this tab and
+        # never starts anything by itself.
+        self.mode_select = QComboBox(self.header)
+        self.mode_select.setObjectName("movix-assistant-mode")
+        self.mode_select.setAccessibleName(self.tr("Assistant mode"))
+        self.mode_select.setToolTip(
+            self.tr(
+                "Chat only talks about the cut. Edit starts one reviewed task "
+                "that can generate a previewable candidate."
+            )
+        )
+        self.mode_select.addItem(self.tr("Chat"), AiAssistantMode.CHAT.value)
+        self.mode_select.addItem(self.tr("Edit"), AiAssistantMode.EDIT.value)
+        self.mode_select.setFixedWidth(84)
+        self.mode_select.currentIndexChanged.connect(self._on_mode_changed)
         header_layout.addWidget(self.title, 1)
+        header_layout.addWidget(self.mode_select)
         header_layout.addWidget(self.settings_button)
         header_layout.addWidget(self.mode_button)
         header_layout.addWidget(self.collapse_button)
@@ -300,16 +390,15 @@ class _WorkspaceAssistantPanel(QWidget):
         content = QWidget(self.body)
         content.setObjectName("movix-assistant-content")
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(14, 14, 14, 12)
-        content_layout.setSpacing(10)
-        self.welcome = QLabel(self.tr("Plan the edit in words."), content)
+        content_layout.setContentsMargins(16, 20, 16, 16)
+        content_layout.setSpacing(12)
+        self.welcome = QLabel(self.tr("Plan your next cut"), content)
         self.welcome.setObjectName("movix-assistant-welcome")
         self.welcome.setWordWrap(True)
         self.intro = QLabel(
             self.tr(
-                "Ask about this cut. Replies come from the provider you "
-                "configure in AI settings, and nothing is written to your "
-                "Project."
+                "Start with an idea. Review and preview every candidate "
+                "before applying."
             ),
             content,
         )
@@ -335,6 +424,7 @@ class _WorkspaceAssistantPanel(QWidget):
         content_layout.addWidget(self.intro)
         content_layout.addWidget(self.transcript)
         content_layout.addWidget(self._build_analysis_view(content))
+        content_layout.addWidget(self._build_edit_task_view(content))
         content_layout.addWidget(self._build_candidate_view(content))
         content_layout.addWidget(self.suggestions_title)
         # Suggestion copy is a UI writing aid only. Activating one writes the
@@ -382,27 +472,25 @@ class _WorkspaceAssistantPanel(QWidget):
         self.footer = QWidget(self)
         self.footer.setObjectName("movix-assistant-footer")
         footer_layout = QVBoxLayout(self.footer)
-        footer_layout.setContentsMargins(12, 10, 12, 10)
-        footer_layout.setSpacing(6)
+        footer_layout.setContentsMargins(12, 8, 12, 8)
+        footer_layout.setSpacing(2)
         self.draft = QPlainTextEdit(self.footer)
         self.draft.setObjectName("movix-assistant-draft")
         self.draft.setPlaceholderText(
             self.tr("Describe the edit you want…")
         )
         self.draft.setAccessibleName(self.tr("Assistant draft"))
-        self.draft.setFixedHeight(72)
+        self.draft.setFixedHeight(64)
         self.draft.setTabChangesFocus(True)
         # The Asset read scope is the one authorization control of this panel.
         # Choosing a scope and pressing Send authorizes that one request; no
         # per-message confirmation dialog is added, and the choice is
         # session-only state of this tab.
         #
-        # The scope row, the current-scope explanation and the retry
-        # explanation can exceed a small floating window. They live in one
-        # bounded scroll area so the complete authorization text stays
-        # reachable while the draft and the action row never move out of reach
-        # and the reply body keeps a usable share of the panel.
-        self.asset_context_view = QScrollArea(self.footer)
+        # Full current-scope and Retry disclosures expand in the reading
+        # area. Scope selection and a short disclosure stay beside the draft;
+        # long explanations never push the input controls out of reach.
+        self.asset_context_view = QScrollArea(content)
         self.asset_context_view.setObjectName(
             "movix-assistant-asset-context"
         )
@@ -412,7 +500,8 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         self.asset_context_view.setFrameShape(QFrame.Shape.NoFrame)
         self.asset_context_view.setMinimumHeight(132)
-        self.asset_context_view.setMaximumHeight(220)
+        self.asset_context_view.setMaximumHeight(180)
+        self.asset_context_view.setVisible(False)
         self.asset_context_view.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
@@ -436,15 +525,16 @@ class _WorkspaceAssistantPanel(QWidget):
         self.asset_scope_row.setAttribute(
             Qt.WidgetAttribute.WA_StyledBackground, True
         )
-        scope_layout = QVBoxLayout(self.asset_scope_row)
+        scope_layout = QHBoxLayout(self.asset_scope_row)
         scope_layout.setContentsMargins(0, 0, 0, 0)
-        scope_layout.setSpacing(2)
+        scope_layout.setSpacing(8)
         self.asset_scope_label = QLabel(
             self.tr("Assets to include"), self.asset_scope_row
         )
         self.asset_scope_label.setObjectName(
             "movix-assistant-asset-scope-label"
         )
+        self.asset_scope_label.setVisible(False)
         self.asset_scope = QComboBox(self.asset_scope_row)
         self.asset_scope.setObjectName("movix-assistant-asset-scope")
         self.asset_scope.setAccessibleName(self.tr("Assets to include"))
@@ -476,8 +566,24 @@ class _WorkspaceAssistantPanel(QWidget):
         self.asset_summary.setVisible(False)
         scope_layout.addWidget(self.asset_scope_label)
         scope_layout.addWidget(self.asset_scope)
-        context_layout.addWidget(self.asset_scope_row)
         context_layout.addWidget(self.asset_summary)
+        # Full disclosure belongs to the scrolling reading surface. A concise,
+        # always-visible summary stays beside the input; expanding the details
+        # must never squeeze the draft or the conversation out of the window.
+        content_layout.insertWidget(2, self.asset_context_view)
+        self.context_brief = QLabel(self.footer)
+        self.context_brief.setObjectName("movix-assistant-context-brief")
+        self.context_brief.setWordWrap(True)
+        self.context_toggle = QToolButton(self.footer)
+        self.context_toggle.setObjectName("movix-assistant-context-toggle")
+        self.context_toggle.setText(self.tr("Data & permissions"))
+        self.context_toggle.setAccessibleName(self.tr("Data & permissions"))
+        self.context_toggle.setCheckable(True)
+        self.context_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.context_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.context_toggle.toggled.connect(self._show_context_details)
         self.status = QLabel(self.footer)
         self.status.setObjectName("movix-assistant-status")
         self.status.setWordWrap(True)
@@ -527,6 +633,25 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         self.generate_button.setMinimumWidth(0)
         self.generate_button.clicked.connect(self._generate_candidate)
+        # One explicit incremental-edit entry. It proposes operations on the
+        # existing Timeline; plain Send stays read-only chat.
+        self.edit_button = QPushButton(self.tr("Suggest edits"), self.footer)
+        self.edit_button.setObjectName("movix-assistant-incremental")
+        self.edit_button.setAccessibleName(self.tr("Suggest timeline edits"))
+        self.edit_button.setToolTip(
+            self.tr(
+                "Propose operations on the current Timeline as a reviewable "
+                "candidate. Nothing is written to the Project until you apply "
+                "it."
+            )
+        )
+        self.edit_button.setSizePolicy(
+            QSizePolicy.Policy.Minimum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.edit_button.setMinimumWidth(0)
+        self.edit_button.setEnabled(False)
+        self.edit_button.clicked.connect(self._generate_incremental_candidate)
         # The explicit image-analysis entry. It opens a pre-send review; it
         # never encodes, decodes or uploads a frame by itself, and selecting
         # assets is not an authorization to send pictures.
@@ -550,32 +675,31 @@ class _WorkspaceAssistantPanel(QWidget):
         self.analyze_button.setMinimumWidth(0)
         self.analyze_button.setEnabled(False)
         self.analyze_button.clicked.connect(self._open_analysis_review)
-        action_row = QHBoxLayout()
-        action_row.setContentsMargins(0, 0, 0, 0)
-        action_row.setSpacing(6)
-        action_row.addWidget(self.status, 1)
-        action_row.addWidget(self.cancel_button)
-        action_row.addWidget(self.retry_button)
-        action_row.addWidget(self.send_button)
-        # The explicit rough-cut entry sits on its own row so it never competes
-        # with Send for the panel's minimum width.
-        # Each explicit entry keeps its own row so neither drives the panel's
-        # minimum width next to the Media/Program/Dock minimums.
-        analyze_row = QHBoxLayout()
-        analyze_row.setContentsMargins(0, 0, 0, 0)
-        analyze_row.setSpacing(6)
-        analyze_row.addWidget(self.analyze_button)
-        analyze_row.addStretch(1)
-        generate_row = QHBoxLayout()
-        generate_row.setContentsMargins(0, 0, 0, 0)
-        generate_row.setSpacing(6)
-        generate_row.addWidget(self.generate_button)
-        generate_row.addStretch(1)
+        self.action_layout = QGridLayout()
+        self.action_layout.setContentsMargins(0, 0, 0, 0)
+        self.action_layout.setSpacing(6)
+        self.task_bar = QWidget(self.footer)
+        self.task_bar.setObjectName("movix-assistant-task-bar")
+        self.task_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.task_layout = QGridLayout(self.task_bar)
+        self.task_layout.setContentsMargins(0, 0, 0, 0)
+        self.task_layout.setSpacing(4)
+        self._task_columns = 0
+        for button in (
+            self.analyze_button, self.generate_button, self.edit_button
+        ):
+            button.setProperty("assistantTask", True)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
+            button.setFixedHeight(28)
+        self._layout_task_actions()
+        footer_layout.addWidget(self.task_bar)
+        footer_layout.addWidget(self.asset_scope_row)
         footer_layout.addWidget(self.draft)
-        footer_layout.addWidget(self.asset_context_view)
-        footer_layout.addLayout(analyze_row)
-        footer_layout.addLayout(generate_row)
-        footer_layout.addLayout(action_row)
+        footer_layout.addWidget(self.context_brief)
+        footer_layout.addLayout(self.action_layout)
+        footer_layout.addWidget(self.status)
 
         # The settings page reuses this panel; there is no second settings
         # window and no second configuration owner.
@@ -601,6 +725,52 @@ class _WorkspaceAssistantPanel(QWidget):
         root.addWidget(self.footer)
         self._apply_presentation_copy()
         self._refresh_provider_state()
+        self._sync_mode_copy()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Keep the task entries legible in a narrow embedded sidebar."""
+
+        super().resizeEvent(event)
+        if hasattr(self, "task_layout"):
+            self._layout_task_actions()
+
+    def _layout_task_actions(self) -> None:
+        columns = 2 if self.width() < 340 else 3
+        if columns == self._task_columns:
+            return
+        self._task_columns = columns
+        while self.task_layout.count():
+            self.task_layout.takeAt(0)
+        for column in range(3):
+            self.task_layout.setColumnStretch(column, int(column < columns))
+        for index, button in enumerate((
+            self.analyze_button, self.generate_button, self.edit_button
+        )):
+            self.task_layout.addWidget(button, index // columns, index % columns)
+        while self.action_layout.count():
+            self.action_layout.takeAt(0)
+        for column in range(5):
+            self.action_layout.setColumnStretch(column, 0)
+        if columns == 2:
+            self.action_layout.addWidget(self.context_toggle, 0, 0, 1, 4)
+            self.action_layout.setColumnStretch(0, 1)
+            row, first_column = 1, 1
+        else:
+            self.action_layout.addWidget(self.context_toggle, 0, 0)
+            self.action_layout.setColumnStretch(1, 1)
+            row, first_column = 0, 2
+        for offset, button in enumerate((
+            self.cancel_button, self.retry_button, self.send_button
+        )):
+            self.action_layout.addWidget(button, row, first_column + offset)
+
+    def _show_context_details(self, expanded: bool) -> None:
+        self.asset_context_view.setVisible(expanded)
+        self.context_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        if expanded:
+            self.body.ensureWidgetVisible(self.asset_context_view)
 
     def set_presentation(self, presentation: _AssistantPresentation) -> None:
         """Label the mode switch for the presentation the panel is shown in."""
@@ -610,6 +780,11 @@ class _WorkspaceAssistantPanel(QWidget):
         self._presentation = presentation
         self._apply_presentation_copy()
         self._apply_frame_rounding()
+        # The authorization explanation is the panel's pre-send boundary: bring
+        # the current Project's timeline facts up to date whenever the user can
+        # actually read it (opening, embedding, un-hiding).
+        if presentation is not _AssistantPresentation.HIDDEN:
+            self.refresh_asset_context()
 
     def show_notice(self, text: str) -> None:
         """Show one translated explanation above the assistant body."""
@@ -658,6 +833,28 @@ class _WorkspaceAssistantPanel(QWidget):
         else:
             self.open_ai_settings()
 
+    def revoke_task_on_close(self) -> None:
+        """The user closed this assistant: no live task keeps going.
+
+        Only the user closing the one assistant surface does this. A tab that is
+        merely hidden, and the panel moving between the floating window and the
+        sidebar, keep the task exactly as it was; both are presentation changes,
+        not a withdrawal.
+        """
+
+        if self._ai_shutdown:
+            return
+        owner = self.ai_session.edit_task
+        if owner.phase not in {
+            AiEditTaskPhase.REVIEW,
+            AiEditTaskPhase.ANALYZING,
+            AiEditTaskPhase.GENERATING,
+        }:
+            return
+        if self.ai_session.can_cancel:
+            self.ai_session.cancel()
+        self._cancel_edit_task()
+
     def shutdown_ai(self) -> None:
         """End this tab's conversation so a late event changes nothing."""
 
@@ -668,6 +865,9 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_sampling = False
         self._analysis_sampling_is_local = False
         self._analysis_request_is_local = False
+        self._task_owns_analysis = False
+        self._task_generation = False
+        self._task_refusal = None
         self.ai_session.shutdown()
 
     # -- Asset read scope ----------------------------------------------------
@@ -1015,6 +1215,16 @@ class _WorkspaceAssistantPanel(QWidget):
 
         if self._ai_shutdown:
             return
+        if self._task_owns_analysis:
+            task = self.ai_session.edit_task.task
+            if task is None:
+                self._analysis_sampling = False
+                self._analysis_sampling_is_local = False
+                return
+            if not self._ensure_task_service(task):
+                # The frames were only decoded locally; nothing leaves the
+                # machine for the destination the user did not confirm.
+                return
         is_local = self._analysis_sampling_is_local
         self._analysis_sampling = False
         self._analysis_sampling_is_local = False
@@ -1026,6 +1236,9 @@ class _WorkspaceAssistantPanel(QWidget):
             )
             self._analysis_provider_failure = None
             self._analysis_retryable = True
+            self._report_task_frames_failure(
+                self._analysis_failure.code.value, retryable=True
+            )
             self._render_analysis()
             self._sync_conversation()
             return
@@ -1035,6 +1248,7 @@ class _WorkspaceAssistantPanel(QWidget):
             self._analysis_failure = error
             self._analysis_provider_failure = None
             self._analysis_retryable = True
+            self._report_task_frames_failure(error.code.value, retryable=True)
             self._render_analysis()
             self._sync_conversation()
             return
@@ -1045,7 +1259,13 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         except AiConversationError as error:
             self._analysis_context = None
+            self._task_detail = conversation_error_text(error)
             self.status.setText(conversation_error_text(error))
+            # An edit task cannot stay in its frames step when that step could
+            # not even start; it ends as a typed failure with its own Retry.
+            self._report_task_frames_failure(
+                error.code.value, retryable=True
+            )
             self._render_analysis()
             return
         self._analysis_request_id = request_id
@@ -1093,6 +1313,9 @@ class _WorkspaceAssistantPanel(QWidget):
                 self._analysis_failure = error
                 self._analysis_retryable = True
                 self._analysis_provider_failure = None
+                self._report_task_frames_failure(
+                    error.code.value, retryable=True
+                )
                 self._render_analysis()
                 return
             except Exception:  # noqa: BLE001 - never crash the panel
@@ -1100,6 +1323,10 @@ class _WorkspaceAssistantPanel(QWidget):
                     AiVisualErrorCode.RESPONSE_UNREADABLE
                 )
                 self._analysis_retryable = True
+                self._report_task_frames_failure(
+                    AiVisualErrorCode.RESPONSE_UNREADABLE.value,
+                    retryable=True,
+                )
                 self._render_analysis()
                 return
             self._analysis_failure = None
@@ -1122,6 +1349,11 @@ class _WorkspaceAssistantPanel(QWidget):
                 return
             self.ai_session.present_analysis(analysis)
             self.refresh_analysis()
+            # One confirmed task continues into its candidate generation; the
+            # analysis stays with its owner, so a later generation failure
+            # keeps it.
+            if self._advance_after_task_analysis():
+                return
             return
         if event.kind is AiStreamEventKind.REQUEST_FAILED:
             # The provider failed, not the frames: the frozen request (with its
@@ -1132,6 +1364,9 @@ class _WorkspaceAssistantPanel(QWidget):
             )
             self._analysis_provider_failure = event.failure
             self._analysis_retryable = True
+            self._report_task_frames_failure(
+                AiVisualErrorCode.PROVIDER_FAILED.value, retryable=True
+            )
             self._render_analysis()
             return
         # Cancelled: the answer has no acceptance right, so no analysis and no
@@ -1139,6 +1374,9 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_failure = None
         self._analysis_provider_failure = None
         self._analysis_retryable = False
+        self._report_task_frames_failure(
+            AiVisualErrorCode.STALE.value, retryable=False
+        )
         self._render_analysis()
 
     def _analysis_progress_text(self) -> str:
@@ -1162,6 +1400,12 @@ class _WorkspaceAssistantPanel(QWidget):
 
     def _render_analysis(self) -> None:
         if self._ai_shutdown:
+            return
+        if self._task_owns_analysis:
+            # The running edit task owns this permission: its phase, its typed
+            # failure and its Retry are the one place the user acts, and its
+            # review already carries the full frame disclosure.
+            self.analysis_view.hide_surface()
             return
         status = self.ai_session.analysis_status
         analysis = status.analysis
@@ -1213,6 +1457,868 @@ class _WorkspaceAssistantPanel(QWidget):
             )
             return
         self.analysis_view.hide_surface()
+
+    # -- edit mode -----------------------------------------------------------
+
+    def _build_edit_task_view(self, parent: QWidget) -> QWidget:
+        """The one review, phase and recovery surface of an edit task."""
+
+        view = _AssistantEditTaskView(parent)
+        view.start_requested.connect(self._confirm_edit_task)
+        view.cancel_requested.connect(self._cancel_edit_task)
+        view.retry_requested.connect(self._retry_edit_task)
+        view.regenerate_requested.connect(self._regenerate_edit_task)
+        view.suggest_requested.connect(self._suggest_incremental_edit)
+        view.requirements_changed.connect(self._on_task_requirements_changed)
+        self.edit_view = view
+        return view
+
+    def _mode(self) -> AiAssistantMode:
+        try:
+            return AiAssistantMode(self.mode_select.currentData())
+        except (TypeError, ValueError):  # pragma: no cover - closed combo above
+            return AiAssistantMode.CHAT
+
+    def _on_mode_changed(self, _index: int) -> None:
+        """Switch the routing of Send; a running task keeps its surface."""
+
+        if self._task_updating or self._ai_shutdown:
+            return
+        owner = self.ai_session.edit_task
+        if owner.in_flight:
+            self._task_updating = True
+            try:
+                self.mode_select.setCurrentIndex(
+                    self.mode_select.findData(AiAssistantMode.EDIT.value)
+                )
+            finally:
+                self._task_updating = False
+            return
+        owner.set_mode(self._mode())
+        self._sync_mode_copy()
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _sync_mode_copy(self) -> None:
+        """Project the mode into the input copy, never into hidden behaviour."""
+
+        edit = self._mode() is AiAssistantMode.EDIT
+        self.task_bar.setVisible(not edit)
+        self.send_button.setText(
+            self.tr("Start edit") if edit else self.tr("Send")
+        )
+        action = (
+            self.tr("Review and start one edit task")
+            if edit
+            else self.tr("Send the message")
+        )
+        self.send_button.setAccessibleName(action)
+        status = self._provider_status
+        if status is not None and status.ready:
+            self.send_button.setToolTip(action)
+        self.draft.setPlaceholderText(
+            self.tr(
+                "Describe the edit you want, for example a 60 second "
+                "highlight reel with the original audio."
+            )
+            if edit
+            else self.tr("Describe the edit you want…")
+        )
+        self.mode_select.setEnabled(
+            not self.ai_session.edit_task.in_flight
+        )
+
+    def _on_task_requirements_changed(self) -> None:
+        """Re-freeze the open review when the user changes its requirements."""
+
+        if self._task_updating or self._ai_shutdown:
+            return
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or not owner.review_open:
+            return
+        if not self._ensure_task_service(task):
+            return
+        requirements = self._task_requirements()
+        if requirements is None:
+            return
+        plan = self._task_plan if self.edit_view.analysis_checked() else None
+        try:
+            owner.update_review(requirements=requirements, visual_plan=plan)
+        except (AiEditTaskError, ValueError):  # pragma: no cover - invariant
+            return
+        self._render_edit_task()
+
+    def _task_requirements(self) -> AiEditTaskRequirements | None:
+        """Read the review's requirements, refusing an unusable length."""
+
+        text = self.edit_view.duration_text()
+        seconds: Time | None = None
+        if text:
+            try:
+                seconds = Time.seconds(text)
+            except (CoreError, ValueError, ZeroDivisionError):
+                self.status.setText(
+                    self.tr(
+                        "Enter the target length as an exact number of "
+                        "seconds, or leave it empty to let the assistant "
+                        "choose."
+                    )
+                )
+                return None
+            if seconds <= Time.zero():
+                self.status.setText(
+                    self.tr("The target length must be longer than 0 s.")
+                )
+                return None
+        try:
+            return AiEditTaskRequirements(
+                target_seconds=seconds,
+                audio=self.edit_view.audio_policy(),
+            )
+        except (AiEditTaskError, TypeError):
+            return None
+
+    def _task_visual_plan(
+        self,
+        snapshot: AiCandidateSnapshot,
+        target: AiCandidateTarget,
+        service: AiEditServiceTarget,
+    ) -> tuple[AiVisualSamplingPlan | None, str]:
+        """Freeze the frame analysis of exactly these authorized assets.
+
+        Returns the plan and, when no plan can exist, the reason the review
+        must show. Nothing is decoded or sent here. The endpoint and image model
+        come from the same frozen service target the review discloses, so the
+        plan can never describe a different destination than the confirmation.
+        """
+
+        if not service.vision_model:
+            return None, self.tr(
+                "No image model is configured, so no frames can be analyzed."
+            )
+        try:
+            plan = build_visual_sampling_plan(
+                snapshot,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._candidate_selection(),
+                vision_model=service.vision_model,
+                endpoint=service.endpoint,
+            )
+        except AiVisualError as error:
+            return None, analysis_error_text(error)
+        except Exception:  # noqa: BLE001 - typed refusals only
+            return None, self.tr(
+                "The authorized assets cannot be analyzed right now."
+            )
+        if not plan_matches_authorization(target, plan):
+            return None, self.tr(
+                "Some authorized assets have no single confirmed video stream "
+                "or no known media baseline, so an analysis of exactly these "
+                "assets cannot be produced."
+            )
+        return plan, ""
+
+    def _reusable_task_analysis(
+        self,
+        task: AiEditTask,
+    ) -> AiVisualAnalysis | None:
+        """An existing analysis usable only when it matches this task exactly."""
+
+        analysis = self._current_analysis()
+        if analysis is None:
+            return None
+        if task.visual_plan is None or analysis.binding != task.visual_plan:
+            return None
+        if tuple(analysis.binding.authorized_asset_ids) != (
+            task.authorized_asset_ids
+        ):
+            return None
+        return analysis
+
+    def _task_service_target(self) -> AiEditServiceTarget | None:
+        """The destination the settings currently describe, or None.
+
+        It is the non-secret half only (provider kind, endpoint, text model and
+        image model); the API key stays with the credential owner and is never
+        read, copied or compared here.
+        """
+
+        try:
+            return service_target_from_config(
+                self.ai_session.provider_config()
+            )
+        except AiProviderConfigError:
+            return None
+
+    def _task_service_label(self, service: AiEditServiceTarget) -> str:
+        """A readable name for the destination the review is really using."""
+
+        for preset in AI_PROVIDER_PRESETS:
+            if preset.endpoint.rstrip("/") == service.endpoint:
+                return preset.name
+        return self.tr("a custom service")
+
+    def _ensure_task_service(self, task: AiEditTask) -> bool:
+        """Re-check the frozen destination at a boundary that really sends.
+
+        A settings change is a change of destination, so the confirmed text,
+        assets, frames and analysis are not resent to it: the task ends as
+        ``TARGET_CHANGED`` and the user has to review a new one.
+        """
+
+        owner = self.ai_session.edit_task
+        service = self._task_service_target()
+        if service is None:
+            owner.abandon_target_changed(task.task_id)
+            self._stop_task_target_changed()
+            return False
+        try:
+            owner.require_service(task.task_id, service)
+        except AiEditTaskError:
+            self._stop_task_target_changed()
+            return False
+        return True
+
+    def _stop_task_target_changed(self) -> None:
+        """End the task without sending any of its frozen data anywhere new."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is not None:
+            owner.abandon_target_changed(task.task_id)
+        if self._task_generation:
+            self._task_generation = False
+            self._candidate_request_id = None
+        if self._task_owns_analysis:
+            self._analysis_request_id = None
+            self._analysis_context = None
+            self._analysis_sampling = False
+            self._analysis_sampling_is_local = False
+            self.ai_session.cancel_sampling()
+        self._task_detail = ""
+        self._render_edit_task()
+        self._render_analysis()
+        self._sync_conversation()
+
+    def _task_assets_text(self, task: AiEditTask) -> str:
+        by_id = {asset.id: asset for asset in task.target.project.assets}
+        names = [
+            by_id[asset_id].user_metadata.display_name_for(
+                by_id[asset_id].name
+            )
+            for asset_id in task.authorized_asset_ids
+            if asset_id in by_id
+        ]
+        return ", ".join(names)
+
+    def _task_summary(
+        self,
+        task: AiEditTask,
+        *,
+        reuses_analysis: bool,
+    ) -> str:
+        """The reviewed facts of one task; no time conversion happens in Qt."""
+
+        project = task.target.project
+        track_name = ""
+        track_id = project.sequence.main_media_track_id
+        if track_id is not None:
+            try:
+                track_name = project.timeline.get_track(track_id).name
+            except Exception:  # noqa: BLE001 - a missing track is not fatal
+                track_name = ""
+        duration = task.requirements.target_seconds
+        if duration is None:
+            length_text = self.tr(
+                "not set - the assistant decides from the material "
+                "(default)"
+            )
+        else:
+            length_text = self.tr("{seconds} s").format(
+                seconds=format_exact_seconds(duration)
+            )
+        if task.requirements.audio is AiEditAudioPolicy.ORIGINAL:
+            audio_text = self.tr("keep the original audio")
+        elif task.requirements.audio is AiEditAudioPolicy.SILENT:
+            audio_text = self.tr("silent")
+        else:
+            audio_text = self.tr("the assistant chooses per segment")
+        if task.visual_plan is None:
+            basis_text = self.tr(
+                "metadata only - no pictures and no visual evidence"
+            )
+            if self._task_plan_error:
+                basis_text = self.tr(
+                    "metadata only - {reason}"
+                ).format(reason=self._task_plan_error)
+        elif reuses_analysis:
+            basis_text = self.tr(
+                "{frames} authorized representative frames that were already "
+                "analyzed for exactly these assets (reused, not re-sent)"
+            ).format(frames=task.visual_plan.frame_count)
+        else:
+            basis_text = self.tr(
+                "{frames} authorized representative frames of {assets} "
+                "asset(s), analyzed by {model}"
+            ).format(
+                frames=task.visual_plan.frame_count,
+                assets=task.visual_plan.asset_count,
+                model=task.visual_plan.vision_model,
+            )
+        lines = [
+            self.tr("Target Sequence: {name}").format(
+                name=project.sequence.name
+            ),
+            self.tr("Target track: {track}").format(
+                track=track_name or self.tr("a new Media track")
+            ),
+            self.tr("Authorized assets ({count}): {names}").format(
+                count=len(task.authorized_asset_ids),
+                names=self._task_assets_text(task),
+            ),
+            self.tr("Target length: {value}").format(value=length_text),
+            self.tr("Audio: {value}").format(value=audio_text),
+            self.tr("Generation basis: {value}").format(value=basis_text),
+            self.tr(
+                "Text request to {provider} at {endpoint}, model {model}."
+            ).format(
+                provider=self._task_service_label(task.service),
+                endpoint=task.service.endpoint,
+                model=task.service.model,
+            ),
+        ]
+        if task.visual_plan is not None:
+            lines.append(
+                self.tr(
+                    "Image request to {provider} at {endpoint}, image model "
+                    "{model}."
+                ).format(
+                    provider=self._task_service_label(task.service),
+                    endpoint=task.service.endpoint,
+                    model=task.service.vision_model,
+                )
+            )
+        lines.extend(
+            [
+                "",
+                self.tr("Request text sent to the provider:"),
+                task.message,
+            ]
+        )
+        if task.visual_plan is not None and not reuses_analysis:
+            lines.append("")
+            lines.append(_plan_text(task.visual_plan))
+        return "\n".join(lines)
+
+    def _show_task_refusal(self, error: AiCandidateError) -> None:
+        """Refuse before Send: the Edit mode never touches a used Sequence."""
+
+        owner = self.ai_session.edit_task
+        if owner.task is not None and not owner.in_flight:
+            # A settled task of the previous attempt must not hide the refusal
+            # of this one: the refusal describes the request the user just made.
+            self._clear_task_state()
+        self._task_refusal = error
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _start_edit_task(self) -> None:
+        """Open the one review of an Edit-mode Send; nothing is sent yet."""
+
+        if self._ai_shutdown or not self.ai_session.can_send:
+            return
+        owner = self.ai_session.edit_task
+        if owner.in_flight:
+            return
+        text = self.draft.toPlainText().strip()
+        if not text:
+            self.status.setText(
+                self.tr(
+                    "Describe the edit you want first, for example a 60 "
+                    "second highlight reel with the original audio."
+                )
+            )
+            return
+        source = self._candidate_source
+        if source is None:
+            self._show_task_refusal(
+                AiCandidateError(AiCandidateErrorCode.STALE)
+            )
+            return
+        try:
+            snapshot = source()
+            target = resolve_candidate_target(
+                snapshot,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._candidate_selection(),
+            )
+        except AiCandidateError as error:
+            self._show_task_refusal(error)
+            return
+        except Exception:  # noqa: BLE001 - never crash the panel
+            self._show_task_refusal(
+                AiCandidateError(AiCandidateErrorCode.STALE)
+            )
+            return
+        service = self._task_service_target()
+        if service is None:
+            # Without a validated destination there is nothing to review: the
+            # draft stays and the settings entry explains what to fix.
+            self.status.setText(
+                provider_problem_text(AiFailureCode.NOT_CONFIGURED)
+            )
+            return
+        plan, problem = self._task_visual_plan(snapshot, target, service)
+        self._task_plan = plan
+        self._task_plan_error = problem
+        self._task_updating = True
+        try:
+            self.edit_view.analysis_check.setChecked(plan is not None)
+        finally:
+            self._task_updating = False
+        requirements = self._task_requirements()
+        if requirements is None:
+            return
+        try:
+            task = owner.begin(
+                target=target,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._candidate_selection(),
+                request_text=text,
+                requirements=requirements,
+                service=service,
+                visual_plan=plan,
+            )
+        except (AiEditTaskError, ValueError) as error:
+            self.status.setText(
+                self.tr("The edit task could not be prepared: {reason}").format(
+                    reason=_task_error_text(error)
+                )
+            )
+            return
+        self._task_refusal = None
+        self._task_detail = ""
+        self._task_owns_analysis = False
+        self._task_generation = False
+        self._task_reuses_analysis = (
+            self._reusable_task_analysis(task) is not None
+        )
+        self.draft.clear()
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _confirm_edit_task(self) -> None:
+        """The one confirmation: authorize the steps and run the first one."""
+
+        if self._ai_shutdown or not self.ai_session.can_send:
+            return
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or not owner.review_open:
+            return
+        requirements = self._task_requirements()
+        if requirements is None:
+            return
+        if requirements != task.requirements:
+            try:
+                task = owner.update_review(
+                    requirements=requirements,
+                    visual_plan=self._task_plan
+                    if self.edit_view.analysis_checked()
+                    else None,
+                )
+            except (AiEditTaskError, ValueError):  # pragma: no cover
+                return
+        try:
+            step = owner.confirm(task.task_id)
+        except AiEditTaskError:
+            return
+        self._task_detail = ""
+        if step is AiEditTaskStep.ANALYZE:
+            reused = self._reusable_task_analysis(task)
+            self._task_reuses_analysis = reused is not None
+            if reused is not None:
+                step = owner.frames_succeeded(task.task_id)
+            else:
+                self._begin_task_frames(task)
+                step = AiEditTaskStep.NONE
+        if step is AiEditTaskStep.GENERATE:
+            self._send_task_generation(task)
+        self._render_edit_task()
+        self._render_analysis()
+        self._sync_conversation()
+
+    def _begin_task_frames(self, task: AiEditTask) -> None:
+        """Start decoding exactly the frames the review showed."""
+
+        owner = self.ai_session.edit_task
+        plan = task.visual_plan
+        if plan is None:  # pragma: no cover - step implies a plan
+            return
+        if not self._ensure_task_service(task):
+            return
+        self._task_owns_analysis = True
+        self._analysis_plan = plan
+        self._review_active = False
+        self._analysis_context = None
+        self._analysis_request_id = None
+        self._analysis_request_is_local = False
+        self._analysis_failure = None
+        self._analysis_provider_failure = None
+        self._analysis_retryable = False
+        self._analysis_sampling = True
+        self._analysis_sampling_is_local = False
+        if not self.ai_session.start_sampling(plan):
+            self._analysis_sampling = False
+            owner.frames_failed(
+                task.task_id,
+                AiVisualErrorCode.MEDIA_NOT_READY.value,
+                retryable=True,
+            )
+
+    def _send_task_generation(self, task: AiEditTask) -> None:
+        """Send the frozen generation request of this task."""
+
+        if not self._ensure_task_service(task):
+            return
+        analysis = (
+            self._current_analysis() if task.analyze_frames else None
+        )
+        if task.analyze_frames and analysis is None:
+            self._fail_task_generation(
+                task, AiCandidateErrorCode.STALE
+            )
+            return
+        try:
+            context = build_candidate_request_context(
+                target=task.target,
+                scope=task.scope,
+                selected_asset_ids=task.selected_asset_ids,
+                analysis=analysis,
+            )
+        except AiCandidateError as error:
+            self._fail_task_generation(task, error.code)
+            return
+        except Exception:  # noqa: BLE001 - typed refusals only
+            self._fail_task_generation(task, AiCandidateErrorCode.STALE)
+            return
+        self._candidate_context = context
+        self._incremental_context = None
+        self._candidate_kind = AiCandidateKind.ROUGH_CUT
+        self._candidate_request_text = task.message
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        self._candidate_previewing = False
+        self._task_generation = True
+        try:
+            request_id = self.ai_session.send(
+                task.message, asset_context=context
+            )
+        except AiConversationError as error:
+            # The request never started: this is a typed failed step with its own
+            # Retry, not a running task and never an unhandled exception.
+            self._task_generation = False
+            self._task_detail = conversation_error_text(error)
+            self.ai_session.edit_task.generation_failed(
+                task.task_id,
+                error.code.value,
+                retryable=True,
+            )
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        self._candidate_request_id = request_id
+        self._last_event = None
+        self.refresh_asset_context(task.target.project)
+
+    def _edit_task_or_none(self) -> AiEditTask | None:
+        return self.ai_session.edit_task.task
+
+    def _finish_task_generation(self) -> None:
+        """Settle the generation step from the candidate that was presented."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        self._task_generation = False
+        if task is None:
+            return
+        if self.ai_session.candidate_status.blocked is not None:
+            owner.mark_stale(task.task_id)
+        else:
+            owner.generation_succeeded(task.task_id)
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _fail_task_generation(
+        self,
+        task: AiEditTask | None,
+        code: AiCandidateErrorCode,
+    ) -> None:
+        self._task_generation = False
+        if task is None:
+            self._render_edit_task()
+            return
+        self.ai_session.edit_task.generation_failed(
+            task.task_id,
+            code.value,
+            retryable=code
+            not in {
+                AiCandidateErrorCode.STALE,
+                AiCandidateErrorCode.AUTHORIZATION_MISMATCH,
+                AiCandidateErrorCode.CLOSED,
+            },
+        )
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _report_task_frames_failure(
+        self,
+        code: str,
+        *,
+        retryable: bool,
+    ) -> None:
+        """A failed or cancelled frame step never continues into generation."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or not self._task_owns_analysis:
+            return
+        if owner.frames_failed(task.task_id, code, retryable=retryable):
+            self._render_edit_task()
+
+    def _advance_after_task_analysis(self) -> bool:
+        """Continue one task from its validated analysis into generation."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or not self._task_owns_analysis:
+            return False
+        try:
+            step = owner.frames_succeeded(task.task_id)
+        except AiEditTaskError:
+            return False
+        if step is not AiEditTaskStep.GENERATE:
+            return False
+        self._send_task_generation(task)
+        return True
+
+    def _retry_edit_task(self) -> None:
+        """Repeat the failed step with its frozen input, never a new one."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if (
+            self._ai_shutdown
+            or task is None
+            or not owner.retry_available
+            or not self.ai_session.can_send
+        ):
+            return
+        if not self._ensure_task_service(task):
+            return
+        failure = owner.failure
+        if failure is not None and failure.stage is not AiEditFailureStage.FRAMES:
+            source = self._candidate_source
+            try:
+                current = None if source is None else source()
+            except Exception:  # noqa: BLE001 - stale is the honest answer
+                current = None
+            if current is None or current.identity != task.binding.identity:
+                owner.mark_stale(task.task_id)
+                self._render_edit_task()
+                return
+        try:
+            step = owner.retry(task.task_id)
+        except AiEditTaskError:
+            return
+        self._task_detail = ""
+        if step is AiEditTaskStep.ANALYZE:
+            self._begin_task_frames(task)
+        else:
+            self._send_task_generation(task)
+        self._render_edit_task()
+        self._render_analysis()
+        self._sync_conversation()
+
+    def _regenerate_edit_task(self) -> None:
+        """Freeze a new task from the current Project and authorization."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        text = "" if task is None else task.request_text
+        self._emit_preview(None)
+        self._clear_task_state()
+        if text:
+            self.draft.setPlainText(text)
+        self._start_edit_task()
+
+    def _suggest_incremental_edit(self) -> None:
+        """The explicit alternative for a Sequence that already has content."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        text = "" if task is None else task.request_text
+        if not text:
+            text = self.draft.toPlainText().strip()
+        self._clear_task_state()
+        if text:
+            self.draft.setPlainText(text)
+        self._generate_incremental_candidate()
+
+    def _cancel_edit_task(self) -> None:
+        """Withdraw this task: no step may continue and no late result revives."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None:
+            return
+        self._emit_preview(None)
+        if self.ai_session.sampling or self.ai_session.scene_probing:
+            self.ai_session.cancel_sampling()
+            self.ai_session.cancel_scene_probe()
+        if self._task_owns_analysis:
+            self._analysis_plan = None
+            self._analysis_sampling = False
+            self._analysis_sampling_is_local = False
+            self._analysis_scene_probing = False
+            self._analysis_context = None
+            self._analysis_request_id = None
+            self._analysis_request_is_local = False
+            self._analysis_failure = None
+            self._analysis_provider_failure = None
+            self._analysis_retryable = False
+            self._review_active = False
+        if self._task_generation:
+            self._candidate_request_id = None
+        self._task_generation = False
+        owner.cancel(task.task_id)
+        self._render_edit_task()
+        self._render_analysis()
+        self._render_candidate()
+        self._sync_conversation()
+
+    def _clear_task_state(self) -> None:
+        """Drop this task's task-level state, keeping no late acceptance right."""
+
+        owner = self.ai_session.edit_task
+        owned_analysis = self._task_owns_analysis
+        owner.clear()
+        self._task_applying = False
+        self._task_plan = None
+        self._task_plan_error = ""
+        self._task_reuses_analysis = False
+        self._task_owns_analysis = False
+        self._task_generation = False
+        self._task_detail = ""
+        self._task_refusal = None
+        if owned_analysis:
+            self._analysis_plan = None
+            self._analysis_sampling = False
+            self._analysis_sampling_is_local = False
+            self._analysis_request_id = None
+            self._analysis_context = None
+            self._analysis_failure = None
+            self._analysis_provider_failure = None
+            self._analysis_retryable = False
+        self._render_edit_task()
+        self._render_analysis()
+
+    def _task_failure_code_text(self, failure: object) -> str:
+        if not isinstance(failure, AiEditFailure):  # pragma: no cover
+            return ""
+        if failure.stage is AiEditFailureStage.FRAMES:
+            try:
+                return analysis_error_text(
+                    AiVisualError(AiVisualErrorCode(failure.code))
+                )
+            except ValueError:  # pragma: no cover - closed enum
+                return failure.code
+        try:
+            return candidate_error_text(
+                AiCandidateError(AiCandidateErrorCode(failure.code))
+            )
+        except ValueError:
+            pass
+        try:
+            return conversation_error_text(
+                AiConversationError(
+                    AiConversationErrorCode(failure.code)
+                )
+            )
+        except ValueError:  # pragma: no cover - closed rest
+            return failure.code
+
+    def _render_edit_task(self) -> None:
+        """Project the real phase; never a percentage the model did not give."""
+
+        if self._ai_shutdown:
+            return
+        owner = self.ai_session.edit_task
+        task = owner.task
+        phase = owner.phase
+        refusal = self._task_refusal
+        visible = (
+            self._mode() is AiAssistantMode.EDIT
+            or task is not None
+            or refusal is not None
+        )
+        if not visible:
+            self.edit_view.hide_surface()
+            return
+        if task is None:
+            if refusal is None:
+                self.edit_view.hide_surface()
+                return
+            self.edit_view.show_refusal(
+                state=candidate_error_text(refusal),
+                can_suggest=(
+                    refusal.code
+                    is AiCandidateErrorCode.TARGET_SEQUENCE_NOT_EMPTY
+                ),
+            )
+            return
+        summary = self._task_summary(
+            task, reuses_analysis=self._task_reuses_analysis
+        )
+        can_send = self.ai_session.can_send and not self._ai_shutdown
+        if phase is AiEditTaskPhase.REVIEW:
+            self.edit_view.show_review(
+                task,
+                summary=summary,
+                can_start=can_send,
+                analysis_available=self._task_plan is not None,
+                note=self._task_plan_error
+                if task.visual_plan is None and self._task_plan_error
+                else "",
+            )
+            return
+        if phase in {
+            AiEditTaskPhase.ANALYZING,
+            AiEditTaskPhase.GENERATING,
+        }:
+            self.edit_view.show_progress(phase, summary=summary)
+            return
+        if phase is AiEditTaskPhase.FAILED:
+            self.edit_view.show_failure(
+                phase,
+                owner.failure,
+                summary=summary,
+                code_text=self._task_failure_code_text(owner.failure),
+                detail=self._task_detail,
+                retry_available=owner.retry_available,
+                can_retry=can_send,
+            )
+            return
+        self.edit_view.show_result(
+            phase,
+            summary=summary,
+            note="",
+            can_regenerate=can_send,
+            can_suggest=False,
+        )
+
+    # -- analysis ------------------------------------------------------------
 
     def _build_candidate_view(self, parent: QWidget) -> QWidget:
         """The one candidate review surface of this panel.
@@ -1320,6 +2426,10 @@ class _WorkspaceAssistantPanel(QWidget):
         if not callable(snapshot):
             raise TypeError("snapshot must be a callable")
         self._candidate_source = snapshot
+        # The pre-send explanation names what the explicit entries send, so it
+        # is re-rendered as soon as this tab's resolver exists instead of
+        # waiting for the next scope or project change.
+        self.refresh_asset_context()
         self._sync_conversation()
 
     def candidate_status(self) -> AiCandidateStatus:
@@ -1331,22 +2441,57 @@ class _WorkspaceAssistantPanel(QWidget):
         if not isinstance(code, AiCandidateErrorCode):
             raise TypeError("code must be an AiCandidateErrorCode")
         self.ai_session.invalidate_candidate(code)
+        if (
+            code
+            in {
+                AiCandidateErrorCode.STALE,
+                AiCandidateErrorCode.AUTHORIZATION_MISMATCH,
+            }
+            and self.ai_session.edit_task.phase is AiEditTaskPhase.CANDIDATE
+        ):
+            self.ai_session.edit_task.mark_stale()
+            self._render_edit_task()
         self._render_candidate()
 
     def begin_candidate_apply(self, candidate_id: str) -> object | None:
         """Reserve the one Apply of a candidate, or return the refusal code."""
 
-        return self.ai_session.begin_apply_candidate(candidate_id)
+        refusal = self.ai_session.begin_apply_candidate(candidate_id)
+        self._task_applying = (
+            refusal is None and self.ai_session.edit_task.task is not None
+        )
+        return refusal
 
     def mark_candidate_applied(self, candidate_id: str) -> None:
         self._candidate_previewing = False
+        self._task_applying = False
         self.ai_session.mark_candidate_applied(candidate_id)
+        plan = self.ai_session.candidate_status.plan
+        task = self.ai_session.edit_task.task
+        if task is not None and plan is not None:
+            if plan.binding == task.binding:
+                self.ai_session.edit_task.applied(task.task_id)
+                self._task_generation = False
+                self._render_edit_task()
         self._render_candidate()
 
     def mark_candidate_apply_failed(self, code: object) -> None:
         if not isinstance(code, AiCandidateErrorCode):
             raise TypeError("code must be an AiCandidateErrorCode")
+        self._task_applying = False
         self.ai_session.mark_candidate_apply_failed(code)
+        task = self.ai_session.edit_task.task
+        if task is not None:
+            if code in {
+                AiCandidateErrorCode.STALE,
+                AiCandidateErrorCode.AUTHORIZATION_MISMATCH,
+            }:
+                self.ai_session.edit_task.mark_stale(task.task_id)
+            else:
+                self.ai_session.edit_task.apply_failed(
+                    task.task_id, code.value
+                )
+            self._render_edit_task()
         self._render_candidate()
 
     def refresh_candidate(self, project: object | None = None) -> None:
@@ -1354,6 +2499,7 @@ class _WorkspaceAssistantPanel(QWidget):
 
         if self._ai_shutdown:
             return
+        self._refresh_task_review(project)
         status = self.ai_session.candidate_status
         if status.plan is None:
             self._render_candidate()
@@ -1369,14 +2515,49 @@ class _WorkspaceAssistantPanel(QWidget):
             self.ai_session.invalidate_candidate(error.code)
             self._render_candidate()
             return
-        self.ai_session.refresh_candidate(snapshot)
+        status = self.ai_session.refresh_candidate(snapshot)
+        if (
+            status.blocked is not None
+            and not self._task_applying
+            and self.ai_session.edit_task.phase
+            is AiEditTaskPhase.CANDIDATE
+        ):
+            self.ai_session.edit_task.mark_stale()
+            self._render_edit_task()
         self._render_candidate()
+
+    def _refresh_task_review(self, project: object | None) -> None:
+        """Withdraw an open review whose frozen Project no longer matches."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or owner.phase is not AiEditTaskPhase.REVIEW:
+            return
+        source = self._candidate_source
+        try:
+            snapshot = None if source is None else source()
+        except Exception:  # noqa: BLE001 - stale is the honest answer
+            snapshot = None
+        identity = getattr(snapshot, "identity", None)
+        if identity != task.binding.identity:
+            owner.mark_stale(task.task_id)
+            self._render_edit_task()
+
+    def _drop_settled_task(self) -> None:
+        """A bare legacy entry replaces a task that already reached a result."""
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or owner.in_flight or owner.review_open:
+            return
+        self._clear_task_state()
 
     def _generate_candidate(self) -> None:
         """Start one rough-cut generation from the authorized assets."""
 
         if self._ai_shutdown or not self.ai_session.can_send:
             return
+        self._drop_settled_task()
         text = self.draft.toPlainText().strip()
         if not text:
             self.status.setText(
@@ -1426,6 +2607,8 @@ class _WorkspaceAssistantPanel(QWidget):
             )
             return
         self._candidate_context = context
+        self._incremental_context = None
+        self._candidate_kind = AiCandidateKind.ROUGH_CUT
         self._candidate_request_text = text
         self._candidate_failure = None
         self._candidate_retryable = False
@@ -1442,6 +2625,108 @@ class _WorkspaceAssistantPanel(QWidget):
         self.refresh_asset_context(target.project)
         self._render_candidate()
         self._sync_conversation()
+
+    def _generate_incremental_candidate(self) -> None:
+        """Start one incremental-edit request for the current Timeline.
+
+        This is the only way a model answer can become an edit of an existing
+        Timeline: Send above stays read-only, and nothing is written until the
+        user applies the reviewed candidate.
+        """
+
+        if self._ai_shutdown or not self.ai_session.can_send:
+            return
+        self._drop_settled_task()
+        text = self.draft.toPlainText().strip()
+        if not text:
+            self.status.setText(
+                self.tr(
+                    "Describe the timeline edit you want first, for example "
+                    "which clips to remove or trim."
+                )
+            )
+            return
+        target, refusal = self._resolve_incremental_target()
+        if target is None:
+            self.status.setText(
+                candidate_error_text(
+                    refusal
+                    or AiCandidateError(AiCandidateErrorCode.STALE)
+                )
+            )
+            return
+        if self.ai_session.candidate_status.plan is not None:
+            # Replacing a candidate must also end its review picture.
+            self._emit_preview(None)
+        analysis = self._current_analysis()
+        if analysis is not None and not set(
+            analysis.binding.authorized_asset_ids
+        ) <= set(target.binding.authorized_asset_ids):
+            # The analysis describes other Assets than this request authorizes.
+            analysis = None
+        try:
+            context = build_incremental_request_context(
+                target=target,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._authorized_selection(target.project),
+                analysis=analysis,
+            )
+        except AiCandidateError as error:
+            self.status.setText(candidate_error_text(error))
+            return
+        except Exception:  # noqa: BLE001 - typed refusals only
+            self.status.setText(
+                self.tr(
+                    "The timeline edit cannot be proposed from the current "
+                    "Timeline and authorization."
+                )
+            )
+            return
+        self._incremental_context = context
+        self._candidate_context = None
+        self._candidate_kind = AiCandidateKind.TIMELINE_EDIT
+        self._candidate_request_text = text
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        self._candidate_previewing = False
+        try:
+            request_id = self.ai_session.send(text, asset_context=context)
+        except AiConversationError as error:
+            self._incremental_context = None
+            self.status.setText(conversation_error_text(error))
+            return
+        self._candidate_request_id = request_id
+        self.draft.clear()
+        self._last_event = None
+        self.refresh_asset_context(target.project)
+        self._render_candidate()
+        self._sync_conversation()
+
+    def _resolve_incremental_target(
+        self,
+    ) -> tuple[AiIncrementalTarget | None, AiCandidateError | None]:
+        """Resolve this tab's one authorized incremental-edit target."""
+
+        source = self._candidate_source
+        if source is None:
+            return None, AiCandidateError(AiCandidateErrorCode.STALE)
+        try:
+            snapshot = source()
+        except AiCandidateError as error:
+            return None, error
+        except Exception:  # noqa: BLE001 - never crash the panel
+            return None, AiCandidateError(AiCandidateErrorCode.STALE)
+        try:
+            return (
+                resolve_incremental_target(
+                    snapshot,
+                    scope=self._candidate_scope(),
+                    selected_asset_ids=self._candidate_selection(),
+                ),
+                None,
+            )
+        except AiCandidateError as error:
+            return None, error
 
     def _resolve_candidate_target(
         self,
@@ -1490,26 +2775,59 @@ class _WorkspaceAssistantPanel(QWidget):
     def _finish_candidate_generation(
         self, message: object, request_id: str
     ) -> None:
-        """Parse the finished answer into a candidate or a typed failure."""
+        """Parse the finished answer into a candidate or a typed failure.
 
-        context = self._candidate_context
-        if context is None:
-            return
+        The closed format is decided by which explicit entry started the
+        request: a rough cut and an incremental edit are separate request types,
+        so one can never be parsed as the other and ordinary chat is never
+        parsed at all.
+        """
+
         text = getattr(message, "text", "")
+        kind = self._candidate_kind
         try:
             project = self._candidate_project_for_parse()
-            plan = parse_candidate_response(
-                text,
-                context=context,
-                project=project,
-                request_id=request_id,
-            )
+            if kind is AiCandidateKind.TIMELINE_EDIT:
+                context = self._incremental_context
+                if context is None:
+                    return
+                plan = parse_incremental_response(
+                    text,
+                    context=context,
+                    project=project,
+                    request_id=request_id,
+                )
+            else:
+                context = self._candidate_context
+                if context is None:
+                    return
+                plan = parse_candidate_response(
+                    text,
+                    context=context,
+                    project=project,
+                    request_id=request_id,
+                )
         except AiCandidateError as error:
+            if self._task_generation:
+                self._fail_task_generation(self._edit_task_or_none(), error.code)
+                return
             self._candidate_failure = error
-            self._candidate_retryable = True
+            # A stale frozen baseline or a forged authorization is not a
+            # transport problem: the only useful next action is Regenerate.
+            self._candidate_retryable = error.code not in {
+                AiCandidateErrorCode.STALE,
+                AiCandidateErrorCode.AUTHORIZATION_MISMATCH,
+                AiCandidateErrorCode.CLOSED,
+            }
             self._render_candidate()
             return
         except Exception:  # noqa: BLE001 - never crash the panel
+            if self._task_generation:
+                self._fail_task_generation(
+                    self._edit_task_or_none(),
+                    AiCandidateErrorCode.RESPONSE_UNREADABLE,
+                )
+                return
             self._candidate_failure = AiCandidateError(
                 AiCandidateErrorCode.RESPONSE_UNREADABLE
             )
@@ -1520,6 +2838,8 @@ class _WorkspaceAssistantPanel(QWidget):
         self._candidate_retryable = False
         self.ai_session.present_candidate(plan)
         self.refresh_candidate()
+        if self._task_generation:
+            self._finish_task_generation()
 
     def _candidate_project_for_parse(self) -> object:
         source = self._candidate_source
@@ -1547,39 +2867,77 @@ class _WorkspaceAssistantPanel(QWidget):
     def _reject_candidate(self) -> None:
         self._emit_preview(None)
         self.ai_session.reject_candidate()
+        if self.ai_session.edit_task.task is not None:
+            self._clear_task_state()
         self._render_candidate()
 
     def _regenerate_candidate(self) -> None:
         """Start a new request from the current Project and authorization."""
 
+        if self.ai_session.edit_task.task is not None:
+            # The task owns this candidate: regenerating re-freezes the task
+            # from the current Project instead of starting a bare rough cut.
+            self._regenerate_edit_task()
+            return
         self._emit_preview(None)
+        kind = self._candidate_kind
+        if kind is None:
+            presented = self.ai_session.candidate_status.plan
+            kind = (
+                AiCandidateKind.ROUGH_CUT
+                if presented is None
+                else presented.kind
+            )
         text = self.draft.toPlainText().strip()
         if not text:
             text = self._candidate_request_text
         if not text:
             self.status.setText(
                 self.tr("Describe the rough cut you want first.")
+                if kind is not AiCandidateKind.TIMELINE_EDIT
+                else self.tr(
+                    "Describe the timeline edit you want first."
+                )
             )
             return
         self.draft.setPlainText(text)
-        self._generate_candidate()
+        if kind is AiCandidateKind.TIMELINE_EDIT:
+            self._generate_incremental_candidate()
+        else:
+            self._generate_candidate()
 
     def _retry_candidate_generation(self) -> None:
         """Resend the frozen request; never reads the current Project."""
 
-        context = self._candidate_context
-        if context is None or not self._candidate_retryable:
+        if not self._candidate_retryable:
             return
         if not self.ai_session.can_send:
             return
-        target, _refusal = self._resolve_candidate_target()
-        if target is None or target.binding != context.binding:
-            self.candidate_state.setText(
-                candidate_error_text(
-                    AiCandidateError(AiCandidateErrorCode.STALE)
+        kind = self._candidate_kind
+        if kind is AiCandidateKind.TIMELINE_EDIT:
+            context = self._incremental_context
+            if context is None:
+                return
+            target, _refusal = self._resolve_incremental_target()
+            if target is None or target.binding != context.binding:
+                self.candidate_state.setText(
+                    candidate_error_text(
+                        AiCandidateError(AiCandidateErrorCode.STALE)
+                    )
                 )
-            )
-            return
+                return
+        else:
+            context = self._candidate_context
+            if context is None:
+                return
+            target, _refusal = self._resolve_candidate_target()
+            if target is None or target.binding != context.binding:
+                self.candidate_state.setText(
+                    candidate_error_text(
+                        AiCandidateError(AiCandidateErrorCode.STALE)
+                    )
+                )
+                return
         self._candidate_failure = None
         self._candidate_retryable = False
         try:
@@ -1631,12 +2989,25 @@ class _WorkspaceAssistantPanel(QWidget):
                 self.ai_session.can_send
             )
             return
+        incremental = isinstance(plan, AiIncrementalPlan)
         self.candidate_title.setText(
-            self.tr("Candidate rough cut (applied)")
-            if status.applied
-            else self.tr("Candidate rough cut (not applied)")
+            (
+                self.tr("Candidate timeline edit (applied)")
+                if status.applied
+                else self.tr("Candidate timeline edit (not applied)")
+            )
+            if incremental
+            else (
+                self.tr("Candidate rough cut (applied)")
+                if status.applied
+                else self.tr("Candidate rough cut (not applied)")
+            )
         )
-        self.candidate_summary.setText(self._candidate_summary_text(plan))
+        self.candidate_summary.setText(
+            self._incremental_summary_text(plan)
+            if isinstance(plan, AiIncrementalPlan)
+            else self._candidate_summary_text(plan)
+        )
         self.candidate_state.setText(self._candidate_state_text(status))
         self.candidate_retry_button.setVisible(False)
         self.candidate_regenerate_button.setVisible(True)
@@ -1781,6 +3152,134 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         return "\n".join(lines)
 
+    def _incremental_summary_text(self, plan: AiIncrementalPlan) -> str:
+        """Review text of one incremental edit: exactly what would change."""
+
+        review = review_incremental_candidate(plan)
+        lines: list[str] = [
+            self.tr(
+                "{count} operation(s) on the current timeline. Nothing is "
+                "applied until you press Apply."
+            ).format(count=len(review.operations))
+        ]
+        for operation in review.operations:
+            lines.append(
+                self.tr(
+                    "{index}. {kind} on track {track}  |  timeline {before} s "
+                    "-> {after} s"
+                ).format(
+                    index=operation.index,
+                    kind=operation.kind,
+                    track=operation.track_name,
+                    before=operation.span_before,
+                    after=operation.span_after,
+                )
+            )
+            if operation.depends_on:
+                lines.append(
+                    self.tr("    Depends on: {ids}").format(
+                        ids=", ".join(operation.depends_on)
+                    )
+                )
+            for change in operation.changes:
+                lines.append(
+                    self.tr(
+                        "    {name}: record {record_before} s -> "
+                        "{record_after} s; source {source_before} s -> "
+                        "{source_after} s"
+                    ).format(
+                        name=change.name or change.clip_id,
+                        record_before=change.record_before or "-",
+                        record_after=change.record_after or "-",
+                        source_before=change.source_before or "-",
+                        source_after=change.source_after or "-",
+                    )
+                )
+                lines.append("        " + change.binding)
+            if operation.creates_gap:
+                lines.append(
+                    self.tr(
+                        "    Gaps on this track: {before} s -> {after} s"
+                    ).format(
+                        before=operation.gap_before,
+                        after=operation.gap_after,
+                    )
+                )
+            elif operation.closes_gap:
+                lines.append(
+                    self.tr(
+                        "    Closes gaps on this track: {before} s -> "
+                        "{after} s"
+                    ).format(
+                        before=operation.gap_before,
+                        after=operation.gap_after,
+                    )
+                )
+            if operation.unshifted_tracks:
+                lines.append(
+                    self.tr(
+                        "    Other tracks are not shifted (no sync lock or "
+                        "magnetism is applied): {tracks}"
+                    ).format(tracks=", ".join(operation.unshifted_tracks))
+                )
+            if operation.note:
+                lines.append("    " + operation.note)
+        if review.warnings:
+            lines.append(self.tr("Warnings:"))
+            lines.extend("    " + note for note in review.warnings)
+        if review.unsupported:
+            lines.append(self.tr("Not supported in this candidate:"))
+            lines.extend("    " + note for note in review.unsupported)
+        if review.assumptions:
+            lines.append(self.tr("Assumptions:"))
+            lines.extend("    " + note for note in review.assumptions)
+        lines.append(
+            self.tr(
+                "Authorized: {tracks} track(s), {clips} clip(s), "
+                "{assets} asset(s)."
+            ).format(
+                tracks=len(review.track_names),
+                clips=review.clip_count,
+                assets=review.asset_count,
+            )
+        )
+        lines.append(
+            self.tr(
+                "Generated for project {project}, sequence {sequence}, "
+                "timeline {timeline}, revision {revision}, edit rate {rate}."
+            ).format(
+                project=review.project_id,
+                sequence=review.sequence_id,
+                timeline=review.timeline_id,
+                revision=review.project_revision,
+                rate=review.edit_rate,
+            )
+        )
+        if review.analysis_assets:
+            lines.append(
+                self.tr(
+                    "Basis: {frames} authorized representative frames of "
+                    "{assets} asset(s)."
+                ).format(
+                    frames=review.analysis_frame_count,
+                    assets=len(review.analysis_assets),
+                )
+            )
+            for asset in review.analysis_assets:
+                lines.append(
+                    self.tr("    {name}: {description}").format(
+                        name=asset.name,
+                        description=asset.description,
+                    )
+                )
+        lines.append(
+            self.tr(
+                "No media was watched for this candidate: the operations are "
+                "structural and their times come from the Project."
+            )
+        )
+        return "\n".join(lines)
+
     def _candidate_state_text(self, status: AiCandidateStatus) -> str:
         if status.applied:
             return self.tr(
@@ -1830,7 +3329,7 @@ class _WorkspaceAssistantPanel(QWidget):
         if self._asset_context_project is None:
             self.asset_context_view.setVisible(False)
             return
-        self.asset_context_view.setVisible(True)
+        self.asset_context_view.setVisible(self.context_toggle.isChecked())
         current = (
             self._asset_context_project()
             if project is None
@@ -1856,7 +3355,7 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         scope = AiAssetContextScope(self.asset_context_scope())
         if scope is AiAssetContextScope.NONE:
-            self._render_asset_context(scope, None, None)
+            self._render_asset_context(scope, None, None, current)
             return
         try:
             if not hasattr(current, "assets"):
@@ -1869,9 +3368,9 @@ class _WorkspaceAssistantPanel(QWidget):
                 selected_asset_ids=selection,
             )
         except AiAssetContextError as error:
-            self._render_asset_context(scope, None, error)
+            self._render_asset_context(scope, None, error, current)
             return
-        self._render_asset_context(scope, snapshot, None)
+        self._render_asset_context(scope, snapshot, None, current)
 
     def _on_asset_scope_changed(self, _index: int) -> None:
         self.refresh_asset_context()
@@ -1896,17 +3395,50 @@ class _WorkspaceAssistantPanel(QWidget):
         scope: AiAssetContextScope,
         snapshot: AiAssetContextSnapshot | None,
         error: AiAssetContextError | None,
+        project: object | None = None,
     ) -> None:
         self.asset_summary.setText(
-            self._asset_context_summary(scope, snapshot, error)
+            self._asset_context_summary(scope, snapshot, error, project)
         )
         self.asset_summary.setVisible(True)
+        status = self._provider_status
+        endpoint = "" if status is None else status.config.endpoint
+        destination = endpoint.partition("://")[2].partition("/")[0]
+        count = 0 if snapshot is None else snapshot.asset_count
+        scope_text = (
+            self.tr("message only")
+            if scope is AiAssetContextScope.NONE
+            else self.tr("{count} assets").format(count=count)
+        )
+        timeline = getattr(project, "timeline", None)
+        clip_count = len(getattr(timeline, "clips", ()))
+        self.context_brief.setText(
+            self.tr("Send: {scope} · {provider}").format(
+                scope=scope_text,
+                provider=destination or self.tr("your provider"),
+            )
+            + "\n"
+            + (
+                self.tr("Suggest edits shares {count} timeline clips").format(
+                    count=clip_count
+                )
+                if clip_count
+                else self.tr("Rough cut starts an empty timeline")
+            )
+        )
+        self.context_toggle.setToolTip(
+            self.tr("Review data sent to {provider}").format(
+                provider=destination or self.tr("your provider")
+            )
+        )
+        self.context_brief.setToolTip(endpoint)
 
     def _asset_context_summary(
         self,
         scope: AiAssetContextScope,
         snapshot: AiAssetContextSnapshot | None,
         error: AiAssetContextError | None,
+        project: object | None = None,
     ) -> str:
         # A failed request owns a frozen context that Retry will resend. The
         # summary must explain both that frozen request and the *current* scope
@@ -1927,7 +3459,7 @@ class _WorkspaceAssistantPanel(QWidget):
         if scope is AiAssetContextScope.NONE:
             lines.append(
                 self.tr(
-                    "No assets are attached. Only your message is sent."
+                    "No assets are attached: Send sends only your message."
                 )
             )
         elif error is not None:
@@ -1970,20 +3502,97 @@ class _WorkspaceAssistantPanel(QWidget):
         current_has_assets = (
             scope is not AiAssetContextScope.NONE and error is None
         )
+        lines.extend(self._timeline_authorization_summary(project))
+        lines.append(
+            self.tr(
+                "No media files, thumbnails, audio or video are uploaded "
+                "by Send, Rough cut or Suggest edits."
+            )
+        )
         if current_has_assets or retry_context is not None:
             lines.append(
                 self.tr(
-                    "No media files, thumbnails, audio or video are uploaded."
-                )
-            )
-            lines.append(
-                self.tr(
-                    "That applies to Send. Analyzing frames is a separate, "
-                    "explicitly confirmed request that uploads "
-                    "low-resolution stills."
+                    "That applies to Send, Rough cut and Suggest edits. "
+                    "Analyzing frames is a separate, explicitly confirmed "
+                    "request that uploads low-resolution stills."
                 )
             )
         return "\n".join(lines)
+
+    def _timeline_authorization_summary(
+        self, project: object | None
+    ) -> list[str]:
+        """What Suggest edits sends, reusing the candidate owner's counts.
+
+        The counts come from the same resolver the request uses, so the
+        pre-send explanation can never promise a different scope than the one
+        that would be frozen. Nothing is minted, requested or written here.
+        """
+
+        generic = [
+            self.tr(
+                "Suggest edits sends the authorized timeline structure (tracks "
+                "and clips with their exact record and source ranges), even "
+                "without attached assets."
+            )
+        ]
+        source = self._candidate_source
+        if source is None or project is None:
+            # The composition root has not bound this tab's resolver yet (or no
+            # project is open): say what the entry sends without inventing
+            # counts, so "no assets" can never read as "nothing but text".
+            return generic
+        try:
+            snapshot = source()
+        except Exception:  # noqa: BLE001 - a summary never crashes the panel
+            return generic
+        try:
+            target = resolve_incremental_target(
+                snapshot,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._authorized_selection(project),
+            )
+        except AiCandidateError as error:
+            if error.code is AiCandidateErrorCode.TARGET_SEQUENCE_EMPTY:
+                return [
+                    self.tr(
+                        "Suggest edits needs a timeline with content; an empty "
+                        "sequence uses Rough cut."
+                    )
+                ]
+            if error.code is AiCandidateErrorCode.TARGET_TRACK_LOCKED:
+                return [
+                    self.tr(
+                        "Suggest edits is unavailable while the timeline track "
+                        "is locked."
+                    )
+                ]
+            return [
+                self.tr(
+                    "Suggest edits is unavailable for the current timeline."
+                )
+            ]
+        except Exception:  # noqa: BLE001 - a summary never crashes the panel
+            return generic
+        clips = target.binding.authorized_clip_ids
+        tracks = target.binding.authorized_track_ids
+        return [
+            self.tr(
+                "Suggest edits sends the current timeline structure, even "
+                "without attached assets: {tracks} editable track(s), "
+                "{clips} clip(s)."
+            ).format(tracks=len(tracks), clips=len(clips)),
+            self.tr(
+                "Timeline fields sent: track and clip identifiers, names, "
+                "kinds, lock and sync-lock state, and exact record and source "
+                "ranges."
+            ),
+            self.tr(
+                "Rough cut and Suggest edits write nothing until you review "
+                "the candidate and apply it."
+            ),
+        ]
+
 
     def _retry_context_summary(
         self,
@@ -2080,6 +3689,7 @@ class _WorkspaceAssistantPanel(QWidget):
             if status.ready
             else self.tr("Open AI settings to configure a provider.")
         )
+        self._sync_mode_copy()
         self._sync_conversation()
         self.refresh_asset_context()
 
@@ -2192,6 +3802,13 @@ class _WorkspaceAssistantPanel(QWidget):
     def _send_message(self) -> None:
         if self._ai_shutdown:
             return
+        if self._mode() is AiAssistantMode.EDIT:
+            # Edit mode turns one Send into one reviewed task. Ordinary chat
+            # prompts are never parsed into an edit, and an edit never happens
+            # without the review: the routing is the visible mode, not a
+            # keyword in the text.
+            self._start_edit_task()
+            return
         text = self.draft.toPlainText()
         asset_context: AiAssetContextSnapshot | None = None
         project: object | None = None
@@ -2243,6 +3860,8 @@ class _WorkspaceAssistantPanel(QWidget):
     def _cancel_request(self) -> None:
         if not self._ai_shutdown:
             self.ai_session.cancel()
+            if self.ai_session.edit_task.in_flight:
+                self._cancel_edit_task()
         self.refresh_asset_context()
         self._sync_conversation()
 
@@ -2291,6 +3910,13 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._candidate_request_id = None
         if event.kind is AiStreamEventKind.REQUEST_FAILED:
+            self._task_detail = failure_text(event.failure)
+            if self._task_generation:
+                self._fail_task_generation(
+                    self._edit_task_or_none(),
+                    AiCandidateErrorCode.RESPONSE_MISSING,
+                )
+                return
             self._candidate_failure = AiCandidateError(
                 AiCandidateErrorCode.RESPONSE_MISSING
             )
@@ -2301,6 +3927,12 @@ class _WorkspaceAssistantPanel(QWidget):
         # retry surface is created from it.
         self._candidate_failure = None
         self._candidate_retryable = False
+        if self._task_generation:
+            # Stop already withdrew the task's acceptance right; a late answer
+            # never becomes a candidate.
+            self._task_generation = False
+            self._render_edit_task()
+            return
         self._render_candidate()
 
     def _last_assistant_message(self) -> object | None:
@@ -2321,15 +3953,28 @@ class _WorkspaceAssistantPanel(QWidget):
                 state_text=message_state_text(message),
             )
         self.transcript.setVisible(bool(messages))
+        self.welcome.setVisible(not messages)
+        self.intro.setVisible(not messages)
+        self.suggestions_title.setVisible(not messages)
+        for button in self.suggestion_buttons:
+            button.setVisible(not messages)
         self.cancel_button.setVisible(self.ai_session.can_cancel)
         self.retry_button.setVisible(self._chat_retry_available())
         status = self._provider_status
         ready = False if status is None else status.ready
         self.send_button.setEnabled(ready and self.ai_session.can_send)
+        legacy_entries = self._legacy_entries_available()
         self.generate_button.setEnabled(
             ready
             and self.ai_session.can_send
             and self._candidate_source is not None
+            and legacy_entries
+        )
+        self.edit_button.setEnabled(
+            ready
+            and self.ai_session.can_send
+            and self._candidate_source is not None
+            and legacy_entries
         )
         # The analysis entry is reachable whenever a provider is configured:
         # pressing it with no image model explains that choice instead of
@@ -2341,7 +3986,10 @@ class _WorkspaceAssistantPanel(QWidget):
             and self._candidate_source is not None
             and not self._analysis_sampling
             and not self._analysis_scene_probing
+            and legacy_entries
         )
+        self.mode_select.setEnabled(not self.ai_session.edit_task.in_flight)
+        self._render_edit_task()
         self._update_status_text()
         bar = self.body.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -2362,6 +4010,25 @@ class _WorkspaceAssistantPanel(QWidget):
             layout.addWidget(row)
             self._message_rows.append(row)
 
+    def _legacy_entries_available(self) -> bool:
+        """Whether the pre-mode explicit entries may start a bare request.
+
+        While one Edit task owns this tab's candidate, the task surface is the
+        only place that may replace it, so the analysis / Rough cut / Suggest
+        edits entries stay off instead of silently competing with it.
+        """
+
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None:
+            return True
+        return owner.phase in {
+            AiEditTaskPhase.APPLIED,
+            AiEditTaskPhase.CANCELLED,
+            AiEditTaskPhase.STALE,
+            AiEditTaskPhase.TARGET_CHANGED,
+        }
+
     def _chat_retry_available(self) -> bool:
         """Whether the footer Retry belongs to a chat/metadata/plan request.
 
@@ -2371,6 +4038,10 @@ class _WorkspaceAssistantPanel(QWidget):
         """
 
         if self._ai_shutdown or not self.ai_session.can_retry:
+            return False
+        # An edit task retries its own frozen step from its own surface; the
+        # footer Retry must never re-send that request without the task.
+        if self.ai_session.edit_task.task is not None:
             return False
         return not isinstance(
             self.ai_session.retry_context, AiVisualContext
@@ -2451,6 +4122,41 @@ class _WorkspaceAssistantPanel(QWidget):
         self.collapse_button.setToolTip(collapse)
         self.collapse_button.setStatusTip(collapse)
         self.collapse_button.setAccessibleName(collapse)
+
+
+_TASK_ERROR_TEXT: dict[AiEditTaskErrorCode, str] = {
+    AiEditTaskErrorCode.CLOSED: (
+        "This assistant session is closed."
+    ),
+    AiEditTaskErrorCode.BUSY: (
+        "This tab already has an edit task running."
+    ),
+    AiEditTaskErrorCode.PHASE: (
+        "The task is not in a state that allows that action."
+    ),
+    AiEditTaskErrorCode.EMPTY_REQUEST: (
+        "Describe the edit you want first."
+    ),
+    AiEditTaskErrorCode.ILLEGAL_DURATION: (
+        "The target length must be longer than 0 s."
+    ),
+    AiEditTaskErrorCode.AUTHORIZATION_MISMATCH: (
+        "The frame analysis does not cover exactly the authorized assets."
+    ),
+    AiEditTaskErrorCode.SERVICE_TARGET_CHANGED: (
+        "The AI service this task was confirmed for changed."
+    ),
+}
+
+
+def _task_error_text(error: object) -> str:
+    """One translated explanation of a typed edit-task refusal."""
+
+    code = getattr(error, "code", None)
+    source = _TASK_ERROR_TEXT.get(code)
+    if source is None:  # pragma: no cover - closed enum above
+        return str(getattr(error, "code", error))
+    return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
 
 
 class _WorkspaceAssistantWindow(QWidget):
@@ -3001,6 +4707,11 @@ class _WorkspaceAssistantHost(QWidget):
         self.floating_window.raise_()
 
     def hide_assistant(self) -> None:
+        # The user closed the one assistant surface of this tab (the header
+        # close entry or the floating window's own close). A task that is still
+        # running loses the right to continue or to be accepted later; a tab
+        # that is only hidden and a panel that only changes presentation keep it.
+        self.panel.revoke_task_on_close()
         self._presented = _AssistantPresentation.HIDDEN
         self.floating_window.hide()
         self.hide()

@@ -122,6 +122,13 @@ from movix.editing._edits import (
 )
 from movix.media import MediaObservationScope
 
+from ._ai_candidate_plan import (
+    AiCandidateError,
+    AiCandidateIdentity,
+    AiCandidateSnapshot,
+    validate_candidate_against,
+)
+from ._ai_incremental_candidate import AiIncrementalPlan
 from ._transition_admission import (
     TransitionAdmissionIdentity,
     transition_admission_is_current,
@@ -1383,6 +1390,34 @@ class ApplyAiCandidateCommandPayload:
     def __post_init__(self) -> None:
         if not isinstance(self.request, ProjectEditRequest):
             raise TypeError("request must be a ProjectEditRequest")
+        if not isinstance(self.candidate_id, str) or not self.candidate_id:
+            raise TypeError("candidate_id must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyAiIncrementalCandidatePayload:
+    """Commit one reviewed, still-fresh AI incremental Timeline candidate.
+
+    The payload carries the **frozen plan**, its one expanded batch and the
+    candidate identity together, and the Router requires all three to describe
+    the same candidate before it executes anything: the plan is re-expanded
+    against the current Project, its replay must equal the request's operations,
+    and ``request.expected`` must be the plan's own baseline. A stale plan or a
+    request that belongs to a different candidate is refused with zero
+    transaction, so ``ProjectSession.editing`` never sees an unverified batch.
+    A successful Apply is still one editing transaction, one history entry and
+    one Undo.
+    """
+
+    request: ProjectEditRequest
+    plan: AiIncrementalPlan
+    candidate_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, ProjectEditRequest):
+            raise TypeError("request must be a ProjectEditRequest")
+        if not isinstance(self.plan, AiIncrementalPlan):
+            raise TypeError("plan must be an AiIncrementalPlan")
         if not isinstance(self.candidate_id, str) or not self.candidate_id:
             raise TypeError("candidate_id must be a non-empty string")
 
@@ -3970,7 +4005,7 @@ _COMMAND_DEFINITIONS = (
         _C,
         None,
         _LOCAL,
-        (ApplyAiCandidateCommandPayload,),
+        (ApplyAiCandidateCommandPayload, ApplyAiIncrementalCandidatePayload),
         _NO_RESUME,
         "editing.apply_ai_candidate",
         (_T, _P),
@@ -6925,15 +6960,32 @@ class WorkspaceCommandRouter:
                     "AI candidate command requires a target projection"
                 )
             payload = invocation.payload
-            if not isinstance(payload, ApplyAiCandidateCommandPayload):
-                raise AssertionError(
-                    "AI candidate payload gate accepted invalid data"
-                )
             session = self._workspace.get_project_session(
                 tab_id=origin.target.tab_id,
                 session_id=origin.target.session_id,
             )
             current = b_projection.session.editing.version
+            if isinstance(payload, ApplyAiIncrementalCandidatePayload):
+                refusal = _incremental_candidate_refusal(
+                    payload,
+                    workspace_snapshot=b_projection,
+                    target=origin.target,
+                )
+                if refusal is not None:
+                    return self._command_rejected(
+                        origin,
+                        WorkspaceCommandRejectionCode.TARGET_STALE,
+                        workspace_snapshot=a,
+                        target_snapshot=b,
+                        details=(
+                            ("reason", "ai_candidate_stale"),
+                            ("code", refusal),
+                        ),
+                    )
+            elif not isinstance(payload, ApplyAiCandidateCommandPayload):
+                raise AssertionError(
+                    "AI candidate payload gate accepted invalid data"
+                )
             if payload.request.expected != current:
                 return self._command_rejected(
                     origin,
@@ -9861,6 +9913,52 @@ def _clip_lut_edit_request(
         "Set clip creative LUT",
         impact_summary=(payload.clip_id,),
     )
+
+
+def _incremental_candidate_refusal(
+    payload: ApplyAiIncrementalCandidatePayload,
+    *,
+    workspace_snapshot: _TabProjection,
+    target: WorkspaceCommandTarget,
+) -> str | None:
+    """Re-check one AI incremental candidate against the committed state.
+
+    This is the Router's own gate, not a caller courtesy. It first proves the
+    payload is internally one candidate — the identity it was reserved under,
+    the batch it claims and the baseline it was reviewed against — and then
+    re-expands the frozen plan against the projection's Project. A plan whose
+    Clips, Tracks, locks, dependencies or resulting layout changed, or a request
+    that is not exactly that plan's batch, is refused here with zero
+    transaction before ``ProjectSession.editing`` sees anything.
+    """
+
+    plan = payload.plan
+    if payload.candidate_id != plan.candidate_id:
+        return "ai_candidate_payload_mismatch"
+    if payload.request.expected != plan.binding.edit_version:
+        return "ai_candidate_stale"
+    if payload.request.operations != plan.edits:
+        return "ai_candidate_payload_mismatch"
+    project = workspace_snapshot.session.project
+    if project is None:
+        return "target_project_closed"
+    snapshot = AiCandidateSnapshot(
+        identity=AiCandidateIdentity(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+            edit_version=workspace_snapshot.session.editing.version,
+        ),
+        project=project,
+    )
+    try:
+        code = validate_candidate_against(plan, snapshot=snapshot)
+    except TypeError:
+        return "ai_candidate_stale"
+    except Exception:  # noqa: BLE001 - a refusal is never a crash
+        return "ai_candidate_stale"
+    return None if code is None else code.value
 
 
 def _sequence_cover_edit_request(

@@ -720,3 +720,87 @@ Assistant 面板（movix.ui.qt）
 - `tests/ui/test_qt_workspace_assistant_analysis_semantic.py`（10 项，新增 2 项，真实媒体 + 真实 Workspace + Fake provider）：场景预分析零上传且补充帧为真实解码静帧、审阅新增帧数与提示措辞、局部独立审阅、取消保留旧结果、provider 失败归因与保留说明、Retry 复用同一批局部冻结帧、补充合并后的结果面、依据进入 Rough cut，全程 Project/history/revision/dirty/工程字节/selection/playhead 不变。
 - 回归：`tests/app` 全量 2100 passed；`tests/ui -k assistant` 100 passed；UI 文案一致性与 zh_CN catalogue/`.qm` 通过（新增文案经唯一 i18n 路径）。
 - 未覆盖（仍 `DEFERRED`）：真实服务商对“局部区间请求”的内容质量与计费、正式物理 Windows 窗口/DPI/焦点/输入法；像素证据来自真实解码与真实 Workspace 控件，仍是 offscreen 回归证据。语义场景理解、音频、contact sheet 以外的检索、多候选与 Partial Accept 不在本轮。
+
+## 17. P1 已实现：非空时间线增量剪辑候选最小闭环（2026-11-22 交付）
+
+本节记录第二种候选请求类型的交付顺序、owner 与证据。用户结果见 [AI Editing Requirements §12.9](../product/AI_EDITING_REQUIREMENTS_V0_1.md#129-p1-已实现非空时间线增量剪辑候选)，格式/授权/拒绝矩阵见 [AI Candidate Edit Plan §9](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md#9-非空时间线增量编辑候选2026-11-22-交付)。
+
+### 17.1 决策要点
+
+- **唯一 owner**：候选身份、拒绝词汇、每标签候选运行时、预览/Apply/失效仍由 `movix.app._ai_candidate_plan` 拥有；增量格式的上下文、闭合解析、确定性展开与审阅投影写入其私有同级模块 `movix.app._ai_incremental_candidate`。`AiCandidateOwner.plan` 是两种格式的联合，因此一个标签任何时刻只有一个候选，不新增第二 owner、第二 Project writer、第二 Preview 引擎或第二 history。
+- **请求类型显式**：粗剪与非空增量是两种请求类型（不同 schema、不同冻结上下文、不同 epoch），没有模糊兼容路线，也不靠"目标 Sequence 是否为空"来猜用户意图。
+- **同一批操作**：模型只声明意图，Movix 在解析时把它展开为具体 `movix.editing` 操作并对冻结工程调用 `build_edit_candidate` 验证；预览与 Apply 复用同一操作批，Apply 前在 Router 内对当前工程重新展开复核。
+- **不做隐式改变**：没有 ripple、没有磁性、没有自动 rebase；`close_gap` 只移动显式命名轨道并在审阅中列出未移动的内容轨；锁轨与跨轨移动在候选就绪前即被拒绝。
+- **提交一致性**：`ApplyAiIncrementalCandidatePayload` 的 plan 类型、`candidate_id`、`request.expected` 与 `request.operations` 由唯一 Router 在执行前逐项证明属于同一候选，并对当前 Project 重新展开核对；验证与执行的永远是同一批操作，任何不一致零事务拒绝。
+- **发送前可见说明**：既有授权说明区同时解释普通 Send、素材元数据与 `Suggest edits` 各自发送什么（时间线轨数/Clip 数、字段、服务商、不上传媒体），因此"不附带素材"不会被读成"`Suggest edits` 只发消息"；仍是同一块 UI，没有逐次弹窗。
+- **固定身份说明**：`_ai_assistant_identity` 的同一段说明覆盖两个显式入口（粗剪与增量）、审阅/隔离预览/单次可撤销 Apply 以及未支持操作，并通过捕获真实 provider 请求验证。
+
+### 17.2 实现范围
+
+- 领域与请求：`movix.app._ai_incremental_candidate`（`INCREMENTAL_SCHEMA = movix.ai.timeline-edit.v1`、`resolve_incremental_target`、`build_incremental_request_context`、`parse_incremental_response`、`_expand_operations`、`validate_incremental_candidate_against`、`review_incremental_candidate`）。源码与剪贴板式复制未引入新模型：只复用 Core `Time`/`TimeRange`/`FrameRate` 与既有 editing 操作。
+- 对话运行时：`AiConversationOwner` 接受第四种冻结请求上下文（`AiIncrementalContext`），复用同一请求生命周期、取消、迟到丢弃与 Retry。
+- Qt：Assistant 面板新增独立 `movix-assistant-incremental` 入口、增量审阅文本与既有的 Preview/Apply/Reject/Regenerate/Retry 按钮；`product_shell` 的组合根按候选类型选择 `ApplyAiIncrementalCandidatePayload`，预览与提交函数不变。
+- Router：`EDIT_APPLY_AI_CANDIDATE` 增加第二种 closed payload（`ApplyAiIncrementalCandidatePayload`），提交前重新展开复核身份/版本/锁轨/目标 Clip/依赖；拒绝映射为既有的 `COMMAND_STATE_STALE`，零事务。
+- i18n：新增文案全部经唯一 Qt i18n 路径加入 `i18n/movix_zh_CN.ts` 并由 `pyside6-lrelease` 重建 `.qm`。
+
+### 17.3 交付证据
+
+- `tests/app/test_ai_incremental_candidate.py`（31 项）：授权上下文与预算、锁轨授权边界、合法展开（trim / 内部 `delete_range` 两次 split / `keep_clips` / 同轨 move / `close_gap`）、拒绝矩阵、审阅投影（含代表帧依据）、`ProjectSession` 单事务 + 一次 Undo/Redo、stale 请求零副作用；真实 `Workspace`/`WorkspaceCommandRouter` 的提交一致性（错误操作批、错误 `candidate_id` 拒绝且零副作用，合法请求一次事务 + 一次 Undo/Redo，被拒请求不消耗 redo 分支）。
+- `tests/app/test_ai_conversation_candidate_context.py`（新增 2 项）：增量上下文是一个 system turn、与粗剪/只读上下文互不携带历史、Retry 复用冻结上下文。
+- `tests/app/test_ai_conversation_identity.py`（新增 1 项）：捕获真实 provider 请求，普通聊天与增量请求携带同一身份说明，且该说明描述 `Suggest edits` 闭环与未支持操作。
+- `tests/ui/test_qt_workspace_assistant_incremental_semantic.py`（9 项）：真实 Workspace + 真实 Timeline + 语义 Driver，只在 provider 端口注入按冻结上下文作答的 fake；覆盖入口/审阅文本/隔离预览零变化/一次事务 Apply/一次 Undo+Redo/迟到答案 stale 且不可 Retry/锁轨前置拒绝；发送前授权说明（不附带素材与所选素材两种范围、时间线轨数/Clip 数、字段、服务商、不上传媒体）、普通 Send 仍只读、360×420 与 420×620 及中英文滚动可达。
+- 回归：既有粗剪候选、代表帧分析、局部二次分析、Assistant 对话与 i18n 一致性测试全部通过（见交付报告的聚焦测试清单）。
+
+### 17.4 剩余边界
+
+- `DEFERRED`：正式 Windows 物理窗口/DPI/焦点/输入法、真实服务商内容质量与计费、部分 Multitrack 场景下的 `close_gap` 直觉性（当前只移动显式轨道并诚实列出未移动轨）。
+- 未实现（明确非目标）：Partial Accept、多候选并行、跨轨/跨 Sequence 操作、转场/特效/字幕/配乐/变速/画布修改、整条时间线重排、时间线选择作为隐式授权、候选持久化。
+
+## 18. P1 已实现：助手剪辑模式与受控任务编排（2026-11-23 交付）
+
+本节记录“一句话启动现有闭环”的交付顺序、owner 与证据。用户结果见 [AI Editing Requirements §12.10](../product/AI_EDITING_REQUIREMENTS_V0_1.md#1210-p1-已实现助手剪辑模式与受控任务编排)，步骤/冻结/阶段语义见 [AI Candidate Edit Plan §10](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md#10-助手剪辑模式与受控任务编排2026-11-23-交付)，图像授权见 [AI 授权代表帧分析契约](../ai/AI_VISUAL_ASSET_ANALYSIS_V0_1.md)。
+
+### 18.1 本轮解决的具体未决项
+
+- **模式由谁拥有**：模式是用户可见的路由，不是提示词技巧。它随每标签 `AiEditTaskOwner` 的 session 状态存在（`Chat`/`Edit`），由 header 的组合框通过真实控件选择。普通聊天与剪辑任务因此是两条显式路径，文本内容不影响路由。
+- **一句话任务如何编排**：新增私有编排模块 `movix.app._ai_edit_task`，只拥有模式、任务身份、步骤顺序（`ANALYZE` → `GENERATE`）、冻结输入与阶段投影。它不发送请求、不抽帧、不铸造候选、不写工程、不持线程或计时器；请求、分析、候选、预览与提交仍由既有 owner 负责，所以没有第二请求执行器/候选 owner/Project writer/Preview。
+- **一次授权覆盖既定步骤**：剪辑模式的 Send 只打开审阅；审阅确认同时授权“该任务冻结的抽帧计划”和“随后基于该分析的候选生成请求”，不新增第三种图像授权、不为同一批帧重复弹窗。审阅内联分析契约要求的完整图像披露，或明确写出“仅按元数据、没有内容依据”。
+- **非空时间线不静默改道**：发送前经同一 `resolve_candidate_target` 拒绝并说明原因，同时提供显式的 `Suggest edits` 动作（复用 §17 的增量入口与请求格式），不自动清空、不自动改写、不偷偷换成另一种候选。
+- **Retry 与 Regenerate 保持不同**：`Retry` 只重发失败阶段的冻结输入（生成阶段还要求当前绑定仍等于冻结绑定），`Regenerate` 从当前工程与当前授权重新冻结；`FLOW: Stop` 撤销继续推进与接受迟到结果的资格。
+- **有效分析复用有确定条件**：内存中的分析只在计划身份逐值相同且授权素材集合正好相等时才复用，并在审阅里标注“复用已分析结果，不重新发送”；否则重新抽帧。
+
+### 18.2 实现范围
+
+- 领域：`movix.app._ai_edit_task`（`AiAssistantMode`、`AiEditTaskPhase`、`AiEditTaskStep`、`AiEditTaskRequirements`、`AiEditFailure`、`AiEditTask`、`compose_edit_request_text`、`plan_matches_authorization`、`AiEditTaskOwner`）。要求行文本只由 `compose_edit_request_text` 一处生成，审阅显示与请求载荷同源。
+- 请求：`AiConversationOwner` 不变，剪辑任务复用同一 `send`/取消/迟到丢弃/Retry；分析请求仍是 `AiVisualContext`，生成请求仍是 `AiCandidateContext`，两者 epoch 不同，互不携带彼此历史。
+- Qt：`_AssistantAiSession` 增加每标签 `AiEditTaskOwner`；面板 header 新增 `movix-assistant-mode`，footer 的 Send 在 Edit 模式下变为“发起剪辑”；新增 `_workspace_assistant_edit` 渲染审阅/阶段/失败/恢复（`movix-assistant-task*`），并复用 `_plan_text` 的既有图像披露。旧的分析画面/粗剪/建议剪辑入口保留，且在剪辑任务拥有本标签候选期间禁用，避免与任务竞争同一候选。
+- Apply：仍经 `EDIT_APPLY_AI_CANDIDATE` 的唯一事务；面板在 `begin_apply` 成功到 `mark_applied` 之间不把同一候选标为 stale（提交自身会移动 revision），成功后任务投影 `APPLIED`，失败走既有 `mark_apply_failed`。
+- 身份说明：`_ai_assistant_identity` 增补 Chat/Edit 两种模式与“可以说正在生成可预览候选、不得在 Apply 前说已经剪好或写入工程”的口径。
+- i18n：新增文案（面板 32 条、任务面 40 条）全部经唯一 Qt i18n 路径加入 `i18n/movix_zh_CN.ts` 并由 `pyside6-lrelease` 重建 `.qm`（2772 条 0 unfinished）。
+
+### 18.3 交付证据
+
+- `tests/app/test_ai_edit_task.py`（20 项）：模式默认与切换、飞行中拒绝改模式、一次审阅冻结文本/要求/授权、要求文本双向（时长/音频）、审阅可改写而确认后不可改写、已用 Sequence 拒绝、分析必须正好覆盖授权素材、局部区间计划不是任务授权、阶段衔接（抽帧→生成→候选→已应用）、元数据直通生成、抽帧失败不生成、生成失败保留分析计划、不可 retry 的 stale、迟到结果、取消、关闭、跨标签绑定、选择冻结、Apply 失败不可 retry。
+- `tests/ui/test_qt_workspace_assistant_edit_task_semantic.py`（10 项）：真实 Workspace/语义 Driver 的聊天只读与模式审阅、一次任务生成并应用（要求行随请求发送、预览零变化、一次事务 + 一次 Undo/Redo）、取消抽帧后零图像/零解码、非空 Sequence 拒绝 + 显式增量入口发出 `movix.ai.timeline-edit.v1`、请求期间改选择不改冻结授权、Stop 无迟到候选、工程变化 stale 且不可 retry + `Regenerate` 保留原文本、标签隔离、360×420 浮窗与窄侧边栏中英文可达。
+- `tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py`（2 项）：真实 25 fps 素材经生产 probe/import 与媒体 owner 解码 → Fake provider → 生产候选校验/Program/Monitor/editing 的自动闭环（第一个请求带 4 张真实静帧、第二个请求带冻结分析且无图像、候选像素来自候选自己的源帧、Apply 一次事务 + Undo/Redo），以及分析成功后生成失败只重试生成。
+- 回归：既有 Assistant 对话/素材上下文/代表帧分析/局部二次分析/粗剪/增量候选/组合面/i18n 一致性测试全部通过（见交付报告的聚焦清单）。
+
+### 18.4 剩余边界
+
+- `DEFERRED`：正式 Windows 物理窗口/DPI/焦点/输入法、真实服务商的剪辑内容质量与计费、物理声音。
+- 未实现（明确非目标）：AI 自动 Apply 或自动导出、通用 Agent 循环与工具注册表、自动重试循环、MCP/RAG/多 Agent、游戏击杀/团战检测、音频理解与转写、长视频密集检索与高光质量、多候选、Partial Accept、候选持久化、非空时间线整条重建、多 Sequence。
+
+### 18.5 复审返修：冻结发送目标、启动失败与关闭撤销（2026-11-23）
+
+三项复审阻塞的根因、修复位置与证据。用户结果与不变量见 [契约 §10.2/§10.4](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md#10-助手剪辑模式与受控任务编排2026-11-23-交付)。
+
+- **根因一：审阅只冻结了工程与素材，没有冻结发送目的地。** 面板在发送时重新读取当前 provider 配置来构建请求，所以“打开审阅 → 在 AI 设置里换 endpoint/模型 → 返回 → Start”会把已确认的素材与文本发到新目标。
+  - 修复：`AiEditTask` 新增必填 `service`（`AiEditServiceTarget`：provider kind、已验证 endpoint、文本模型、图像模型，由 `service_target_from_config` 以与保存相同的规范化产生，不含任何密钥）；`AiEditTaskOwner.require_service`/`abandon_target_changed` 在确认、阶段推进（抽帧完成后的分析发送、生成发送）与 Retry 边界复核，不符即 `TARGET_CHANGED` 并拒绝继续；`update_review` 也只接受与冻结目标一致的抽帧计划。
+  - 面板：`_ensure_task_service` 在 `_confirm_edit_task`、`_begin_task_frames`、`_on_samples_posted`（分析发送前）、`_send_task_generation`、`_retry_edit_task` 调用；抽帧计划改为用冻结目标的 endpoint/图像模型构建，因此披露与发送必然一致。
+  - 披露：审阅新增“文本请求发往 … model …”，启用抽帧时另加“图像请求发往 … image model …”，因此仅按元数据的任务也写明实际文本接收服务商；图像路径仍复用既有 `_plan_text` 完整披露。
+- **根因二：`_send_task_generation` 的启动失败分支引用了已删除的局部 `owner`。** provider 创建失败时 `AiConversationOwner.send` 抛出 `AiConversationError`，异常处理分支抛 `NameError`，任务停在 `GENERATING`。
+  - 修复：分支改为 typed `generation_failed(..., retryable=True)` + 本地化文案进入任务失败面，Project 零副作用；同一类问题（抽帧完成后的分析请求无法启动）也改为 `FAILED(FRAMES)`，不再让任务停在 `ANALYZING`。
+- **根因三：`hide_assistant` 只隐藏窗口。** 用户点 header ✕ 或关闭浮窗后，任务继续推进并在隐藏状态下生成候选。
+  - 修复：`hide_assistant`（唯一用户关闭边界）先调用面板 `revoke_task_on_close()`：仅当阶段为 `REVIEW`/`ANALYZING`/`GENERATING` 时撤销（取消请求与抽帧、清空请求身份、转 `CANCELLED`）；`hide_for_page`（标签暂时隐藏）与 `_move_panel`（浮窗↔侧边栏）不触发，已完成的候选与失败面保持原状。
+
+**聚焦验证**：`tests/app/test_ai_edit_task.py`（26 项，新增服务目标规范化、变更即停、model/图像模型/provider 变更、不可读目标、跨目标计划拒绝）；`tests/ui/test_qt_workspace_assistant_edit_task_semantic.py`（19 项，新增“审阅后改 endpoint 即停且零发送 + 新目标需重新审阅”“另一标签改共享配置即停”“Retry 前改配置即停”“provider 无法启动进入 typed 失败且 Retry 可恢复”“header ✕ 与浮窗关闭撤销运行中任务（生成中/抽帧中）”“浮窗↔侧边栏与隐藏标签不误取消”）。原始复现脚本在修复后三项全部失败于“候选不再出现 / 不再有 NameError”，即缺陷不再复现；正式回归为上述测试。

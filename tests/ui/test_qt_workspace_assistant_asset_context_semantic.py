@@ -401,10 +401,12 @@ def test_default_scope_keeps_plain_chat_unchanged(
             "Selected assets (1)",
             "All project assets (3)",
         )
-        assert driver.assistant_asset_summary_text() == (
-            "No assets are attached. Only your message is sent.\n"
-            f"Sent to {_ENDPOINT}."
+        summary = driver.assistant_asset_summary_text()
+        assert summary.startswith(
+            "No assets are attached: Send sends only your message.\n"
         )
+        assert "Suggest edits" in summary
+        assert f"Sent to {_ENDPOINT}." in summary
 
         providers.use_script(FakeChatScript(deltas=("Plain", " advice.")))
         _send(driver, "Suggest a tighter opening.")
@@ -458,7 +460,8 @@ def test_selection_scope_sends_only_the_authorized_asset(
         assert "Unknown technical values stay unknown." in summary
         assert f"Sent to {_ENDPOINT}." in summary
         assert (
-            "No media files, thumbnails, audio or video are uploaded."
+            "No media files, thumbnails, audio or video are uploaded by Send, "
+            "Rough cut or Suggest edits."
         ) in summary
 
         before = _snapshot_baseline(window, source, layout)
@@ -748,10 +751,12 @@ def test_withdrawing_the_scope_never_resends_old_metadata(
         )
 
         driver.select_assistant_asset_scope("none")
-        assert driver.assistant_asset_summary_text() == (
-            "No assets are attached. Only your message is sent.\n"
-            f"Sent to {_ENDPOINT}."
+        summary = driver.assistant_asset_summary_text()
+        assert summary.startswith(
+            "No assets are attached: Send sends only your message.\n"
         )
+        assert "Suggest edits" in summary
+        assert f"Sent to {_ENDPOINT}." in summary
         providers.use_script(FakeChatScript(deltas=("Plain answer.",)))
         _send(driver, "No assets now.")
         driver.wait_for(
@@ -1004,20 +1009,22 @@ def test_context_copy_is_translated(
                 "所选素材（1）",
                 "工程内全部素材（3）",
             )
-            assert driver.assistant_asset_summary_text() == (
-                "未附带素材，仅发送你的消息。\n"
-                "发送至 https://api.example.com/v1。"
+            withdrawn_summary = driver.assistant_asset_summary_text()
+            assert withdrawn_summary.startswith(
+                "未附带素材：Send 只发送你的消息。\n"
             )
+            assert "发送至 https://api.example.com/v1。" in withdrawn_summary
         else:
             assert labels == (
                 "No assets",
                 "Selected assets (1)",
                 "All project assets (3)",
             )
-            assert driver.assistant_asset_summary_text() == (
-                "No assets are attached. Only your message is sent.\n"
-                f"Sent to {_ENDPOINT}."
+            english_summary = driver.assistant_asset_summary_text()
+            assert english_summary.startswith(
+                "No assets are attached: Send sends only your message.\n"
             )
+            assert f"Sent to {_ENDPOINT}." in english_summary
 
         _select_assets(driver, ("asset-alpha",))
         driver.select_assistant_asset_scope("selection")
@@ -1025,13 +1032,16 @@ def test_context_copy_is_translated(
         if locale == "zh_CN":
             assert "附带素材：1（素材面板选择）。" in summary
             assert "发送至 https://api.example.com/v1。" in summary
-            assert "不会上传媒体文件、缩略图、音频或视频。" in summary
+            assert (
+                "Send、粗剪和建议剪辑都不会上传媒体文件、缩略图、音频或视频。"
+                in summary
+            )
         else:
             assert "Assets attached: 1 (Media Panel selection)." in summary
             assert "Sent to https://api.example.com/v1." in summary
             assert (
-                "No media files, thumbnails, audio or video are uploaded."
-                in summary
+                "No media files, thumbnails, audio or video are uploaded by "
+                "Send, Rough cut or Suggest edits." in summary
             )
     finally:
         _dispose_window(window, application)
@@ -1155,7 +1165,7 @@ def test_retry_summary_explains_the_frozen_scope_after_withdrawing_it(
         # must never relabel the frozen Retry request as message-only.
         driver.select_assistant_asset_scope("none")
         summary = driver.assistant_asset_summary_text()
-        assert "No assets are attached. Only your message is sent." in summary
+        assert "No assets are attached: Send sends only your message." in summary
         assert (
             "Retry resends the previous request; attached assets: 2 "
             "(Media Panel selection)." in summary
@@ -1341,14 +1351,12 @@ def test_small_window_keeps_the_whole_authorization_reachable(
         assert bottom > 0
         assert bottom <= viewport.height() + 2
 
-        # The scope control is reachable at the top of the same scroll area.
-        bar = scroll.verticalScrollBar()
-        bar.setValue(0)
-        driver.process_events()
+        # Scope stays beside the input, outside the scrollable disclosure.
         combo_bottom = panel.asset_scope.mapTo(
-            viewport, QPoint(0, panel.asset_scope.height())
+            panel, QPoint(0, panel.asset_scope.height())
         ).y()
-        assert 0 <= combo_bottom <= viewport.height() + 2
+        assert panel.asset_scope.isVisible()
+        assert 0 <= combo_bottom <= panel.height()
 
         # Draft, actions and the reply entry stay reachable at every size.
         assert panel.draft.isVisible() and panel.draft.height() > 0
@@ -1397,7 +1405,7 @@ def test_new_send_and_stop_remove_the_retry_explanation(
         summary = driver.assistant_asset_summary_text()
         assert "Retry resends" not in summary
         assert "Retry sends to" not in summary
-        assert "No assets are attached." in summary
+        assert "No assets are attached: Send sends only your message." in summary
 
         # Stop also ends the retry authorization: no stale explanation remains.
         providers.use_script(

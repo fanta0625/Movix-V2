@@ -759,7 +759,10 @@ def test_floating_window_paints_one_rounded_border(
             ):
                 assert image.pixelColor(x, y).name().upper() == divider
             assert image.pixelColor(1, height // 2).name().upper() == panel
-            assert image.pixelColor(width // 2, 12).name().upper() == panel
+            # The header background itself carries no second outline. The mode
+            # switch occupies the header row, so the sample point is the first
+            # inner pixel of the header band, left of every header control.
+            assert image.pixelColor(width // 4, 1).name().upper() == panel
             # The retired rectangular body outline is gone.
             assert image.pixelColor(1, height // 3).name().upper() == panel
 
@@ -770,6 +773,7 @@ def test_floating_window_paints_one_rounded_border(
                 app.processEvents()
                 frame = assistant_window.rect().adjusted(1, 1, -1, -1)
                 for widget in (
+                    layout.assistant_panel().mode_select,
                     layout.assistant_panel().mode_button,
                     layout.assistant_panel().collapse_button,
                     layout.assistant_panel().draft,
@@ -951,7 +955,10 @@ def test_embedded_width_is_draggable_and_keeps_editing_minimums(
             "movix-assistant-mode-toggle"
         ).isVisible()
         assert driver.assistant_button("movix-assistant-collapse").isVisible()
-        assert driver.assistant_panel().draft.isVisible()
+        # The Chat/Edit mode switch is a header entry too: it must stay
+        # reachable at the accepted embedded minimum width.
+        assert layout.assistant_panel().mode_select.isVisible()
+        assert layout.assistant_panel().draft.isVisible()
 
         sizes = layout._layout_sizes()
         assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH

@@ -35,6 +35,7 @@ from typing import Callable
 from ._ai_asset_context import AiAssetContextSnapshot
 from ._ai_assistant_identity import compose_assistant_system_prompt
 from ._ai_candidate_plan import AiCandidateContext
+from ._ai_incremental_candidate import AiIncrementalContext
 from ._ai_provider import (
     AiChatMessage,
     AiChatProvider,
@@ -60,7 +61,10 @@ __all__ = ()
 #: frames and the image model of this request. Only that context can put images
 #: on the wire; an ordinary message never becomes an image upload.
 AiRequestContext = (
-    AiAssetContextSnapshot | AiCandidateContext | AiVisualContext
+    AiAssetContextSnapshot
+    | AiCandidateContext
+    | AiIncrementalContext
+    | AiVisualContext
 )
 
 
@@ -373,11 +377,17 @@ class AiConversationOwner:
         content = text.strip() if isinstance(text, str) else ""
         if asset_context is not None and not isinstance(
             asset_context,
-            (AiAssetContextSnapshot, AiCandidateContext, AiVisualContext),
+            (
+                AiAssetContextSnapshot,
+                AiCandidateContext,
+                AiIncrementalContext,
+                AiVisualContext,
+            ),
         ):
             raise TypeError(
                 "asset_context must be an AiAssetContextSnapshot, "
-                "AiCandidateContext, AiVisualContext or None"
+                "AiCandidateContext, AiIncrementalContext, AiVisualContext "
+                "or None"
             )
         with self._lock:
             if self._closed:

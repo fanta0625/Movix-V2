@@ -1522,7 +1522,7 @@ def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
     # Two more public names: the ordered Preview layer identity rules that the
     # Qt Program monitor consumes instead of keeping its own copy.
-    assert len(app.__all__) == len(set(app.__all__)) == 471
+    assert len(app.__all__) == len(set(app.__all__)) == 472
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)

@@ -317,12 +317,27 @@ assistant owner、第二个 Theme、translator、通用 Dock 系统或 AI 状态
 | 窄窗口回退 | 嵌入需要同时容纳助手 `240` 与 Media `196`/Program `480`/Dock `360` 的 Accepted minimum（另加两个 column handle 与 Dock handle；Dock 折叠时为 `0`）。点击侧边栏时先按同一预算尝试扩大 Workspace 顶层窗口；有可用屏幕空间就自动扩宽并嵌入，不挤压主编辑控件。系统屏幕或最大化状态无法扩展时，同一面板保持浮窗且不弹出阻塞提示；空间恢复后再嵌入。`assistant_presented()` 报告真实呈现，`requested` 状态不得当作结果展示。 |
 | 生命周期 | 每个工程标签拥有自己的助手面板、浮窗与其入口（`page` 的子控件/子窗口）。切换标签只隐藏非当前标签的浮窗与入口，不显示其他标签内容；关闭标签随 `page` 销毁浮窗，不留孤立窗口或回调。 |
 
-助手没有 runtime：它只有会话内的草稿和三个写作建议（只填入草稿），发送按钮保持 disabled
-并说明 AI 尚未接入；不出现 provider、网络、模型、工具执行、自动剪辑、历史、技能、模式或
-附件入口，不调用 AI，也不写 Project/history/dirty/revision/recovery/Export。呈现模式、
-嵌入宽度与草稿都只存在于当前会话，不新增持久化 schema。所有新增静态文案沿用唯一 Qt
-i18n 路径（`i18n/movix_zh_CN.ts` 与重建的 `.qm`），图标沿用 `_workspace_icons.py`，颜色与
-focus/disabled 状态只消费既有 semantic token。自动证据见
+助手内容按“阅读区 + 固定输入区”组织：聊天、分析、候选审阅与展开的数据说明位于
+可滚动阅读区；输入区保留素材范围、草稿、简短发送摘要和 Send/Stop/Retry。分析画面、
+粗剪、建议剪辑复用既有三个显式入口，宽浮窗横排，窄侧边栏分行；数据与授权按钮在窄栏
+另行放置，不抬高侧边栏的 Accepted minimum。完整字段、endpoint、Retry 冻结范围等说明
+通过“数据与授权”展开，仍可在发送前完整阅读；此展开操作本身不授权或发送数据。
+有对话消息后收起开场引导与写作建议，阅读空间优先用于回复与审阅。
+
+剪辑模式（2026-11-23）在 header 增加唯一 `movix-assistant-mode`（Chat/Edit），因此
+不占用输入区高度：`360×420` 浮窗的阅读区仍保持原有下限，审阅与阶段文本在阅读区内
+滚动、草稿与 Send 常驻。Edit 模式下 Send 变为“发起剪辑”，先打开同一阅读区内的
+任务审阅（目标、授权、要求、实际发送文本、图像披露或“仅按元数据”说明），确认后
+由 `movix.app._ai_edit_task` 的阶段线上报抽帧分析、生成候选、候选就绪、已应用、
+失败、取消与 stale；候选的 Preview/Apply 仍属于既有候选面。旧分析画面/粗剪/建议剪辑
+入口在剪辑任务拥有本标签候选期间禁用，避免与任务竞争同一候选。
+
+AI 会话、授权素材上下文、视觉分析与候选执行边界分别由既有 app owner/领域 Contract
+拥有，呈现层不新增执行或持久化 owner；草稿、呈现模式与嵌入宽度保持会话内状态。
+当前能力以 [PROJECT_CONTEXT](../PROJECT_CONTEXT.md) 的 AI 条目及
+[候选 Contract](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md) 为准。
+静态文案沿用唯一 Qt i18n 路径，样式只消费既有 semantic token；布局回归见
+`tests/ui/test_qt_workspace_assistant_composer_semantic.py`，呈现与生命周期回归见
 `tests/ui/test_qt_workspace_assistant_semantic.py`。
 
 ### 4.3.1 内置任务布局（2026-11-01）
