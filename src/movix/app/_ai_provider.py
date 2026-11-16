@@ -58,7 +58,7 @@ _MAX_ENDPOINT_LENGTH = 2_048
 _MAX_ERROR_DETAIL_LENGTH = 400
 _ENVIRONMENT_SETTINGS_ROOT = "MOVIX_AI_SETTINGS_DIR"
 _SETTINGS_FILE_NAME = "provider.json"
-_SETTINGS_SCHEMA_VERSION = 1
+_SETTINGS_SCHEMA_VERSION = 2
 _COMPLETIONS_PATH = "/chat/completions"
 _REDACTED = "[redacted]"
 _URL_PATTERN = re.compile(r"^https?://[^\s/]+", re.IGNORECASE)
@@ -95,18 +95,92 @@ class AiChatRole(str, Enum):
     ASSISTANT = "assistant"
 
 
+#: Image types the boundary may carry. The set is the documented input set of
+#: the one verified vision path; it is not a guess about a model.
+_IMAGE_MEDIA_TYPES = frozenset(
+    {"image/png", "image/jpeg", "image/webp", "image/gif"}
+)
+#: ``low`` asks the provider to reason about a downscaled copy, which matches
+#: the bounded representative frames Movix sends. ``high``/``original``/
+#: ``auto`` are accepted so a caller can be explicit about a larger payload.
+_IMAGE_DETAIL_LEVELS = frozenset({"low", "high", "original", "auto"})
+_MAX_IMAGE_LABEL_LENGTH = 200
+_MAX_IMAGE_BASE64_LENGTH = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class AiImageContent:
+    """One image the provider boundary may carry next to text.
+
+    Provider-neutral: no protocol JSON, header or URL shape lives here. The
+    adapter owns how an image is encoded on the wire, so a caller never turns
+    base64 into ordinary chat text.
+
+    ``label`` is application-authored text (asset/stream identity and the exact
+    source time of the frame). It is sent as its own text block immediately
+    before the image so the model can attribute it, and it is never model text.
+    """
+
+    label: str
+    media_type: str
+    data_base64: str
+    detail: str = "low"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise ValueError("label must be non-empty text")
+        if len(self.label) > _MAX_IMAGE_LABEL_LENGTH:
+            raise ValueError("label is too long")
+        if self.media_type not in _IMAGE_MEDIA_TYPES:
+            raise ValueError("media_type must be a supported image type")
+        if not isinstance(self.data_base64, str) or not self.data_base64:
+            raise ValueError("data_base64 must be non-empty text")
+        if len(self.data_base64) > _MAX_IMAGE_BASE64_LENGTH:
+            raise ValueError("data_base64 is too long")
+        if self.detail not in _IMAGE_DETAIL_LEVELS:
+            raise ValueError("detail must be a known detail level")
+
+    @property
+    def byte_length(self) -> int:
+        """Exact decoded byte length of the encoded image payload."""
+
+        padding = 2 if self.data_base64.endswith("==") else (
+            1 if self.data_base64.endswith("=") else 0
+        )
+        return (len(self.data_base64) * 3) // 4 - padding
+
+
 @dataclass(frozen=True, slots=True)
 class AiChatMessage:
-    """One provider-neutral chat turn."""
+    """One provider-neutral chat turn.
+
+    An empty ``content`` is allowed only when the turn carries ``images``: the
+    label of each image then supplies the text that attributes it.
+    """
 
     role: AiChatRole
-    content: str
+    content: str = ""
+    images: tuple[AiImageContent, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.role, AiChatRole):
             raise TypeError("role must be an AiChatRole")
         if not isinstance(self.content, str):
             raise TypeError("content must be text")
+        if not isinstance(self.images, tuple) or any(
+            not isinstance(image, AiImageContent) for image in self.images
+        ):
+            raise TypeError("images must be a tuple of AiImageContent")
+        if not self.content and not self.images:
+            raise ValueError("a message needs text or images")
+        if self.images and self.role is AiChatRole.ASSISTANT:
+            # The verified path accepts images in user/system turns only; an
+            # assistant turn carrying an image could never be sent.
+            raise ValueError("an assistant turn cannot carry images")
+
+    @property
+    def has_images(self) -> bool:
+        return bool(self.images)
 
 
 class AiProviderConfigErrorCode(str, Enum):
@@ -116,6 +190,7 @@ class AiProviderConfigErrorCode(str, Enum):
     UNSUPPORTED_AUTH_MODE = "ai_auth_mode_unsupported"
     INVALID_ENDPOINT = "ai_endpoint_invalid"
     INVALID_MODEL = "ai_model_invalid"
+    INVALID_VISION_MODEL = "ai_vision_model_invalid"
 
 
 class AiProviderConfigError(Exception):
@@ -153,6 +228,7 @@ class AiFailureCode(str, Enum):
     PROVIDER = "ai_provider_error"
     REDIRECT = "ai_redirect_refused"
     UNSUPPORTED = "ai_provider_unsupported"
+    VISION_NOT_CONFIGURED = "ai_vision_model_not_configured"
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +322,10 @@ class AiChatRequest:
     messages: tuple[AiChatMessage, ...]
     timeout_seconds: float = _DEFAULT_REQUEST_TIMEOUT_SECONDS
     conversation_id: str = ""
+    # An empty model means "the configured chat model". A request that carries
+    # images must name the separately configured image model instead: Movix
+    # never silently swaps a provider, endpoint or model for a vision request.
+    model: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.request_id, str) or not self.request_id:
@@ -255,6 +335,14 @@ class AiChatRequest:
         for message in self.messages:
             if not isinstance(message, AiChatMessage):
                 raise TypeError("messages must contain AiChatMessage values")
+        if not isinstance(self.model, str):
+            raise TypeError("model must be text")
+        if any(message.has_images for message in self.messages) and (
+            not self.model.strip()
+        ):
+            raise ValueError(
+                "a request carrying images must name the configured image model"
+            )
 
 
 class AiChatProvider(Protocol):
@@ -286,6 +374,11 @@ class AiProviderConfig:
     auth_mode: AiAuthMode = AiAuthMode.API_KEY
     model: str = ""
     endpoint: str = ""
+    # The model that answers an image request. Empty means "no image input
+    # configured": image requests are refused instead of falling back to the
+    # chat model, because an OpenAI-compatible endpoint is not evidence that a
+    # given model accepts images.
+    vision_model: str = ""
 
     def validated(self) -> AiProviderConfig:
         """Return a normalized copy or raise ``AiProviderConfigError``."""
@@ -320,11 +413,21 @@ class AiProviderConfig:
                 AiProviderConfigErrorCode.INVALID_ENDPOINT,
                 "A http or https endpoint is required.",
             )
+        vision_model = self.vision_model.strip()
+        if vision_model and (
+            len(vision_model) > _MAX_MODEL_LENGTH
+            or any(character.isspace() for character in vision_model)
+        ):
+            raise AiProviderConfigError(
+                AiProviderConfigErrorCode.INVALID_VISION_MODEL,
+                "The image model name is invalid.",
+            )
         return AiProviderConfig(
             provider=self.provider,
             auth_mode=self.auth_mode,
             model=model,
             endpoint=endpoint,
+            vision_model=vision_model,
         )
 
     def is_complete(self) -> bool:
@@ -422,6 +525,7 @@ def provider_config_payload(config: AiProviderConfig) -> dict[str, object]:
         "model": validated.model,
         "provider": validated.provider.value,
         "version": _SETTINGS_SCHEMA_VERSION,
+        "vision_model": validated.vision_model,
     }
 
 
@@ -441,6 +545,7 @@ def parse_provider_config(payload: object) -> AiProviderConfig | None:
         "model",
         "provider",
         "version",
+        "vision_model",
     }:
         return None
     version = payload.get("version")
@@ -450,7 +555,12 @@ def parse_provider_config(payload: object) -> AiProviderConfig | None:
     auth_mode = payload.get("auth_mode")
     model = payload.get("model")
     endpoint = payload.get("endpoint")
-    if not isinstance(model, str) or not isinstance(endpoint, str):
+    vision_model = payload.get("vision_model")
+    if (
+        not isinstance(model, str)
+        or not isinstance(endpoint, str)
+        or not isinstance(vision_model, str)
+    ):
         return None
     try:
         kind = AiProviderKind(provider)
@@ -462,6 +572,7 @@ def parse_provider_config(payload: object) -> AiProviderConfig | None:
         auth_mode=mode,
         model=model,
         endpoint=endpoint,
+        vision_model=vision_model,
     )
 
 
@@ -710,6 +821,37 @@ class UrllibHttpTransport:
         return _UrllibResponse(response)
 
 
+def _wire_message(message: AiChatMessage) -> dict[str, object]:
+    """Encode one neutral turn, including image content parts.
+
+    A text-only turn stays a plain string, which is what every provider accepts
+    for the existing paths. A turn with images becomes the documented content
+    block array: the turn text (when present), then for each image its
+    application-authored label followed by the image itself as a ``data:`` URL
+    content part. Base64 pixels therefore never travel as ordinary chat text.
+    """
+
+    if not message.images:
+        return {"content": message.content, "role": message.role.value}
+    blocks: list[dict[str, object]] = []
+    if message.content:
+        blocks.append({"text": message.content, "type": "text"})
+    for image in message.images:
+        blocks.append({"text": image.label, "type": "text"})
+        blocks.append(
+            {
+                "image_url": {
+                    "detail": image.detail,
+                    "url": (
+                        f"data:{image.media_type};base64,{image.data_base64}"
+                    ),
+                },
+                "type": "image_url",
+            }
+        )
+    return {"content": blocks, "role": message.role.value}
+
+
 def chat_completions_url(endpoint: str) -> str:
     """Return the completions URL for one configured endpoint base."""
 
@@ -825,10 +967,9 @@ class ApiKeyChatProvider:
             return
         body = {
             "messages": [
-                {"content": message.content, "role": message.role.value}
-                for message in request.messages
+                _wire_message(message) for message in request.messages
             ],
-            "model": self._config.model,
+            "model": request.model.strip() or self._config.model,
             "stream": True,
         }
         outbound = AiHttpRequest(
@@ -1209,6 +1350,12 @@ class AiProviderStatus:
     has_api_key: bool
     ready: bool
     problem: AiFailureCode | None = None
+    # ``vision_ready`` is the single signal an image request may rely on: the
+    # provider is usable AND a separate image model was chosen. Pressing
+    # Analyze with only the chat model configured must explain that choice
+    # instead of sending images to a model that may not accept them.
+    vision_ready: bool = False
+    vision_problem: AiFailureCode | None = None
 
 
 class AiProviderGateway:
@@ -1313,7 +1460,17 @@ class AiProviderGateway:
                 ready=False,
                 problem=_api_key_failure(error).code,
             )
-        return AiProviderStatus(config, has_api_key=True, ready=True)
+        return AiProviderStatus(
+            config,
+            has_api_key=True,
+            ready=True,
+            vision_ready=bool(config.vision_model),
+            vision_problem=(
+                None
+                if config.vision_model
+                else AiFailureCode.VISION_NOT_CONFIGURED
+            ),
+        )
 
     def save_config(self, config: AiProviderConfig) -> AiProviderStatus:
         """Persist only the non-secret configuration document."""

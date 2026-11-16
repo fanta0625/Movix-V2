@@ -42,18 +42,26 @@ from ._ai_provider import (
     AiChatRole,
     AiFailure,
     AiFailureCode,
+    AiImageContent,
     AiStreamEvent,
     AiStreamEventKind,
     AiUsage,
 )
+from ._ai_visual_analysis import AiVisualContext
 
 __all__ = ()
 
 
-#: The two frozen request contexts one conversation may carry. Both are opaque
-#: values with a ``prompt`` and an ``epoch``; the runtime never reads the
+#: The frozen request contexts one conversation may carry. Each is an opaque
+#: value with a ``prompt`` and an ``epoch``; the runtime never reads the
 #: Workspace, so a request's authorized context cannot widen while it runs.
-AiRequestContext = AiAssetContextSnapshot | AiCandidateContext
+#:
+#: An authorized visual context additionally carries the encoded representative
+#: frames and the image model of this request. Only that context can put images
+#: on the wire; an ordinary message never becomes an image upload.
+AiRequestContext = (
+    AiAssetContextSnapshot | AiCandidateContext | AiVisualContext
+)
 
 
 _MAX_HISTORY_MESSAGES = 40
@@ -207,6 +215,46 @@ def _start_worker(run: Callable[[], None]) -> None:
     thread.start()
 
 
+def _visual_payload(
+    asset_context: AiRequestContext | None,
+) -> tuple[tuple[AiImageContent, ...], str]:
+    """The images and image model of one request, or nothing.
+
+    Only an authorized visual context can put pixels on the wire, and it always
+    names the separate image model: the runtime never falls back to the chat
+    model for a request that carries images.
+    """
+
+    if isinstance(asset_context, AiVisualContext):
+        return (asset_context.images, asset_context.model)
+    return ((), "")
+
+
+def _with_images(
+    messages: tuple[AiChatMessage, ...],
+    images: tuple[AiImageContent, ...],
+) -> tuple[AiChatMessage, ...]:
+    """Attach the authorized frames to the request's own user turn.
+
+    The images belong to the message the user just authorized; earlier history
+    turns stay text, so a second request in the same epoch cannot silently
+    re-send frames through conversation history.
+    """
+
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message.role is not AiChatRole.USER:
+            continue
+        return messages[:index] + (
+            AiChatMessage(
+                AiChatRole.USER,
+                message.content,
+                images=images,
+            ),
+        ) + messages[index + 1:]
+    return messages
+
+
 class AiConversationOwner:
     """The one AI conversation session of a Workspace tab."""
 
@@ -324,11 +372,12 @@ class AiConversationOwner:
 
         content = text.strip() if isinstance(text, str) else ""
         if asset_context is not None and not isinstance(
-            asset_context, (AiAssetContextSnapshot, AiCandidateContext)
+            asset_context,
+            (AiAssetContextSnapshot, AiCandidateContext, AiVisualContext),
         ):
             raise TypeError(
                 "asset_context must be an AiAssetContextSnapshot, "
-                "AiCandidateContext or None"
+                "AiCandidateContext, AiVisualContext or None"
             )
         with self._lock:
             if self._closed:
@@ -501,6 +550,9 @@ class AiConversationOwner:
             )
             self._entries.append(assistant_entry)
         messages = self._history(epoch)
+        images, model = _visual_payload(asset_context)
+        if images:
+            messages = _with_images(messages, images)
         # Every request starts with the fixed Movix assistant identity, so plain
         # chat also knows what this assistant is and can do. An authorized
         # context keeps its structured data in that same system turn, after the
@@ -519,6 +571,7 @@ class AiConversationOwner:
             messages=messages,
             timeout_seconds=self._timeout_seconds,
             conversation_id=self._conversation_id,
+            model=model,
         )
         record = _Request(
             request,

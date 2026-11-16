@@ -596,3 +596,59 @@ Assistant 面板（movix.ui.qt，每标签）
 - `tests/app/test_ai_conversation_identity.py`（17 项，捕获真实 provider 请求）：普通聊天含身份/能力/限制且用户文本不变；多轮只保留一个身份 turn；素材聊天为“身份 + 冻结上下文”逐字组合且 JSON 原样到达；撤销范围后只剩身份、旧素材与旧回复不再随历史重发；普通与素材 Retry 都重发同一身份并复用冻结上下文；组合函数边界；身份不改变授权 epoch。
 - 相邻回归就地更新并保持通过：`tests/app/test_ai_conversation.py`（重试/历史 turn 序列）、`tests/app/test_ai_conversation_asset_context.py`、`tests/app/test_ai_conversation_candidate_context.py`（身份在前、闭合粗剪格式仍原样在后）、`tests/ui/test_qt_workspace_assistant_asset_context_semantic.py`（真实 Workspace 普通 Send/撤销范围/超限收窄/消息型 Retry 的 system turn 均为身份说明）、`tests/ui/test_qt_workspace_assistant_candidate_semantic.py`、`tests/ui/test_qt_workspace_assistant_ai_semantic.py`。
 - 未覆盖（仍 `DEFERRED`）：Fake Provider 只证明请求内容与接线，**不证明真实模型必然遵循说明**；真实 provider 的内容质量（“你能做什么”“你看过我的素材了吗”“直接帮我导出”“我该怎么生成并应用粗剪？”）仍需人工对话检查。真实账号/网络与正式物理窗口/DPI/焦点/输入法同样 `DEFERRED`。
+
+## 15. P1 已实现：授权代表帧分析（2026-11-20 交付）
+
+本节记录本轮把“代表帧辅助素材理解”接成真实用户闭环时锁定的边界、生产接线与证据。稳定格式、授权、预算、本地校验与失效语义由 [AI 授权代表帧分析契约](../ai/AI_VISUAL_ASSET_ANALYSIS_V0_1.md) 拥有；用户可观察行为由 [AI Editing Requirements](../product/AI_EDITING_REQUIREMENTS_V0_1.md) §12.8 拥有。本文只说明选择、代价与真实接线。
+
+### 15.1 本轮解决的具体未决项
+
+| 未决项 | 本轮选择 | 理由与代价 |
+| --- | --- | --- |
+| 图像发送的授权位置 | 新增独立“分析画面”入口 → 预发送审阅 → “确认并分析”；选择素材、选择范围、生成 Rough cut 都不构成图像授权 | `OPEN-002` 要求分类别、分范围显式授权；沿用“选择即授权”的元数据口径会把静帧上传伪装成聊天。代价是每次分析多一次确认动作 |
+| 图像能力如何被声明 | 同一 `AiProviderConfig` 新增 `vision_model`（`provider.json` schema v2），留空即关闭；`AiProviderStatus.vision_ready` 是唯一可用信号 | 不按模型名猜能力、不新增平行凭据/配置 owner、不为图像请求偷偷换模型。代价是用户必须为视觉路径选择一个模型；旧开发期 `provider.json`（v1）按 ADR-0006 直接拒绝并要求重新保存 |
+| 首个完整视觉服务路径 | DeepSeek `deepseek-flash`，OpenAI-compatible `image_url` + base64 `data:` URL + `detail=low`；官方 Vision 指南与 Chat Completions 文档 2026-11-16 核验 | 官方文档明确该模型接受图像、`deepseek-v4-pro` 不接受；协议形状可测（adapter 内联块数组），无需新增 SDK |
+| 抽帧 owner 与代理 | 复用 `movix.media.RepresentativeThumbnailOwner` 与共享 `VideoSampleDecoder`；首版从原素材解码，不复用 runtime proxy | 不写第二解码器/转码管线，精确时间、显示变换、修订复核都由既有实现拥有。代价是缺少“代理帧号→原素材时间”的映射风险，因此首版不复用代理 |
+| 分析结果 owner 与持久化 | 私有 `movix.app._ai_visual_analysis` + 每标签 `AiVisualAnalysisOwner`，session-only，不进入 Project/history/dirty/revision/Recovery/Export | 与候选同构；分析是派生可重建状态，只保留当前会话。代价是重开工程需要重新分析 |
+| 证据身份 | 帧 id 与 `source_seconds` 全部由应用铸造；模型只按 id 引用帧，时间从实际解码结果取，模型无法新增或改写证据时间 | 模型自报时间/身份不可信，稀疏静帧也不能证明精确切点；本地表是唯一证据来源 |
+| Rough cut 是否扩展候选格式 | **不扩展** `movix.ai.rough-cut.v1`；分析作为只读 JSON 段进入生成上下文，候选审阅的逐段依据由应用本地派生（`inside_range`） | 避免让模型声明“我用了哪张图”这种不可验证字段，也避免双格式；代价是审阅依据由本地交集规则决定，而不是模型自述 |
+| 抽样与预算口径 | 素材 ≤4、每素材 1–4 帧（首/等距内部/尾）、448×448 框、PNG、单帧 ≤512 KiB、整请求 ≤4 MiB、清单 ≤32,000 字符，全部按实际发送载荷计量 | 超限在发送前拒绝并要求缩小范围，不静默截断；不承诺 token 节省比例 |
+
+### 15.2 分层与接线
+
+```text
+Assistant 面板（movix.ui.qt）
+  → “分析画面”：build_visual_sampling_plan（冻结授权/抽样/模型，零解码）
+  → 预发送审阅（素材/帧数/抽样时间/尺寸/字段/服务商/模型/上传披露）
+  → “确认并分析”
+  → AiVisualFrameSampler → movix.media.RepresentativeThumbnailOwner（真实解码）
+  → encode_rgb_png + base64（工作线程）→ 预算复核
+  → build_visual_context（实际解码时间清单 + 图像 + epoch）
+  → 同一 AiConversationOwner（同一取消/迟到/Retry 语义，图像只挂本次 user turn）
+  → ApiKeyChatProvider._wire_message（image_url 内容块，模型 = vision_model）
+  → parse_visual_analysis（严格闭合 + 本地证据/区间校验）
+  → AiVisualAnalysisOwner（每标签一份，媒体失效即 stale）
+  → 显式 Rough cut：build_candidate_request_context(analysis=…)
+  → 既有候选解析/校验/隔离预览/单事务 Apply/Undo/Redo（未改动）
+```
+
+- 视觉分析模块不 import Qt、不读 Workspace；面板不 mint 任何身份。
+- 面板的两项 composition 绑定由 composition root 提供：`bind_assistant_frame_observer(self._workspace.media_thumbnail_owner)` 与 `refresh_assistant_analysis(project)`（与候选 freshness 同一提交点）。
+- `AiConversationOwner` 的请求上下文联合类型新增 `AiVisualContext`；运行时从该上下文取图像与模型，其余请求（普通聊天、元数据、Rough cut）保持字符串 turn 与配置默认模型。
+
+### 15.3 用户表面
+
+- 页脚新增独立一行“分析画面”（`movix-assistant-analyze-frames`），不参与助理最小宽度；body 新增审阅/结果面（`movix-assistant-analysis*`）：标题、预发送清单、结果/失败文本，按钮为“确认并分析 / 取消 / 重新分析 / 重试分析”。
+- 预发送清单逐项给出素材数、帧数、每素材帧数与抽样时间、448 像素图像框、发送的文本字段、服务商与图像模型、“本请求会上传低分辨率画面”以及“删除本地副本无法撤回已发送内容”。
+- 结果面按素材给出描述、标签、逐帧 `frame_id` + 精确源秒 + 角色 + 可见内容、建议区间与理由、覆盖限制/不确定项/不支持项，并提示“仅有稀疏静帧”。
+- 元数据摘要保留原有“不上传媒体”句，并新增一句说明该说明仅适用于 Send、分析画面是另行确认的上传低分辨率静帧的请求。
+- 候选审阅在用分析生成时新增“依据：N 张已授权代表帧”“逐段区间内依据 / 该区间无采样帧”，并替换“仅依据元数据生成”的措辞。
+- 设置页新增“图像模型”选择与其说明；`ai_vision_model_invalid` 有独立文案。新增文案全部经唯一 Qt i18n 路径（新增 70 条 catalogue 条目并 `lrelease` 重建 `.qm`，2626 条 0 unfinished）。
+
+### 15.4 交付证据与剩余边界
+
+- `tests/app/test_ai_visual_analysis.py`（32 项）：抽样网格与精确时间/尾帧余量/帧 id、视觉模型必填、空范围、不可分析素材进入 `excluded`、素材数上限、选择范围、PNG 编码往返与尺寸拒绝、sampler 全帧/部分失败/超预算/取消（取消不产生结果）、清单与图像一致且 base64 不入文本、epoch 与清单一致、响应解析矩阵（未知字段、块数量、未授权/缺失/未知素材、未知/缺失/重复帧、未对齐/越界/空区间、合法区间保留精确时间）、证据时间来自应用帧表、owner 失效/关闭、Stream 变化 stale、候选上下文携带分析（epoch 与措辞变化、跨素材授权拒绝）、审阅逐段依据与无依据切点。
+- `tests/app/test_ai_vision_requests.py`（9 项）：`vision_model` 校验与设置文档 v2 往返、`vision_ready` 矩阵、adapter 真实内容块（data URL/detail/标签顺序）与文本 turn 仍是字符串、带图请求必须命名模型、视觉请求 turn 结构（system 身份+清单、user 图像）、普通聊天不继承像素、视觉 Retry 重发同一批图像。
+- `tests/ui/test_qt_workspace_assistant_analysis_semantic.py`（8 项，真实媒体 + 真实 Workspace，只 Fake provider）：未确认不发送且媒体 owner 零工作、审阅清单逐项、确认后真实解码 4 张代表帧并发送 `image/png` 图像、结果面逐帧证据与覆盖限制、分析与生成阶段 Project 语义快照/history/revision/dirty/工程字节/selection/playhead 不变、Rough cut 使用冻结分析且不重发像素、候选真实像素预览 + 一次事务 Apply + 一次 Undo/Redo、缺少图像模型提示且零发送、取消零发送、失败后 Retry 重发同一批冻结图像、标签隔离与迟到结果不复活、zh_CN/英文文案。
+- 回归：`tests/app` 全量 2060 passed；`tests/ui` 中 Assistant（含候选、素材上下文、身份）、UI 文案一致性与翻译批次 138 passed；新增文案 catalogue 可达性与 `.qm` 一致性通过。
+- 未覆盖（仍 `DEFERRED`）：真实 provider 账号与网络（不进行真实付费请求）、真实模型对稀疏帧的内容质量、正式物理 Windows 窗口/DPI/焦点/输入法；代表帧的像素证据来自真实解码与真实 Workspace 控件，但仍是 offscreen 回归证据。音频转写、整段视频上传、contact sheet 以外的检索/RAG、多候选、Partial Accept、非空时间线增量修改、分析结果持久化与跨重启恢复不在本轮。

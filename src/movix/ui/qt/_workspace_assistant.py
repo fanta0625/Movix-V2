@@ -73,6 +73,7 @@ from movix.app._ai_provider import (
     AiStreamEventKind,
 )
 
+from ._workspace_assistant_analysis import _AssistantAnalysisView
 from ._workspace_assistant_ai import (
     _AssistantAiSession,
     _AssistantMessageRow,
@@ -99,6 +100,18 @@ from movix.app._ai_candidate_plan import (
     parse_candidate_response,
     resolve_candidate_target,
     review_candidate,
+)
+from movix.app._ai_visual_analysis import (
+    AiVisualAnalysis,
+    AiVisualContext,
+    AiVisualError,
+    AiVisualErrorCode,
+    AiVisualSamplingPlan,
+    AiVisualSamples,
+    AiVisualStatus,
+    build_visual_context,
+    build_visual_sampling_plan,
+    parse_visual_analysis,
 )
 
 
@@ -144,6 +157,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self.ai_session = _AssistantAiSession(ai_gateway, self)
         self.ai_session.event_posted.connect(self._on_ai_event)
         self.ai_session.probe_finished.connect(self._on_probe_finished)
+        self.ai_session.samples_posted.connect(self._on_samples_posted)
         self._ai_shutdown = False
         self._provider_status: AiProviderStatus | None = None
         self._message_rows: list[_AssistantMessageRow] = []
@@ -168,6 +182,19 @@ class _WorkspaceAssistantPanel(QWidget):
         self._candidate_failure: AiCandidateError | None = None
         self._candidate_retryable = False
         self._candidate_previewing = False
+        # The authorized representative-frame analysis of this tab. The review
+        # is a separate, explicit step: choosing it and confirming is what
+        # authorizes encoding and sending frames, and nothing is sent before it.
+        self._analysis_plan: AiVisualSamplingPlan | None = None
+        self._analysis_context: AiVisualContext | None = None
+        self._analysis_request_id: str | None = None
+        self._analysis_failure: AiVisualError | None = None
+        self._analysis_retryable = False
+        self._analysis_sampling = False
+        # ``_analysis_review`` is true only between "Analyze frames" and the
+        # user's confirmation: the pre-send review then owns the surface. After
+        # confirmation the frozen plan stays only for a sampling retry.
+        self._analysis_review = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -285,6 +312,7 @@ class _WorkspaceAssistantPanel(QWidget):
         content_layout.addWidget(self.welcome)
         content_layout.addWidget(self.intro)
         content_layout.addWidget(self.transcript)
+        content_layout.addWidget(self._build_analysis_view(content))
         content_layout.addWidget(self._build_candidate_view(content))
         content_layout.addWidget(self.suggestions_title)
         # Suggestion copy is a UI writing aid only. Activating one writes the
@@ -477,6 +505,29 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         self.generate_button.setMinimumWidth(0)
         self.generate_button.clicked.connect(self._generate_candidate)
+        # The explicit image-analysis entry. It opens a pre-send review; it
+        # never encodes, decodes or uploads a frame by itself, and selecting
+        # assets is not an authorization to send pictures.
+        self.analyze_button = QPushButton(
+            self.tr("Analyze frames"), self.footer
+        )
+        self.analyze_button.setObjectName("movix-assistant-analyze-frames")
+        self.analyze_button.setAccessibleName(
+            self.tr("Analyze representative frames")
+        )
+        self.analyze_button.setToolTip(
+            self.tr(
+                "Review which low-resolution representative frames would be "
+                "sent, then analyze them. Nothing is written to the Project."
+            )
+        )
+        self.analyze_button.setSizePolicy(
+            QSizePolicy.Policy.Minimum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.analyze_button.setMinimumWidth(0)
+        self.analyze_button.setEnabled(False)
+        self.analyze_button.clicked.connect(self._open_analysis_review)
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
@@ -486,6 +537,13 @@ class _WorkspaceAssistantPanel(QWidget):
         action_row.addWidget(self.send_button)
         # The explicit rough-cut entry sits on its own row so it never competes
         # with Send for the panel's minimum width.
+        # Each explicit entry keeps its own row so neither drives the panel's
+        # minimum width next to the Media/Program/Dock minimums.
+        analyze_row = QHBoxLayout()
+        analyze_row.setContentsMargins(0, 0, 0, 0)
+        analyze_row.setSpacing(6)
+        analyze_row.addWidget(self.analyze_button)
+        analyze_row.addStretch(1)
         generate_row = QHBoxLayout()
         generate_row.setContentsMargins(0, 0, 0, 0)
         generate_row.setSpacing(6)
@@ -493,6 +551,7 @@ class _WorkspaceAssistantPanel(QWidget):
         generate_row.addStretch(1)
         footer_layout.addWidget(self.draft)
         footer_layout.addWidget(self.asset_context_view)
+        footer_layout.addLayout(analyze_row)
         footer_layout.addLayout(generate_row)
         footer_layout.addLayout(action_row)
 
@@ -588,6 +647,324 @@ class _WorkspaceAssistantPanel(QWidget):
     # -- Asset read scope ----------------------------------------------------
 
     # -- Candidate rough cut -------------------------------------------------
+
+    # -- Authorized representative-frame analysis ----------------------------
+
+    def _build_analysis_view(self, parent: QWidget) -> QWidget:
+        """The one pre-send review and result surface of frame analysis."""
+
+        view = _AssistantAnalysisView(parent)
+        view.confirm_requested.connect(self._confirm_analysis)
+        view.cancel_requested.connect(self._cancel_analysis)
+        view.again_requested.connect(self._open_analysis_review)
+        view.retry_requested.connect(self._retry_analysis)
+        self.analysis_view = view
+        return view
+
+    def bind_frame_observer(self, observer: object) -> None:
+        """Bind this tab's media representative-frame port to the assistant."""
+
+        self.ai_session.bind_frame_observer(observer)
+        self._sync_conversation()
+
+    def analysis_status(self) -> AiVisualStatus:
+        return self.ai_session.analysis_status
+
+    def refresh_analysis(self, project: object | None = None) -> None:
+        """Re-check whether the analyzed media is still the current media."""
+
+        if self._ai_shutdown or self._analysis_sampling:
+            return
+        status = self.ai_session.analysis_status
+        if status.analysis is None:
+            self._render_analysis()
+            return
+        source = self._candidate_source
+        if source is None:
+            self.ai_session.invalidate_analysis(AiVisualErrorCode.STALE)
+            self._render_analysis()
+            return
+        try:
+            snapshot = source()
+        except Exception:  # noqa: BLE001 - freshness never crashes a tab
+            self.ai_session.invalidate_analysis(AiVisualErrorCode.STALE)
+            self._render_analysis()
+            return
+        self.ai_session.refresh_analysis(snapshot)
+        self._render_analysis()
+
+    def invalidate_analysis(self, code: object) -> None:
+        if not isinstance(code, AiVisualErrorCode):
+            raise TypeError("code must be an AiVisualErrorCode")
+        if self._analysis_sampling:
+            self._cancel_analysis()
+        self.ai_session.invalidate_analysis(code)
+        self._render_analysis()
+
+    def _current_analysis(self) -> AiVisualAnalysis | None:
+        """The analysis a rough cut may use right now, if any."""
+
+        status = self.ai_session.analysis_status
+        if status.analysis is None or not status.applicable:
+            return None
+        return status.analysis
+
+    def _open_analysis_review(self) -> None:
+        """Freeze the authorization and show the pre-send review.
+
+        This is the only way an analysis request starts. It decodes nothing and
+        sends nothing: the frames exist only after the user confirms the review.
+        """
+
+        if self._ai_shutdown or self._analysis_sampling:
+            return
+        if not self.ai_session.can_send:
+            return
+        status = self._provider_status
+        if status is None or not status.ready:
+            self._analysis_plan = None
+            self._analysis_review = False
+            self._analysis_failure = AiVisualError(
+                AiVisualErrorCode.VISION_MODEL_REQUIRED
+            )
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        source = self._candidate_source
+        if source is None:
+            self._analysis_review = False
+            self._analysis_failure = AiVisualError(AiVisualErrorCode.STALE)
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        try:
+            snapshot = source()
+            plan = build_visual_sampling_plan(
+                snapshot,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._candidate_selection(),
+                vision_model=status.config.vision_model,
+                endpoint=status.config.endpoint,
+            )
+        except Exception as error:  # noqa: BLE001 - never crash the panel
+            self._analysis_plan = None
+            self._analysis_review = False
+            self._analysis_failure = (
+                error
+                if isinstance(error, AiVisualError)
+                else AiVisualError(AiVisualErrorCode.STALE)
+            )
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        self._analysis_plan = plan
+        self._analysis_review = True
+        self._analysis_failure = None
+        self._analysis_retryable = False
+        self._render_analysis()
+
+    def _confirm_analysis(self) -> None:
+        """Authorize the frozen plan: encode its frames and send them."""
+
+        plan = self._analysis_plan
+        if plan is None or self._analysis_sampling:
+            return
+        if not self.ai_session.can_send:
+            return
+        if not self.ai_session.start_sampling(plan):
+            self._analysis_failure = AiVisualError(
+                AiVisualErrorCode.MEDIA_NOT_READY
+            )
+            self._render_analysis()
+            return
+        self._analysis_context = None
+        self._analysis_request_id = None
+        self._analysis_failure = None
+        self._analysis_retryable = False
+        self._analysis_sampling = True
+        self._analysis_review = False
+        self._render_analysis()
+
+    def _cancel_analysis(self) -> None:
+        """Withdraw the authorization; no frame keeps any acceptance right."""
+
+        if self._analysis_sampling:
+            self.ai_session.cancel_sampling()
+        self._analysis_sampling = False
+        self._analysis_review = False
+        self._analysis_plan = None
+        self._analysis_context = None
+        self._analysis_request_id = None
+        self._analysis_failure = None
+        self._analysis_retryable = False
+        self._render_analysis()
+        self._sync_conversation()
+
+    def _retry_analysis(self) -> None:
+        """Resend the frozen request, or resample the frozen plan.
+
+        A retry never reads the current selection or Project: it reuses the
+        authorization the user confirmed. Only a new analysis re-reads them.
+        """
+
+        if self._ai_shutdown or self._analysis_sampling:
+            return
+        if not self._analysis_retryable or not self.ai_session.can_send:
+            return
+        context = self._analysis_context
+        if context is None:
+            if self._analysis_plan is not None:
+                self._confirm_analysis()
+            return
+        try:
+            request_id = self.ai_session.send(
+                context.user_text, asset_context=context
+            )
+        except AiConversationError as error:
+            self.status.setText(conversation_error_text(error))
+            return
+        self._analysis_request_id = request_id
+        self._analysis_failure = None
+        self._analysis_retryable = False
+        self._last_event = None
+        self._render_analysis()
+        self._sync_conversation()
+
+    def _on_samples_posted(self, result: object) -> None:
+        """Turn one sampler result into a sent request or a typed refusal."""
+
+        if self._ai_shutdown:
+            return
+        self._analysis_sampling = False
+        if not isinstance(result, AiVisualSamples):
+            self._analysis_failure = (
+                result
+                if isinstance(result, AiVisualError)
+                else AiVisualError(AiVisualErrorCode.SAMPLING_FAILED)
+            )
+            self._analysis_retryable = True
+            self._render_analysis()
+            self._sync_conversation()
+            return
+        try:
+            context = build_visual_context(result)
+        except AiVisualError as error:
+            self._analysis_failure = error
+            self._analysis_retryable = True
+            self._render_analysis()
+            self._sync_conversation()
+            return
+        self._analysis_context = context
+        try:
+            request_id = self.ai_session.send(
+                context.user_text, asset_context=context
+            )
+        except AiConversationError as error:
+            self._analysis_context = None
+            self.status.setText(conversation_error_text(error))
+            self._render_analysis()
+            return
+        self._analysis_request_id = request_id
+        self._analysis_failure = None
+        self._analysis_retryable = False
+        self._last_event = None
+        self._render_analysis()
+        self._sync_conversation()
+
+    def _finish_analysis_request(self, event: AiStreamEvent) -> None:
+        """Close the analysis request this terminal event belongs to.
+
+        Only the request this panel started as an analysis is parsed; a chat
+        reply, another tab's answer or a late event of a replaced request never
+        becomes an analysis.
+        """
+
+        request_id = self._analysis_request_id
+        if request_id is None or event.request_id != request_id:
+            return
+        self._analysis_request_id = None
+        if event.kind is AiStreamEventKind.REQUEST_FINISHED:
+            message = self._last_assistant_message()
+            context = self._analysis_context
+            if message is None or context is None:
+                self._analysis_failure = AiVisualError(
+                    AiVisualErrorCode.RESPONSE_MISSING
+                )
+                self._analysis_retryable = True
+                self._render_analysis()
+                return
+            try:
+                analysis = parse_visual_analysis(
+                    getattr(message, "text", ""),
+                    context=context,
+                    project=self._candidate_project_for_parse(),
+                    request_id=request_id,
+                )
+            except AiVisualError as error:
+                self._analysis_failure = error
+                self._analysis_retryable = True
+                self._render_analysis()
+                return
+            except Exception:  # noqa: BLE001 - never crash the panel
+                self._analysis_failure = AiVisualError(
+                    AiVisualErrorCode.RESPONSE_UNREADABLE
+                )
+                self._analysis_retryable = True
+                self._render_analysis()
+                return
+            self._analysis_failure = None
+            self._analysis_retryable = False
+            self._analysis_plan = None
+            self._analysis_review = False
+            self.ai_session.present_analysis(analysis)
+            self.refresh_analysis()
+            return
+        if event.kind is AiStreamEventKind.REQUEST_FAILED:
+            # The provider failed, not the frames: the frozen request (with its
+            # encoded frames) is what Retry resends.
+            self._analysis_failure = AiVisualError(
+                AiVisualErrorCode.SAMPLING_FAILED
+            )
+            self._analysis_retryable = True
+            self._render_analysis()
+            return
+        # Cancelled: the answer has no acceptance right, so no analysis and no
+        # retry surface is created from it.
+        self._analysis_failure = None
+        self._analysis_retryable = False
+        self._render_analysis()
+
+    def _render_analysis(self) -> None:
+        if self._ai_shutdown:
+            return
+        status = self.ai_session.analysis_status
+        analysis = status.analysis
+        plan = self._analysis_plan
+        failure = self._analysis_failure
+        # A new, reviewed plan takes precedence over the previous result: the
+        # user must always see what the next confirmation would send.
+        if plan is not None and self._analysis_review:
+            self.analysis_view.show_review(
+                plan,
+                sampling=self._analysis_sampling,
+                can_confirm=self.ai_session.can_send,
+            )
+            return
+        if analysis is not None:
+            self.analysis_view.show_result(
+                analysis,
+                status,
+                can_use=self.ai_session.can_send,
+            )
+            return
+        if failure is not None:
+            self.analysis_view.show_failure(
+                failure,
+                retry_available=self._analysis_retryable,
+                can_retry=self.ai_session.can_send,
+            )
+            return
+        self.analysis_view.hide_surface()
 
     def _build_candidate_view(self, parent: QWidget) -> QWidget:
         """The one candidate review surface of this panel.
@@ -772,11 +1149,22 @@ class _WorkspaceAssistantPanel(QWidget):
         if self.ai_session.candidate_status.plan is not None:
             # Replacing a candidate must also end its review picture.
             self._emit_preview(None)
+        # A current analysis is a second, explicit authorization: the user
+        # clicked Rough cut after reviewing it. Without one, generation stays
+        # metadata-only and says so.
+        analysis = self._current_analysis()
+        if analysis is not None and tuple(
+            analysis.binding.authorized_asset_ids
+        ) != tuple(target.binding.authorized_asset_ids):
+            # The authorized set changed since the analysis: using it would
+            # describe other Assets than the ones this request authorizes.
+            analysis = None
         try:
             context = build_candidate_request_context(
                 target=target,
                 scope=self._candidate_scope(),
                 selected_asset_ids=self._authorized_selection(target.project),
+                analysis=analysis,
             )
         except AiCandidateError as error:
             self.status.setText(candidate_error_text(error))
@@ -1061,6 +1449,58 @@ class _WorkspaceAssistantPanel(QWidget):
                     "verified."
                 )
             )
+        if review.analysis_assets:
+            lines.append(
+                self.tr(
+                    "Basis: {frames} authorized representative frames of "
+                    "{assets} asset(s)."
+                ).format(
+                    frames=review.analysis_frame_count,
+                    assets=len(review.analysis_assets),
+                )
+            )
+            for asset in review.analysis_assets:
+                lines.append(
+                    self.tr("    {name}: {description}").format(
+                        name=asset.name,
+                        description=asset.description,
+                    )
+                )
+                if asset.limits:
+                    lines.extend(
+                        "        " + note for note in asset.limits
+                    )
+            for segment in review.segments:
+                inside = [
+                    item for item in segment.basis if item.inside_range
+                ]
+                if inside:
+                    lines.append(
+                        self.tr(
+                            "{index}. Evidence in range: {frames}"
+                        ).format(
+                            index=segment.index,
+                            frames=", ".join(
+                                self.tr("{frame} at {seconds} s").format(
+                                    frame=item.frame_id,
+                                    seconds=item.source_seconds,
+                                )
+                                for item in inside
+                            ),
+                        )
+                    )
+                elif segment.basis:
+                    lines.append(
+                        self.tr(
+                            "{index}. No sampled frame falls inside this "
+                            "range; the cut point is not visually supported."
+                        ).format(index=segment.index)
+                    )
+            if review.analysis_unsupported:
+                lines.append(self.tr("Not covered by the analysis:"))
+                lines.extend(
+                    "    " + note for note in review.analysis_unsupported
+                )
         if review.assumptions:
             lines.append(self.tr("Assumptions:"))
             lines.extend("    " + note for note in review.assumptions)
@@ -1081,6 +1521,12 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         lines.append(
             self.tr(
+                "Based on the authorized representative frames and metadata: "
+                "the clips were not watched, no audio was heard and these are "
+                "technical cut points."
+            )
+            if review.analysis_assets
+            else self.tr(
                 "Based on metadata only: the media was not watched and these "
                 "are technical cut points."
             )
@@ -1218,7 +1664,7 @@ class _WorkspaceAssistantPanel(QWidget):
         # summary must explain both that frozen request and the *current* scope
         # of a new message, so a changed or withdrawn scope can never be read as
         # the explanation of what Retry sends.
-        retry_available = self.ai_session.can_retry
+        retry_available = self._chat_retry_available()
         retry_context = (
             self.ai_session.retry_context if retry_available else None
         )
@@ -1282,14 +1728,31 @@ class _WorkspaceAssistantPanel(QWidget):
                     "No media files, thumbnails, audio or video are uploaded."
                 )
             )
+            lines.append(
+                self.tr(
+                    "That applies to Send. Analyzing frames is a separate, "
+                    "explicitly confirmed request that uploads "
+                    "low-resolution stills."
+                )
+            )
         return "\n".join(lines)
 
     def _retry_context_summary(
         self,
-        retry_context: AiAssetContextSnapshot | AiCandidateContext | None,
+        retry_context: (
+            AiAssetContextSnapshot
+            | AiCandidateContext
+            | AiVisualContext
+            | None
+        ),
     ) -> list[str]:
         """Explain what Retry resends instead of the current scope."""
 
+        if isinstance(retry_context, AiVisualContext):
+            # A frame-analysis retry is explained (and offered) on the analysis
+            # surface itself: it resends pictures, which this metadata summary
+            # must never describe as a metadata-only request.
+            return []
         lines: list[str] = []
         if isinstance(retry_context, AiCandidateContext):
             lines.append(
@@ -1459,6 +1922,8 @@ class _WorkspaceAssistantPanel(QWidget):
             return self.tr("Enter a model name.")
         if error.code is AiProviderConfigErrorCode.INVALID_ENDPOINT:
             return self.tr("Enter an http or https endpoint.")
+        if error.code is AiProviderConfigErrorCode.INVALID_VISION_MODEL:
+            return self.tr("Enter one image model name without spaces.")
         return self.tr(
             "Enter an http or https endpoint and a model name."
         )
@@ -1534,7 +1999,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self._sync_conversation()
 
     def _retry_request(self) -> None:
-        if self._ai_shutdown:
+        if self._ai_shutdown or not self._chat_retry_available():
             return
         try:
             self.ai_session.retry()
@@ -1551,8 +2016,10 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._last_event = None if event.is_terminal else event
         if event.is_terminal:
+            self._finish_analysis_request(event)
             self._finish_candidate_request(event)
             self._refresh_provider_state()
+            self._render_analysis()
             return
         self._sync_conversation()
 
@@ -1607,7 +2074,7 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         self.transcript.setVisible(bool(messages))
         self.cancel_button.setVisible(self.ai_session.can_cancel)
-        self.retry_button.setVisible(self.ai_session.can_retry)
+        self.retry_button.setVisible(self._chat_retry_available())
         status = self._provider_status
         ready = False if status is None else status.ready
         self.send_button.setEnabled(ready and self.ai_session.can_send)
@@ -1615,6 +2082,16 @@ class _WorkspaceAssistantPanel(QWidget):
             ready
             and self.ai_session.can_send
             and self._candidate_source is not None
+        )
+        # The analysis entry is reachable whenever a provider is configured:
+        # pressing it with no image model explains that choice instead of
+        # silently doing nothing.
+        self.analyze_button.setEnabled(
+            ready
+            and self.ai_session.can_send
+            and self.ai_session.sampling_available
+            and self._candidate_source is not None
+            and not self._analysis_sampling
         )
         self._update_status_text()
         bar = self.body.verticalScrollBar()
@@ -1636,6 +2113,20 @@ class _WorkspaceAssistantPanel(QWidget):
             layout.addWidget(row)
             self._message_rows.append(row)
 
+    def _chat_retry_available(self) -> bool:
+        """Whether the footer Retry belongs to a chat/metadata/plan request.
+
+        A failed frame-analysis request also leaves a retryable conversation
+        state, but its images may only be re-sent from the analysis surface,
+        where the frozen frames and the upload disclosure are visible.
+        """
+
+        if self._ai_shutdown or not self.ai_session.can_retry:
+            return False
+        return not isinstance(
+            self.ai_session.retry_context, AiVisualContext
+        )
+
     def _update_status_text(self) -> None:
         if self.ai_session.can_cancel:
             event = self._last_event
@@ -1645,7 +2136,7 @@ class _WorkspaceAssistantPanel(QWidget):
                 else stream_status_text(event)
             )
             return
-        if self.ai_session.can_retry:
+        if self._chat_retry_available():
             self.status.setText(failure_text(self._failed_failure()))
             return
         messages = self.ai_session.messages

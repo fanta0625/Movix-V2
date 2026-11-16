@@ -1394,6 +1394,25 @@ class _WorkspaceLayout(QObject):
 
         self.assistant.panel.refresh_asset_context(project)
 
+    def bind_assistant_frame_observer(self, observer: object) -> None:
+        """Bind this tab's media representative-frame port to the assistant.
+
+        The media owner keeps owning decode; the assistant only subscribes to
+        exact frozen frames after the user confirms the pre-send review.
+        """
+
+        self.assistant.panel.bind_frame_observer(observer)
+
+    def refresh_assistant_analysis(self, project: object | None = None) -> None:
+        """Re-check whether the assistant's analysis still matches the media."""
+
+        self.assistant.panel.refresh_analysis(project)
+
+    def invalidate_assistant_analysis(self, code: object) -> None:
+        """Mark the assistant's analysis inapplicable and re-render it."""
+
+        self.assistant.panel.invalidate_analysis(code)
+
     def bind_assistant_candidate(
         self,
         *,

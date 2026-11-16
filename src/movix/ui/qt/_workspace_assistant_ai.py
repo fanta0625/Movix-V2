@@ -58,6 +58,16 @@ from movix.app._ai_candidate_plan import (
     AiCandidateSnapshot,
     AiCandidateStatus,
 )
+from movix.app._ai_visual_analysis import (
+    AiVisualAnalysis,
+    AiVisualAnalysisOwner,
+    AiVisualError,
+    AiVisualErrorCode,
+    AiVisualFrameSampler,
+    AiVisualSamplingPlan,
+    AiVisualSamples,
+    AiVisualStatus,
+)
 from movix.app._ai_provider import (
     AiAuthMode,
     AI_PROVIDER_PRESETS,
@@ -80,6 +90,9 @@ class _AssistantAiSession(QObject):
 
     event_posted = Signal(object)
     probe_finished = Signal(object)
+    # One terminal result of the frame sampler: ``AiVisualSamples`` when every
+    # frozen frame was decoded, ``AiVisualError`` when the batch is refused.
+    samples_posted = Signal(object)
 
     def __init__(
         self,
@@ -96,6 +109,10 @@ class _AssistantAiSession(QObject):
         # One candidate session per tab. It owns at most one reviewed plan and
         # its applicability; it never writes the Project.
         self.candidates = AiCandidateOwner()
+        # One analysis session per tab: at most one validated representative-
+        # frame analysis, its applicability and nothing else.
+        self.analyses = AiVisualAnalysisOwner()
+        self._sampler: AiVisualFrameSampler | None = None
         self._probe = AiConnectionTestOwner(
             tester=gateway.test_connection,
             emit=self._post_probe_result,
@@ -140,6 +157,22 @@ class _AssistantAiSession(QObject):
         return self.candidates.status
 
     @property
+    def analysis_status(self) -> AiVisualStatus:
+        return self.analyses.status
+
+    @property
+    def sampling_available(self) -> bool:
+        """Whether this tab can decode authorized frames at all."""
+
+        return not self._closed and self._sampler is not None
+
+    @property
+    def sampling(self) -> bool:
+        return not self._closed and (
+            self._sampler is not None and self._sampler.running
+        )
+
+    @property
     def probing(self) -> bool:
         return not self._closed and self._probe.running
 
@@ -149,7 +182,7 @@ class _AssistantAiSession(QObject):
         self,
         text: str,
         *,
-        asset_context: AiAssetContextSnapshot | None = None,
+        asset_context: object | None = None,
     ) -> str:
         return self._conversation.send(text, asset_context=asset_context)
 
@@ -186,6 +219,43 @@ class _AssistantAiSession(QObject):
     ) -> AiCandidateStatus:
         return self.candidates.mark_apply_failed(code)
 
+    def bind_frame_observer(self, observer: object) -> None:
+        """Bind the media representative-frame port of this tab.
+
+        The media owner stays the only decoder: this session only subscribes to
+        exact frozen frames and marshals one terminal result to the GUI thread.
+        """
+
+        if self._sampler is not None:
+            raise RuntimeError("the frame observer is already bound")
+        self._sampler = AiVisualFrameSampler(
+            observer=observer,
+            emit=self._post_samples,
+        )
+
+    def start_sampling(self, plan: AiVisualSamplingPlan) -> bool:
+        if self._closed or self._sampler is None:
+            return False
+        return self._sampler.start(plan)
+
+    def cancel_sampling(self) -> None:
+        if self._sampler is not None:
+            self._sampler.cancel()
+
+    def present_analysis(self, analysis: AiVisualAnalysis) -> AiVisualStatus:
+        return self.analyses.present(analysis)
+
+    def refresh_analysis(
+        self, snapshot: AiCandidateSnapshot
+    ) -> AiVisualStatus:
+        return self.analyses.refresh(snapshot=snapshot)
+
+    def invalidate_analysis(self, code: AiVisualErrorCode) -> AiVisualStatus:
+        return self.analyses.invalidate(code)
+
+    def clear_analysis(self) -> AiVisualStatus:
+        return self.analyses.clear()
+
     def start_probe(self) -> bool:
         return self._probe.start()
 
@@ -211,6 +281,9 @@ class _AssistantAiSession(QObject):
         self._conversation.close()
         self._probe.close()
         self.candidates.close()
+        self.analyses.close()
+        if self._sampler is not None:
+            self._sampler.close()
 
     def _on_destroyed(self) -> None:
         # A destroyed tab also ends its conversation: the worker must not raise
@@ -227,6 +300,19 @@ class _AssistantAiSession(QObject):
         except RuntimeError:
             self._closed = True
             self._conversation.close()
+
+    def _post_samples(self, result: object) -> None:
+        """Marshal one sampler result; a retired tab publishes nothing."""
+
+        if self._closed:
+            return
+        try:
+            self.samples_posted.emit(result)
+        except RuntimeError:
+            self._closed = True
+            self.analyses.close()
+            if self._sampler is not None:
+                self._sampler.close()
 
     def _post_probe_result(self, failure: object) -> None:
         if self._closed:
@@ -352,6 +438,37 @@ class _AssistantSettingsView(QWidget):
         )
         self.model.setAccessibleName(self.tr("Default model"))
 
+        # The image model is a separate, explicit choice in the same settings
+        # owner. Movix never infers image support from a model name and never
+        # swaps the chat model for an image request.
+        self.vision_model_label = QLabel(self.tr("Image model"), self)
+        self.vision_model = QComboBox(self)
+        self.vision_model.setEditable(True)
+        self.vision_model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.vision_model.setObjectName("movix-assistant-ai-vision-model")
+        self.vision_model.lineEdit().setPlaceholderText(
+            self.tr("Model that accepts image input")
+        )
+        self.vision_model.completer().setFilterMode(
+            Qt.MatchFlag.MatchContains
+        )
+        self.vision_model.completer().setCaseSensitivity(
+            Qt.CaseSensitivity.CaseInsensitive
+        )
+        self.vision_model.setAccessibleName(self.tr("Image model"))
+        self.vision_model_hint = QLabel(
+            self.tr(
+                "Frame analysis sends low-resolution stills to this model. "
+                "Choose one your provider documents as accepting images; "
+                "leaving it empty disables frame analysis."
+            ),
+            self,
+        )
+        self.vision_model_hint.setObjectName(
+            "movix-assistant-ai-vision-model-hint"
+        )
+        self.vision_model_hint.setWordWrap(True)
+
         self.endpoint_label = QLabel(self.tr("Endpoint"), self)
         self.endpoint = QLineEdit(self)
         self.endpoint.setObjectName("movix-assistant-ai-endpoint")
@@ -418,6 +535,9 @@ class _AssistantSettingsView(QWidget):
         )
         self.model_hint.setWordWrap(True)
         layout.addWidget(self.model_hint)
+        layout.addWidget(self.vision_model_label)
+        layout.addWidget(self.vision_model)
+        layout.addWidget(self.vision_model_hint)
         layout.addWidget(self.advanced_button)
         for widget in (self.endpoint_label, self.endpoint):
             advanced_layout.addWidget(widget)
@@ -463,6 +583,7 @@ class _AssistantSettingsView(QWidget):
         if index >= 0:
             self.auth_mode.setCurrentIndex(index)
         self.model.setCurrentText(config.model)
+        self.vision_model.setCurrentText(config.vision_model)
         self.endpoint.setText(config.endpoint)
         self.set_key_present(has_api_key, problem=key_problem)
 
@@ -479,8 +600,10 @@ class _AssistantSettingsView(QWidget):
              if item.identity == identity), None,
         )
         self.model.clear()
+        self.vision_model.clear()
         if preset is not None:
             self.model.addItems(preset.models)
+            self.vision_model.addItems(preset.models)
         self.clear_api_key()
         self.set_key_visible(False)
         self.clear_feedback()
@@ -489,6 +612,7 @@ class _AssistantSettingsView(QWidget):
         self.set_key_present(False)
         if preset is None:
             self.model.clear()
+            self.vision_model.clear()
             self.endpoint.clear()
             self.provider_hint.setText(
                 self.tr("Enter the model and endpoint for your service.")
@@ -518,6 +642,7 @@ class _AssistantSettingsView(QWidget):
             auth_mode=AiAuthMode(self.auth_mode.currentData()),
             model=self.model.currentText().strip(),
             endpoint=self.endpoint.text().strip(),
+            vision_model=self.vision_model.currentText().strip(),
         )
 
     def api_key_text(self) -> str:

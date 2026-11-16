@@ -7309,6 +7309,54 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>This assistant session is closed.</source>
         <translation>该助手会话已关闭。</translation>
     </message>
+    <message>
+        <source>Analyze frames</source>
+        <translation>分析画面</translation>
+    </message>
+    <message>
+        <source>Analyze representative frames</source>
+        <translation>分析代表帧</translation>
+    </message>
+    <message>
+        <source>Review which low-resolution representative frames would be sent, then analyze them. Nothing is written to the Project.</source>
+        <translation>先查看将要发送的低分辨率代表帧，再进行分析。不会写入工程。</translation>
+    </message>
+    <message>
+        <source>Enter one image model name without spaces.</source>
+        <translation>请输入不含空格的图像模型名称。</translation>
+    </message>
+    <message>
+        <source>Based on the authorized representative frames and metadata: the clips were not watched, no audio was heard and these are technical cut points.</source>
+        <translation>依据已授权的代表帧与元数据：未观看完整片段、未听到声音，这些只是技术性切点。</translation>
+    </message>
+    <message>
+        <source>That applies to Send. Analyzing frames is a separate, explicitly confirmed request that uploads low-resolution stills.</source>
+        <translation>该说明仅适用于发送消息。分析画面是另行明确确认的请求，会上传低分辨率静帧。</translation>
+    </message>
+    <message>
+        <source>Not covered by the analysis:</source>
+        <translation>分析未覆盖：</translation>
+    </message>
+    <message>
+        <source>Basis: {frames} authorized representative frames of {assets} asset(s).</source>
+        <translation>依据：{assets} 份素材的 {frames} 张已授权代表帧。</translation>
+    </message>
+    <message>
+        <source>    {name}: {description}</source>
+        <translation>    {name}：{description}</translation>
+    </message>
+    <message>
+        <source>{index}. Evidence in range: {frames}</source>
+        <translation>{index}. 区间内依据：{frames}</translation>
+    </message>
+    <message>
+        <source>{index}. No sampled frame falls inside this range; the cut point is not visually supported.</source>
+        <translation>{index}. 该区间内没有采样帧，切点没有画面依据。</translation>
+    </message>
+    <message>
+        <source>{frame} at {seconds} s</source>
+        <translation>{frame}（{seconds} 秒）</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -7438,6 +7486,18 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Show the API key</source>
         <translation>显示 API 密钥</translation>
     </message>
+    <message>
+        <source>Image model</source>
+        <translation>图像模型</translation>
+    </message>
+    <message>
+        <source>Model that accepts image input</source>
+        <translation>支持图像输入的模型</translation>
+    </message>
+    <message>
+        <source>Frame analysis sends low-resolution stills to this model. Choose one your provider documents as accepting images; leaving it empty disables frame analysis.</source>
+        <translation>画面分析会把低分辨率静帧发送给该模型。请选择服务商官方文档说明支持图像输入的模型；留空即关闭画面分析。</translation>
+    </message>
 </context>
 <context>
     <name>_AssistantAiSession</name>
@@ -7548,6 +7608,225 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>The authorized metadata is too large for one request ({size} characters; limit {limit}). Narrow the scope or shorten notes.</source>
         <translation>授权元数据超过单次请求上限（{size} 字符，上限 {limit}）。请缩小范围或缩短备注。</translation>
+    </message>
+</context>
+<context>
+    <name>_AssistantAnalysisView</name>
+    <message>
+        <source>Frame analysis (not sent yet)</source>
+        <translation>画面分析（尚未发送）</translation>
+    </message>
+    <message>
+        <source>Frame analysis (review)</source>
+        <translation>画面分析（审阅）</translation>
+    </message>
+    <message>
+        <source>Frame analysis not completed</source>
+        <translation>画面分析未完成</translation>
+    </message>
+    <message>
+        <source>Confirm and analyze</source>
+        <translation>确认并分析</translation>
+    </message>
+    <message>
+        <source>Analyze again</source>
+        <translation>重新分析</translation>
+    </message>
+    <message>
+        <source>Retry analysis</source>
+        <translation>重试分析</translation>
+    </message>
+    <message>
+        <source>Encoding the authorized frames…</source>
+        <translation>正在编码已授权的代表帧…</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet. Confirming sends the low-resolution frames listed above to the provider.</source>
+        <translation>尚未发送任何内容。确认后将把上面列出的低分辨率代表帧发送给服务商。</translation>
+    </message>
+    <message>
+        <source>Assets: {assets}. Representative frames: {frames} (up to {per_asset} per asset: the first frame, evenly spaced interior frames and the last available frame).</source>
+        <translation>素材：{assets} 份。代表帧：{frames} 张（每份最多 {per_asset} 张：首帧、均匀间隔的中间帧与最后一个可用帧）。</translation>
+    </message>
+    <message>
+        <source>Text sent: asset and stream identifiers, display names, sampled source times, validation level and the analysis instructions.</source>
+        <translation>发送的文字：素材与流标识、显示名、抽样源时间、校验等级与分析指令。</translation>
+    </message>
+    <message>
+        <source>Images sent: PNG stills inside {edge}x{edge} pixels, keeping the source aspect ratio. Each frame is one low-resolution still, not the video.</source>
+        <translation>发送的图像：{edge}x{edge} 像素以内的 PNG 静帧，保持源宽高比。每帧都是一张低分辨率静帧，不是视频。</translation>
+    </message>
+    <message>
+        <source>Provider: {endpoint}. Image model: {model}.</source>
+        <translation>服务商：{endpoint}。图像模型：{model}。</translation>
+    </message>
+    <message>
+        <source>This request uploads low-resolution pictures. The "no media is uploaded" note belongs to metadata-only chat and does not apply here.</source>
+        <translation>本请求会上传低分辨率画面。"不上传媒体" 的说明仅适用于元数据聊天，不适用于本请求。</translation>
+    </message>
+    <message>
+        <source>Deleting local copies later does not recall what the provider already received.</source>
+        <translation>之后删除本地副本无法撤回服务商已经收到的内容。</translation>
+    </message>
+    <message>
+        <source>Frames are evidence of the sampled moments only: no audio, no whole clip and no event boundaries.</source>
+        <translation>代表帧只证明抽样时刻的画面：不含声音、不是完整片段，也不证明事件边界。</translation>
+    </message>
+    <message>
+        <source>{name}: frames at {times} s.</source>
+        <translation>{name}：抽样时间为 {times} 秒。</translation>
+    </message>
+    <message>
+        <source>Not analyzed ({count}): {names} - no single confirmed video stream or no known media baseline.</source>
+        <translation>未分析（{count} 份）：{names} — 没有唯一已确认视频流，或缺少已知媒体基线。</translation>
+    </message>
+    <message>
+        <source>{name} ({stream}): {description}</source>
+        <translation>{name}（{stream}）：{description}</translation>
+    </message>
+    <message>
+        <source>    Tags: {tags}</source>
+        <translation>    标签：{tags}</translation>
+    </message>
+    <message>
+        <source>    Frame {frame} at {seconds} s ({role}): {visible}</source>
+        <translation>    帧 {frame}（{seconds} 秒，{role}）：{visible}</translation>
+    </message>
+    <message>
+        <source>    Suggested range {start} - {end} s: {reason}</source>
+        <translation>    建议区间 {start} - {end} 秒：{reason}</translation>
+    </message>
+    <message>
+        <source>    Coverage limits:</source>
+        <translation>    覆盖限制：</translation>
+    </message>
+    <message>
+        <source>    Uncertain:</source>
+        <translation>    不确定项：</translation>
+    </message>
+    <message>
+        <source>Not supported by this analysis:</source>
+        <translation>本次分析不支持：</translation>
+    </message>
+    <message>
+        <source>Sparse stills only: the clips were not watched and no audio was heard. Rough cut uses exactly these observations.</source>
+        <translation>仅有稀疏静帧：未观看片段、未听到声音。粗剪只使用这些观察结果。</translation>
+    </message>
+    <message>
+        <source>Choose a model that documents image input in AI settings first. Movix does not switch models or providers for you.</source>
+        <translation>请先在 AI 设置中选择官方文档说明支持图像输入的模型。Movix 不会替你切换模型或服务商。</translation>
+    </message>
+    <message>
+        <source>No authorized asset has a confirmed video stream to analyze. Select video assets in the Media Panel and choose that scope.</source>
+        <translation>已授权素材中没有已确认的视频流可供分析。请在素材面板选择视频素材并使用该范围。</translation>
+    </message>
+    <message>
+        <source>Too many assets for one analysis. Narrow the scope and try again.</source>
+        <translation>一次分析的素材过多。请缩小范围后重试。</translation>
+    </message>
+    <message>
+        <source>The media is not ready for frame sampling. Check the asset and retry.</source>
+        <translation>当前媒体尚不能抽样取帧。请检查素材后重试。</translation>
+    </message>
+    <message>
+        <source>The authorized frames exceed the request budget. Narrow the scope and analyze again; nothing was sent.</source>
+        <translation>已授权的代表帧超出请求预算。请缩小范围后重新分析；未发送任何内容。</translation>
+    </message>
+    <message>
+        <source>A representative frame could not be decoded. Nothing was sent; retry or choose other assets.</source>
+        <translation>一张代表帧无法解码。未发送任何内容；请重试或选择其他素材。</translation>
+    </message>
+    <message>
+        <source>The provider answered without the required JSON result. Nothing was accepted.</source>
+        <translation>服务商回复缺少要求的 JSON 结果，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider answered with more than one JSON block. Nothing was accepted.</source>
+        <translation>服务商回复包含多个 JSON 块，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider answer could not be read as a complete result. Nothing was accepted.</source>
+        <translation>无法将服务商回复读取为完整结果，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider used an unknown result schema. Nothing was accepted.</source>
+        <translation>服务商使用了未知的结果格式，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider returned fields Movix does not accept. Nothing was accepted.</source>
+        <translation>服务商返回了 Movix 不接受的字段，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider result is incomplete. Nothing was accepted.</source>
+        <translation>服务商结果不完整，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider returned a value of the wrong type. Nothing was accepted.</source>
+        <translation>服务商返回了类型错误的值，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider text is too long for the review surface. Nothing was accepted.</source>
+        <translation>服务商文本超出审阅界面的长度限制，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider returned too many entries for one field. Nothing was accepted.</source>
+        <translation>服务商在某个字段返回了过多条目，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider described an asset that is not in this project. Nothing was accepted.</source>
+        <translation>服务商描述了不在本工程内的素材，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider described an asset that was not authorized for this analysis. Nothing was accepted.</source>
+        <translation>服务商描述了本次分析未授权的素材，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider skipped part of the authorized material. Nothing was accepted: a partial answer is not a complete analysis.</source>
+        <translation>服务商遗漏了部分已授权素材。未接受任何内容：部分覆盖不算完整分析。</translation>
+    </message>
+    <message>
+        <source>The provider described the same asset twice. Nothing was accepted.</source>
+        <translation>服务商重复描述了同一素材，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider described an unknown stream. Nothing was accepted.</source>
+        <translation>服务商描述了未知的流，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider referenced a frame that was never sent. Nothing was accepted.</source>
+        <translation>服务商引用了从未发送的帧，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider did not describe every sent frame. Nothing was accepted.</source>
+        <translation>服务商没有描述全部已发送的帧，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider described the same frame twice. Nothing was accepted.</source>
+        <translation>服务商重复描述了同一帧，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider suggested an empty or repeated source range. Nothing was accepted.</source>
+        <translation>服务商给出了空区间或重复区间，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider suggested a range that is not on the edit frame grid. Nothing was accepted.</source>
+        <translation>服务商给出的区间未对齐剪辑帧网格，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>The provider suggested a range outside the media. Nothing was accepted.</source>
+        <translation>服务商给出的区间超出媒体范围，未接受任何内容。</translation>
+    </message>
+    <message>
+        <source>This analysis no longer matches the current media. Analyze again.</source>
+        <translation>该分析已与当前媒体不一致，请重新分析。</translation>
+    </message>
+    <message>
+        <source>This assistant session is closed.</source>
+        <translation>该助手会话已关闭。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
     </message>
 </context>
 </TS>

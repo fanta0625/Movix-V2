@@ -137,12 +137,14 @@ def assistant_config(
     provider: AiProviderKind = AiProviderKind.API_KEY,
     model: str = "gpt-test",
     endpoint: str = "https://api.example.com/v1",
+    vision_model: str = "",
 ) -> AiProviderConfig:
     return AiProviderConfig(
         provider=provider,
         auth_mode=AiAuthMode.API_KEY,
         model=model,
         endpoint=endpoint,
+        vision_model=vision_model,
     )
 
 
@@ -154,6 +156,7 @@ def make_assistant_gateway(
     provider: AiProviderKind = AiProviderKind.API_KEY,
     model: str = "gpt-test",
     endpoint: str = "https://api.example.com/v1",
+    vision_model: str = "",
     api_key: str = "sk-test-not-a-real-key",
     key_store: MemoryApiKeyStore | None = None,
     settings_store: AiProviderSettingsStore | None = None,
@@ -177,6 +180,7 @@ def make_assistant_gateway(
                 provider=provider,
                 model=model,
                 endpoint=endpoint,
+                vision_model=vision_model,
             ),
             api_key=api_key,
         )

@@ -4478,6 +4478,9 @@ class WorkspaceWindow(QMainWindow):
                     runtime.workspace_layout.refresh_assistant_candidate(
                         project
                     )
+                    runtime.workspace_layout.refresh_assistant_analysis(
+                        project
+                    )
                     if runtime.source_runtime is not None:
                         runtime.source_runtime.refresh_project(project)
                     if runtime.preview_runtime is not None:
@@ -5076,6 +5079,11 @@ class WorkspaceWindow(QMainWindow):
             snapshot=lambda owned=runtime: self._assistant_candidate_snapshot(
                 owned
             )
+        )
+        # The one media representative-frame owner of this application decodes
+        # the authorized analysis frames; the assistant never decodes media.
+        workspace_layout.bind_assistant_frame_observer(
+            self._workspace.media_thumbnail_owner
         )
         workspace_layout.assistant_candidate_apply_requested.connect(
             lambda plan, owned=runtime: self._apply_ai_candidate(owned, plan)

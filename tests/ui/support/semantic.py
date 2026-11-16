@@ -1811,6 +1811,79 @@ class WorkspaceDriver(QtSemanticDriver):
         button = self.assistant_candidate_button(action)
         return (button.isVisible(), button.isEnabled())
 
+    # -- assistant representative-frame analysis ---------------------------
+
+    _ANALYSIS_BUTTONS = {
+        "confirm": "movix-assistant-analysis-confirm",
+        "cancel": "movix-assistant-analysis-cancel",
+        "again": "movix-assistant-analysis-again",
+        "retry": "movix-assistant-analysis-retry",
+    }
+
+    def assistant_analyze_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-analyze-frames", QPushButton
+        )
+
+    def click_assistant_analyze(self) -> None:
+        self._click_widget(
+            self.assistant_analyze_button(),
+            description="assistant analyze frames",
+        )
+
+    def assistant_analysis_visible(self) -> bool:
+        from PySide6.QtWidgets import QWidget
+
+        view = self.assistant_panel().findChild(
+            QWidget, "movix-assistant-analysis"
+        )
+        if view is None:
+            raise AssertionError("missing assistant analysis view")
+        return view.isVisible()
+
+    def assistant_analysis_texts(self) -> tuple[str, str, str]:
+        """Return the analysis surface's (title, summary, state) text."""
+
+        from PySide6.QtWidgets import QLabel
+
+        panel = self.assistant_panel()
+        texts: list[str] = []
+        for name in (
+            "movix-assistant-analysis-title",
+            "movix-assistant-analysis-summary",
+            "movix-assistant-analysis-status",
+        ):
+            label = panel.findChild(QLabel, name)
+            if label is None:
+                raise AssertionError(f"missing assistant analysis {name}")
+            texts.append(label.text())
+        return (texts[0], texts[1], texts[2])
+
+    def assistant_analysis_text(self) -> str:
+        """Return the whole analysis surface text for one practical assert."""
+
+        return "\n".join(self.assistant_analysis_texts())
+
+    def assistant_analysis_button(self, action: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        object_name = self._ANALYSIS_BUTTONS[action]
+        return self._assistant_ai_widget(object_name, QPushButton)
+
+    def click_assistant_analysis(self, action: str) -> None:
+        self._click_widget(
+            self.assistant_analysis_button(action),
+            description=f"assistant analysis {action}",
+        )
+
+    def assistant_analysis_button_state(
+        self, action: str
+    ) -> tuple[bool, bool]:
+        button = self.assistant_analysis_button(action)
+        return (button.isVisible(), button.isEnabled())
+
     def assistant_status_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 

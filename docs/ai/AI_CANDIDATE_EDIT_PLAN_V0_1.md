@@ -5,7 +5,8 @@
 - 状态：**Accepted（2026-11-19 交付）**。本契约拥有 AI 顺序粗剪候选的格式、本地绑定、验证与失效不变量；用户可观察行为由 [AI Editing Requirements](../product/AI_EDITING_REQUIREMENTS_V0_1.md) 拥有，实施顺序与证据由 [AI 剪辑 Agent 开发计划](../architecture/MOVIX_V2_AI_EDITING_AGENT_DEVELOPMENT_PLAN.md) 拥有。
 - 实现 owner：`movix.app._ai_candidate_plan`（私有模块，`__all__ = ()`）。生产 consumer 有三个，且只有三个：真实 Assistant 面板（生成/审阅入口）、`WorkspaceCommandRouter` 的 `EDIT_APPLY_AI_CANDIDATE`（唯一提交入口）与每标签 Program Monitor 的隔离候选预览。没有测试专用生产入口。
 - 本轮范围：一条视频 Media 轨上的顺序硬切；素材自身音频沿用既有 Clip/Element 语义（`original`）或纯视频片段（`silent`）；目标 Sequence 必须**无任何内容**；一次候选一次事务、一次 Undo。
-- 非目标：画面/声音内容理解、ASR、代表帧、contact sheet、RAG、多 Agent、工具/脚本执行、转场、特效、变速、字幕、配乐、自动导出、候选持久化与重启恢复、多候选并行、非空时间线增量修改。
+- 非目标：声音内容理解/ASR、整段视频上传、contact sheet 之外的内容理解、RAG、多 Agent、工具/脚本执行、转场、特效、变速、字幕、配乐、自动导出、候选持久化与重启恢复、多候选并行、非空时间线增量修改。
+- 已授权的代表帧分析（[AI 授权代表帧分析契约](AI_VISUAL_ASSET_ANALYSIS_V0_1.md)）可以作为**只读输入**进入生成上下文；它不改变本契约的响应格式、校验或 Apply 语义。
 
 本模块不新增第二套 Clip/Track/时间模型：候选复用 Core `Time`/`FrameRate`/`TimeRange`、`PlacementComponent` 与既有 app placement 的 frame-size 默认，落地复用 `movix.editing` 的 `AddTrackEdit`/`PlaceClipsEdit`/`SetMainMediaTrackEdit`。
 
@@ -28,6 +29,13 @@ epoch            sha256("movix.ai.rough-cut.v1\n<revision>\n<JSON>")
 - 预算沿用只读上下文的两条独立上限（40 Asset / 32,000 字符，按实际发送文本计量），超限即 typed 拒绝，不截断。
 
 生成与普通对话共用同一 `AiConversationOwner` 运行时（同一请求生命周期、取消、迟到丢弃、重试），只是携带不同冻结上下文；两者 epoch 不同，因此候选请求不会携带只读聊天的历史，撤销授权后旧素材事实也不会经历史重发。普通 Send 永不解析候选。
+
+### 2.1 已授权的代表帧分析作为生成输入（2026-11-20 追加）
+
+- `build_candidate_request_context(..., analysis=…)` 可以携带一份**已通过本地校验且仍可用**的 `AiVisualAnalysis`。它必须描述与本次候选完全相同的授权素材集合，否则 `UNAUTHORIZED_ASSET`；它不参与授权范围推断，也不改变 `binding`。
+- 该分析的 JSON 段只含应用铸造的 `frame_id`、精确 `source_seconds`、逐帧可见内容、素材描述/标签、建议区间、覆盖限制与不确定项。它写入同一个 system turn，并把“未观看素材”口径替换为“已授权的稀疏静态代表帧”口径。
+- **响应格式不扩展**：`movix.ai.rough-cut.v1` 保持闭合，模型不得声明证据身份。候选审阅的逐段依据由 `review_candidate` 本地派生（该素材实际发送过的帧、其精确源时间、是否落在该段源区间内），无采样帧落在区间内时明确显示“该切点没有画面依据”。
+- 分析不是 Apply 依赖：候选的源区间仍按 §5 逐项校验；分析失效不使候选自动失效，但会让下一次生成退回元数据口径。候选与分析的 epoch 不同，因此任何一方都不会经对话历史携带另一方的授权内容。
 
 ## 3. 本地身份、授权与基线
 

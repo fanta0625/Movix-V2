@@ -187,7 +187,8 @@ def test_provider_config_payload_round_trips_and_is_strict() -> None:
         "endpoint": "https://api.example.com/v1",
         "model": "gpt-test",
         "provider": "api_key",
-        "version": 1,
+        "version": 2,
+        "vision_model": "",
     }
     assert parse_provider_config(payload) == _CONFIG
     # No secret can be encoded: the payload is built from the closed fields.
@@ -197,9 +198,17 @@ def test_provider_config_payload_round_trips_and_is_strict() -> None:
         "model",
         "provider",
         "version",
+        "vision_model",
     }
     assert "sk-" not in json.dumps(payload)
-    assert parse_provider_config({**payload, "version": 2}) is None
+    assert parse_provider_config({**payload, "version": 1}) is None
+    assert parse_provider_config(
+        {
+            key: value
+            for key, value in payload.items()
+            if key != "vision_model"
+        }
+    ) is None
     assert parse_provider_config({**payload, "api_key": "sk-leak"}) is None
     assert parse_provider_config({**payload, "provider": "codex"}) is None
     assert parse_provider_config("not a document") is None
