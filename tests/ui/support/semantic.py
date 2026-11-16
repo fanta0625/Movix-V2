@@ -1818,6 +1818,7 @@ class WorkspaceDriver(QtSemanticDriver):
         "cancel": "movix-assistant-analysis-cancel",
         "again": "movix-assistant-analysis-again",
         "retry": "movix-assistant-analysis-retry",
+        "scene": "movix-assistant-analysis-scene-check",
     }
 
     def assistant_analyze_button(self) -> Any:
@@ -1883,6 +1884,32 @@ class WorkspaceDriver(QtSemanticDriver):
     ) -> tuple[bool, bool]:
         button = self.assistant_analysis_button(action)
         return (button.isVisible(), button.isEnabled())
+
+    def assistant_analysis_local_buttons(self) -> tuple[Any, ...]:
+        """Every "re-analyze this range" action on the result surface."""
+
+        from PySide6.QtWidgets import QPushButton, QWidget
+
+        view = self.assistant_panel().findChild(
+            QWidget, "movix-assistant-analysis"
+        )
+        if view is None:
+            raise AssertionError("missing assistant analysis view")
+        buttons = view.findChildren(
+            QPushButton, "movix-assistant-analysis-local"
+        )
+        return tuple(button for button in buttons if button.isVisible())
+
+    def click_assistant_analysis_local(self, index: int = 0) -> None:
+        buttons = self.assistant_analysis_local_buttons()
+        if index >= len(buttons):
+            raise AssertionError(
+                f"no local re-analysis action at index {index}"
+            )
+        self._click_widget(
+            buttons[index],
+            description=f"assistant local re-analysis {index}",
+        )
 
     def assistant_status_text(self) -> str:
         from PySide6.QtWidgets import QLabel

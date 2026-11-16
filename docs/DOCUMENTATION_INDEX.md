@@ -128,7 +128,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | A/V transport、clock/device/decoder ports、buffer/sync、EOS、error与close；§24为独立音频 |
 | [LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) | Diagnostics runtime、redaction、四profile、local sinks与typed consumer；§38为consumer接受记录 |
 | [AI_CANDIDATE_EDIT_PLAN_V0_1.md](ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md) | AI 顺序粗剪候选：生成上下文与字段、闭合响应格式、本地身份/授权/基线、逐段校验与确定性放置、预览与提交同源、失效与生命周期 |
-| [AI_VISUAL_ASSET_ANALYSIS_V0_1.md](ai/AI_VISUAL_ASSET_ANALYSIS_V0_1.md) | AI 授权代表帧分析：图像授权与预览披露、视觉服务路径与官方证据、抽样策略/时间映射/预算、闭合分析结果与本地证据校验、会话失效、与 Rough cut 的只读依据关系 |
+| [AI_VISUAL_ASSET_ANALYSIS_V0_1.md](ai/AI_VISUAL_ASSET_ANALYSIS_V0_1.md) | AI 授权代表帧分析：图像授权与预览披露、视觉服务路径与官方证据、基础/变化补充/局部二次分析抽样与时间映射、预算与缓存版本、本地场景变化提示、闭合分析结果与本地证据校验、局部请求生命周期与结果合并、会话失效、与 Rough cut 的只读依据关系 |
 | [PROJECT_RECOVERY_V0_3.md](app/PROJECT_RECOVERY_V0_3.md) | 恢复候选 owner、来源链身份与持久链 token（`RecoverySource`）、目录/manifest 格式 v3、状态机、保护时序与期限降级、可用性驱动的保留与清理顺序、Save/Close/Discard/Exit 协作、恢复入口与删除范围证明 |
 | [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | 正式入口、bootstrap、Welcome、Debug handoff与Qt composition |
 | [DOCUMENT_LIFECYCLE_V0_1.md](app/DOCUMENT_LIFECYCLE_V0_1.md) | Historical / Superseded：旧单DocumentSession，不是当前session/lifecycle契约 |

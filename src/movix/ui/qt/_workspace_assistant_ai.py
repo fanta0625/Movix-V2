@@ -67,7 +67,10 @@ from movix.app._ai_visual_analysis import (
     AiVisualSamplingPlan,
     AiVisualSamples,
     AiVisualStatus,
+    AiVisualSupplement,
+    AiSceneProbeSampler,
 )
+from movix.app._ai_scene_probe import AiSceneProbePlan
 from movix.app._ai_provider import (
     AiAuthMode,
     AI_PROVIDER_PRESETS,
@@ -93,6 +96,9 @@ class _AssistantAiSession(QObject):
     # One terminal result of the frame sampler: ``AiVisualSamples`` when every
     # frozen frame was decoded, ``AiVisualError`` when the batch is refused.
     samples_posted = Signal(object)
+    # One terminal result of the local scene pre-probe: ``AiSceneProbeSamples``
+    # or the typed refusal. Nothing here ever reaches the provider.
+    scene_probes_posted = Signal(object)
 
     def __init__(
         self,
@@ -113,6 +119,7 @@ class _AssistantAiSession(QObject):
         # frame analysis, its applicability and nothing else.
         self.analyses = AiVisualAnalysisOwner()
         self._sampler: AiVisualFrameSampler | None = None
+        self._scene_sampler: AiSceneProbeSampler | None = None
         self._probe = AiConnectionTestOwner(
             tester=gateway.test_connection,
             emit=self._post_probe_result,
@@ -232,6 +239,10 @@ class _AssistantAiSession(QObject):
             observer=observer,
             emit=self._post_samples,
         )
+        self._scene_sampler = AiSceneProbeSampler(
+            observer=observer,
+            emit=self._post_scene_probes,
+        )
 
     def start_sampling(self, plan: AiVisualSamplingPlan) -> bool:
         if self._closed or self._sampler is None:
@@ -242,8 +253,30 @@ class _AssistantAiSession(QObject):
         if self._sampler is not None:
             self._sampler.cancel()
 
+    def start_scene_probe(self, plan: AiSceneProbePlan) -> bool:
+        """Decode the tiny probe stills of one local scene pre-analysis."""
+
+        if self._closed or self._scene_sampler is None:
+            return False
+        return self._scene_sampler.start(plan)
+
+    def cancel_scene_probe(self) -> None:
+        if self._scene_sampler is not None:
+            self._scene_sampler.cancel()
+
+    @property
+    def scene_probing(self) -> bool:
+        return not self._closed and (
+            self._scene_sampler is not None and self._scene_sampler.running
+        )
+
     def present_analysis(self, analysis: AiVisualAnalysis) -> AiVisualStatus:
         return self.analyses.present(analysis)
+
+    def add_analysis_supplement(
+        self, supplement: AiVisualSupplement
+    ) -> AiVisualStatus:
+        return self.analyses.add_supplement(supplement)
 
     def refresh_analysis(
         self, snapshot: AiCandidateSnapshot
@@ -284,6 +317,8 @@ class _AssistantAiSession(QObject):
         self.analyses.close()
         if self._sampler is not None:
             self._sampler.close()
+        if self._scene_sampler is not None:
+            self._scene_sampler.close()
 
     def _on_destroyed(self) -> None:
         # A destroyed tab also ends its conversation: the worker must not raise
@@ -313,6 +348,20 @@ class _AssistantAiSession(QObject):
             self.analyses.close()
             if self._sampler is not None:
                 self._sampler.close()
+            if self._scene_sampler is not None:
+                self._scene_sampler.close()
+
+    def _post_scene_probes(self, result: object) -> None:
+        """Marshal one local pre-probe result; nothing leaves the device."""
+
+        if self._closed:
+            return
+        try:
+            self.scene_probes_posted.emit(result)
+        except RuntimeError:
+            self._closed = True
+            if self._scene_sampler is not None:
+                self._scene_sampler.close()
 
     def _post_probe_result(self, failure: object) -> None:
         if self._closed:

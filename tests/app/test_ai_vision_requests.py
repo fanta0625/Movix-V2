@@ -54,6 +54,7 @@ from tests.app.test_ai_visual_analysis import (  # noqa: F401 - reuse fixtures
     _collect,
     _plan,
     _samples,
+    _snapshot,
 )
 from tests.ui.support.assistant_ai_fakes import (
     MemoryApiKeyStore,
@@ -334,3 +335,88 @@ def test_sampler_output_is_what_the_visual_context_sends() -> None:
     context = build_visual_context(emitted[0])
     assert len(context.images) == len(emitted[0].frames)
     assert all(image.media_type == "image/png" for image in context.images)
+
+
+def _local_context() -> AiVisualContext:
+    """One frozen local re-analysis context of the shared test project."""
+
+    from movix.app._ai_visual_analysis import (
+        AiVisualRangeChoice,
+        build_local_visual_sampling_plan,
+    )
+    from movix.core import Time, TimeRange
+
+    plan = _plan()
+    local = build_local_visual_sampling_plan(
+        parent=plan,
+        snapshot=_snapshot(),
+        choice=AiVisualRangeChoice(
+            asset_id="asset-1",
+            asset_name="Camera",
+            stream_id="stream-v",
+            source_range=TimeRange(Time.seconds(2), Time.seconds(3)),
+        ),
+    )
+    return build_visual_context(_samples(local))
+
+
+def test_local_request_sends_only_its_own_frozen_frames(tmp_path: Path) -> None:
+    gateway, requests = _gateway(tmp_path, FakeChatScript(deltas=("ok",)))
+    owner = AiConversationOwner(
+        provider_factory=gateway.create_provider,
+        emit=lambda _event: None,
+        launcher=lambda run: run(),
+    )
+    base = _visual_context()
+    local = _local_context()
+    assert local.plan.is_local
+    assert local.frame_count < base.frame_count
+    owner.send(base.user_text, asset_context=base)
+    owner.send(local.user_text, asset_context=local)
+    assert len(requests) == 2
+    # The local request is a separate epoch: it carries only its own images and
+    # none of the base request's frames or prompt.
+    request = requests[1]
+    assert request.model == local.model
+    with_images = [message for message in request.messages if message.images]
+    assert len(with_images) == 1
+    assert [image.label for image in with_images[0].images] == [
+        image.label for image in local.images
+    ]
+    assert {image.data_base64 for image in with_images[0].images} == {
+        image.data_base64 for image in local.images
+    }
+    # Every sent frame belongs to this request; no base frame is resent.
+    assert not (
+        {image.label for image in with_images[0].images}
+        & {image.label for image in base.images}
+    )
+    assert "local re-examination" in local.prompt
+    owner.close()
+
+
+def test_local_retry_resends_the_identical_frozen_frames(tmp_path: Path) -> None:
+    from movix.app._ai_provider import AiFailure, AiFailureCode
+
+    gateway, requests = _gateway(
+        tmp_path,
+        FakeChatScript(
+            deltas=(), failure=AiFailure(AiFailureCode.NETWORK, "offline")
+        ),
+    )
+    owner = AiConversationOwner(
+        provider_factory=gateway.create_provider,
+        emit=lambda _event: None,
+        launcher=lambda run: run(),
+    )
+    local = _local_context()
+    owner.send(local.user_text, asset_context=local)
+    assert owner.can_retry is True
+    owner.retry()
+    first = [m for m in requests[0].messages if m.images]
+    retried = [m for m in requests[1].messages if m.images]
+    assert [image.data_base64 for image in retried[0].images] == [
+        image.data_base64 for image in first[0].images
+    ]
+    assert retried[0].content == first[0].content
+    owner.close()

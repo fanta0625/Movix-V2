@@ -7357,6 +7357,14 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>{frame} at {seconds} s</source>
         <translation>{frame}（{seconds} 秒）</translation>
     </message>
+    <message>
+        <source>Waiting for the analysis result…</source>
+        <translation>正在等待分析结果……</translation>
+    </message>
+    <message>
+        <source>Waiting for the local re-analysis result. The earlier analysis stays available until a new one arrives.</source>
+        <translation>正在等待局部二次分析结果。新结果到达前，之前的分析结果仍然可用。</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -7709,8 +7717,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>本次分析不支持：</translation>
     </message>
     <message>
-        <source>Sparse stills only: the clips were not watched and no audio was heard. Rough cut uses exactly these observations.</source>
-        <translation>仅有稀疏静帧：未观看片段、未听到声音。粗剪只使用这些观察结果。</translation>
+        <source>Sparse stills only: the clips were not watched and no audio was heard. Rough cut uses exactly these observations, and re-analysis never edits the timeline.</source>
+        <translation>仅有稀疏静帧：未观看片段、未听到声音。粗剪只使用这些观察结果，局部分析也不会修改时间线。</translation>
     </message>
     <message>
         <source>Choose a model that documents image input in AI settings first. Movix does not switch models or providers for you.</source>
@@ -7729,12 +7737,12 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>当前媒体尚不能抽样取帧。请检查素材后重试。</translation>
     </message>
     <message>
-        <source>The authorized frames exceed the request budget. Narrow the scope and analyze again; nothing was sent.</source>
-        <translation>已授权的代表帧超出请求预算。请缩小范围后重新分析；未发送任何内容。</translation>
+        <source>The authorized frames exceed the request budget. Narrow the scope, use a smaller local range, or reduce the number of assets; nothing was sent.</source>
+        <translation>已授权的帧数超过本次请求上限。请缩小素材范围、缩小局部分析区间或减少素材数量；未发送任何内容。</translation>
     </message>
     <message>
-        <source>A representative frame could not be decoded. Nothing was sent; retry or choose other assets.</source>
-        <translation>一张代表帧无法解码。未发送任何内容；请重试或选择其他素材。</translation>
+        <source>A representative frame could not be decoded locally. Nothing was sent; retry or choose other assets.</source>
+        <translation>一张代表帧无法在本地解码。未发送任何内容；请重试或选择其他素材。</translation>
     </message>
     <message>
         <source>The provider request failed, so no analysis was accepted. The authorized frames were already sent for this request; Retry resends exactly those frozen frames.</source>
@@ -7817,8 +7825,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>服务商给出的区间未对齐剪辑帧网格，未接受任何内容。</translation>
     </message>
     <message>
-        <source>The provider suggested a range outside the media. Nothing was accepted.</source>
-        <translation>服务商给出的区间超出媒体范围，未接受任何内容。</translation>
+        <source>The provider suggested a range outside the analyzed interval. Nothing was accepted.</source>
+        <translation>服务商给出的区间超出本次分析的区间范围，未接受任何内容。</translation>
     </message>
     <message>
         <source>This analysis no longer matches the current media. Analyze again.</source>
@@ -7831,6 +7839,82 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Cancel</source>
         <translation>取消</translation>
+    </message>
+    <message>
+        <source>Local re-analysis (not sent yet)</source>
+        <translation>局部分析（尚未发送）</translation>
+    </message>
+    <message>
+        <source>Checking local frame differences… nothing is uploaded by this step.</source>
+        <translation>正在本地比较画面差异……此步骤不上传任何内容。</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet. Confirming sends only the new low-resolution frames of this range; the earlier request is not resent.</source>
+        <translation>尚未发送任何内容。确认后只发送本区间新增的低分辨率画面帧，之前请求的画面不会重发。</translation>
+    </message>
+    <message>
+        <source>Local re-analysis of {name}: source {start} - {end} s. Only the new frames of this interval are sent.</source>
+        <translation>局部二次分析：{name}，源区间 {start} - {end} 秒。只发送该区间新增的代表帧。</translation>
+    </message>
+    <message>
+        <source>Frames added after the local scene check: {added}. They are the frames on both sides of the strongest suspected change, within the per-request budget.</source>
+        <translation>本地场景预分析后新增的帧：{added} 张。它们取自已授权的、最明显的疑似变化两侧，并受单次请求上限约束。</translation>
+    </message>
+    <message>
+        <source>Local scene check: not run yet. It decodes a few tiny stills on this machine, uploads nothing and only suggests where extra frames might help.</source>
+        <translation>本地场景预分析：尚未运行。它只在本机解码少量极小静帧，不上传任何内容，仅提示何处可能需要补充代表帧。</translation>
+    </message>
+    <message>
+        <source>Local scene check (pixels only, nothing was uploaded): {possible} possible change(s), {stable} stable interval(s), {undecided} interval(s) that need more samples. A pixel difference is a local hint, not a confirmed scene change.</source>
+        <translation>本地场景预分析（仅像素差异，未上传任何内容）：可能变化 {possible} 处，稳定区间 {stable} 段，需要更多样本的区间 {undecided} 段。像素差异只是本地提示，不代表已确认的场景变化。</translation>
+    </message>
+    <message>
+        <source>Possible change in {name} between {before} s and {after} s: the stills differ locally. Movix did not identify what changed.</source>
+        <translation>{name} 在 {before} 秒与 {after} 秒之间可能存在变化：两帧在本地存在明显差异。Movix 并未识别变化的内容。</translation>
+    </message>
+    <message>
+        <source>Re-analyze {start} - {end} s</source>
+        <translation>重新分析此段 {start} - {end} 秒</translation>
+    </message>
+    <message>
+        <source>Re-analyze {name} from {start} to {end} s</source>
+        <translation>重新分析 {name} 的 {start} 至 {end} 秒</translation>
+    </message>
+    <message>
+        <source>Re-analyzing a range is a separate request: it is never sent without confirming its own review, it never changes the timeline, and it cannot widen the analyzed material.</source>
+        <translation>重新分析某个区间是一次独立请求：未确认其审核摘要前不会发送，它不会修改时间线，也不会扩大已分析的素材范围。</translation>
+    </message>
+    <message>
+        <source>The previous analysis is still available: a failed or cancelled request never replaces it.</source>
+        <translation>上一次分析结果仍然可用：失败或取消的请求不会替换它。</translation>
+    </message>
+    <message>
+        <source>Base analysis (request {request}), generated {generated}.</source>
+        <translation>基础分析（请求 {request}），生成于 {generated}。</translation>
+    </message>
+    <message>
+        <source>Local re-analysis {start} - {end} s (request {request}, generated {generated}): {description}</source>
+        <translation>局部二次分析 {start} - {end} 秒（请求 {request}，生成于 {generated}）：{description}</translation>
+    </message>
+    <message>
+        <source>    Local frame {frame} at {seconds} s ({role}): {visible}</source>
+        <translation>    新增帧 {frame}（{seconds} 秒，{role}）：{visible}</translation>
+    </message>
+    <message>
+        <source>The local scene check could not decode its probe stills. Nothing was sent and the review is unchanged; retry the check or analyze without it.</source>
+        <translation>本地场景预分析无法解码探测静帧。未发送任何内容，审核摘要保持不变；请重试该检查，或不使用它直接分析。</translation>
+    </message>
+    <message>
+        <source>This range has no frame that was not already sent, so a local re-analysis would add nothing. Choose a different range; no request was sent.</source>
+        <translation>该区间没有尚未发送的新帧，局部分析不会带来更多信息。请选择其他区间；未发送任何请求。</translation>
+    </message>
+    <message>
+        <source>Check scene changes (local)</source>
+        <translation>本地检查场景变化</translation>
+    </message>
+    <message>
+        <source>{name}: added frames at {times} s, on both sides of the suspected change.</source>
+        <translation>{name}：新增帧时间为 {times} 秒，取疑似变化的两侧。</translation>
     </message>
 </context>
 </TS>

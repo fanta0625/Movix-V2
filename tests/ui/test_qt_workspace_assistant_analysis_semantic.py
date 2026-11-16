@@ -666,3 +666,291 @@ def test_cancelled_analysis_sends_and_revives_nothing(
         assert _project_facts(window, source) == before
     finally:
         _dispose_window(window, app)
+
+
+def _added_frame_count(text: str) -> int:
+    """The added change-frame count the review itself reports."""
+
+    for line in text.splitlines():
+        if line.startswith("Frames added after the local scene check: "):
+            count = line.split(": ", 1)[1].split(".", 1)[0]
+            return int(count)
+    raise AssertionError("the review did not report the added frame count")
+
+
+def _reviewed_frame_total(text: str) -> int:
+    for line in text.splitlines():
+        if "Representative frames: " in line:
+            body = line.split("Representative frames: ", 1)[1]
+            return int(body.split(" ", 1)[0])
+    raise AssertionError("the review did not report its frame total")
+
+
+def _plan_frame_ids(text: str) -> list[str]:
+    """The frame ids the review would send, read from the surface itself.
+
+    Base frames are minted ``a1f<n>`` and change frames ``a1c<n>``; the review
+    reports the total and the added count, so the ids are its own facts.
+    """
+
+    total = _reviewed_frame_total(text)
+    added = _added_frame_count(text)
+    base = total - added
+    assert base >= 1
+    return [f"a1f{index}" for index in range(1, base + 1)] + [
+        f"a1c{index}" for index in range(1, added + 1)
+    ]
+
+
+def _local_frame_ids(text: str) -> list[str]:
+    return [
+        f"a1r{index}"
+        for index in range(1, _reviewed_frame_total(text) + 1)
+    ]
+
+
+def test_scene_check_adds_bounded_frames_and_never_uploads_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(
+        tmp_path, vision_model="vision-test"
+    )
+    app, window, source, driver, preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    before = _project_facts(window, source)
+    try:
+        _open_assistant(driver)
+        _select_asset(driver)
+        driver.click_assistant_analyze()
+        driver.wait_for(
+            driver.assistant_analysis_visible,
+            description="the analysis pre-send review",
+            timeout_ms=_WAIT_MS,
+        )
+        text = driver.assistant_analysis_text()
+        assert "Local scene check: not run yet." in text
+        assert driver.assistant_analysis_button_state("scene") == (True, True)
+        # The local pre-probe decodes tiny stills, uploads nothing and keeps the
+        # Project, history and media facts exactly as they were.
+        driver.click_assistant_analysis("scene")
+        driver.wait_for(
+            lambda: "Local scene check (pixels only, nothing was uploaded)"
+            in driver.assistant_analysis_text(),
+            description="the local scene-check summary",
+            timeout_ms=_WAIT_MS,
+        )
+        text = driver.assistant_analysis_text()
+        assert providers.providers == []
+        assert "not a confirmed scene change" in text
+        assert "Possible change in Ramp media between" in text
+        assert "Frames added after the local scene check:" in text
+        # The review separates the base grid from the frames a local hint added.
+        assert "added frames at" in text
+        assert "on both sides of the suspected change" in text
+        assert _project_facts(window, source) == before
+
+        added = _added_frame_count(text)
+        assert added >= 1
+        ids = _plan_frame_ids(text)
+        assert len(ids) == _reviewed_frame_total(text)
+        providers.use_script(
+            FakeChatScript(
+                deltas=(
+                    _analysis_text(
+                        frames=[
+                            {"frame_id": frame_id, "visible": "colour ramp"}
+                            for frame_id in ids
+                        ]
+                    ),
+                )
+            )
+        )
+        driver.click_assistant_analysis("confirm")
+        driver.wait_for(
+            lambda: "Frame analysis (review)"
+            in driver.assistant_analysis_texts()[0],
+            description="the analysis result",
+            timeout_ms=_WAIT_MS,
+        )
+        request = _request(providers)
+        images = [
+            image for message in request.messages for image in message.images
+        ]
+        # Every added frame is a real decoded still, labelled with its own id.
+        assert [image.label.split(" | ")[0] for image in images] == [
+            f"frame {frame_id}" for frame_id in ids
+        ]
+        # The local hint itself is not part of the provider payload: the model
+        # receives frames and roles, never a local pixel verdict.
+        assert '"role": "change_' in _messages_text(request)
+        assert "possible_scene_change" not in _messages_text(request)
+        assert _project_facts(window, source) == before
+    finally:
+        _dispose_window(window, app)
+
+
+def test_local_reanalysis_sends_only_new_frames_and_keeps_the_old_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(
+        tmp_path, vision_model="vision-test"
+    )
+    app, window, source, driver, preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    before = _project_facts(window, source)
+    try:
+        _open_assistant(driver)
+        _select_asset(driver)
+        providers.use_script(
+            FakeChatScript(
+                deltas=(
+                    _analysis_text(
+                        ranges=[
+                            {
+                                "start_seconds": "0",
+                                "end_seconds": "0.12",
+                                "reason": "the opening frame",
+                            }
+                        ]
+                    ),
+                )
+            )
+        )
+        driver.click_assistant_analyze()
+        driver.click_assistant_analysis("confirm")
+        driver.wait_for(
+            lambda: "Frame analysis (review)"
+            in driver.assistant_analysis_texts()[0],
+            description="the base analysis result",
+            timeout_ms=_WAIT_MS,
+        )
+        requested_before = len(providers.providers[0].requests)
+        buttons = driver.assistant_analysis_local_buttons()
+        assert len(buttons) == 1
+        assert buttons[0].text() == "Re-analyze 0 - 0.12 s"
+        driver.click_assistant_analysis_local()
+
+        # The local review is its own authorization: nothing is sent yet, and
+        # it lists only the new frames of that interval.
+        driver.wait_for(
+            lambda: "Local re-analysis (not sent yet)"
+            in driver.assistant_analysis_texts()[0],
+            description="the local pre-send review",
+            timeout_ms=_WAIT_MS,
+        )
+        review = driver.assistant_analysis_text()
+        assert "Local re-analysis of Ramp media: source 0 - 0.12 s." in review
+        assert "Only the new frames of this interval are sent." in review
+        assert "Frames added after the local scene check" not in review
+        assert len(providers.providers[0].requests) == requested_before
+        assert _project_facts(window, source) == before
+        local_ids = _local_frame_ids(review)
+        assert local_ids
+
+        # Cancelling withdraws the local authorization and keeps the analysis.
+        driver.click_assistant_analysis("cancel")
+        driver.wait_for(
+            lambda: "Frame analysis (review)"
+            in driver.assistant_analysis_texts()[0],
+            description="the retained analysis after cancelling",
+            timeout_ms=_WAIT_MS,
+        )
+        text = driver.assistant_analysis_text()
+        assert "A synthetic colour ramp." in text
+        assert "Local re-analysis 0 - 0.12 s (request " not in text
+        assert len(providers.providers[0].requests) == requested_before
+
+        # A failing local request is reported as a provider failure, and the
+        # base analysis stays available.
+        from movix.app._ai_provider import AiFailure, AiFailureCode
+
+        providers.use_script(
+            FakeChatScript(
+                deltas=(),
+                failure=AiFailure(AiFailureCode.NETWORK, "offline"),
+            )
+        )
+        driver.click_assistant_analysis_local()
+        driver.wait_for(
+            lambda: "Local re-analysis (not sent yet)"
+            in driver.assistant_analysis_texts()[0],
+            description="the local pre-send review before confirming",
+            timeout_ms=_WAIT_MS,
+        )
+        driver.click_assistant_analysis("confirm")
+        driver.wait_for(
+            lambda: "Frame analysis not completed"
+            in driver.assistant_analysis_texts()[0],
+            description="the failed local request",
+            timeout_ms=_WAIT_MS,
+        )
+        failure = driver.assistant_analysis_text()
+        assert "The provider request failed" in failure
+        assert "still available" in failure
+        failed_request = providers.providers[-1].requests[-1]
+        failed_labels = [
+            image.label
+            for message in failed_request.messages
+            for image in message.images
+        ]
+        assert len(failed_labels) == len(local_ids)
+
+        # Retry reuses exactly those frozen local frames and, once accepted,
+        # supplements the analysis without a new base request.
+        providers.use_script(
+            FakeChatScript(
+                deltas=(
+                    _analysis_text(
+                        frames=[
+                            {"frame_id": frame_id, "visible": "closer look"}
+                            for frame_id in local_ids
+                        ],
+                        ranges=[
+                            {
+                                "start_seconds": "0",
+                                "end_seconds": "0.12",
+                                "reason": "re-examined opening",
+                            }
+                        ],
+                    ),
+                )
+            )
+        )
+        driver.click_assistant_analysis("retry")
+        driver.wait_for(
+            lambda: "Frame analysis (review)"
+            in driver.assistant_analysis_texts()[0],
+            description="the accepted local re-analysis",
+            timeout_ms=_WAIT_MS,
+        )
+        text = driver.assistant_analysis_text()
+        assert "Local re-analysis 0 - 0.12 s (request " in text, text
+        assert "closer look" in text
+        assert "A synthetic colour ramp." in text
+        assert "Base analysis (request " in text
+        retried = providers.providers[-1].requests[-1]
+        assert [
+            image.label
+            for message in retried.messages
+            for image in message.images
+        ] == failed_labels
+        assert "movix.ai.visual-analysis.v1" in _messages_text(retried)
+        assert "local re-examination" in _messages_text(retried)
+        assert _project_facts(window, source) == before
+
+        # The local evidence reaches the rough cut as ordinary evidence.
+        providers.use_script(FakeChatScript(deltas=(_rough_cut_text(),)))
+        driver.type_assistant_draft("Cut the analyzed opening.")
+        driver.click_assistant_generate()
+        driver.wait_for(
+            driver.assistant_candidate_visible,
+            description="the rough-cut review",
+            timeout_ms=_WAIT_MS,
+        )
+        basis = driver.assistant_candidate_texts()[1]
+        assert "Evidence in range:" in basis
+        assert _project_facts(window, source) == before
+    finally:
+        _dispose_window(window, app)

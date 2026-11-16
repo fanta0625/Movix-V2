@@ -73,7 +73,10 @@ from movix.app._ai_provider import (
     AiStreamEventKind,
 )
 
-from ._workspace_assistant_analysis import _AssistantAnalysisView
+from ._workspace_assistant_analysis import (
+    _AssistantAnalysisView,
+    analysis_error_text,
+)
 from ._workspace_assistant_ai import (
     _AssistantAiSession,
     _AssistantMessageRow,
@@ -106,12 +109,20 @@ from movix.app._ai_visual_analysis import (
     AiVisualContext,
     AiVisualError,
     AiVisualErrorCode,
+    AiVisualRangeChoice,
     AiVisualSamplingPlan,
     AiVisualSamples,
     AiVisualStatus,
+    build_local_visual_sampling_plan,
+    build_supplement,
     build_visual_context,
     build_visual_sampling_plan,
+    local_range_choices,
     parse_visual_analysis,
+    refine_sampling_plan_with_scene_hints,
+    scene_analysis_from,
+    scene_probe_plan_for_analysis,
+    validate_sampling_against,
 )
 
 
@@ -158,6 +169,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self.ai_session.event_posted.connect(self._on_ai_event)
         self.ai_session.probe_finished.connect(self._on_probe_finished)
         self.ai_session.samples_posted.connect(self._on_samples_posted)
+        self.ai_session.scene_probes_posted.connect(self._on_scene_posted)
         self._ai_shutdown = False
         self._provider_status: AiProviderStatus | None = None
         self._message_rows: list[_AssistantMessageRow] = []
@@ -188,6 +200,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_plan: AiVisualSamplingPlan | None = None
         self._analysis_context: AiVisualContext | None = None
         self._analysis_request_id: str | None = None
+        self._analysis_request_is_local = False
         self._analysis_failure: AiVisualError | None = None
         # The provider's own failure of the analysis request, when that is what
         # ended it. It is shown as an explanation instead of being reported as
@@ -195,10 +208,15 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_provider_failure: AiFailure | None = None
         self._analysis_retryable = False
         self._analysis_sampling = False
-        # ``_analysis_review`` is true only between "Analyze frames" and the
-        # user's confirmation: the pre-send review then owns the surface. After
-        # confirmation the frozen plan stays only for a sampling retry.
-        self._analysis_review = False
+        self._analysis_sampling_is_local = False
+        # The local scene pre-probe of the current review. It only decodes tiny
+        # stills and uploads nothing.
+        self._analysis_scene_probing = False
+        # ``_review_active`` is true only between a frozen review (whole-Asset
+        # analysis or one local range) and the user's confirmation: the pre-send
+        # review then owns the surface. After confirmation the frozen plan stays
+        # only for a sampling retry.
+        self._review_active = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -646,6 +664,10 @@ class _WorkspaceAssistantPanel(QWidget):
         if self._ai_shutdown:
             return
         self._ai_shutdown = True
+        self._analysis_scene_probing = False
+        self._analysis_sampling = False
+        self._analysis_sampling_is_local = False
+        self._analysis_request_is_local = False
         self.ai_session.shutdown()
 
     # -- Asset read scope ----------------------------------------------------
@@ -662,6 +684,8 @@ class _WorkspaceAssistantPanel(QWidget):
         view.cancel_requested.connect(self._cancel_analysis)
         view.again_requested.connect(self._open_analysis_review)
         view.retry_requested.connect(self._retry_analysis)
+        view.scene_check_requested.connect(self._run_scene_check)
+        view.local_requested.connect(self._open_local_analysis_review)
         self.analysis_view = view
         return view
 
@@ -724,10 +748,11 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         if not self.ai_session.can_send:
             return
+        self._reset_scene_review()
         status = self._provider_status
         if status is None or not status.ready:
             self._analysis_plan = None
-            self._analysis_review = False
+            self._review_active = False
             self._analysis_failure = AiVisualError(
                 AiVisualErrorCode.VISION_MODEL_REQUIRED
             )
@@ -736,7 +761,7 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         source = self._candidate_source
         if source is None:
-            self._analysis_review = False
+            self._review_active = False
             self._analysis_failure = AiVisualError(AiVisualErrorCode.STALE)
             self._analysis_retryable = False
             self._render_analysis()
@@ -752,7 +777,7 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         except Exception as error:  # noqa: BLE001 - never crash the panel
             self._analysis_plan = None
-            self._analysis_review = False
+            self._review_active = False
             self._analysis_failure = (
                 error
                 if isinstance(error, AiVisualError)
@@ -762,9 +787,149 @@ class _WorkspaceAssistantPanel(QWidget):
             self._render_analysis()
             return
         self._analysis_plan = plan
-        self._analysis_review = True
+        self._review_active = True
         self._analysis_failure = None
         self._analysis_provider_failure = None
+        self._analysis_retryable = False
+        self._render_analysis()
+
+    def _open_local_analysis_review(self, choice: object) -> None:
+        """Freeze one local re-analysis of an already analyzed interval.
+
+        The parent plan is the authorization boundary: only one Stream it
+        already authorized, inside its own interval, with its frozen model and
+        endpoint. Nothing is sampled or sent before the user confirms.
+        """
+
+        if not isinstance(choice, AiVisualRangeChoice):
+            return
+        if self._ai_shutdown or self._analysis_sampling:
+            return
+        if not self.ai_session.can_send:
+            return
+        status = self.ai_session.analysis_status
+        analysis = status.analysis
+        if analysis is None or not status.applicable:
+            self._analysis_failure = AiVisualError(AiVisualErrorCode.STALE)
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        source = self._candidate_source
+        if source is None:
+            self._analysis_failure = AiVisualError(AiVisualErrorCode.STALE)
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        already_sent = tuple(
+            evidence.source_time
+            for asset in analysis.assets
+            if (asset.asset_id, asset.stream_id)
+            == (choice.asset_id, choice.stream_id)
+            for evidence in asset.evidence
+        )
+        try:
+            snapshot = source()
+            plan = build_local_visual_sampling_plan(
+                parent=analysis.binding,
+                snapshot=snapshot,
+                choice=choice,
+                already_sent=already_sent,
+            )
+        except AiVisualError as error:
+            self._analysis_failure = error
+            self._analysis_retryable = False
+            self._analysis_provider_failure = None
+            self._render_analysis()
+            return
+        except Exception:  # noqa: BLE001 - typed refusals only
+            self._analysis_failure = AiVisualError(AiVisualErrorCode.STALE)
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        self._analysis_plan = plan
+        self._review_active = True
+        self._analysis_failure = None
+        self._analysis_provider_failure = None
+        self._analysis_retryable = False
+        self._render_analysis()
+
+    def _run_scene_check(self) -> None:
+        """Run the local pixel pre-probe of the frozen review.
+
+        It decodes a few tiny stills through the existing media owner and turns
+        them into local hints. Nothing is encoded for the provider, nothing is
+        uploaded, and the review only grows by the bounded change frames.
+        """
+
+        if self._ai_shutdown or self._analysis_sampling:
+            return
+        plan = self._analysis_plan
+        if plan is None or plan.is_local or self._analysis_scene_probing:
+            return
+        if not self.ai_session.can_send:
+            return
+        source = self._candidate_source
+        try:
+            if source is None:
+                raise AiVisualError(AiVisualErrorCode.STALE)
+            snapshot = source()
+            stale = validate_sampling_against(plan, snapshot=snapshot)
+            if stale is not None:
+                raise AiVisualError(stale)
+            probe_plan = scene_probe_plan_for_analysis(plan)
+        except AiVisualError as error:
+            self._analysis_failure = error
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        except Exception:  # noqa: BLE001 - typed refusals only
+            self._analysis_failure = AiVisualError(
+                AiVisualErrorCode.SCENE_PROBE_FAILED
+            )
+            self._analysis_retryable = False
+            self._render_analysis()
+            return
+        if not self.ai_session.start_scene_probe(probe_plan):
+            self._analysis_failure = AiVisualError(
+                AiVisualErrorCode.SCENE_PROBE_FAILED
+            )
+            self._analysis_retryable = True
+            self._render_analysis()
+            return
+        self._analysis_scene_probing = True
+        self._analysis_failure = None
+        self._render_analysis()
+
+    def _on_scene_posted(self, result: object) -> None:
+        """Turn one local pre-probe into hints, or keep the review unchanged."""
+
+        if self._ai_shutdown:
+            return
+        self._analysis_scene_probing = False
+        plan = self._analysis_plan
+        if not self._review_active or plan is None or plan.is_local:
+            self._render_analysis()
+            return
+        try:
+            hints = scene_analysis_from(result)
+        except AiVisualError as error:
+            self._analysis_failure = error
+            self._analysis_retryable = True
+            self._render_analysis()
+            return
+        try:
+            self._analysis_plan = refine_sampling_plan_with_scene_hints(
+                plan, hints
+            )
+        except AiVisualError as error:
+            # The whole batch would leave the budget: refuse it and keep the
+            # review the user already had, instead of trimming frames silently.
+            self._analysis_failure = error
+            self._analysis_retryable = False
+            self._analysis_provider_failure = None
+            self._render_analysis()
+            return
+        self._analysis_failure = None
         self._analysis_retryable = False
         self._render_analysis()
 
@@ -784,11 +949,13 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._analysis_context = None
         self._analysis_request_id = None
+        self._analysis_request_is_local = False
         self._analysis_failure = None
         self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._analysis_sampling = True
-        self._analysis_review = False
+        self._analysis_sampling_is_local = plan.is_local
+        self._review_active = False
         self._render_analysis()
 
     def _cancel_analysis(self) -> None:
@@ -796,11 +963,15 @@ class _WorkspaceAssistantPanel(QWidget):
 
         if self._analysis_sampling:
             self.ai_session.cancel_sampling()
+        if self._analysis_scene_probing:
+            self.ai_session.cancel_scene_probe()
+        self._analysis_scene_probing = False
         self._analysis_sampling = False
-        self._analysis_review = False
+        self._review_active = False
         self._analysis_plan = None
         self._analysis_context = None
         self._analysis_request_id = None
+        self._analysis_request_is_local = False
         self._analysis_failure = None
         self._analysis_provider_failure = None
         self._analysis_retryable = False
@@ -831,6 +1002,7 @@ class _WorkspaceAssistantPanel(QWidget):
             self.status.setText(conversation_error_text(error))
             return
         self._analysis_request_id = request_id
+        self._analysis_request_is_local = context.plan.is_local
         self._analysis_failure = None
         self._analysis_provider_failure = None
         self._analysis_retryable = False
@@ -843,7 +1015,9 @@ class _WorkspaceAssistantPanel(QWidget):
 
         if self._ai_shutdown:
             return
+        is_local = self._analysis_sampling_is_local
         self._analysis_sampling = False
+        self._analysis_sampling_is_local = False
         if not isinstance(result, AiVisualSamples):
             self._analysis_failure = (
                 result
@@ -875,6 +1049,7 @@ class _WorkspaceAssistantPanel(QWidget):
             self._render_analysis()
             return
         self._analysis_request_id = request_id
+        self._analysis_request_is_local = is_local
         self._analysis_failure = None
         self._analysis_provider_failure = None
         self._analysis_retryable = False
@@ -887,13 +1062,16 @@ class _WorkspaceAssistantPanel(QWidget):
 
         Only the request this panel started as an analysis is parsed; a chat
         reply, another tab's answer or a late event of a replaced request never
-        becomes an analysis.
+        becomes an analysis. A local re-analysis only supplements the existing
+        result once it is fully validated, so a failure keeps what the user had.
         """
 
         request_id = self._analysis_request_id
         if request_id is None or event.request_id != request_id:
             return
+        is_local = self._analysis_request_is_local
         self._analysis_request_id = None
+        self._analysis_request_is_local = False
         if event.kind is AiStreamEventKind.REQUEST_FINISHED:
             message = self._last_assistant_message()
             context = self._analysis_context
@@ -928,7 +1106,20 @@ class _WorkspaceAssistantPanel(QWidget):
             self._analysis_provider_failure = None
             self._analysis_retryable = False
             self._analysis_plan = None
-            self._analysis_review = False
+            self._review_active = False
+            if is_local:
+                try:
+                    supplement = build_supplement(analysis)
+                    self.ai_session.add_analysis_supplement(supplement)
+                except AiVisualError as error:
+                    self._analysis_failure = error
+                    self._analysis_retryable = False
+                    self._analysis_context = None
+                    self._render_analysis()
+                    return
+                self._analysis_context = None
+                self.refresh_analysis()
+                return
             self.ai_session.present_analysis(analysis)
             self.refresh_analysis()
             return
@@ -950,6 +1141,25 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_retryable = False
         self._render_analysis()
 
+    def _analysis_progress_text(self) -> str:
+        """One honest line while an analysis request is still in flight."""
+
+        if self._analysis_request_id is None:
+            return ""
+        if self._analysis_request_is_local:
+            return self.tr(
+                "Waiting for the local re-analysis result. The earlier analysis "
+                "stays available until a new one arrives."
+            )
+        return self.tr("Waiting for the analysis result…")
+
+    def _reset_scene_review(self) -> None:
+        """Withdraw one review's local pre-probe before a new review is frozen."""
+
+        if self._analysis_scene_probing:
+            self.ai_session.cancel_scene_probe()
+        self._analysis_scene_probing = False
+
     def _render_analysis(self) -> None:
         if self._ai_shutdown:
             return
@@ -959,18 +1169,18 @@ class _WorkspaceAssistantPanel(QWidget):
         failure = self._analysis_failure
         # A new, reviewed plan takes precedence over the previous result: the
         # user must always see what the next confirmation would send.
-        if plan is not None and self._analysis_review:
+        if plan is not None and self._review_active:
             self.analysis_view.show_review(
                 plan,
                 sampling=self._analysis_sampling,
                 can_confirm=self.ai_session.can_send,
-            )
-            return
-        if analysis is not None:
-            self.analysis_view.show_result(
-                analysis,
-                status,
-                can_use=self.ai_session.can_send,
+                scene_probing=self._analysis_scene_probing,
+                can_check_scene=(
+                    not plan.is_local
+                    and self.ai_session.can_send
+                    and not self._analysis_sampling
+                ),
+                note="" if failure is None else analysis_error_text(failure),
             )
             return
         if failure is not None:
@@ -986,6 +1196,20 @@ class _WorkspaceAssistantPanel(QWidget):
                     )
                     else ""
                 ),
+                retained=analysis is not None,
+            )
+            return
+        if analysis is not None:
+            self.analysis_view.show_result(
+                analysis,
+                status,
+                can_use=self.ai_session.can_send,
+                choices=local_range_choices(analysis),
+                can_use_local=(
+                    self.ai_session.can_send
+                    and not self._analysis_sampling
+                ),
+                progress=self._analysis_progress_text(),
             )
             return
         self.analysis_view.hide_surface()
@@ -2116,6 +2340,7 @@ class _WorkspaceAssistantPanel(QWidget):
             and self.ai_session.sampling_available
             and self._candidate_source is not None
             and not self._analysis_sampling
+            and not self._analysis_scene_probing
         )
         self._update_status_text()
         bar = self.body.verticalScrollBar()

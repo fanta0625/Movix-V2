@@ -661,3 +661,62 @@ Assistant 面板（movix.ui.qt）
 - **真正阻碍用户结果的只有 prompt/上下文不足**（四类，全部在首次实测中被观测到并已修复）：`description` 699 字符超出 600 上限、`start_seconds` 输出 JSON 数字、区间 `end` 超出可用末端、多场景素材用“按场景分组”替代 `frames`。四者都导致整份分析被拒，而模型当时无法知道这些约束。修复方式是唯一一条：在固定指令中写明上限、JSON 字符串时间、可用区间/网格与“`frames` 不得省略”的回复骨架；本地校验、拒绝词表与结果 schema 均未放宽，也没有增加第二解析路线或 fallback。
 - **一条 UI 诚实性缺陷已修复**：provider/网络失败的请求此前被投影为“代表帧无法解码、未发送任何内容”，把服务商失败伪装成本地解码失败。现在为独立 `ai_visual_provider_failed`，附带服务商 typed 失败说明、明确“授权帧已发送”，并保留冻结上下文的 Retry。
 - **下一步**：抽样策略（4 张稀疏静帧）仍是内容覆盖的唯一天花板，本轮不用虚假规则掩盖；提高帧密度/局部重采样、音频理解、contact sheet 与完整视频上传仍属未实现且需要新的产品决定。正式 `movix` 物理窗口人工验收在 SSH 环境仍 `DEFERRED`（验收记录与剩余交互清单见契约 §11）。
+
+## 16. P1 已实现：场景感知抽样与局部二次分析（2026-11-21 交付）
+
+本节记录“授权代表帧分析”之后的第二个用户结果：用户可以在本机先做一次低成本变化预分析，再对某个候选区间发起有限的局部二次分析。稳定格式、授权、预算、缓存、失效与合并语义由 [AI 授权代表帧分析契约](../ai/AI_VISUAL_ASSET_ANALYSIS_V0_1.md) §3–§8 拥有；本文只说明本轮的选择、代价与真实接线。
+
+### 16.1 本轮解决的具体未决项
+
+| 未决项 | 本轮选择 | 理由与代价 |
+| --- | --- | --- |
+| 场景检测放在哪里、算什么 | 私有纯算法子 owner `movix.app._ai_scene_probe`：6 点精确探测网格 + 4×4 平均 RGB 整数摘要 + 阈值三态（`possible_scene_change` / `stable_interval` / `needs_more_samples`） | 复用既有媒体 owner 的极小静帧（32×32），不新增解码器、不调用模型、不猜内容；代价是它只能提示“值得多看两帧”，不能识别镜头、人物或动作 |
+| 提示是否进入 provider 载荷 | **不进入**：模型只收到帧与角色（`change_before`/`change_after`），提示只在本地审阅面呈现 | 避免把本地像素差异包装成已确认事实，避免 prompt 里的“场景变化”污染模型描述；代价是模型不知道这些帧为何被补上 |
+| 自适应抽样的预算 | 基础 ≤4/素材，变化补充 ≤2/素材（去重后），每素材 ≤6，每请求 ≤20 帧；超限整批拒绝并提示缩小范围 | 有界、可解释、不会因为检测结果无限增长；代价是“全工程 4 个素材都需要补帧”时用户必须缩小范围 |
+| 局部二次分析是否复用旧授权 | 不复用：每次都是新的 `LOCAL_RANGE` 请求（新 request id、新 epoch、新审阅确认），但**只能**读父请求已授权的一个 Stream、并沿用父请求冻结的模型/endpoint | 满足“不得复用旧图像授权静默发送”，同时不允许扩大素材范围或偷换模型；代价是用户每段要多确认一次 |
+| 局部请求发送哪些帧 | 只发送该区间内**尚未发送过**的精确时刻，1..4 张；没有新时刻即 `ai_visual_no_new_frames` 拒绝 | 避免重复计费与重复像素，也避免空请求；代价是极短区间可能“无新增帧”，此时界面明确说明原因 |
+| 新结果如何与旧分析共存 | 同一 `AiVisualAnalysis` 上追加 `AiVisualSupplement`：素材级描述仍是基础分析的，证据按源时间合并并带 `part`，局部区间进入 `local_ranges` | Rough cut 继续消费一个值、一种格式；代价是局部结果不会重写整体描述，面板必须分别展示两段 |
+| 旧结果保留 | 失败/取消/超时/关标签都保留原分析；只有完整校验通过的补充才替换有效分析 | 用户不会因为一次失败的局部请求丢失已审阅结果；代价是界面需要同时表达“当前结果仍可用”和“本次请求失败” |
+
+### 16.2 分层与接线
+
+```text
+Assistant 面板（movix.ui.qt）
+  → “分析画面”：build_visual_sampling_plan（冻结授权/基础抽样/模型，零解码）
+  → 预发送审阅（基础帧数/抽样时间/尺寸/字段/服务商/模型/上传披露）
+  → “Check scene changes (local)”：scene_probe_plan_for_analysis
+       → AiSceneProbeSampler → 既有 RepresentativeThumbnailOwner（32×32 探测静帧）
+       → analyze_scene_probes（本地整数摘要 + 三态提示，零上传）
+       → refine_sampling_plan_with_scene_hints（≤2 帧/素材，超预算整批拒绝）
+  → 审阅刷新（基础 + 新增变化帧、本地提示措辞、新增帧数）
+  → “确认并分析” → AiVisualFrameSampler（真实解码）→ build_visual_context
+  → 同一 AiConversationOwner（image_url 内容块）→ parse_visual_analysis
+  → AiVisualAnalysisOwner.present（每标签一份有效分析）
+  → 结果面：基础分析 + 每条局部补充 + 逐区间“重新分析此段”
+  → 选区间：build_local_visual_sampling_plan（父授权内、跳过已发送时刻、1..4 新帧）
+  → 独立审阅（局部区间/新增帧/精确时间/模型/上传说明）→ 确认
+  → 同一 sampler/conversation（新 request id 与 epoch）→ parse_visual_analysis（区间内校验）
+  → AiVisualAnalysisOwner.add_supplement（校验通过才合并；失败保留旧结果）
+  → 显式 Rough cut：build_candidate_request_context(analysis=…)
+  → 既有候选解析/校验/隔离预览/单事务 Apply/Undo/Redo（未改动）
+```
+
+- 场景探测与帧抽取共用 `bind_assistant_frame_observer(self._workspace.media_thumbnail_owner)` 的同一端口；面板只持有冻结值，不 mint 身份、不读 Project。
+- 两个 sampler 各自只允许一个在飞批次，取消即撤销订阅并丢弃迟到投递；探测批次部分失败整批拒绝（`ai_visual_scene_probe_failed`）。
+- 局部请求的 Retry 复用该请求自己的冻结上下文（含已编码图像、模型、区间），并保留 `is_local` 身份，因此迟到回答只会作为补充，不会被误当成新的基础分析。
+
+### 16.3 用户表面
+
+- 预发送审阅新增一行“Frames added after the local scene check: N.”与本地提示摘要（可能变化/稳定区间/需要更多样本），并明确“像素差异是本地提示，不是已确认的场景变化”“Movix 未识别变化内容”。
+- 新增按钮“Check scene changes (local)”（`movix-assistant-analysis-scene-check`），探测期间状态行显示“正在本地比较画面差异……此步骤不上传任何内容”。
+- 结果面新增基础分析/局部补充的分段标题（含各自请求 id 与生成时间）、“重新分析此段”按钮（`movix-assistant-analysis-local`，按候选区间生成，最多 6 个）与一句“重新分析是独立请求，不会修改时间线，也不会扩大已分析素材”。
+- 局部审阅标题为“Local re-analysis (not sent yet)”，列出区间、只发送新增帧、模型与服务商；失败面保留“上一次分析仍然可用”。
+
+### 16.4 交付证据与剩余边界
+
+- `tests/app/test_ai_scene_probe.py`（25 项）：探测网格/身份/摘要/三态规则/版本失效/变化窗口/补充帧去重/两级帧预算/局部区间映射/父授权边界/非法范围/区间选择。
+- `tests/app/test_ai_visual_local_analysis.py`（11 项）：局部上下文声明与新增帧、局部 epoch、越界区间与未发送帧拒绝、覆盖完整性、补充合并规则、有效期与关闭、新基础分析清除旧补充、`refresh` 复核局部计划。
+- `tests/app/test_ai_vision_requests.py`（11 项，新增 2 项）：局部请求只发送自身冻结帧、局部 Retry 逐字重发同一批图像。
+- `tests/ui/test_qt_workspace_assistant_analysis_semantic.py`（10 项，新增 2 项，真实媒体 + 真实 Workspace + Fake provider）：场景预分析零上传且补充帧为真实解码静帧、审阅新增帧数与提示措辞、局部独立审阅、取消保留旧结果、provider 失败归因与保留说明、Retry 复用同一批局部冻结帧、补充合并后的结果面、依据进入 Rough cut，全程 Project/history/revision/dirty/工程字节/selection/playhead 不变。
+- 回归：`tests/app` 全量 2100 passed；`tests/ui -k assistant` 100 passed；UI 文案一致性与 zh_CN catalogue/`.qm` 通过（新增文案经唯一 i18n 路径）。
+- 未覆盖（仍 `DEFERRED`）：真实服务商对“局部区间请求”的内容质量与计费、正式物理 Windows 窗口/DPI/焦点/输入法；像素证据来自真实解码与真实 Workspace 控件，仍是 offscreen 回归证据。语义场景理解、音频、contact sheet 以外的检索、多候选与 Partial Accept 不在本轮。

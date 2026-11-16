@@ -78,6 +78,12 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
             "_workspace_source.py",
             "source_monitor_adapter.py",
             "source_monitor_panel.py",
+            # The representative-frame analysis surface renders one frozen
+            # analysis value: the model's per-frame `visible` text and the
+            # exact source-time strings the app owner already formatted. It
+            # reads no Preview frame, no command visibility and resolves no
+            # source time, so it is not a second visibility owner.
+            "_workspace_assistant_analysis.py",
         }
     )
 

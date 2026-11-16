@@ -795,9 +795,20 @@ def _analysis_payload(analysis: "AiVisualAnalysis") -> dict[str, object]:
     """
 
     plan = analysis.binding
+    local_ranges: dict[tuple[str, str], list[dict[str, object]]] = {}
+    for supplement in analysis.supplements:
+        source_range = supplement.source_range
+        local_ranges.setdefault(supplement.key, []).append(
+            {
+                "start_seconds": _seconds_text(source_range.start),
+                "end_seconds": _seconds_text(
+                    source_range.start + source_range.duration
+                ),
+            }
+        )
     return {
         "policy": plan.policy,
-        "frame_count": plan.frame_count,
+        "frame_count": sum(len(asset.evidence) for asset in analysis.assets),
         "audio_included": False,
         "frames_are_sparse_samples": True,
         "unsupported": list(analysis.unsupported),
@@ -815,9 +826,11 @@ def _analysis_payload(analysis: "AiVisualAnalysis") -> dict[str, object]:
                         ),
                         "visible": evidence.visible,
                         "tags": list(evidence.tags),
+                        "part": evidence.part,
                     }
                     for evidence in asset.evidence
                 ],
+                "local_ranges": local_ranges.get(asset.key, []),
                 "suggested_ranges": [
                     {
                         "start_seconds": _seconds_text(
@@ -1712,6 +1725,8 @@ class AiCandidateReviewBasis:
 
     ``inside_range`` is computed locally from the frozen analysis and the
     candidate's own range: the model never declares which evidence it used.
+    ``part`` says which authorization produced the frame, so a review never
+    presents a local re-analysis as part of the base observation.
     """
 
     frame_id: str
@@ -1719,6 +1734,7 @@ class AiCandidateReviewBasis:
     source_seconds: str
     visible: str
     inside_range: bool
+    part: str = "base"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1812,6 +1828,7 @@ def review_candidate(plan: AiCandidatePlan) -> AiCandidateReview:
                             <= evidence.source_time
                             <= segment.source_range.end
                         ),
+                        part=evidence.part,
                     )
                 )
         segments.append(
@@ -1878,9 +1895,11 @@ def review_candidate(plan: AiCandidatePlan) -> AiCandidateReview:
                 for asset in plan.analysis.assets
             )
         ),
-        analysis_frame_count=0
-        if plan.analysis is None
-        else plan.analysis.binding.frame_count,
+        analysis_frame_count=(
+            0
+            if plan.analysis is None
+            else sum(len(asset.evidence) for asset in plan.analysis.assets)
+        ),
         analysis_unsupported=(
             () if plan.analysis is None else plan.analysis.unsupported
         ),
