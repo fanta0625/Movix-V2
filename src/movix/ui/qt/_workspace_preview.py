@@ -482,6 +482,17 @@ class _WorkspacePreviewRuntime(QObject):
         self._preview_raster_scale = Fraction(1)
         self._monitor_display_pixels: tuple[int, int] | None = None
         self._record_range_session = RecordRangeSession()
+        # Session-only candidate review. While a candidate preview is active the
+        # Program Monitor shows the isolated candidate Project and the real
+        # Program position/playhead/cover capture/record range stay untouched.
+        self._candidate_preview_active = False
+        self._candidate_preview_observation: (
+            PreviewCommandObservation | None
+        ) = None
+        # One forced re-admission after a review: the restored Project may have
+        # the same revision and path as before, and the Monitor must still
+        # rebuild the real Program instead of reusing the candidate's.
+        self._force_refresh_once = False
         self._panel.step_next_requested.connect(self.step_next)
         self._panel.step_prev_requested.connect(self.step_previous)
         self._panel.scrub_started.connect(self.start_scrub)
@@ -549,6 +560,9 @@ class _WorkspacePreviewRuntime(QObject):
 
         if self._closed or self._blocked_state is not None:
             return None
+        if self._candidate_preview_active:
+            # A candidate's picture is never this Project's poster frame.
+            return None
         coordinator = self._coordinator
         if coordinator is None:
             return None
@@ -610,6 +624,13 @@ class _WorkspacePreviewRuntime(QObject):
         return state.error.code == _PREVIEW_PENDING_CODE
 
     def observe_preview(self) -> PreviewCommandObservation:
+        if self._candidate_preview_active:
+            # A candidate preview never publishes its own position as this
+            # tab's Program position: the real playhead, selection and command
+            # state stay exactly where they were before the review started.
+            snapshot = self._candidate_preview_observation
+            if snapshot is not None:
+                return snapshot
         state = self._state
         return PreviewCommandObservation(
             self._tab_id,
@@ -687,6 +708,8 @@ class _WorkspacePreviewRuntime(QObject):
 
         if self._closed or self._transport_position_scheduled:
             return
+        if self._candidate_preview_active:
+            return
         self._transport_position_scheduled = True
         QTimer.singleShot(0, self._flush_transport_position)
 
@@ -712,6 +735,8 @@ class _WorkspacePreviewRuntime(QObject):
         """
 
         if self._closed or self._observation_forward_scheduled:
+            return
+        if self._candidate_preview_active:
             return
         self._observation_forward_scheduled = True
         QTimer.singleShot(0, self._deliver_observation_forward)
@@ -839,6 +864,68 @@ class _WorkspacePreviewRuntime(QObject):
             self._controller.display_state(state)
         return state
 
+    @property
+    def candidate_preview_active(self) -> bool:
+        """Whether this Monitor is currently showing a candidate review."""
+
+        return self._candidate_preview_active
+
+    def enter_candidate_preview(
+        self,
+        project: Project,
+        *,
+        label: str = "",
+    ) -> PreviewCommandObservation:
+        """Show one isolated candidate Project in this tab's Program Monitor.
+
+        The value is a candidate-only copy of this tab's Project (it is built
+        by the same candidate primitive the commit uses), so no second Project
+        owner exists and the preview admission path is reused unchanged: media
+        observation, preflight, Program compile, decode and compositing are the
+        same production stack the real Program uses. While the review is active
+        the runtime publishes no Program position and no cover frame for the real
+        Project, never derives its record range from the candidate, and routes
+        review transport intents to the candidate alone. The next committed
+        Project change or an explicit ``exit_candidate_preview`` restores the
+        real Program.
+        """
+
+        if self._closed:
+            raise RuntimeError("Preview runtime is closed")
+        if not isinstance(project, Project):
+            raise TypeError("project must be a Project")
+        if project.id != self._project_id:
+            raise ValueError(
+                "a candidate preview must describe this tab's Project identity"
+            )
+        if not self._candidate_preview_active:
+            self._candidate_preview_observation = self.observe_preview()
+        self._candidate_preview_active = True
+        self._panel.set_candidate_preview(True, label)
+        self._invalidate_batch(stale=True)
+        self._project = project
+        self._subscribe_batch(project, self._project_revision)
+        return self.observe_preview()
+
+    def exit_candidate_preview(self) -> PreviewCommandObservation | None:
+        """Leave the review and force the next refresh to re-admit the Project.
+
+        The caller refreshes the real Project right after this call, so the
+        Monitor returns to the committed Program with the same position,
+        transport intent and media admission the real Project has.
+        """
+
+        if not self._candidate_preview_active:
+            return None
+        self._candidate_preview_active = False
+        self._panel.set_candidate_preview(False, "")
+        # Force the following refresh (same revision and path) to take the full
+        # re-admission path instead of the equal-revision shortcut.
+        self._force_refresh_once = True
+        observation = self._candidate_preview_observation
+        self._candidate_preview_observation = None
+        return observation if observation is not None else self.observe_preview()
+
     def refresh_project(
         self,
         project: Project,
@@ -849,6 +936,10 @@ class _WorkspacePreviewRuntime(QObject):
             raise RuntimeError("Preview runtime is closed")
         if not isinstance(project_path, Path) or not project_path.is_absolute():
             raise ValueError("project_path must be an absolute Path")
+        if self._candidate_preview_active:
+            # A committed Project change always ends the review: the candidate
+            # it showed no longer describes this tab.
+            self.exit_candidate_preview()
         self._reset_scrub_coalescing()
         if project.id != self._project_id:
             raise ValueError("preview Project identity cannot change")
@@ -868,8 +959,10 @@ class _WorkspacePreviewRuntime(QObject):
         if (
             project_revision == self._project_revision
             and project_path == self._project_path
+            and not self._force_refresh_once
         ):
             return self.observe_preview()
+        self._force_refresh_once = False
 
         if self._coordinator is not None:
             state = self._coordinator._begin_refresh()
@@ -2251,7 +2344,7 @@ class _WorkspacePreviewRuntime(QObject):
 
     def mark_record_in(self) -> None:
         """Set record In at the current Program playhead, rejecting invalid values."""
-        if self._closed:
+        if self._closed or self._candidate_preview_active:
             return
         position = self._current_position()
         try:
@@ -2262,8 +2355,14 @@ class _WorkspacePreviewRuntime(QObject):
         self._publish_record_range()
 
     def mark_record_out(self) -> None:
-        """Set record Out at the current Program playhead, rejecting invalid values."""
-        if self._closed:
+        """Set record Out at the current Program playhead, rejecting invalid values.
+
+        A candidate review owns this Monitor's picture and playhead, so its
+        position never becomes this tab's record mark. The guard lives at the
+        execution edge, not only on the buttons: a stale or programmatic
+        request during the review is still a no-op.
+        """
+        if self._closed or self._candidate_preview_active:
             return
         position = self._current_position()
         try:
@@ -2274,7 +2373,7 @@ class _WorkspacePreviewRuntime(QObject):
 
     def clear_record_range(self) -> None:
         """Clear both record marks without moving the Program playhead."""
-        if self._closed:
+        if self._closed or self._candidate_preview_active:
             return
         self._record_range_session.clear()
         self._publish_record_range()
@@ -2614,16 +2713,28 @@ class _WorkspacePreviewRuntime(QObject):
         controller.display_state(state)
 
     def _toggle_requested(self) -> None:
-        if not self._closed:
-            self._transport_callback(CommandId.PLAYBACK_TOGGLE)
+        if self._closed:
+            return
+        if self._candidate_preview_active:
+            # The review owns its own transport: playing or pausing it advances
+            # the candidate picture and never toggles the committed Program.
+            self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+            return
+        self._transport_callback(CommandId.PLAYBACK_TOGGLE)
 
     def _retry_requested(self) -> None:
         if not self._closed:
             self._transport_callback(CommandId.PLAYBACK_RETRY)
 
     def _seek_requested(self, at: Time) -> None:
-        if not self._closed:
-            self._seek_callback(at)
+        if self._closed:
+            return
+        if self._candidate_preview_active:
+            # Scrubbing a candidate review moves only the review; the real
+            # Program playhead is never routed from here.
+            self._seek(at)
+            return
+        self._seek_callback(at)
 
     @property
     def _state(self) -> AVPreviewState:

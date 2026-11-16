@@ -57,7 +57,18 @@ except ModuleNotFoundError as error:
 
 from movix.app._ai_provider import AiProviderGateway
 
+from movix.app._ai_candidate_plan import (
+    AiCandidateError,
+    AiCandidateErrorCode,
+    AiCandidatePlan,
+    AiCandidateSnapshot,
+    build_candidate_edit_request,
+    candidate_preview_project,
+    resolve_candidate_snapshot,
+    validate_candidate_against,
+)
 from movix.app import (
+    ApplyAiCandidateCommandPayload,
     AddCaptionCueCommandPayload,
     apply_media_validation_update,
     media_validation_candidate_is_admissible,
@@ -4464,6 +4475,9 @@ class WorkspaceWindow(QMainWindow):
                     runtime.workspace_layout.refresh_assistant_asset_context(
                         project
                     )
+                    runtime.workspace_layout.refresh_assistant_candidate(
+                        project
+                    )
                     if runtime.source_runtime is not None:
                         runtime.source_runtime.refresh_project(project)
                     if runtime.preview_runtime is not None:
@@ -5055,6 +5069,22 @@ class WorkspaceWindow(QMainWindow):
                     owned, asset_id
                 )
             )
+        # One explicit rough-cut candidate channel of this tab: the panel asks
+        # for a coherent identity snapshot, and Apply/Preview come back here,
+        # where the one editing transaction and the one Program Monitor live.
+        workspace_layout.bind_assistant_candidate(
+            snapshot=lambda owned=runtime: self._assistant_candidate_snapshot(
+                owned
+            )
+        )
+        workspace_layout.assistant_candidate_apply_requested.connect(
+            lambda plan, owned=runtime: self._apply_ai_candidate(owned, plan)
+        )
+        workspace_layout.assistant_candidate_preview_requested.connect(
+            lambda plan, owned=runtime: self._preview_ai_candidate(
+                owned, plan
+            )
+        )
         voiceover_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_voiceover_commit(
                 owned, request
@@ -10325,6 +10355,184 @@ class WorkspaceWindow(QMainWindow):
             panel.set_font_families(caption_font_families())
         except MediaError:
             pass
+
+    # -- AI rough-cut candidate ------------------------------------------
+
+    def _assistant_candidate_snapshot(
+        self, runtime: _TabRuntime
+    ) -> AiCandidateSnapshot:
+        """One coherent identity snapshot of this tab's candidate target."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            raise AiCandidateError(AiCandidateErrorCode.STALE)
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        ).observe()
+        project = session.project
+        if project is None:
+            raise AiCandidateError(AiCandidateErrorCode.STALE)
+        return resolve_candidate_snapshot(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            project=project,
+            edit_version=session.editing.version,
+        )
+
+    def _end_assistant_candidate_preview(
+        self,
+        runtime: _TabRuntime,
+    ) -> None:
+        """Leave a candidate review and restore the committed Program."""
+
+        preview = runtime.preview_runtime
+        runtime.workspace_layout.set_assistant_candidate_preview(False)
+        if preview is None or not preview.candidate_preview_active:
+            return
+        preview.exit_candidate_preview()
+        project = self._current_project_for(runtime)
+        tab = self._tab_for_runtime(runtime)
+        if project is None or tab is None:
+            return
+        observation = preview.refresh_project(
+            project,
+            tab.path,
+            tab.project_revision,
+        )
+        self._command_router.publish_preview_observation(observation)
+
+    def _preview_ai_candidate(
+        self,
+        runtime: _TabRuntime,
+        plan: object,
+    ) -> None:
+        """Show or leave the isolated candidate preview of this tab."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if plan is None:
+            self._end_assistant_candidate_preview(runtime)
+            return
+        if not isinstance(plan, AiCandidatePlan):
+            return
+        preview = runtime.preview_runtime
+        if preview is None:
+            return
+        try:
+            snapshot = self._assistant_candidate_snapshot(runtime)
+        except AiCandidateError as error:
+            runtime.workspace_layout.invalidate_assistant_candidate(
+                error.code
+            )
+            return
+        code = validate_candidate_against(plan, snapshot=snapshot)
+        if code is not None:
+            runtime.workspace_layout.invalidate_assistant_candidate(code)
+            return
+        try:
+            project = candidate_preview_project(plan, project=snapshot.project)
+        except Exception:  # noqa: BLE001 - a preview never crashes the tab
+            runtime.workspace_layout.invalidate_assistant_candidate(
+                AiCandidateErrorCode.STALE
+            )
+            return
+        preview.enter_candidate_preview(project)
+        runtime.workspace_layout.set_assistant_candidate_preview(True)
+
+    def _apply_ai_candidate(
+        self,
+        runtime: _TabRuntime,
+        plan: object,
+    ) -> None:
+        """Commit one reviewed candidate as exactly one editing transaction."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if not isinstance(plan, AiCandidatePlan):
+            return
+        refusal = runtime.workspace_layout.begin_assistant_candidate_apply(
+            plan.candidate_id
+        )
+        if refusal is not None:
+            runtime.workspace_layout.invalidate_assistant_candidate(refusal)
+            return
+        try:
+            snapshot = self._assistant_candidate_snapshot(runtime)
+        except AiCandidateError as error:
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                error.code
+            )
+            return
+        code = validate_candidate_against(plan, snapshot=snapshot)
+        if code is not None:
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                code
+            )
+            return
+        self._end_assistant_candidate_preview(runtime)
+        try:
+            request = build_candidate_edit_request(
+                plan, expected=snapshot.identity.edit_version
+            )
+        except Exception:  # noqa: BLE001 - never crash on a built request
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                AiCandidateErrorCode.STALE
+            )
+            return
+        result = self._dispatch_ai_candidate_apply(runtime, request, plan)
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            runtime.workspace_layout.mark_assistant_candidate_applied(
+                plan.candidate_id
+            )
+            return
+        runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+            AiCandidateErrorCode.STALE
+        )
+
+    def _dispatch_ai_candidate_apply(
+        self,
+        runtime: _TabRuntime,
+        request: object,
+        plan: AiCandidatePlan,
+    ) -> WorkspaceCommandResult | None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        input_method = QApplication.inputMethod()
+        if input_method is not None:
+            input_method.commit()
+        QApplication.processEvents()
+        self._publish_qt_interaction()
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            return None
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"ai-candidate-{uuid4().hex}",
+                CommandId.EDIT_APPLY_AI_CANDIDATE,
+                snapshot.workspace_revision,
+                target=target,
+                payload=ApplyAiCandidateCommandPayload(
+                    request, plan.candidate_id
+                ),
+            )
+        )
+        self._accept_command_result(result)
+        return result
 
     def _open_caption_import(self, runtime: _TabRuntime) -> None:
         panel = runtime.caption_panel

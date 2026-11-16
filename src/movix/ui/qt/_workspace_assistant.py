@@ -70,6 +70,7 @@ from movix.app._ai_provider import (
     AiProviderSettingsFailure,
     AiProviderStatus,
     AiStreamEvent,
+    AiStreamEventKind,
 )
 
 from ._workspace_assistant_ai import (
@@ -77,6 +78,7 @@ from ._workspace_assistant_ai import (
     _AssistantMessageRow,
     _AssistantSettingsView,
     asset_context_error_text,
+    candidate_error_text,
     conversation_error_text,
     failure_text,
     message_state_text,
@@ -84,6 +86,20 @@ from ._workspace_assistant_ai import (
     stream_status_text,
 )
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
+from movix.app._ai_candidate_plan import (
+    AiCandidateAudioPolicy,
+    AiCandidateContext,
+    AiCandidateError,
+    AiCandidateErrorCode,
+    AiCandidatePlan,
+    AiCandidateSnapshot,
+    AiCandidateStatus,
+    AiCandidateTarget,
+    build_candidate_request_context,
+    parse_candidate_response,
+    resolve_candidate_target,
+    review_candidate,
+)
 
 
 class _AssistantPresentation(Enum):
@@ -108,6 +124,11 @@ class _WorkspaceAssistantPanel(QWidget):
     sidebar_requested = Signal()
     window_requested = Signal()
     collapse_requested = Signal()
+    # One explicit rough-cut intent pair. Generating, previewing and applying
+    # are separate user actions: an ordinary Send never becomes an edit, and a
+    # generated candidate never touches the Project by itself.
+    candidate_apply_requested = Signal(object)
+    candidate_preview_requested = Signal(object)
 
     def __init__(
         self,
@@ -135,6 +156,18 @@ class _WorkspaceAssistantPanel(QWidget):
         self._asset_context_selection: (
             Callable[[], tuple[str, ...]] | None
         ) = None
+        # The composition root binds this tab's candidate target resolver: the
+        # panel never mints tab, Project, Sequence or revision identity itself.
+        self._candidate_source: (
+            Callable[[], AiCandidateSnapshot] | None
+        ) = None
+        # The frozen request context of the running (or last failed) rough-cut
+        # generation. Retry resends exactly this; Regenerate builds a new one.
+        self._candidate_context: AiCandidateContext | None = None
+        self._candidate_request_id: str | None = None
+        self._candidate_failure: AiCandidateError | None = None
+        self._candidate_retryable = False
+        self._candidate_previewing = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -252,6 +285,7 @@ class _WorkspaceAssistantPanel(QWidget):
         content_layout.addWidget(self.welcome)
         content_layout.addWidget(self.intro)
         content_layout.addWidget(self.transcript)
+        content_layout.addWidget(self._build_candidate_view(content))
         content_layout.addWidget(self.suggestions_title)
         # Suggestion copy is a UI writing aid only. Activating one writes the
         # draft and never dispatches a task, command or AI request.
@@ -416,6 +450,33 @@ class _WorkspaceAssistantPanel(QWidget):
         self.retry_button.setToolTip(self.tr("Retry the last failed request"))
         self.retry_button.setVisible(False)
         self.retry_button.clicked.connect(self._retry_request)
+        # One explicit "generate rough cut" entry. It is the only way a model
+        # answer can become a candidate; Send stays read-only chat.
+        self.generate_button = QPushButton(
+            self.tr("Rough cut"), self.footer
+        )
+        self.generate_button.setObjectName("movix-assistant-generate")
+        self.generate_button.setAccessibleName(
+            self.tr("Generate a rough-cut candidate")
+        )
+        self.generate_button.setToolTip(
+            self.tr(
+                "Generate a reviewable rough-cut candidate from the "
+                "authorized assets. Nothing is written to the Project."
+            )
+        )
+        self.generate_button.setEnabled(False)
+        # The generate entry may not drive the panel's minimum width: the
+        # assistant must still embed at its documented 240 logical pixels next
+        # to the Media/Program/Dock minimums. It keeps a compact label, an
+        # explicit small minimum and the full intent in its tooltip and
+        # accessible name.
+        self.generate_button.setSizePolicy(
+            QSizePolicy.Policy.Minimum,
+            QSizePolicy.Policy.Fixed,
+        )
+        self.generate_button.setMinimumWidth(0)
+        self.generate_button.clicked.connect(self._generate_candidate)
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
@@ -423,8 +484,16 @@ class _WorkspaceAssistantPanel(QWidget):
         action_row.addWidget(self.cancel_button)
         action_row.addWidget(self.retry_button)
         action_row.addWidget(self.send_button)
+        # The explicit rough-cut entry sits on its own row so it never competes
+        # with Send for the panel's minimum width.
+        generate_row = QHBoxLayout()
+        generate_row.setContentsMargins(0, 0, 0, 0)
+        generate_row.setSpacing(6)
+        generate_row.addWidget(self.generate_button)
+        generate_row.addStretch(1)
         footer_layout.addWidget(self.draft)
         footer_layout.addWidget(self.asset_context_view)
+        footer_layout.addLayout(generate_row)
         footer_layout.addLayout(action_row)
 
         # The settings page reuses this panel; there is no second settings
@@ -517,6 +586,522 @@ class _WorkspaceAssistantPanel(QWidget):
         self.ai_session.shutdown()
 
     # -- Asset read scope ----------------------------------------------------
+
+    # -- Candidate rough cut -------------------------------------------------
+
+    def _build_candidate_view(self, parent: QWidget) -> QWidget:
+        """The one candidate review surface of this panel.
+
+        It shows a generated plan's order, exact source/record ranges, total
+        duration, audio handling, assumptions, unsupported items and the
+        Project/Sequence baseline it was generated against. Review, preview,
+        reject, regenerate and apply are explicit actions on this surface.
+        """
+
+        view = QWidget(parent)
+        view.setObjectName("movix-assistant-candidate")
+        layout = QVBoxLayout(view)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.candidate_title = QLabel(
+            self.tr("Candidate rough cut (not applied)"), view
+        )
+        self.candidate_title.setObjectName("movix-assistant-candidate-title")
+        self.candidate_title.setWordWrap(True)
+        self.candidate_summary = QLabel("", view)
+        self.candidate_summary.setObjectName(
+            "movix-assistant-candidate-summary"
+        )
+        self.candidate_summary.setWordWrap(True)
+        self.candidate_summary.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.candidate_state = QLabel("", view)
+        self.candidate_state.setObjectName(
+            "movix-assistant-candidate-status"
+        )
+        self.candidate_state.setWordWrap(True)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
+        self.candidate_preview_button = QPushButton(self.tr("Preview"), view)
+        self.candidate_preview_button.setObjectName(
+            "movix-assistant-candidate-preview"
+        )
+        self.candidate_preview_button.clicked.connect(
+            self._toggle_candidate_preview
+        )
+        self.candidate_apply_button = QPushButton(
+            self.tr("Apply to timeline"), view
+        )
+        self.candidate_apply_button.setObjectName(
+            "movix-assistant-candidate-apply"
+        )
+        self.candidate_apply_button.clicked.connect(self._apply_candidate)
+        self.candidate_reject_button = QPushButton(self.tr("Reject"), view)
+        self.candidate_reject_button.setObjectName(
+            "movix-assistant-candidate-reject"
+        )
+        self.candidate_reject_button.clicked.connect(self._reject_candidate)
+        self.candidate_regenerate_button = QPushButton(
+            self.tr("Regenerate"), view
+        )
+        self.candidate_regenerate_button.setObjectName(
+            "movix-assistant-candidate-regenerate"
+        )
+        self.candidate_regenerate_button.clicked.connect(
+            self._regenerate_candidate
+        )
+        self.candidate_retry_button = QPushButton(
+            self.tr("Retry generation"), view
+        )
+        self.candidate_retry_button.setObjectName(
+            "movix-assistant-candidate-retry"
+        )
+        self.candidate_retry_button.clicked.connect(
+            self._retry_candidate_generation
+        )
+        for widget in (
+            self.candidate_preview_button,
+            self.candidate_apply_button,
+            self.candidate_reject_button,
+            self.candidate_regenerate_button,
+            self.candidate_retry_button,
+        ):
+            widget.setMinimumHeight(26)
+            buttons.addWidget(widget)
+        buttons.addStretch(1)
+        layout.addWidget(self.candidate_title)
+        layout.addWidget(self.candidate_summary)
+        layout.addWidget(self.candidate_state)
+        layout.addLayout(buttons)
+        view.setVisible(False)
+        self.candidate_view = view
+        self._candidate_request_text = ""
+        return view
+
+    def bind_candidate_source(
+        self,
+        *,
+        snapshot: Callable[[], AiCandidateSnapshot],
+    ) -> None:
+        """Bind this tab's candidate target resolver.
+
+        The resolver is the only authority on tab/Project/Sequence/revision
+        identity and on whether a rough cut is allowed at all; the panel never
+        mints or guesses any of those facts.
+        """
+
+        if not callable(snapshot):
+            raise TypeError("snapshot must be a callable")
+        self._candidate_source = snapshot
+        self._sync_conversation()
+
+    def candidate_status(self) -> AiCandidateStatus:
+        return self.ai_session.candidate_status
+
+    def invalidate_candidate(self, code: object) -> None:
+        """Mark the current candidate inapplicable and re-render the review."""
+
+        if not isinstance(code, AiCandidateErrorCode):
+            raise TypeError("code must be an AiCandidateErrorCode")
+        self.ai_session.invalidate_candidate(code)
+        self._render_candidate()
+
+    def begin_candidate_apply(self, candidate_id: str) -> object | None:
+        """Reserve the one Apply of a candidate, or return the refusal code."""
+
+        return self.ai_session.begin_apply_candidate(candidate_id)
+
+    def mark_candidate_applied(self, candidate_id: str) -> None:
+        self._candidate_previewing = False
+        self.ai_session.mark_candidate_applied(candidate_id)
+        self._render_candidate()
+
+    def mark_candidate_apply_failed(self, code: object) -> None:
+        if not isinstance(code, AiCandidateErrorCode):
+            raise TypeError("code must be an AiCandidateErrorCode")
+        self.ai_session.mark_candidate_apply_failed(code)
+        self._render_candidate()
+
+    def refresh_candidate(self, project: object | None = None) -> None:
+        """Re-check candidate freshness after a Project change."""
+
+        if self._ai_shutdown:
+            return
+        status = self.ai_session.candidate_status
+        if status.plan is None:
+            self._render_candidate()
+            return
+        source = self._candidate_source
+        if source is None:
+            self.ai_session.invalidate_candidate(AiCandidateErrorCode.STALE)
+            self._render_candidate()
+            return
+        try:
+            snapshot = source()
+        except AiCandidateError as error:
+            self.ai_session.invalidate_candidate(error.code)
+            self._render_candidate()
+            return
+        self.ai_session.refresh_candidate(snapshot)
+        self._render_candidate()
+
+    def _generate_candidate(self) -> None:
+        """Start one rough-cut generation from the authorized assets."""
+
+        if self._ai_shutdown or not self.ai_session.can_send:
+            return
+        text = self.draft.toPlainText().strip()
+        if not text:
+            self.status.setText(
+                self.tr("Describe the rough cut you want first.")
+            )
+            return
+        target, refusal = self._resolve_candidate_target()
+        if target is None:
+            self.status.setText(
+                candidate_error_text(
+                    refusal
+                    or AiCandidateError(
+                        AiCandidateErrorCode.TARGET_TRACK_UNAVAILABLE
+                    )
+                )
+            )
+            return
+        if self.ai_session.candidate_status.plan is not None:
+            # Replacing a candidate must also end its review picture.
+            self._emit_preview(None)
+        try:
+            context = build_candidate_request_context(
+                target=target,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._authorized_selection(target.project),
+            )
+        except AiCandidateError as error:
+            self.status.setText(candidate_error_text(error))
+            return
+        except Exception:  # noqa: BLE001 - typed refusals only
+            self.status.setText(
+                self.tr(
+                    "The rough cut cannot be generated from the current "
+                    "assets and target Sequence."
+                )
+            )
+            return
+        self._candidate_context = context
+        self._candidate_request_text = text
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        self._candidate_previewing = False
+        try:
+            request_id = self.ai_session.send(text, asset_context=context)
+        except AiConversationError as error:
+            self._candidate_context = None
+            self.status.setText(conversation_error_text(error))
+            return
+        self._candidate_request_id = request_id
+        self.draft.clear()
+        self._last_event = None
+        self.refresh_asset_context(target.project)
+        self._render_candidate()
+        self._sync_conversation()
+
+    def _resolve_candidate_target(
+        self,
+    ) -> tuple[AiCandidateTarget | None, AiCandidateError | None]:
+        source = self._candidate_source
+        if source is None:
+            return None, AiCandidateError(
+                AiCandidateErrorCode.TARGET_TRACK_UNAVAILABLE
+            )
+        if (
+            AiAssetContextScope(self.asset_context_scope())
+            is AiAssetContextScope.NONE
+        ):
+            return None, AiCandidateError(
+                AiCandidateErrorCode.UNSUPPORTED_MEDIA
+            )
+        try:
+            snapshot = source()
+        except AiCandidateError as error:
+            return None, error
+        except Exception:  # noqa: BLE001 - never crash the panel
+            return None, AiCandidateError(AiCandidateErrorCode.STALE)
+        try:
+            return (
+                resolve_candidate_target(
+                    snapshot,
+                    scope=self._candidate_scope(),
+                    selected_asset_ids=self._candidate_selection(),
+                ),
+                None,
+            )
+        except AiCandidateError as error:
+            return None, error
+
+    def _candidate_selection(self) -> tuple[str, ...]:
+        if self._asset_context_selection is None:
+            return ()
+        return tuple(self._asset_context_selection())
+
+    def _candidate_scope(self) -> AiAssetContextScope:
+        return AiAssetContextScope(self.asset_context_scope())
+
+    def _emit_preview(self, plan: AiCandidatePlan | None) -> None:
+        self.candidate_preview_requested.emit(plan)
+
+    def _finish_candidate_generation(
+        self, message: object, request_id: str
+    ) -> None:
+        """Parse the finished answer into a candidate or a typed failure."""
+
+        context = self._candidate_context
+        if context is None:
+            return
+        text = getattr(message, "text", "")
+        try:
+            project = self._candidate_project_for_parse()
+            plan = parse_candidate_response(
+                text,
+                context=context,
+                project=project,
+                request_id=request_id,
+            )
+        except AiCandidateError as error:
+            self._candidate_failure = error
+            self._candidate_retryable = True
+            self._render_candidate()
+            return
+        except Exception:  # noqa: BLE001 - never crash the panel
+            self._candidate_failure = AiCandidateError(
+                AiCandidateErrorCode.RESPONSE_UNREADABLE
+            )
+            self._candidate_retryable = True
+            self._render_candidate()
+            return
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        self.ai_session.present_candidate(plan)
+        self.refresh_candidate()
+
+    def _candidate_project_for_parse(self) -> object:
+        source = self._candidate_source
+        if source is None:
+            raise AiCandidateError(AiCandidateErrorCode.STALE)
+        return source().project
+
+    def _toggle_candidate_preview(self) -> None:
+        status = self.ai_session.candidate_status
+        if status.plan is None or not status.presented:
+            return
+        if self._candidate_previewing:
+            self._emit_preview(None)
+            return
+        if status.blocked is not None:
+            return
+        self._emit_preview(status.plan)
+
+    def _apply_candidate(self) -> None:
+        status = self.ai_session.candidate_status
+        if status.plan is None or not status.can_apply:
+            return
+        self.candidate_apply_requested.emit(status.plan)
+
+    def _reject_candidate(self) -> None:
+        self._emit_preview(None)
+        self.ai_session.reject_candidate()
+        self._render_candidate()
+
+    def _regenerate_candidate(self) -> None:
+        """Start a new request from the current Project and authorization."""
+
+        self._emit_preview(None)
+        text = self.draft.toPlainText().strip()
+        if not text:
+            text = self._candidate_request_text
+        if not text:
+            self.status.setText(
+                self.tr("Describe the rough cut you want first.")
+            )
+            return
+        self.draft.setPlainText(text)
+        self._generate_candidate()
+
+    def _retry_candidate_generation(self) -> None:
+        """Resend the frozen request; never reads the current Project."""
+
+        context = self._candidate_context
+        if context is None or not self._candidate_retryable:
+            return
+        if not self.ai_session.can_send:
+            return
+        target, _refusal = self._resolve_candidate_target()
+        if target is None or target.binding != context.binding:
+            self.candidate_state.setText(
+                candidate_error_text(
+                    AiCandidateError(AiCandidateErrorCode.STALE)
+                )
+            )
+            return
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        try:
+            request_id = self.ai_session.send(
+                self._candidate_request_text, asset_context=context
+            )
+        except AiConversationError as error:
+            self.status.setText(conversation_error_text(error))
+            return
+        self._candidate_request_id = request_id
+        self._last_event = None
+        self._render_candidate()
+        self._sync_conversation()
+
+    def set_candidate_preview_state(self, active: bool) -> None:
+        self._candidate_previewing = active
+        self.candidate_preview_button.setText(
+            self.tr("Exit preview") if active else self.tr("Preview")
+        )
+
+    def _render_candidate(self) -> None:
+        status = self.ai_session.candidate_status
+        plan = status.plan
+        failure = self._candidate_failure
+        visible = plan is not None or failure is not None
+        self.candidate_view.setVisible(visible)
+        if not visible:
+            return
+        if failure is not None or plan is None:
+            self.candidate_title.setText(
+                self.tr("Rough cut not generated")
+            )
+            self.candidate_summary.setText("")
+            self.candidate_state.setText(
+                candidate_error_text(
+                    failure
+                    or AiCandidateError(AiCandidateErrorCode.STALE)
+                )
+            )
+            self.candidate_preview_button.setVisible(False)
+            self.candidate_apply_button.setVisible(False)
+            self.candidate_reject_button.setVisible(False)
+            self.candidate_regenerate_button.setVisible(True)
+            self.candidate_retry_button.setVisible(self._candidate_retryable)
+            self.candidate_retry_button.setEnabled(
+                self.ai_session.can_send and self._candidate_retryable
+            )
+            self.candidate_regenerate_button.setEnabled(
+                self.ai_session.can_send
+            )
+            return
+        self.candidate_title.setText(
+            self.tr("Candidate rough cut (applied)")
+            if status.applied
+            else self.tr("Candidate rough cut (not applied)")
+        )
+        self.candidate_summary.setText(self._candidate_summary_text(plan))
+        self.candidate_state.setText(self._candidate_state_text(status))
+        self.candidate_retry_button.setVisible(False)
+        self.candidate_regenerate_button.setVisible(True)
+        self.candidate_regenerate_button.setEnabled(self.ai_session.can_send)
+        reviewable = not status.applied
+        self.candidate_preview_button.setVisible(reviewable)
+        self.candidate_reject_button.setVisible(reviewable)
+        self.candidate_preview_button.setEnabled(
+            reviewable and status.blocked is None and status.presented
+        )
+        self.set_candidate_preview_state(self._candidate_previewing)
+        self.candidate_apply_button.setVisible(reviewable)
+        self.candidate_apply_button.setEnabled(status.can_apply)
+
+    def _candidate_summary_text(self, plan: AiCandidatePlan) -> str:
+        review = review_candidate(plan)
+        lines: list[str] = [
+            self.tr("Order: {order}").format(
+                order=" → ".join(review.order)
+            ),
+            self.tr("Total duration: {duration} s").format(
+                duration=review.total_seconds
+            ),
+        ]
+        for segment in review.segments:
+            lines.append(
+                self.tr(
+                    "{index}. {name}  source {source_in} - {source_out} s  "
+                    "timeline {record_in} - {record_out} s"
+                ).format(
+                    index=segment.index,
+                    name=segment.name,
+                    source_in=segment.source_in_seconds,
+                    source_out=segment.source_out_seconds,
+                    record_in=segment.record_in_seconds,
+                    record_out=segment.record_out_seconds,
+                )
+            )
+            if segment.note:
+                lines.append("    " + segment.note)
+        if review.audio_policy is AiCandidateAudioPolicy.ORIGINAL:
+            lines.append(
+                self.tr("Audio: each clip keeps its own audio streams.")
+            )
+        elif review.audio_policy is AiCandidateAudioPolicy.SILENT:
+            lines.append(self.tr("Audio: no audio is added."))
+        else:
+            lines.append(
+                self.tr(
+                    "Audio: mixed - some clips keep their own audio, some are "
+                    "silent."
+                )
+            )
+        if review.media_verification_pending:
+            lines.append(
+                self.tr(
+                    "Warnings: some clips use media that is still being "
+                    "verified."
+                )
+            )
+        if review.assumptions:
+            lines.append(self.tr("Assumptions:"))
+            lines.extend("    " + note for note in review.assumptions)
+        if review.unsupported:
+            lines.append(self.tr("Not supported in this candidate:"))
+            lines.extend("    " + note for note in review.unsupported)
+        lines.append(
+            self.tr(
+                "Generated for project {project}, sequence {sequence}, "
+                "revision {revision}, edit rate {rate}, target track {track}."
+            ).format(
+                project=review.project_id,
+                sequence=review.sequence_id,
+                revision=review.project_revision,
+                rate=review.edit_rate,
+                track=review.target_track_name,
+            )
+        )
+        lines.append(
+            self.tr(
+                "Based on metadata only: the media was not watched and these "
+                "are technical cut points."
+            )
+        )
+        return "\n".join(lines)
+
+    def _candidate_state_text(self, status: AiCandidateStatus) -> str:
+        if status.applied:
+            return self.tr(
+                "Applied in one undoable step. The timeline and Program "
+                "Monitor show this Project."
+            )
+        if status.rejected:
+            return self.tr(
+                "This candidate was rejected. Nothing was applied."
+            )
+        if status.blocked is not None:
+            return candidate_error_text(AiCandidateError(status.blocked))
+        return self.tr(
+            "Review this candidate, preview it, then apply it or reject it."
+        )
 
     def bind_asset_context_source(
         self,
@@ -701,12 +1286,22 @@ class _WorkspaceAssistantPanel(QWidget):
 
     def _retry_context_summary(
         self,
-        retry_context: AiAssetContextSnapshot | None,
+        retry_context: AiAssetContextSnapshot | AiCandidateContext | None,
     ) -> list[str]:
         """Explain what Retry resends instead of the current scope."""
 
         lines: list[str] = []
-        if retry_context is None:
+        if isinstance(retry_context, AiCandidateContext):
+            lines.append(
+                self.tr(
+                    "Retry resends the previous rough-cut request; attached "
+                    "assets: {count} ({scope})."
+                ).format(
+                    count=retry_context.asset_count,
+                    scope=self._scope_label(retry_context.scope),
+                )
+            )
+        elif retry_context is None:
             lines.append(
                 self.tr(
                     "Retry resends the previous request with no attached "
@@ -956,9 +1551,48 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._last_event = None if event.is_terminal else event
         if event.is_terminal:
+            self._finish_candidate_request(event)
             self._refresh_provider_state()
             return
         self._sync_conversation()
+
+    def _finish_candidate_request(self, event: AiStreamEvent) -> None:
+        """Close the rough-cut request this terminal event belongs to.
+
+        Only the request this panel started as a rough cut is parsed; a normal
+        chat reply, another tab's answer or a late event of a replaced request
+        never becomes a plan.
+        """
+
+        request_id = self._candidate_request_id
+        if request_id is None or event.request_id != request_id:
+            return
+        if event.kind is AiStreamEventKind.REQUEST_FINISHED:
+            message = self._last_assistant_message()
+            self._candidate_request_id = None
+            if message is None:
+                return
+            self._finish_candidate_generation(message, request_id)
+            return
+        self._candidate_request_id = None
+        if event.kind is AiStreamEventKind.REQUEST_FAILED:
+            self._candidate_failure = AiCandidateError(
+                AiCandidateErrorCode.RESPONSE_MISSING
+            )
+            self._candidate_retryable = True
+            self._render_candidate()
+            return
+        # Cancelled: the answer has no acceptance right, so no candidate and no
+        # retry surface is created from it.
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        self._render_candidate()
+
+    def _last_assistant_message(self) -> object | None:
+        for message in reversed(self.ai_session.messages):
+            if message.is_assistant:
+                return message
+        return None
 
     def _sync_conversation(self) -> None:
         if self._ai_shutdown:
@@ -977,6 +1611,11 @@ class _WorkspaceAssistantPanel(QWidget):
         status = self._provider_status
         ready = False if status is None else status.ready
         self.send_button.setEnabled(ready and self.ai_session.can_send)
+        self.generate_button.setEnabled(
+            ready
+            and self.ai_session.can_send
+            and self._candidate_source is not None
+        )
         self._update_status_text()
         bar = self.body.verticalScrollBar()
         bar.setValue(bar.maximum())

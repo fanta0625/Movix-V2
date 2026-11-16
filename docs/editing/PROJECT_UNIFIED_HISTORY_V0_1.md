@@ -1069,6 +1069,9 @@ Move、Trim、Split、Slip、Slide、Delete 与全部放置/覆盖/追加 primit
 - Paste 与 Duplicate 各是一个 `ProjectEditRequest`，由同一 `ProjectMutationTransaction` 提交，不存在第二套事务或 history：
   - `PasteClipsEdit` 携带已经构造好的完整 `Clip` 值与其目标 Track（`PasteClipPlacement`）以及复制出的 Timeline 转场，由一个 operation 把 Clips 与转场落在同一事务里；
   - `build_paste_candidate` 是该 operation 的公开纯函数形态：admission 用它构造并校验候选图，提交路径用同一 operation 落地，因此“被证明的切点”与“被提交的图”永远是同一个；
+
+- `build_edit_candidate(project, operations)` 是**多操作批**的同一候选图 owner：它把一串有序 operation 依次应用到同一候选克隆并做与提交相同的 Core/timeline 校验，返回该批次的完整候选 Project（不发布、不写 history）。提交路径 `build_transaction_for_operations` 与需要“先看再提交”的消费者（AI 粗剪候选预览）都用它，因此“被审阅的图”与“被提交的图”不会漂移；见 [AI Candidate Edit Plan](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md)。
+
   - 候选图（含转场）由共享 `validate_timeline_transitions`（edit rate + assets）校验；
   - 一次 Paste/Duplicate 恰好一个 history entry、一次 revision 推进和正常 dirty 更新。
 

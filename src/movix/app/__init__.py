@@ -452,6 +452,7 @@ from .caption_import import (
 )
 from .workspace_commands import (
     AddMarkerCommandPayload,
+    ApplyAiCandidateCommandPayload,
     AddTimelineTransitionCommandPayload,
     AddTrackCommandPayload,
     AppendCommandPayload,
@@ -744,6 +745,7 @@ __all__ = [
     "InsertCommandPayload",
     "MoveMarkerCommandPayload",
     "OverwriteCommandPayload",
+    "ApplyAiCandidateCommandPayload",
     "PlaceCommandPayload",
     "place_payload_from_drop_plan",
     "RecolorMarkerCommandPayload",

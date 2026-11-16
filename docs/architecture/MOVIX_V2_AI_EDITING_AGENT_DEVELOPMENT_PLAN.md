@@ -517,3 +517,52 @@ assets[]
 - `tests/app/test_ai_conversation_asset_context.py`：system turn 位置与用户文本不变、同 epoch 保留历史、撤销/改变范围丢弃旧 epoch、纯聊天历史、Retry 复用冻结快照（改选素材与改 metadata 后仍为原快照）、`retry_context` 只暴露失败请求的冻结快照（消息型失败为 None、新 Send 清除）、取消不可重试、快照不被 runtime 修改、非法上下文在产生消息前拒绝。
 - `tests/ui/test_qt_workspace_assistant_asset_context_semantic.py`：真实 Workspace/语义 Driver 的三档范围与实时计数、空选择清空与恢复、选中/工程范围的工作流与生产 provider 请求捕获、冻结快照、Retry 复用与新 Send 采用新范围、失败后撤销/改变范围时 Retry 说明与原请求一致（说明的范围/数量/字段/服务商与捕获请求相符，当前范围只描述新消息）、消息型失败的 Retry 说明、撤销范围、取消/失败/超限恢复、标签隔离、关标签后迟到结果零复活、诚实未知与零新观察调用、正式主题下 360×420 与 420×620 的完整授权说明滚动可达且草稿/按钮/回复区可用、中英文文案，以及 Project/history/dirty/revision/workspace revision/layout 偏好/selection/playhead/工程字节不变。
 - 未覆盖（仍 `DEFERRED`）：真实 provider 账号与网络内容质量、正式物理 Windows 窗口/DPI/焦点/输入法；AIE-REQ-174 的代表帧/contact sheet 视觉上下文、任何内容理解/检索（RAG）、Candidate Edit Plan 与 Timeline 执行均未实现。模型回复只可读，不能被当作可执行剪辑计划。
+
+## 13. P1 已实现：顺序粗剪 Candidate Edit Plan 最小闭环（2026-11-19 交付）
+
+本节记录本轮锁定的实施边界与证据。稳定格式、不变量与失效语义由 [AI Candidate Edit Plan Contract](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md) 拥有；用户可观察行为由 [AI Editing Requirements](../product/AI_EDITING_REQUIREMENTS_V0_1.md) 拥有。本文只说明选择、代价与真实接线。
+
+### 13.1 本轮锁定的六个边界（回应 §9 FRONTIER）
+
+| 未决项 | 本轮选择 | 理由与代价 |
+| --- | --- | --- |
+| Candidate Plan 的 owner 与公开面 | `movix.app._ai_candidate_plan`，**私有**（`__all__ = ()`）；真实 consumer 只有 Assistant 面板、`EDIT_APPLY_AI_CANDIDATE` 与 Program Monitor 候选预览 | 候选格式尚未有第二个跨模块消费者，公开它会把未稳定 schema 变成兼容承诺；唯一稳定公共增量是通用 `movix.editing.build_edit_candidate` 与 `ApplyAiCandidateCommandPayload` |
+| 计划/预览/应用各阶段身份与失效 | 应用铸造 `AiCandidateIdentity`（tab/session/runtime/generation + `ProjectEditVersion`）与 `AiCandidateBinding`（+ 冻结授权 Asset 集）；`AiCandidateSnapshot` 把身份与同一时刻的 Project 绑在一起；Apply 前逐项复核 | 模型声明的任何身份都不采信；`snapshot` 让“审阅的事实”和“复核的事实”是同一读 |
+| 复用 Compiler / editing / Program / Preview | 不复用 `movix.compiler` Simple Plan（它从 locator 造整份 Project，等于第二工程入口）；候选只产出 `AddTrackEdit`/`PlaceClipsEdit`/`SetMainMediaTrackEdit` 批，预览与提交共用 `movix.editing.build_edit_candidate`；预览切到既有 Program Monitor 的 admission/preflight/编译/解码栈 | 一个实现产出“被审阅的图”和“被提交的图”；代价是候选预览需要临时把 Monitor 切到候选值，因此显式标记并强制恢复真实工程 |
+| Apply 原子性与 Undo/Redo | 一个 `ProjectEditRequest`，Router 先复核 `expected` 版本再 `ProjectSession.editing.execute`；失败零副作用；`AiCandidateOwner` 只允许一次 Apply | 复用既有单事务/单 history；重复点击、迟到结果和旧 candidate identity 都被 owner 与版本复核双重拒绝 |
+| AI 远端上下文的专用授权摘要 | 专用 `AiCandidateContext`（同一 conversation runtime、不同 epoch），携带已授权 Asset 事实 + 目标 Sequence 状态 + 闭合响应规则 | 不新增第二请求 runtime；普通 Send 仍只读，候选请求与只读上下文互不携带历史 |
+| 候选预览的隔离表示 | 候选 = 由同一 operation 批产生的**隔离 Project 值**（不保存、不进入 Session）；Monitor 以 session-only 模式显示它 | 不产生第二 Project 真相；代价是预览期间必须冻结真实 Program 位置发布、封面捕获与 record range，并让定位/播放/记录动作只作用于候选或被拒绝 |
+
+### 13.2 分层与接线
+
+```text
+Assistant 面板（movix.ui.qt，每标签）
+  → 显式 “Rough cut” 意图（Send 仍是只读聊天）
+  → AiCandidateContext（movix.app._ai_candidate_plan，冻结）
+  → 同一 AiConversationOwner 请求（epoch 隔离、取消、迟到丢弃、Retry）
+  → 严格提取 + 本地解析/校验（产出 AiCandidatePlan 与冻结 Clip/Element 身份）
+  → AiCandidateOwner（每标签一个候选、可用性与一次性 Apply）
+  → EDIT_APPLY_AI_CANDIDATE → ProjectSession.editing（一个事务、一次 Undo）
+  → Program Monitor 候选预览（既有 admission/编译/解码，显式标记与恢复）
+```
+
+- 生成门：目标 Sequence 无任何内容；已有 main Media 轨则复用，无轨则同事务建一条并设为主轨；其余情况 typed 拒绝并指导用户选择空 Sequence。
+- 模型文本永不成为命令：只接受一个 ```json 围栏块，严格闭合字段/类型/身份/时间/授权；不做正则猜修、不截断、不部分采用。
+- 时间：edit rate 帧网格（`FrameRate.is_aligned`）+ Core `local_source_range` 边界；Asset presentation → Stream-local 只有 Core 一处实现。
+- 请求只有两种恢复动作：`Retry generation`（冻结输入且绑定仍一致时重发同一请求）与 `Regenerate`（基于当前工程与当前授权的新请求）；stale 候选永不 rebase。
+
+### 13.3 用户表面
+
+- 面板新增独立的 “Rough cut” 操作行与候选审阅面：顺序、逐段 source/record 精确秒区间、总时长、音频处理方式、假设、不支持项、生成依据（工程/Sequence/修订/剪辑帧率/目标轨）与“仅元数据、未观看素材”的披露；按钮为 Preview / Apply to timeline / Reject / Regenerate，失败时出现 Retry generation。
+- 生成前摘要（既有授权区）新增一行说明：Send 只是只读对话，Rough cut 请求可审阅候选且绝不自行修改工程。
+- 小窗口：生成入口单独占一行且最小宽度很小，助手仍可在文档化的 240 逻辑像素内嵌入（原有 sidebar 尺寸验收全部保持通过）。
+- 中文文案沿用唯一 Qt i18n 路径（新增 47 条 catalogue 条目并重建 `.qm`）。
+
+### 13.4 交付证据与剩余边界
+
+- `tests/app/test_ai_candidate_plan.py`（40 项）：上下文只含授权素材、scope 改变后拒发、空授权/非空 Sequence/非主轨拒绝、提取与控制字符矩阵、未授权/未知身份、非法/未对齐/越界/重复区间、段数上限、放置确定性与 frame-size 默认、预览与提交同源（语义快照相等）、失效矩阵（revision/内容/素材/edit rate）、owner 单次 Apply/拒绝/关闭、失败批次零副作用。
+- `tests/app/test_ai_conversation_candidate_context.py`（3 项）：候选上下文是一个 system turn；与只读上下文互不携带历史；Retry 复用冻结候选上下文。
+- `tests/ui/test_qt_workspace_assistant_candidate_semantic.py`（10 项，真实 Workspace + 生产网关 seam）：普通 Send 不产生候选且请求不含粗剪 schema；显式生成捕获授权上下文与结构化结果；审阅摘要逐项、隔离预览（Program 位置不发布、工程字节/history/dirty/revision/playhead 不变）与恢复；一次事务 + 一次 Undo/Redo + 重复 Apply 拒绝；非空 Sequence 拒绝且不清空内容；Project 变化后候选不可应用并可重新生成；标签隔离与迟到结果不复活；失败 → Retry（冻结输入）→ 有效候选；取消不产生候选；保存重开只保留已应用 Core 内容（无候选、无模型文本、无凭据）且重开后无候选。
+- `tests/ui/test_qt_workspace_assistant_candidate_media_semantic.py`（2 项，真实媒体 + 真实 Workspace）：只注入 provider Fake，媒体经真实 probe/import、observation、Program admission、PyAV 解码与合成显示；按 160x96 `preview_25fps.mp4` 的逐帧颜色斜坡采样像素识别源帧，验证候选第一段首/末帧、第二段的源偏移（program 1s → source frame 25）与末帧；验证候选内播放推进；预览期间 Project 语义快照/history/dirty/revision/已发布 Program 位置不变；退出后正式空 Program 与其观察恢复。另一项验证 Record In/Out/清除在候选预览中按钮禁用、面板生产信号仍被执行边界拒绝、正式 record range 不变，退出后投影/可用性恢复且正常记录动作可用。
+- 回归：`tests/app`（1997 项）、`tests/editing`、`tests/ui` 中 Assistant/Preview/Workspace/Translation/Theme/布局偏好批次均通过；未重跑未受影响的全量 UI 套件。
+- 未覆盖（仍 `DEFERRED`）：真实 provider 账号与网络内容质量、正式物理 Windows 窗口/DPI/焦点/输入法；代表帧/contact sheet/内容理解/检索（RAG）未实现；候选预览的像素证据来自 offscreen 真实解码与合成，不构成物理窗口/DPI/RHI 证据；音频候选预览使用既有 Monitor 音频链，未做物理声音证据；Partial Accept、多候选、非空时间线的增量修改、转场/特效/变速/字幕/配乐、自动导出、候选持久化与重启恢复不在本轮。

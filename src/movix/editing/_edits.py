@@ -4231,6 +4231,36 @@ def build_transaction_for_operations(
 
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
+    next_project = build_edit_candidate(project, operations)
+    return _transaction_for_candidate(
+        project=project,
+        next_project=next_project,
+        session_id=session_id,
+        expected_project_revision=expected_project_revision,
+        name=name,
+        impact_summary=impact_summary,
+        origin=origin,
+        transaction_id=transaction_id,
+        fallback_name=None,
+    )
+
+
+def build_edit_candidate(
+    project: Project,
+    operations: Sequence[GraphEditOperation],
+) -> Project:
+    """Build the exact isolated Project one ordered operation batch produces.
+
+    This is the candidate owner of a multi-operation product request: the
+    transaction that commits the batch and every reader that must show the
+    result *before* committing (for example an isolated candidate preview) use
+    this same value, so what a user reviews and what is committed cannot
+    describe different graphs. It never mutates the input Project and never
+    records history.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
     ops = tuple(operations)
     if not ops:
         raise ValueError("operations must be non-empty")
@@ -4278,17 +4308,7 @@ def build_transaction_for_operations(
                 "issues": error.details.get("issues", []),
             },
         ) from error
-    return _transaction_for_candidate(
-        project=project,
-        next_project=next_project,
-        session_id=session_id,
-        expected_project_revision=expected_project_revision,
-        name=name,
-        impact_summary=impact_summary,
-        origin=origin,
-        transaction_id=transaction_id,
-        fallback_name=None,
-    )
+    return next_project
 
 
 def _clear_empty_tracks_after_delete(

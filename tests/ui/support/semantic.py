@@ -1742,6 +1742,75 @@ class WorkspaceDriver(QtSemanticDriver):
             description="assistant retry",
         )
 
+    # -- assistant rough-cut candidate -------------------------------------
+
+    _CANDIDATE_BUTTONS = {
+        "preview": "movix-assistant-candidate-preview",
+        "apply": "movix-assistant-candidate-apply",
+        "reject": "movix-assistant-candidate-reject",
+        "regenerate": "movix-assistant-candidate-regenerate",
+        "retry": "movix-assistant-candidate-retry",
+    }
+
+    def assistant_generate_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-generate", QPushButton
+        )
+
+    def click_assistant_generate(self) -> None:
+        self._click_widget(
+            self.assistant_generate_button(),
+            description="assistant generate rough cut",
+        )
+
+    def assistant_candidate_visible(self) -> bool:
+        from PySide6.QtWidgets import QWidget
+
+        view = self.assistant_panel().findChild(
+            QWidget, "movix-assistant-candidate"
+        )
+        if view is None:
+            raise AssertionError("missing assistant candidate view")
+        return view.isVisible()
+
+    def assistant_candidate_texts(self) -> tuple[str, str, str]:
+        """Return the review surface's (title, summary, state) text."""
+
+        from PySide6.QtWidgets import QLabel
+
+        panel = self.assistant_panel()
+        texts: list[str] = []
+        for name in (
+            "movix-assistant-candidate-title",
+            "movix-assistant-candidate-summary",
+            "movix-assistant-candidate-status",
+        ):
+            label = panel.findChild(QLabel, name)
+            if label is None:
+                raise AssertionError(f"missing assistant candidate {name}")
+            texts.append(label.text())
+        return (texts[0], texts[1], texts[2])
+
+    def assistant_candidate_button(self, action: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        object_name = self._CANDIDATE_BUTTONS[action]
+        return self._assistant_ai_widget(object_name, QPushButton)
+
+    def click_assistant_candidate(self, action: str) -> None:
+        self._click_widget(
+            self.assistant_candidate_button(action),
+            description=f"assistant candidate {action}",
+        )
+
+    def assistant_candidate_button_state(
+        self, action: str
+    ) -> tuple[bool, bool]:
+        button = self.assistant_candidate_button(action)
+        return (button.isVisible(), button.isEnabled())
+
     def assistant_status_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 

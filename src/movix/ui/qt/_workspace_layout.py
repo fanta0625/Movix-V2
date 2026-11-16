@@ -140,6 +140,11 @@ class _WorkspaceLayout(QObject):
     # the now hidden panel and to restore the Program play intent that Source
     # playback had interrupted.
     monitor_segment_changed = Signal(str)
+    # One explicit rough-cut candidate intent pair. The layout only forwards the
+    # panel's request; the composition root owns the transaction and the
+    # isolated candidate preview.
+    assistant_candidate_apply_requested = Signal(object)
+    assistant_candidate_preview_requested = Signal(object)
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -330,6 +335,13 @@ class _WorkspaceLayout(QObject):
         )
         self.assistant.collapse_requested.connect(
             self._on_assistant_collapse_requested
+        )
+        panel = self.assistant.panel
+        panel.candidate_apply_requested.connect(
+            self.assistant_candidate_apply_requested.emit
+        )
+        panel.candidate_preview_requested.connect(
+            self.assistant_candidate_preview_requested.emit
         )
 
         self.media_reserved_shell = QWidget(self.workspace_splitter)
@@ -1381,6 +1393,45 @@ class _WorkspaceLayout(QObject):
         """Re-render the assistant's scope counts and data summary."""
 
         self.assistant.panel.refresh_asset_context(project)
+
+    def bind_assistant_candidate(
+        self,
+        *,
+        snapshot: Callable[[], object],
+    ) -> None:
+        """Bind this tab's candidate target resolver to the assistant.
+
+        The resolver decides tab/Project/Sequence/revision identity and whether
+        a rough cut is allowed; the assistant panel never mints those facts.
+        """
+
+        self.assistant.panel.bind_candidate_source(snapshot=snapshot)
+
+    def refresh_assistant_candidate(self, project: object | None = None) -> None:
+        """Re-check the assistant's candidate against the current Project."""
+
+        self.assistant.panel.refresh_candidate(project)
+
+    def set_assistant_candidate_preview(self, active: bool) -> None:
+        """Mirror the Program Monitor's candidate-review state in the panel."""
+
+        self.assistant.panel.set_candidate_preview_state(active)
+
+    def invalidate_assistant_candidate(self, code: object) -> None:
+        """Mark the assistant's candidate inapplicable and re-render it."""
+
+        self.assistant.panel.invalidate_candidate(code)
+
+    def begin_assistant_candidate_apply(self, candidate_id: str) -> object | None:
+        """Reserve the one Apply of a candidate, or return the refusal code."""
+
+        return self.assistant.panel.begin_candidate_apply(candidate_id)
+
+    def mark_assistant_candidate_applied(self, candidate_id: str) -> None:
+        self.assistant.panel.mark_candidate_applied(candidate_id)
+
+    def mark_assistant_candidate_apply_failed(self, code: object) -> None:
+        self.assistant.panel.mark_candidate_apply_failed(code)
 
     def assistant_sidebar_space(self) -> tuple[int, int]:
         """Return ``(available, required)`` logical width for the sidebar.

@@ -452,6 +452,7 @@ class CommandId(str, Enum):
     EDIT_CREATE_FREEZE_FRAME = "edit.create_freeze_frame"
     EDIT_SET_SEQUENCE_COVER = "edit.set_sequence_cover"
     EDIT_CLEAR_SEQUENCE_COVER = "edit.clear_sequence_cover"
+    EDIT_APPLY_AI_CANDIDATE = "edit.apply_ai_candidate"
 
 
 
@@ -1359,6 +1360,31 @@ class SetClipLutCommandPayload:
         _identity(self.clip_id, "clip_id")
         if self.lut is not None and not isinstance(self.lut, ClipCreativeLut):
             raise TypeError("lut must be a ClipCreativeLut or None")
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyAiCandidateCommandPayload:
+    """Commit one reviewed, still-fresh AI rough-cut candidate.
+
+    The payload carries the **already built** ``ProjectEditRequest``: one
+    ordered operation batch (optional Track creation, one ``PlaceClipsEdit`` per
+    candidate Clip, the main-track identity) with the exact edit version the
+    candidate was reviewed against. The Router re-checks that version before
+    submitting, so a candidate whose baseline moved is rejected with a zero
+    transaction, and the batch itself is one history entry and one Undo.
+
+    The candidate's own identity travels alongside so the owning tab can refuse
+    a repeat Apply of the same candidate after it was committed.
+    """
+
+    request: ProjectEditRequest
+    candidate_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, ProjectEditRequest):
+            raise TypeError("request must be a ProjectEditRequest")
+        if not isinstance(self.candidate_id, str) or not self.candidate_id:
+            raise TypeError("candidate_id must be a non-empty string")
 
 
 @dataclass(frozen=True, slots=True)
@@ -3936,6 +3962,20 @@ _COMMAND_DEFINITIONS = (
         (_T, _P),
         _PRODUCT,
         "sequence_cover",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_APPLY_AI_CANDIDATE,
+        _C,
+        None,
+        _LOCAL,
+        (ApplyAiCandidateCommandPayload,),
+        _NO_RESUME,
+        "editing.apply_ai_candidate",
+        (_T, _P),
+        _PRODUCT,
+        "ai_candidate",
         "edit",
         "project_edit",
     ),
@@ -6878,6 +6918,31 @@ class WorkspaceCommandRouter:
                 tab_id=origin.target.tab_id,
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_APPLY_AI_CANDIDATE:
+            if b_projection is None:
+                raise AssertionError(
+                    "AI candidate command requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, ApplyAiCandidateCommandPayload):
+                raise AssertionError(
+                    "AI candidate payload gate accepted invalid data"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            current = b_projection.session.editing.version
+            if payload.request.expected != current:
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.COMMAND_STATE_STALE,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", "ai_candidate_stale"),),
+                )
+            result = session.editing.execute(payload.request)
             return self._project_edit_result(origin, result)
         if invocation.command_id in {
             CommandId.EDIT_SET_VIDEO_COLOR_INTERPRETATION,

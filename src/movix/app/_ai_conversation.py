@@ -28,6 +28,7 @@ from enum import Enum
 from typing import Callable
 
 from ._ai_asset_context import AiAssetContextSnapshot
+from ._ai_candidate_plan import AiCandidateContext
 from ._ai_provider import (
     AiChatMessage,
     AiChatProvider,
@@ -41,6 +42,12 @@ from ._ai_provider import (
 )
 
 __all__ = ()
+
+
+#: The two frozen request contexts one conversation may carry. Both are opaque
+#: values with a ``prompt`` and an ``epoch``; the runtime never reads the
+#: Workspace, so a request's authorized context cannot widen while it runs.
+AiRequestContext = AiAssetContextSnapshot | AiCandidateContext
 
 
 _MAX_HISTORY_MESSAGES = 40
@@ -177,7 +184,7 @@ class _Request:
         assistant_entry: _Entry,
         text: str,
         *,
-        asset_context: AiAssetContextSnapshot | None,
+        asset_context: AiRequestContext | None,
         epoch: str,
     ) -> None:
         self.request = request
@@ -213,7 +220,7 @@ class AiConversationOwner:
         self._entries: list[_Entry] = []
         self._request: _Request | None = None
         self._retry_text: str | None = None
-        self._retry_context: AiAssetContextSnapshot | None = None
+        self._retry_context: AiRequestContext | None = None
         self._retry_epoch: str = ""
         self._usage: AiUsage | None = None
         self._closed = False
@@ -268,7 +275,7 @@ class AiConversationOwner:
             )
 
     @property
-    def retry_context(self) -> AiAssetContextSnapshot | None:
+    def retry_context(self) -> AiRequestContext | None:
         """The frozen context a retry would resend.
 
         ``None`` means either "no failed request" or "the failed request had no
@@ -293,12 +300,13 @@ class AiConversationOwner:
         self,
         text: str,
         *,
-        asset_context: AiAssetContextSnapshot | None = None,
+        asset_context: AiRequestContext | None = None,
     ) -> str:
         """Start one request; return its identity.
 
-        ``asset_context`` is the frozen, already-authorized read context of this
-        request (``None`` means "no Asset metadata"). This call is the only
+        ``asset_context`` is the frozen, already-authorized request context of
+        this request (``None`` means "no Asset metadata or plan request"). This
+        call is the only
         place that authorization takes effect: the runtime never reads the
         Workspace, so later selection or Project changes cannot widen or replace
         the context of a running request.
@@ -310,10 +318,11 @@ class AiConversationOwner:
 
         content = text.strip() if isinstance(text, str) else ""
         if asset_context is not None and not isinstance(
-            asset_context, AiAssetContextSnapshot
+            asset_context, (AiAssetContextSnapshot, AiCandidateContext)
         ):
             raise TypeError(
-                "asset_context must be an AiAssetContextSnapshot or None"
+                "asset_context must be an AiAssetContextSnapshot, "
+                "AiCandidateContext or None"
             )
         with self._lock:
             if self._closed:
@@ -462,7 +471,7 @@ class AiConversationOwner:
         provider: AiChatProvider,
         *,
         retry: bool,
-        asset_context: AiAssetContextSnapshot | None,
+        asset_context: AiRequestContext | None,
         epoch: str,
     ) -> str:
         request_id = f"ai-request-{uuid.uuid4().hex}"

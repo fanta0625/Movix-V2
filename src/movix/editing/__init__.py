@@ -2,6 +2,7 @@
 
 from .project_edits import (
     AddCaptionTrackEdit,
+    build_edit_candidate,
     build_media_validation_candidate,
     build_paste_candidate,
     AddGraphicsTrackEdit,
@@ -168,6 +169,7 @@ __all__ = [
     "OverwriteClipsEdit",
     "PasteClipPlacement",
     "PasteClipsEdit",
+    "build_edit_candidate",
     "build_media_validation_candidate",
     "build_paste_candidate",
     "PlaceClipsEdit",

@@ -5637,6 +5637,10 @@ class ReferencePreviewPanel(QWidget):
         self._av_state_projections: dict[str, object] = {}
         self._provisional_media_verification = False
         self._provisional_verification_paused = False
+        # View-only candidate review marker: the Monitor is showing an isolated
+        # candidate Project instead of the committed Program.
+        self._candidate_preview_active = False
+        self._candidate_preview_label = ""
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
         self._retain_stable_frame_during_scrub = False
@@ -6890,8 +6894,25 @@ class ReferencePreviewPanel(QWidget):
             in_time=in_time,
             out_time=out_time,
         )
+        self._sync_record_controls()
+
+    def _sync_record_controls(self) -> None:
+        """Keep the record controls inert while a candidate owns the picture.
+
+        A review shows another Project's position, so none of these actions can
+        speak about this tab's record range while it is active. The execution
+        edge refuses them too; this only keeps the affordance honest.
+        """
+
+        reviewing = self._candidate_preview_active
+        self._record_in_button.setEnabled(not reviewing)
+        self._record_out_button.setEnabled(not reviewing)
         self._clear_record_button.setEnabled(
-            in_time is not None or out_time is not None
+            not reviewing
+            and (
+                self._record_in_time is not None
+                or self._record_out_time is not None
+            )
         )
 
     @property
@@ -7276,6 +7297,29 @@ class ReferencePreviewPanel(QWidget):
         if self._preview_label.text() != visible_text:
             self._preview_label.setText(visible_text)
 
+    def set_candidate_preview(self, active: bool, label: str = "") -> None:
+        """Publish or clear the candidate-review stage notice.
+
+        This is a view-only badge: the panel keeps showing whatever accepted
+        frame the owner publishes, and no Project, admission or transport state
+        is touched here.
+        """
+
+        if not isinstance(active, bool):
+            raise TypeError("active must be a bool")
+        if not isinstance(label, str):
+            raise TypeError("label must be a string")
+        resolved = label.strip()
+        if (
+            self._candidate_preview_active == active
+            and self._candidate_preview_label == resolved
+        ):
+            return
+        self._candidate_preview_active = active
+        self._candidate_preview_label = resolved
+        self._sync_record_controls()
+        self._publish_stage_status()
+
     def set_provisional_media_verification(self, active: bool) -> None:
         """Publish or clear the non-blocking provisional-media notice.
 
@@ -7341,15 +7385,24 @@ class ReferencePreviewPanel(QWidget):
                 state.playback_status,
                 state.visual_status,
                 state.error,
+                self._candidate_preview_active,
             )
         elif self._state is not None:
             stage_state = _preview_stage_status(self._state)
-            stage_key = (stage_state,)
+            stage_key = (stage_state, self._candidate_preview_active)
         else:
             return
         if self._av_state_projections.get("stage") == stage_key:
             return
         self._av_state_projections["stage"] = stage_key
+        if self._candidate_preview_active:
+            # The review marker is the strongest fact of this badge: while it
+            # shows, these pixels are never the committed Program.
+            stage_state = (
+                stage_state[0] + "-candidate",
+                stage_state[1],
+                self._candidate_preview_label or "Candidate preview",
+            )
         self._set_stage_status(*stage_state)
 
     def _set_stage_status(

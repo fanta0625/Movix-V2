@@ -51,6 +51,13 @@ from movix.app._ai_conversation import (
     AiMessageRole,
     AiMessageState,
 )
+from movix.app._ai_candidate_plan import (
+    AiCandidateErrorCode,
+    AiCandidateOwner,
+    AiCandidatePlan,
+    AiCandidateSnapshot,
+    AiCandidateStatus,
+)
 from movix.app._ai_provider import (
     AiAuthMode,
     AI_PROVIDER_PRESETS,
@@ -86,6 +93,9 @@ class _AssistantAiSession(QObject):
             provider_factory=gateway.create_provider,
             emit=self._post_event,
         )
+        # One candidate session per tab. It owns at most one reviewed plan and
+        # its applicability; it never writes the Project.
+        self.candidates = AiCandidateOwner()
         self._probe = AiConnectionTestOwner(
             tester=gateway.test_connection,
             emit=self._post_probe_result,
@@ -126,6 +136,10 @@ class _AssistantAiSession(QObject):
         return self._conversation.retry_context
 
     @property
+    def candidate_status(self) -> AiCandidateStatus:
+        return self.candidates.status
+
+    @property
     def probing(self) -> bool:
         return not self._closed and self._probe.running
 
@@ -144,6 +158,33 @@ class _AssistantAiSession(QObject):
 
     def retry(self) -> str:
         return self._conversation.retry()
+
+    def present_candidate(self, plan: AiCandidatePlan) -> AiCandidateStatus:
+        return self.candidates.present(plan)
+
+    def refresh_candidate(
+        self, snapshot: AiCandidateSnapshot
+    ) -> AiCandidateStatus:
+        return self.candidates.refresh(snapshot=snapshot)
+
+    def invalidate_candidate(
+        self, code: AiCandidateErrorCode
+    ) -> AiCandidateStatus:
+        return self.candidates.invalidate(code)
+
+    def reject_candidate(self) -> AiCandidateStatus:
+        return self.candidates.reject()
+
+    def begin_apply_candidate(self, candidate_id: str) -> AiCandidateErrorCode | None:
+        return self.candidates.begin_apply(candidate_id)
+
+    def mark_candidate_applied(self, candidate_id: str) -> AiCandidateStatus:
+        return self.candidates.mark_applied(candidate_id)
+
+    def mark_candidate_apply_failed(
+        self, code: AiCandidateErrorCode
+    ) -> AiCandidateStatus:
+        return self.candidates.mark_apply_failed(code)
 
     def start_probe(self) -> bool:
         return self._probe.start()
@@ -169,6 +210,7 @@ class _AssistantAiSession(QObject):
         self._closed = True
         self._conversation.close()
         self._probe.close()
+        self.candidates.close()
 
     def _on_destroyed(self) -> None:
         # A destroyed tab also ends its conversation: the worker must not raise
@@ -783,6 +825,84 @@ def asset_context_error_text(error: AiAssetContextError) -> str:
             limit=error.limit,
         )
     return text
+
+
+def candidate_error_text(error: AiCandidateError) -> str:
+    """Localized explanation of one typed candidate refusal."""
+
+    code = error.code
+    if code is AiCandidateErrorCode.TARGET_SEQUENCE_NOT_EMPTY:
+        return _translate(
+            "The target Sequence already has content. Choose or create an "
+            "empty Sequence; this rough cut never clears or overwrites it."
+        )
+    if code is AiCandidateErrorCode.TARGET_TRACK_UNAVAILABLE:
+        return _translate(
+            "A rough cut needs an empty video track or an empty Sequence. "
+            "Select an empty Sequence and try again."
+        )
+    if code is AiCandidateErrorCode.UNAUTHORIZED_ASSET:
+        return _translate(
+            "The plan uses assets that were not authorized for this request. "
+            "Generate a new plan from the authorized assets."
+        )
+    if code is AiCandidateErrorCode.UNKNOWN_ASSET:
+        return _translate(
+            "The plan refers to an asset that is not in this Project."
+        )
+    if code is AiCandidateErrorCode.UNKNOWN_STREAM:
+        return _translate(
+            "The plan refers to a stream that is not a confirmed stream of "
+            "that asset."
+        )
+    if code is AiCandidateErrorCode.UNSUPPORTED_MEDIA:
+        return _translate(
+            "The authorized assets do not include a usable video stream for "
+            "this rough cut."
+        )
+    if code in (
+        AiCandidateErrorCode.RANGE_NOT_ALIGNED,
+        AiCandidateErrorCode.ILLEGAL_RANGE,
+        AiCandidateErrorCode.RANGE_OUT_OF_BOUNDS,
+    ):
+        return _translate(
+            "The plan contains an illegal source range: ranges must be "
+            "positive, frame aligned and inside the media."
+        )
+    if code is AiCandidateErrorCode.MEDIA_DISPLAY_UNKNOWN:
+        return _translate(
+            "The source picture size of one asset cannot be confirmed, so the "
+            "clip composition cannot be resolved."
+        )
+    if code in (
+        AiCandidateErrorCode.RESPONSE_MISSING,
+        AiCandidateErrorCode.RESPONSE_AMBIGUOUS,
+        AiCandidateErrorCode.RESPONSE_UNREADABLE,
+        AiCandidateErrorCode.SCHEMA_MISMATCH,
+        AiCandidateErrorCode.UNKNOWN_FIELD,
+        AiCandidateErrorCode.MISSING_FIELD,
+        AiCandidateErrorCode.FIELD_TYPE,
+        AiCandidateErrorCode.SEGMENT_LIMIT,
+        AiCandidateErrorCode.SEGMENT_EMPTY,
+        AiCandidateErrorCode.NOTE_TOO_LONG,
+    ):
+        return _translate(
+            "The provider did not return a valid rough-cut plan. Nothing was "
+            "applied. Retry the same request or regenerate from the current "
+            "Project."
+        )
+    if code is AiCandidateErrorCode.STALE:
+        return _translate(
+            "This candidate no longer matches the current Project. Generate a "
+            "new one from the current Project."
+        )
+    if code is AiCandidateErrorCode.APPLIED:
+        return _translate("This candidate was already applied.")
+    if code is AiCandidateErrorCode.REJECTED:
+        return _translate("This candidate was rejected.")
+    if code is AiCandidateErrorCode.CLOSED:
+        return _translate("This assistant session is closed.")
+    return _translate("The rough cut could not be generated or applied.")
 
 
 def stream_status_text(event: AiStreamEvent) -> str:

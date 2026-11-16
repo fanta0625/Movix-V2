@@ -2832,6 +2832,7 @@ Replace this exact file?
 </context>
  <context>
     <name>ReferencePreviewPanel</name>
+    <message><source>Candidate preview</source><translation>候选预览</translation></message>
     <message><source>Record In</source><translation>记录入点</translation></message>
     <message><source>Set the record In point</source><translation>设置记录入点</translation></message>
     <message><source>Record Out</source><translation>记录出点</translation></message>
@@ -7131,6 +7132,182 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>no assets</source>
         <translation>无素材</translation>
+    </message>
+    <message>
+        <source>Review this candidate, preview it, then apply it or reject it.</source>
+        <translation>请审阅该候选，可先预览，再应用或拒绝。</translation>
+    </message>
+    <message>
+        <source>Rough cut</source>
+        <translation>粗剪</translation>
+    </message>
+    <message>
+        <source>Generate rough cut</source>
+        <translation>生成粗剪</translation>
+    </message>
+    <message>
+        <source>Generate a rough-cut candidate</source>
+        <translation>生成粗剪候选</translation>
+    </message>
+    <message>
+        <source>Generate a reviewable rough-cut candidate from the authorized assets. Nothing is written to the Project.</source>
+        <translation>用已授权的素材生成可审阅的粗剪候选，不会写入工程。</translation>
+    </message>
+    <message>
+        <source>Candidate rough cut (not applied)</source>
+        <translation>粗剪候选（未应用）</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>预览</translation>
+    </message>
+    <message>
+        <source>Apply to timeline</source>
+        <translation>应用到时间线</translation>
+    </message>
+    <message>
+        <source>Reject</source>
+        <translation>拒绝</translation>
+    </message>
+    <message>
+        <source>Regenerate</source>
+        <translation>重新生成</translation>
+    </message>
+    <message>
+        <source>Retry generation</source>
+        <translation>重试生成</translation>
+    </message>
+    <message>
+        <source>Based on metadata only: the media was not watched and these are technical cut points.</source>
+        <translation>仅依据元数据生成：未观看素材，这些是可校验的技术切点。</translation>
+    </message>
+    <message>
+        <source>Applied in one undoable step. The timeline and Program Monitor show this Project.</source>
+        <translation>已在单次可撤销操作中应用。时间线与节目监视器显示的就是该工程。</translation>
+    </message>
+    <message>
+        <source>This candidate was rejected. Nothing was applied.</source>
+        <translation>该候选已被拒绝，未应用任何内容。</translation>
+    </message>
+    <message>
+        <source>Describe the rough cut you want first.</source>
+        <translation>请先描述你想要的粗剪。</translation>
+    </message>
+    <message>
+        <source>Exit preview</source>
+        <translation>退出预览</translation>
+    </message>
+    <message>
+        <source>Rough cut not generated</source>
+        <translation>未生成粗剪</translation>
+    </message>
+    <message>
+        <source>Candidate rough cut (applied)</source>
+        <translation>粗剪候选（已应用）</translation>
+    </message>
+    <message>
+        <source>Audio: each clip keeps its own audio streams.</source>
+        <translation>音频：每个片段保留自身音频流。</translation>
+    </message>
+    <message>
+        <source>Warnings: some clips use media that is still being verified.</source>
+        <translation>警告：部分片段使用的素材仍在完整校验中。</translation>
+    </message>
+    <message>
+        <source>Assumptions:</source>
+        <translation>假设：</translation>
+    </message>
+    <message>
+        <source>Not supported in this candidate:</source>
+        <translation>本候选不支持：</translation>
+    </message>
+    <message>
+        <source>The rough cut cannot be generated from the current assets and target Sequence.</source>
+        <translation>无法用当前素材和目标 Sequence 生成粗剪。</translation>
+    </message>
+    <message>
+        <source>Order: {order}</source>
+        <translation>顺序：{order}</translation>
+    </message>
+    <message>
+        <source>Total duration: {duration} s</source>
+        <translation>总时长：{duration} 秒</translation>
+    </message>
+    <message>
+        <source>Audio: no audio is added.</source>
+        <translation>音频：不添加音频。</translation>
+    </message>
+    <message>
+        <source>Audio: mixed - some clips keep their own audio, some are silent.</source>
+        <translation>音频：混合——部分片段保留自身音频，部分静音。</translation>
+    </message>
+    <message>
+        <source>Generated for project {project}, sequence {sequence}, revision {revision}, edit rate {rate}, target track {track}.</source>
+        <translation>生成依据：工程 {project}、Sequence {sequence}、修订 {revision}、剪辑帧率 {rate}、目标轨道 {track}。</translation>
+    </message>
+    <message>
+        <source>{index}. {name}  source {source_in} - {source_out} s  timeline {record_in} - {record_out} s</source>
+        <translation>{index}. {name}　来源 {source_in} - {source_out} 秒　时间线 {record_in} - {record_out} 秒</translation>
+    </message>
+    <message>
+        <source>Retry resends the previous rough-cut request; attached assets: {count} ({scope}).</source>
+        <translation>重试会重发上一次粗剪请求；附带素材：{count} 个（{scope}）。</translation>
+    </message>
+    <message>
+        <source>The rough cut could not be generated or applied.</source>
+        <translation>粗剪无法生成或应用。</translation>
+    </message>
+    <message>
+        <source>The target Sequence already has content. Choose or create an empty Sequence; this rough cut never clears or overwrites it.</source>
+        <translation>目标 Sequence 已有内容。请选择或新建一个空 Sequence；粗剪不会清空或覆盖既有内容。</translation>
+    </message>
+    <message>
+        <source>A rough cut needs an empty video track or an empty Sequence. Select an empty Sequence and try again.</source>
+        <translation>粗剪需要一个空视频轨道或空 Sequence。请选择空 Sequence 后重试。</translation>
+    </message>
+    <message>
+        <source>The plan uses assets that were not authorized for this request. Generate a new plan from the authorized assets.</source>
+        <translation>方案使用了本次未授权的素材。请基于已授权素材重新生成。</translation>
+    </message>
+    <message>
+        <source>The plan refers to an asset that is not in this Project.</source>
+        <translation>方案引用了不在该工程中的素材。</translation>
+    </message>
+    <message>
+        <source>The plan refers to a stream that is not a confirmed stream of that asset.</source>
+        <translation>方案引用了该素材未确认的流。</translation>
+    </message>
+    <message>
+        <source>The authorized assets do not include a usable video stream for this rough cut.</source>
+        <translation>已授权素材中没有可用于粗剪的视频流。</translation>
+    </message>
+    <message>
+        <source>The plan contains an illegal source range: ranges must be positive, frame aligned and inside the media.</source>
+        <translation>方案包含非法来源区间：区间必须为正值、帧对齐且位于素材范围内。</translation>
+    </message>
+    <message>
+        <source>The source picture size of one asset cannot be confirmed, so the clip composition cannot be resolved.</source>
+        <translation>某个素材的画面尺寸无法确认，因此无法解析片段构图。</translation>
+    </message>
+    <message>
+        <source>The provider did not return a valid rough-cut plan. Nothing was applied. Retry the same request or regenerate from the current Project.</source>
+        <translation>服务商没有返回有效的粗剪方案，未应用任何内容。可重试同一请求，或基于当前工程重新生成。</translation>
+    </message>
+    <message>
+        <source>This candidate no longer matches the current Project. Generate a new one from the current Project.</source>
+        <translation>该候选与当前工程不再匹配。请基于当前工程重新生成。</translation>
+    </message>
+    <message>
+        <source>This candidate was already applied.</source>
+        <translation>该候选已应用。</translation>
+    </message>
+    <message>
+        <source>This candidate was rejected.</source>
+        <translation>该候选已被拒绝。</translation>
+    </message>
+    <message>
+        <source>This assistant session is closed.</source>
+        <translation>该助手会话已关闭。</translation>
     </message>
 </context>
 <context>
