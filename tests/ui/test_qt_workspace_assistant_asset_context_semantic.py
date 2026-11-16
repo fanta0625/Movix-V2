@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from movix.app._ai_assistant_identity import ASSISTANT_IDENTITY
 from movix.app._ai_provider import (
     AiChatRole,
     AiFailureCode,
@@ -415,9 +416,13 @@ def test_default_scope_keeps_plain_chat_unchanged(
         )
         request = _request(providers)
         assert [message.role for message in request.messages] == [
-            AiChatRole.USER
+            AiChatRole.SYSTEM,
+            AiChatRole.USER,
         ]
-        assert _system_prompt(request) == ""
+        # Plain chat still knows it is the Movix Assistant; it simply carries
+        # no authorized Asset payload.
+        assert _system_prompt(request) == ASSISTANT_IDENTITY
+        assert request.messages[-1].content == "Suggest a tighter opening."
     finally:
         _dispose_window(window, app)
 
@@ -758,8 +763,11 @@ def test_withdrawing_the_scope_never_resends_old_metadata(
 
         request = _request(providers)
         assert [message.role for message in request.messages] == [
-            AiChatRole.USER
+            AiChatRole.SYSTEM,
+            AiChatRole.USER,
         ]
+        assert _system_prompt(request) == ASSISTANT_IDENTITY
+        assert request.messages[-1].content == "No assets now."
         joined = "\n".join(message.content for message in request.messages)
         assert "asset-alpha" not in joined
         assert "Alpha clip" not in joined
@@ -852,7 +860,7 @@ def test_over_budget_scope_is_explained_and_can_be_narrowed(
             description="the narrowed request",
             timeout_ms=_WAIT_MS,
         )
-        assert _system_prompt(_request(providers)) == ""
+        assert _system_prompt(_request(providers)) == ASSISTANT_IDENTITY
     finally:
         _dispose_window(window, app)
 
@@ -1222,7 +1230,9 @@ def test_retry_of_a_message_only_failure_sends_no_assets(
     driver = WorkspaceDriver(window, application=app)
     try:
         _open_assistant(driver)
-        assert _fail_with_context(driver, providers, scope="none") == ""
+        assert _fail_with_context(
+            driver, providers, scope="none"
+        ) == ASSISTANT_IDENTITY
 
         driver.select_assistant_asset_scope("project")
         summary = driver.assistant_asset_summary_text()
@@ -1243,7 +1253,7 @@ def test_retry_of_a_message_only_failure_sends_no_assets(
             timeout_ms=_WAIT_MS,
         )
         request = _request(providers)
-        assert _system_prompt(request) == ""
+        assert _system_prompt(request) == ASSISTANT_IDENTITY
         assert all(
             "asset-alpha" not in message.content
             for message in request.messages

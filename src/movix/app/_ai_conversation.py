@@ -17,6 +17,11 @@ Rules this module enforces:
 * closing the conversation (tab closed) makes every later event a no-op;
 * only a failed request can be retried, and a retry is a new request identity;
 * a provider defect becomes a typed failure instead of an exception in the UI.
+
+Every request starts with the fixed Movix assistant identity from
+:mod:`movix.app._ai_assistant_identity`, so plain chat also knows what this
+assistant is and can do. An authorized context never replaces that statement:
+it follows it inside the same ``system`` turn.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ from enum import Enum
 from typing import Callable
 
 from ._ai_asset_context import AiAssetContextSnapshot
+from ._ai_assistant_identity import compose_assistant_system_prompt
 from ._ai_candidate_plan import AiCandidateContext
 from ._ai_provider import (
     AiChatMessage,
@@ -495,13 +501,19 @@ class AiConversationOwner:
             )
             self._entries.append(assistant_entry)
         messages = self._history(epoch)
-        if asset_context is not None:
-            # The authorized context is structured data for the model, not part
-            # of the user's message: one system turn holds the fixed rules and
-            # the frozen JSON payload.
-            messages = (
-                AiChatMessage(AiChatRole.SYSTEM, asset_context.prompt),
-            ) + messages
+        # Every request starts with the fixed Movix assistant identity, so plain
+        # chat also knows what this assistant is and can do. An authorized
+        # context keeps its structured data in that same system turn, after the
+        # identity rules: it is data for the model, not part of the user's
+        # message, and neither form can widen the authorization of a request.
+        messages = (
+            AiChatMessage(
+                AiChatRole.SYSTEM,
+                compose_assistant_system_prompt(
+                    None if asset_context is None else asset_context.prompt
+                ),
+            ),
+        ) + messages
         request = AiChatRequest(
             request_id=request_id,
             messages=messages,

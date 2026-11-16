@@ -496,7 +496,7 @@ assets[]
 
 - Send 时按当前标签同步构建快照；此后素材选择、工程、标签或 metadata 变化都不影响该请求。面板随后用同一 Project 值重绘摘要，保证“看到的摘要”与“发出的快照”一致。
 - 快照的 `epoch` = `sha256(scope + 规范化 JSON payload)`，是**授权内容身份**。
-- 对话条目记录所属 epoch；provider 请求 = （可选 system 上下文）+ **仅同 epoch** 的历史 turns。因此：
+- 对话条目记录所属 epoch；provider 请求 = 固定身份说明（+ 可选冻结上下文，同一 system turn）+ **仅同 epoch** 的历史 turns（身份说明见 §14）。因此：
   - 默认“不附带”的纯聊天共享 epoch `""`，多轮历史和以前一致；
   - 切换到选中/工程范围、或改变授权素材集合，会开启新 epoch，上一范围的 turns 不会随历史再次发送；
   - 撤销范围或改回“不附带”后，旧素材元数据（含上一轮回复文本）不会经历史重新发出；
@@ -566,3 +566,33 @@ Assistant 面板（movix.ui.qt，每标签）
 - `tests/ui/test_qt_workspace_assistant_candidate_media_semantic.py`（2 项，真实媒体 + 真实 Workspace）：只注入 provider Fake，媒体经真实 probe/import、observation、Program admission、PyAV 解码与合成显示；按 160x96 `preview_25fps.mp4` 的逐帧颜色斜坡采样像素识别源帧，验证候选第一段首/末帧、第二段的源偏移（program 1s → source frame 25）与末帧；验证候选内播放推进；预览期间 Project 语义快照/history/dirty/revision/已发布 Program 位置不变；退出后正式空 Program 与其观察恢复。另一项验证 Record In/Out/清除在候选预览中按钮禁用、面板生产信号仍被执行边界拒绝、正式 record range 不变，退出后投影/可用性恢复且正常记录动作可用。
 - 回归：`tests/app`（1997 项）、`tests/editing`、`tests/ui` 中 Assistant/Preview/Workspace/Translation/Theme/布局偏好批次均通过；未重跑未受影响的全量 UI 套件。
 - 未覆盖（仍 `DEFERRED`）：真实 provider 账号与网络内容质量、正式物理 Windows 窗口/DPI/焦点/输入法；代表帧/contact sheet/内容理解/检索（RAG）未实现；候选预览的像素证据来自 offscreen 真实解码与合成，不构成物理窗口/DPI/RHI 证据；音频候选预览使用既有 Monitor 音频链，未做物理声音证据；Partial Accept、多候选、非空时间线的增量修改、转场/特效/变速/字幕/配乐、自动导出、候选持久化与重启恢复不在本轮。
+
+## 14. P1 已实现：助手身份与当前能力说明（2026-11-19 交付）
+
+普通 Send 在没有素材上下文时此前**没有任何 system turn**，模型只能按通用大模型自我介绍，于是“你能做什么”得到的是通用能力清单。本轮把已有的“三分法”口径做成一则固定说明，接在唯一请求组装点；不新增平台、runtime、授权面或公共 API。
+
+### 14.1 owner 与组合方式
+
+- owner：`movix.app._ai_assistant_identity`（私有模块，`__all__ = ()`），唯一持有 provider-facing 的 `ASSISTANT_IDENTITY` 常量与唯一组合函数 `compose_assistant_system_prompt`。它是一个文本常量，不是状态、不是能力注册中心，也不读取 Workspace/Project/授权/服务商配置。
+- 唯一 consumer：`movix.app._ai_conversation._begin_request`。每个请求（普通 Send、素材聊天、Rough cut、Retry）的第一个 turn 都是同一个 `system` turn：身份说明在前，本次冻结上下文的 prompt 在后，两者之间一个空行。上下文自身的专用规则与收尾约束原样保留，因此：
+  - 普通聊天（无上下文）= 仅身份说明，用户文本仍是 `user` turn；
+  - 素材聊天 = 身份说明 + `AiAssetContextSnapshot.prompt`（含 `AUTHORIZED ASSET CONTEXT` JSON 数据块）；
+  - Rough cut = 身份说明 + `AiCandidateContext.prompt`（闭合 schema、严格输出与拒绝规则保持在该 turn 内，JSON 数据块仍在末尾）。
+- provider adapter、Qt 面板与 composition root 不拥有该文本，也不读 Workspace；没有第二套 request writer、第二 runtime、可变能力注册表或 Skill 加载框架。
+- 身份说明不属于授权内容，不参与 epoch 计算：epoch 仍只由冻结上下文决定，撤销/改变范围的历史隔离、请求冻结、Retry、取消与迟到事件语义全部不变。
+
+### 14.2 能力口径（说明中固定的三处区分）
+
+1. **软件功能 ≠ 助手能力**：Movix 已有手动时间线编辑、Source 放置、预览、标题/字幕/图文、效果、音频与导出；这些是用户在应用内操作的功能，不是助手可调用的工具。
+2. **普通聊天**：可解释、规划、审阅并建议剪辑；只能读本次请求显式授权的只读 Asset metadata。未附带上下文时不知道任何素材名/时长/分辨率/标签/备注，也不知道时间线内容。无工具、无工程修改、无导出/渲染/保存。
+3. **粗剪候选**：只有显式 Rough cut 入口产出，且只针对空 Sequence；候选经本地校验、可审阅与隔离预览，仅在用户 Apply 时作为一次可 Undo 的编辑写入。普通消息永不执行编辑，也不得声称已生成/创建/应用候选或导出。
+4. **尚未接入（不得当作可用能力介绍）**：视频/画面与声音内容理解、对已有内容的时间线做增量修改、Partial Accept、多候选并行、AI 自动导出。其余“未实现即不得声称”的诚实规则（未观看素材、未读取文件、未修改工程、未导出）与“被问能力时给 Movix 助手口径、不重复清单”同在这段文本内。
+
+字段、范围限制、预算与操作规则继续由各自 owner（`_ai_asset_context`、`_ai_candidate_plan` 与其 Contract）拥有；说明不复制内部 API 文档、Python 名称或完整功能清单，也不是安全执行边界——本地解析/校验、冻结 binding 复核与显式 Apply 才是。
+
+### 14.3 更新责任与验证
+
+- 谁新增/移除/改变说明中提到的能力（聊天建议、授权只读素材元数据、顺序粗剪候选与 Apply、或某项“尚未接入”限制），谁在同一改动内更新 `ASSISTANT_IDENTITY` 与 `tests/app/test_ai_conversation_identity.py`；本文件 §14.2 只同步口径差异，不复制功能清单。
+- `tests/app/test_ai_conversation_identity.py`（17 项，捕获真实 provider 请求）：普通聊天含身份/能力/限制且用户文本不变；多轮只保留一个身份 turn；素材聊天为“身份 + 冻结上下文”逐字组合且 JSON 原样到达；撤销范围后只剩身份、旧素材与旧回复不再随历史重发；普通与素材 Retry 都重发同一身份并复用冻结上下文；组合函数边界；身份不改变授权 epoch。
+- 相邻回归就地更新并保持通过：`tests/app/test_ai_conversation.py`（重试/历史 turn 序列）、`tests/app/test_ai_conversation_asset_context.py`、`tests/app/test_ai_conversation_candidate_context.py`（身份在前、闭合粗剪格式仍原样在后）、`tests/ui/test_qt_workspace_assistant_asset_context_semantic.py`（真实 Workspace 普通 Send/撤销范围/超限收窄/消息型 Retry 的 system turn 均为身份说明）、`tests/ui/test_qt_workspace_assistant_candidate_semantic.py`、`tests/ui/test_qt_workspace_assistant_ai_semantic.py`。
+- 未覆盖（仍 `DEFERRED`）：Fake Provider 只证明请求内容与接线，**不证明真实模型必然遵循说明**；真实 provider 的内容质量（“你能做什么”“你看过我的素材了吗”“直接帮我导出”“我该怎么生成并应用粗剪？”）仍需人工对话检查。真实账号/网络与正式物理窗口/DPI/焦点/输入法同样 `DEFERRED`。

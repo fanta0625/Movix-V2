@@ -17,13 +17,14 @@
 binding          本地身份与授权（见 §3），不发送给服务商
 scope            本次授权的读取范围（selection / project）
 assets[]         已授权 Asset 的只读事实（与 §12.7 只读上下文同一字段集）
-prompt           一个 system turn：固定规则 + 一个 JSON 数据块
+prompt           一个 system turn：固定规则 + 一个 JSON 数据块；前面的助手身份/能力说明见下文
 epoch            sha256("movix.ai.rough-cut.v1\n<revision>\n<JSON>")
 ```
 
 - JSON 数据块只含：`schema`、`read_only`、`target_sequence`（空标记、edit rate、画布像素、音频策略、起始时间 `0`）、`asset_count`、`fields` 与逐 Asset 事实（稳定 `asset_id`/`stream_id`、显示名、精确秒时长或 `n/d`、媒体类型、已知流事实、tags/notes、持久校验等级）。
 - 永不发送：绝对路径、工程保存路径、`file_identity`/大小/mtime、凭据、诊断、媒体字节、缩略图、音视频样本、未授权 Asset、其他标签内容。
 - 固定规则要求模型：声明未观看素材、不声称识别内容或精彩镜头、切点是技术方案；顺序即时间线顺序、从 0 连续无空隙、不重复来源区间、不改变速度、不插黑、不越界；时长不足时在 `assumptions` 说明而不是凑时长；不支持项写入 `unsupported`；只返回一个 ```json 代码块。
+- 请求的 system turn 由对话 runtime 组装：先放固定的助手身份/能力说明（`movix.app._ai_assistant_identity`，见[开发计划 §14](../architecture/MOVIX_V2_AI_EDITING_AGENT_DEVELOPMENT_PLAN.md#14-p1-已实现助手身份与当前能力说明2026-11-19-交付)），再接本节的固定规则与 JSON 数据块。身份说明不参与 `epoch`，也不放宽或替代本节的闭合响应格式与校验。
 - 预算沿用只读上下文的两条独立上限（40 Asset / 32,000 字符，按实际发送文本计量），超限即 typed 拒绝，不截断。
 
 生成与普通对话共用同一 `AiConversationOwner` 运行时（同一请求生命周期、取消、迟到丢弃、重试），只是携带不同冻结上下文；两者 epoch 不同，因此候选请求不会携带只读聊天的历史，撤销授权后旧素材事实也不会经历史重发。普通 Send 永不解析候选。

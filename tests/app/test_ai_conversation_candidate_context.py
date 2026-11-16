@@ -18,6 +18,7 @@ from movix.app._ai_asset_context import (
     AiAssetContextScope,
     build_asset_context_snapshot,
 )
+from movix.app._ai_assistant_identity import ASSISTANT_IDENTITY
 from movix.app._ai_candidate_plan import (
     AiCandidateContext,
     build_candidate_request_context,
@@ -124,7 +125,9 @@ def test_candidate_context_is_one_system_turn_and_user_text_is_unchanged() -> No
 
     request = provider.requests[-1]
     assert request.messages[0].role is AiChatRole.SYSTEM
-    assert request.messages[0].content == context.prompt
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{context.prompt}"
+    )
     assert request.messages[-1].role is AiChatRole.USER
     assert request.messages[-1].content == "Make a 30 second cut."
     assert owner.messages[-1].state is AiMessageState.FINISHED
@@ -151,7 +154,15 @@ def test_candidate_and_asset_contexts_do_not_share_provider_history() -> None:
         AiChatRole.SYSTEM,
         AiChatRole.USER,
     ]
-    assert request.messages[0].content == candidate_context.prompt
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{candidate_context.prompt}"
+    )
+    assert request.messages[0].content.endswith(candidate_context.prompt)
+    # The identity comes first, but the closed rough-cut format still follows
+    # it unchanged: the general description never replaces the strict schema.
+    assert request.messages[0].content.index(
+        "Reply with exactly one ```json fenced block"
+    ) > len(ASSISTANT_IDENTITY)
     assert request.messages[1].content == "Make a rough cut."
 
 
@@ -179,6 +190,8 @@ def test_retry_reuses_the_frozen_candidate_context() -> None:
     _wait(recording, "the retried candidate request")
 
     request = provider.requests[-1]
-    assert request.messages[0].content == context.prompt
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{context.prompt}"
+    )
     assert owner.retry_context is None
     owner.close()

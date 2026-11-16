@@ -22,6 +22,7 @@ from movix.app._ai_asset_context import (
     AiAssetContextScope,
     build_asset_context_snapshot,
 )
+from movix.app._ai_assistant_identity import ASSISTANT_IDENTITY
 from movix.app._ai_conversation import (
     AiConversationOwner,
     AiMessageRole,
@@ -99,7 +100,9 @@ def test_context_is_one_system_turn_and_user_text_is_unchanged() -> None:
 
     request = provider.requests[-1]
     assert request.messages[0].role is AiChatRole.SYSTEM
-    assert request.messages[0].content == snapshot.prompt
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{snapshot.prompt}"
+    )
     assert request.messages[-1].role is AiChatRole.USER
     assert request.messages[-1].content == "Make a 30 second cut."
     assert [message.role for message in owner.messages] == [
@@ -154,9 +157,11 @@ def test_withdrawing_the_context_drops_earlier_asset_turns() -> None:
 
     request = provider.requests[-1]
     assert [message.role for message in request.messages] == [
-        AiChatRole.USER
+        AiChatRole.SYSTEM,
+        AiChatRole.USER,
     ]
-    assert request.messages[0].content == "No assets this time."
+    assert request.messages[0].content == ASSISTANT_IDENTITY
+    assert request.messages[1].content == "No assets this time."
     joined = "\n".join(
         message.content for message in request.messages
     )
@@ -176,10 +181,12 @@ def test_plain_chat_keeps_its_own_history() -> None:
 
     request = provider.requests[-1]
     assert [message.role for message in request.messages] == [
+        AiChatRole.SYSTEM,
         AiChatRole.USER,
         AiChatRole.ASSISTANT,
         AiChatRole.USER,
     ]
+    assert request.messages[0].content == ASSISTANT_IDENTITY
 
 
 def test_changing_the_authorized_assets_starts_a_new_epoch() -> None:
@@ -202,7 +209,9 @@ def test_changing_the_authorized_assets_starts_a_new_epoch() -> None:
         AiChatRole.SYSTEM,
         AiChatRole.USER,
     ]
-    assert request.messages[0].content == wide.prompt
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{wide.prompt}"
+    )
     assert "Narrow question." not in request.messages[0].content
 
 
@@ -240,7 +249,9 @@ def test_retry_reuses_the_frozen_context_not_current_workspace() -> None:
     request = provider.requests[-1]
     assert request.request_id != first_request_id
     assert request.messages[0].role is AiChatRole.SYSTEM
-    assert request.messages[0].content == original.prompt
+    assert request.messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{original.prompt}"
+    )
     assert "Renamed after failure" not in request.messages[0].content
     assert owner.messages[-1].text == "Recovered."
 
@@ -261,7 +272,9 @@ def test_context_snapshot_is_not_mutated_by_the_runtime() -> None:
     assert snapshot.prompt == prompt_before
     assert snapshot.epoch == epoch_before
     assert snapshot.assets == assets_before
-    assert provider.requests[-1].messages[0].content == prompt_before
+    assert provider.requests[-1].messages[0].content == (
+        f"{ASSISTANT_IDENTITY}\n\n{prompt_before}"
+    )
 
 
 def test_unsupported_context_value_is_rejected_before_any_message() -> None:

@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from movix.app._ai_assistant_identity import ASSISTANT_IDENTITY
 from movix.app._ai_conversation import (
     AiConnectionTestOwner,
     AiConversationError,
@@ -15,6 +16,7 @@ from movix.app._ai_conversation import (
     AiMessageState,
 )
 from movix.app._ai_provider import (
+    AiChatRole,
     AiFailure,
     AiFailureCode,
     AiProviderFailure,
@@ -110,7 +112,9 @@ def test_streamed_deltas_merge_into_one_finished_message() -> None:
     assert owner.can_cancel is False
     assert owner.can_retry is False
     assert owner.usage == AiUsage(prompt_tokens=7, completion_tokens=3)
-    assert provider.requests[-1].messages[0].content == "Plan a teaser."
+    assert provider.requests[-1].messages[0].role is AiChatRole.SYSTEM
+    assert provider.requests[-1].messages[0].content == ASSISTANT_IDENTITY
+    assert provider.requests[-1].messages[1].content == "Plan a teaser."
     conversation_id = provider.requests[-1].conversation_id
     assert conversation_id
     recording.reset()
@@ -304,7 +308,8 @@ def test_retry_after_failure_reuses_the_turn_and_a_new_request_id() -> None:
     assert messages[1].text == "recovered"
     # The retried request carries the conversation once, not twice.
     assert [message.content for message in provider.requests[-1].messages] == [
-        "Retry me"
+        ASSISTANT_IDENTITY,
+        "Retry me",
     ]
 
 
@@ -410,7 +415,7 @@ def test_history_keeps_user_turns_and_finished_answers_only() -> None:
     # user turns and finished answers only.
     assert [
         message.content for message in pending[-1].requests[-1].messages
-    ] == ["first", "keep", "second", "third"]
+    ] == [ASSISTANT_IDENTITY, "first", "keep", "second", "third"]
     assert [
         (message.role, message.text, message.state)
         for message in owner.messages
