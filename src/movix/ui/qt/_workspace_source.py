@@ -460,32 +460,6 @@ def _convert_av_frame_to_qimage(
     return image
 
 
-def _resolve_video_frame_times(stream: VideoStream) -> tuple[Time, ...]:
-    if stream.duration is None:
-        return ()
-    offset = stream.presentation_offset
-    duration = stream.duration
-
-    if stream.frame_rate is not None:
-        rate = stream.frame_rate
-    elif duration.timescale in (24, 25, 30, 48, 50, 60):
-        rate = FrameRate(duration.timescale, 1)
-    else:
-        rate = FrameRate(25, 1)
-
-    times: list[Time] = []
-    frame_index = 0
-    while True:
-        frame_time = offset + Time.frames(frame_index, rate)
-        if frame_time >= offset + duration:
-            break
-        times.append(frame_time)
-        frame_index += 1
-    if not times:
-        times.append(offset)
-    return tuple(times)
-
-
 def _common_presentation_range(
     streams: tuple[VideoStream | AudioStream, ...],
 ) -> TimeRange | None:
@@ -748,9 +722,12 @@ class _WorkspaceSourceRuntime(QObject):
             try:
                 navigator = SourcePtsNavigator.from_video_stream(stream)
             except ValueError:
-                frame_times = _resolve_video_frame_times(stream)
-                navigator = SourcePtsNavigator.from_video_stream(
-                    stream, frame_times=frame_times
+                # Quick-imported video has no proven cadence yet. Playback
+                # and seeking use decoder PTS; stepping must not invent a
+                # 25 fps grid or enumerate hours of guesses on the GUI thread.
+                navigator = SourcePtsNavigator(
+                    presentation_offset=stream.presentation_offset,
+                    duration=stream.duration,
                 )
         elif isinstance(stream, AudioStream):
             navigator = SourcePtsNavigator.from_audio_stream(stream)
