@@ -189,6 +189,10 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_context: AiVisualContext | None = None
         self._analysis_request_id: str | None = None
         self._analysis_failure: AiVisualError | None = None
+        # The provider's own failure of the analysis request, when that is what
+        # ended it. It is shown as an explanation instead of being reported as
+        # a local decoding problem.
+        self._analysis_provider_failure: AiFailure | None = None
         self._analysis_retryable = False
         self._analysis_sampling = False
         # ``_analysis_review`` is true only between "Analyze frames" and the
@@ -760,6 +764,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_plan = plan
         self._analysis_review = True
         self._analysis_failure = None
+        self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._render_analysis()
 
@@ -780,6 +785,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_context = None
         self._analysis_request_id = None
         self._analysis_failure = None
+        self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._analysis_sampling = True
         self._analysis_review = False
@@ -796,6 +802,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self._analysis_context = None
         self._analysis_request_id = None
         self._analysis_failure = None
+        self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._render_analysis()
         self._sync_conversation()
@@ -825,6 +832,7 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._analysis_request_id = request_id
         self._analysis_failure = None
+        self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._last_event = None
         self._render_analysis()
@@ -842,6 +850,7 @@ class _WorkspaceAssistantPanel(QWidget):
                 if isinstance(result, AiVisualError)
                 else AiVisualError(AiVisualErrorCode.SAMPLING_FAILED)
             )
+            self._analysis_provider_failure = None
             self._analysis_retryable = True
             self._render_analysis()
             self._sync_conversation()
@@ -850,6 +859,7 @@ class _WorkspaceAssistantPanel(QWidget):
             context = build_visual_context(result)
         except AiVisualError as error:
             self._analysis_failure = error
+            self._analysis_provider_failure = None
             self._analysis_retryable = True
             self._render_analysis()
             self._sync_conversation()
@@ -866,6 +876,7 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._analysis_request_id = request_id
         self._analysis_failure = None
+        self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._last_event = None
         self._render_analysis()
@@ -903,6 +914,7 @@ class _WorkspaceAssistantPanel(QWidget):
             except AiVisualError as error:
                 self._analysis_failure = error
                 self._analysis_retryable = True
+                self._analysis_provider_failure = None
                 self._render_analysis()
                 return
             except Exception:  # noqa: BLE001 - never crash the panel
@@ -913,6 +925,7 @@ class _WorkspaceAssistantPanel(QWidget):
                 self._render_analysis()
                 return
             self._analysis_failure = None
+            self._analysis_provider_failure = None
             self._analysis_retryable = False
             self._analysis_plan = None
             self._analysis_review = False
@@ -921,16 +934,19 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         if event.kind is AiStreamEventKind.REQUEST_FAILED:
             # The provider failed, not the frames: the frozen request (with its
-            # encoded frames) is what Retry resends.
+            # encoded frames) is what Retry resends, and the surface must say
+            # that instead of reporting a local decoding failure.
             self._analysis_failure = AiVisualError(
-                AiVisualErrorCode.SAMPLING_FAILED
+                AiVisualErrorCode.PROVIDER_FAILED
             )
+            self._analysis_provider_failure = event.failure
             self._analysis_retryable = True
             self._render_analysis()
             return
         # Cancelled: the answer has no acceptance right, so no analysis and no
         # retry surface is created from it.
         self._analysis_failure = None
+        self._analysis_provider_failure = None
         self._analysis_retryable = False
         self._render_analysis()
 
@@ -962,6 +978,14 @@ class _WorkspaceAssistantPanel(QWidget):
                 failure,
                 retry_available=self._analysis_retryable,
                 can_retry=self.ai_session.can_send,
+                detail_text=(
+                    failure_text(self._analysis_provider_failure)
+                    if (
+                        failure.code is AiVisualErrorCode.PROVIDER_FAILED
+                        and self._analysis_provider_failure is not None
+                    )
+                    else ""
+                ),
             )
             return
         self.analysis_view.hide_surface()

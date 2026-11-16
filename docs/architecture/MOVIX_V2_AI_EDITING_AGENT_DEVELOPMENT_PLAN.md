@@ -652,3 +652,12 @@ Assistant 面板（movix.ui.qt）
 - `tests/ui/test_qt_workspace_assistant_analysis_semantic.py`（8 项，真实媒体 + 真实 Workspace，只 Fake provider）：未确认不发送且媒体 owner 零工作、审阅清单逐项、确认后真实解码 4 张代表帧并发送 `image/png` 图像、结果面逐帧证据与覆盖限制、分析与生成阶段 Project 语义快照/history/revision/dirty/工程字节/selection/playhead 不变、Rough cut 使用冻结分析且不重发像素、候选真实像素预览 + 一次事务 Apply + 一次 Undo/Redo、缺少图像模型提示且零发送、取消零发送、失败后 Retry 重发同一批冻结图像、标签隔离与迟到结果不复活、zh_CN/英文文案。
 - 回归：`tests/app` 全量 2060 passed；`tests/ui` 中 Assistant（含候选、素材上下文、身份）、UI 文案一致性与翻译批次 138 passed；新增文案 catalogue 可达性与 `.qm` 一致性通过。
 - 未覆盖（仍 `DEFERRED`）：真实 provider 账号与网络（不进行真实付费请求）、真实模型对稀疏帧的内容质量、正式物理 Windows 窗口/DPI/焦点/输入法；代表帧的像素证据来自真实解码与真实 Workspace 控件，但仍是 offscreen 回归证据。音频转写、整段视频上传、contact sheet 以外的检索/RAG、多候选、Partial Accept、非空时间线增量修改、分析结果持久化与跨重启恢复不在本轮。
+
+### 15.5 真实模型验收与质量闭环（2026-11-20 后续）
+
+真实 DeepSeek 视觉模型已通过正式链路（媒体 owner 真实解码 → 冻结上下文 → API-key adapter → 本地解析）实测：11 次请求，模型为用户显式配置的 `deepseek-v4.1-flash`（OpenAI-compatible 网关），素材为仓库合成技术 fixture 与本任务临时生成的人物/物体/室内外/暗光/空白短片。
+
+- **模型能力本身不是瓶颈**：帧身份与源时间引用全部正确（含 `25/1` 与 `30000/1001` 网格下的分数秒），三场景硬切片被如实描述为三个场景，纯灰空白片明确列为不可识别且不编造内容，Rough cut 选段与描述一致并主动声明“约 15 秒无法达成”。
+- **真正阻碍用户结果的只有 prompt/上下文不足**（四类，全部在首次实测中被观测到并已修复）：`description` 699 字符超出 600 上限、`start_seconds` 输出 JSON 数字、区间 `end` 超出可用末端、多场景素材用“按场景分组”替代 `frames`。四者都导致整份分析被拒，而模型当时无法知道这些约束。修复方式是唯一一条：在固定指令中写明上限、JSON 字符串时间、可用区间/网格与“`frames` 不得省略”的回复骨架；本地校验、拒绝词表与结果 schema 均未放宽，也没有增加第二解析路线或 fallback。
+- **一条 UI 诚实性缺陷已修复**：provider/网络失败的请求此前被投影为“代表帧无法解码、未发送任何内容”，把服务商失败伪装成本地解码失败。现在为独立 `ai_visual_provider_failed`，附带服务商 typed 失败说明、明确“授权帧已发送”，并保留冻结上下文的 Retry。
+- **下一步**：抽样策略（4 张稀疏静帧）仍是内容覆盖的唯一天花板，本轮不用虚假规则掩盖；提高帧密度/局部重采样、音频理解、contact sheet 与完整视频上传仍属未实现且需要新的产品决定。正式 `movix` 物理窗口人工验收在 SSH 环境仍 `DEFERRED`（验收记录与剩余交互清单见契约 §11）。

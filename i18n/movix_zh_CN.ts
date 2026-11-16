@@ -7737,6 +7737,10 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>一张代表帧无法解码。未发送任何内容；请重试或选择其他素材。</translation>
     </message>
     <message>
+        <source>The provider request failed, so no analysis was accepted. The authorized frames were already sent for this request; Retry resends exactly those frozen frames.</source>
+        <translation>服务商请求失败，因此没有接受任何分析结果。本次请求授权的代表帧已经发送；重试会原样重发那批已冻结的代表帧。</translation>
+    </message>
+    <message>
         <source>The provider answered without the required JSON result. Nothing was accepted.</source>
         <translation>服务商回复缺少要求的 JSON 结果，未接受任何内容。</translation>
     </message>

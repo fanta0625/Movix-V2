@@ -144,11 +144,15 @@ class _AssistantAnalysisView(QWidget):
         *,
         retry_available: bool,
         can_retry: bool,
+        detail_text: str = "",
     ) -> None:
         self.setVisible(True)
         self.title.setText(self.tr("Frame analysis not completed"))
         self.summary.setText("")
-        self.state.setText(analysis_error_text(failure))
+        text = analysis_error_text(failure)
+        self.state.setText(
+            f"{text}\n{detail_text}" if detail_text else text
+        )
         self.confirm_button.setVisible(False)
         self.cancel_button.setVisible(False)
         self.again_button.setVisible(True)
@@ -339,6 +343,11 @@ _ANALYSIS_ERROR_TEXT: dict[AiVisualErrorCode, str] = {
     AiVisualErrorCode.SAMPLING_FAILED: (
         "A representative frame could not be decoded. Nothing was sent; retry "
         "or choose other assets."
+    ),
+    AiVisualErrorCode.PROVIDER_FAILED: (
+        "The provider request failed, so no analysis was accepted. The "
+        "authorized frames were already sent for this request; Retry resends "
+        "exactly those frozen frames."
     ),
     AiVisualErrorCode.RESPONSE_MISSING: (
         "The provider answered without the required JSON result. Nothing was "

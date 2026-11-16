@@ -503,6 +503,14 @@ def test_failed_analysis_retries_the_same_authorized_frames(
             timeout_ms=_WAIT_MS,
         )
         assert driver.assistant_analysis_button_state("retry") == (True, True)
+        # A provider failure is not a local decoding failure: the surface says
+        # the frames were already sent, names the provider problem, and still
+        # offers the frozen retry.
+        state = driver.assistant_analysis_text()
+        assert "The provider request failed" in state
+        assert "The provider could not be reached." in state
+        assert "could not be decoded" not in state
+        assert "Nothing was sent" not in state
         failed_request = _request(providers)
         failed_images = [
             image

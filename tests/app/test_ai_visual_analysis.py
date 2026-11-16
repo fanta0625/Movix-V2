@@ -567,6 +567,59 @@ def test_context_carries_one_labelled_image_per_sampled_frame() -> None:
     assert manifest["assets"][0]["frames"][0]["source_seconds"] == "1"
 
 
+def test_prompt_states_the_local_reply_limits_the_model_must_meet() -> None:
+    """The fixed instructions carry the caps the local validator enforces.
+
+    A real image model writes long descriptions, JSON numbers and scene-grouped
+    summaries unless the request states the shape and the caps, and every such
+    answer is then rejected whole. These facts belong in the prompt, not in a
+    second parser, so they are pinned here.
+    """
+
+    from movix.app._ai_visual_analysis import MAX_FREE_TEXT_CHARACTERS
+
+    prompt = _context().prompt
+    assert VISUAL_ANALYSIS_SCHEMA in prompt
+    assert f"at most {MAX_FREE_TEXT_CHARACTERS} characters" in prompt
+    assert "JSON strings" in prompt and "never JSON numbers" in prompt
+    assert "available_start_seconds" in prompt
+    assert "available_end_seconds" in prompt
+    assert "edit_rate frame grid" in prompt
+    assert "`frames` is never omitted" in prompt
+    assert "never replaced by scene grouping" in prompt
+    # The reply skeleton names every closed field exactly once.
+    skeleton = prompt.split("The reply has exactly this shape:\n", 1)[1]
+    skeleton = skeleton.split("\n", 1)[0]
+    assert json.loads(skeleton) == {
+        "schema": VISUAL_ANALYSIS_SCHEMA,
+        "assets": [
+            {
+                "asset_id": "<sent asset id>",
+                "stream_id": "<sent stream id>",
+                "frames": [
+                    {
+                        "frame_id": "<sent frame id>",
+                        "visible": "<what that still shows>",
+                        "tags": ["<short tag>"],
+                    }
+                ],
+                "description": "<what the asset shows across the samples>",
+                "tags": ["<short tag>"],
+                "suggested_ranges": [
+                    {
+                        "start_seconds": "0",
+                        "end_seconds": "1.2",
+                        "reason": "<why>",
+                    }
+                ],
+                "limits": ["<coverage limit>"],
+                "uncertain": ["<what you cannot tell>"],
+            }
+        ],
+        "unsupported": ["<what this request cannot do>"],
+    }
+
+
 def test_context_epoch_tracks_the_exact_sent_manifest() -> None:
     first = _context()
     same = _context()
