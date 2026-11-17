@@ -20,6 +20,7 @@ from movix.app._ai_asset_context import AiAssetContextScope
 from movix.app._ai_candidate_plan import (
     AiCandidateError,
     AiCandidateErrorCode,
+    AiCandidateKind,
     AiCandidateTarget,
     build_candidate_request_context,
     candidate_preview_project,
@@ -201,6 +202,7 @@ def _service(**kwargs) -> AiEditServiceTarget:
 def _begin(owner: AiEditTaskOwner, project: Project, **kwargs):
     target = kwargs.pop("target", None) or _target(project)
     return owner.begin(
+        kind=kwargs.pop("kind", AiCandidateKind.ROUGH_CUT),
         target=target,
         scope=kwargs.pop("scope", AiAssetContextScope.PROJECT),
         selected_asset_ids=kwargs.pop("selected_asset_ids", ()),
@@ -243,8 +245,11 @@ def test_mode_change_is_ignored_while_a_step_is_in_flight() -> None:
     assert owner.mode is AiAssistantMode.EDIT
     owner.frames_succeeded(task.task_id)
     assert owner.set_mode(AiAssistantMode.CHAT) is AiAssistantMode.EDIT
+    # The Apply step is still a running step of the same confirmed task.
+    assert owner.generation_succeeded(task.task_id) is AiEditTaskStep.APPLY
+    assert owner.set_mode(AiAssistantMode.CHAT) is AiAssistantMode.EDIT
     # Once no step is running the routing may change again.
-    owner.generation_succeeded(task.task_id)
+    assert owner.applied(task.task_id) is True
     assert owner.set_mode(AiAssistantMode.CHAT) is AiAssistantMode.CHAT
 
 
@@ -457,9 +462,7 @@ def test_a_local_range_plan_is_not_a_task_authorization() -> None:
 # -- steps -----------------------------------------------------------------
 
 
-def test_confirm_names_the_first_step_and_analysis_advances_to_generation() -> (
-    None
-):
+def test_one_confirmation_walks_analyze_generate_apply_and_applied() -> None:
     owner = AiEditTaskOwner()
     project = _project()
     task = _begin(owner, project, visual_plan=_plan(project))
@@ -467,10 +470,14 @@ def test_confirm_names_the_first_step_and_analysis_advances_to_generation() -> (
     assert owner.phase is AiEditTaskPhase.ANALYZING
     assert owner.frames_succeeded(task.task_id) is AiEditTaskStep.GENERATE
     assert owner.phase is AiEditTaskPhase.GENERATING
-    assert owner.generation_succeeded(task.task_id) is True
-    assert owner.phase is AiEditTaskPhase.CANDIDATE
+    # A validated candidate continues into the confirmed write: the task never
+    # rests on a review that would need a second confirmation.
+    assert owner.generation_succeeded(task.task_id) is AiEditTaskStep.APPLY
+    assert owner.phase is AiEditTaskPhase.APPLYING
+    assert owner.in_flight is True
     assert owner.applied(task.task_id) is True
     assert owner.phase is AiEditTaskPhase.APPLIED
+    assert owner.in_flight is False
 
 
 def test_metadata_only_task_goes_straight_to_generation() -> None:
@@ -578,8 +585,8 @@ def test_stale_marks_the_task_and_keeps_it_review_only() -> None:
     project = _project()
     task = _begin(owner, project, visual_plan=None)
     owner.confirm(task.task_id)
-    owner.generation_succeeded(task.task_id)
-    assert owner.phase is AiEditTaskPhase.CANDIDATE
+    assert owner.generation_succeeded(task.task_id) is AiEditTaskStep.APPLY
+    assert owner.phase is AiEditTaskPhase.APPLYING
     assert owner.mark_stale() is True
     assert owner.phase is AiEditTaskPhase.STALE
     # A stale task can never claim to have been applied.
@@ -616,9 +623,9 @@ def test_two_tabs_never_share_a_task_or_a_binding() -> None:
     second = AiEditTaskOwner()
     task = _begin(first, project, target=_target_tab(project, "tab-a"))
     other = _target_tab(project, "tab-b")
-    assert first.accepts_binding(task.target) is True
-    assert first.accepts_binding(other) is False
-    assert second.accepts_binding(task.target) is False
+    assert first.accepts_target(task.target) is True
+    assert first.accepts_target(other) is False
+    assert second.accepts_target(task.target) is False
     assert second.task is None
     assert first.accepts_task(task.task_id) is True
     assert second.accepts_task(task.task_id) is False
@@ -646,7 +653,7 @@ def test_the_selection_is_frozen_before_generation() -> None:
         scope=AiAssetContextScope.SELECTION,
         selected_asset_ids=("asset-b",),
     )
-    assert owner.accepts_binding(only_b) is False
+    assert owner.accepts_target(only_b) is False
     assert task.authorized_asset_ids == ("asset-a",)
     assert task.selected_asset_ids == ("asset-a",)
 
@@ -658,7 +665,7 @@ def test_a_failed_apply_is_not_retryable() -> None:
     owner.confirm(task.task_id)
     assert owner.apply_failed(task.task_id, "ai_candidate_stale") is False
     assert owner.phase is AiEditTaskPhase.GENERATING
-    assert owner.generation_succeeded(task.task_id) is True
+    assert owner.generation_succeeded(task.task_id) is AiEditTaskStep.APPLY
     assert owner.apply_failed(task.task_id, "ai_candidate_stale") is True
     assert owner.phase is AiEditTaskPhase.FAILED
     assert owner.failure is not None
@@ -779,3 +786,96 @@ def test_a_plan_of_another_service_cannot_be_reviewed() -> None:
     # Nothing changed on the frozen task.
     assert owner.task is task
     assert owner.phase is AiEditTaskPhase.REVIEW
+
+
+# -- the two closed candidate formats --------------------------------------
+
+
+def _incremental_target(project: Project, *, tab_id: str = "tab-a"):
+    from movix.app._ai_incremental_candidate import (
+        resolve_incremental_target,
+    )
+
+    return resolve_incremental_target(
+        _snapshot(project, tab_id=tab_id),
+        scope=AiAssetContextScope.PROJECT,
+    )
+
+
+def test_a_non_empty_sequence_freezes_the_incremental_format() -> None:
+    project = _filled_project()
+    target = _incremental_target(project)
+    owner = AiEditTaskOwner()
+    task = _begin(
+        owner,
+        project,
+        kind=AiCandidateKind.TIMELINE_EDIT,
+        target=target,
+    )
+    # The task keeps exactly the format the review named, so the request and
+    # the parsed candidate can never belong to the other closed format.
+    assert task.kind is AiCandidateKind.TIMELINE_EDIT
+    assert task.target is target
+    assert task.authorized_asset_ids == ("asset-a", "asset-b")
+    assert task.identity == target.binding.identity
+    assert owner.confirm(task.task_id) is AiEditTaskStep.GENERATE
+    assert owner.phase is AiEditTaskPhase.GENERATING
+    assert owner.generation_succeeded(task.task_id) is AiEditTaskStep.APPLY
+    assert owner.applied(task.task_id) is True
+    assert owner.phase is AiEditTaskPhase.APPLIED
+
+
+def test_the_format_and_the_target_must_agree() -> None:
+    project = _filled_project()
+    empty = _project()
+    owner = AiEditTaskOwner()
+    with pytest.raises(TypeError):
+        _begin(
+            owner,
+            empty,
+            kind=AiCandidateKind.TIMELINE_EDIT,
+            target=_target(empty),
+        )
+    with pytest.raises(TypeError):
+        _begin(
+            owner,
+            project,
+            kind=AiCandidateKind.ROUGH_CUT,
+            target=_incremental_target(project),
+        )
+    assert owner.task is None
+    assert owner.phase is AiEditTaskPhase.IDLE
+
+
+def test_an_incremental_task_never_accepts_another_tab_target() -> None:
+    project = _filled_project()
+    owner = AiEditTaskOwner()
+    task = _begin(
+        owner,
+        project,
+        kind=AiCandidateKind.TIMELINE_EDIT,
+        target=_incremental_target(project, tab_id="tab-a"),
+    )
+    assert owner.accepts_target(task.target) is True
+    assert owner.accepts_target(
+        _incremental_target(project, tab_id="tab-b")
+    ) is False
+    with pytest.raises(TypeError):
+        owner.accepts_target("not a target")
+
+
+def test_the_incremental_format_attaches_only_its_own_analysis() -> None:
+    project = _filled_project()
+    target = _incremental_target(project)
+    plan = build_visual_sampling_plan(
+        _snapshot(project),
+        scope=AiAssetContextScope.PROJECT,
+        vision_model=_VISION_MODEL,
+        endpoint=_ENDPOINT,
+    )
+    # The analysis plan describes the same authorized Assets, so the same
+    # review can attach it to either frozen target of that authorization.
+    assert plan_matches_authorization(target, plan) is True
+    assert plan_matches_authorization(target, None) is False
+    with pytest.raises(TypeError):
+        plan_matches_authorization("not a target", plan)

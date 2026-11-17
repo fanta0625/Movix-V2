@@ -320,7 +320,7 @@ assets[] / analysis     **仅当**用户显式授权了素材范围（§12.7）�
 - 助手输入区有一个显式的 `Chat / Edit`（聊天 / 剪辑）模式切换，位于面板 header，按标签隔离、session-only，不持久化。Chat 模式就是 §1–§9 的既有行为：普通 Send 只读，候选只能来自显式入口。Edit 模式下 Send **不发送消息**，只打开一个剪辑任务审阅。
 - Edit 模式是“一句话启动现有闭环”的唯一入口：审阅确认后，Movix 按固定顺序驱动已存在的生产边界（可选代表帧分析 → §2 的顺序硬切候选 → 审阅/隔离预览 → Apply）。它不在模型自由文本里找命令，也不靠关键词把普通聊天升级为剪辑；模式是用户可见的路由，文本内容不改变路由。
 - 首版只编排“授权素材 → 可选画面分析 → 顺序硬切候选 → 审阅/隔离预览 → Apply”。转场、字幕、配乐、变速、特效、自动导出、非空时间线整条重建与多 Sequence 都不在范围内。目标 Sequence 非空时在发送前被阻止，并给出显式的 `Suggest edits`（§9）动作；不会静默把“做集锦”改成另一种候选，也不会自动清空、覆盖或替换现有时间线。
-- 生成成功不等于已应用：Apply 之前 Project/history/dirty/revision/selection/playhead 全不变。
+- 生成成功不等于已应用：Apply 之前 Project/history/dirty/revision/selection/playhead 全不变。**2026-11-24 起本节的“预览/Apply 两个独立点击”由 §11 取代**：Edit 模式的一次确认同时授权生成与写入，其余审阅、授权、冻结与失效规则继续按本节执行。
 
 ### 10.2 一次审阅、一次确认
 
@@ -371,3 +371,57 @@ AI 自动 Apply 或自动导出、通用 Agent 循环与任意工具注册表、
 - `tests/app/test_ai_edit_task.py`：模式与任务路由、信息不足、授权冻结、有效分析复用边界、阶段衔接（含元数据直通生成）、抽帧失败不生成、生成失败只重试生成、不可 retry 的 stale、取消、关闭、跨标签、迟到结果、绑定冻结。
 - `tests/ui/test_qt_workspace_assistant_edit_task_semantic.py`：真实 Workspace/语义 Driver 的普通聊天只读、模式切换、审阅文本与要求派生、非空 Sequence 拒绝与显式增量入口、取消抽帧后零图像发送且媒体 owner 零工作、请求期间改选择不改冻结授权、隔离预览零变化、一次事务与一次 Undo/Redo、Stop 无迟到候选、工程变化后 stale 且不可 retry、标签隔离、360×420 浮窗与窄侧边栏（中英文）可达。
 - `tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py`：真实媒体解码 → Fake provider → 真实候选校验/Preview/editing 的自动闭环（一次请求完成抽帧分析与候选生成、候选像素来自候选自己的源帧），以及分析成功后生成失败只重试生成。
+
+## 11. 确认后自动生成并应用到 Timeline（2026-11-24 交付）
+
+### 11.1 用户结果与授权语义
+
+- Edit 模式的主操作从“审阅 → 预览 → Apply”改为**一次“生成并应用”**。该确认同时授权三件事，且确认面逐项披露：发送已披露的请求、运行已披露的可选代表帧分析、把本地校验通过的候选通过唯一编辑事务写入当前工程。
+- 确认面因此新增三条固定说明：将要生成的 Timeline Clip 会写入**当前工程**；任一步骤失败时**不修改工程**；成功后**一次 Undo 撤销整批操作**。目标 Sequence、目标轨、授权素材与数量、是否上传低分辨率代表帧、目标时长、音频策略、服务商/endpoint/文本模型/图像模型仍逐项列出（§10.2）。
+- Chat 模式不变：普通 Send 只读，自然语言里出现“剪辑”“生成”等词不会启动任何执行。Edit 仍是唯一入口。
+- 成功后的候选面是**只读详情**，不是第二次 Apply：它保留候选的操作/区间/依据投影，隐藏 Preview/Apply/Reject，仅保留“重新开始”。
+
+### 11.2 步骤顺序与 owner
+
+| 项 | 归属与行为 |
+| --- | --- |
+| 阶段 | `movix.app._ai_edit_task`：`REVIEW → ANALYZING? → GENERATING → APPLYING → APPLIED`（另有 `FAILED`/`CANCELLED`/`STALE`/`TARGET_CHANGED`）。`generation_succeeded` 返回 `AiEditTaskStep.APPLY`，不再停在“候选就绪”等用户动作。 |
+| 目标路由 | 目标 Sequence 为空 → 既有 `resolve_candidate_target`（`movix.ai.rough-cut.v1`）；已包含内容 → 既有 `resolve_incremental_target`（`movix.ai.timeline-edit.v1`）。路由判定复用粗剪的既有 typed 拒绝 `TARGET_SEQUENCE_NOT_EMPTY`，不新增第二套规则。两种格式仍各有自己的闭合解析器，任务冻结的格式不会在执行中切换。 |
+| 抽帧 | `AiVisualAnalysisOwner` + 媒体抽帧路径不变；分析失败或取消不进入生成，不写 Timeline。 |
+| 生成 | `AiConversationOwner` 不变；`build_candidate_request_context` / `build_incremental_request_context` 按任务的冻结格式之一构造。 |
+| 校验 | 既有严格解析与 `validate_candidate_against`；任一失败整条拒绝，不猜修、不截断、不部分应用。 |
+| 写入 | 面板把同一 `plan` 交给既有 `candidate_apply_requested` 通道 → `WorkspaceCommandRouter` 的 `EDIT_APPLY_AI_CANDIDATE` → 唯一 `ProjectSession` editing transaction。没有第二 writer、第二 Preview 引擎或第二候选解析器。 |
+| 预览/提交一致性 | 预览 `candidate_preview_project` 与提交 `build_candidate_edit_request` 仍共用 `candidate_edit_operations(plan)`；自动应用不改变这一点，也不额外提交第二次。 |
+| 执行边界 | 自动 Apply 在生成完成的同一事件循环的下一步执行（`QTimer.singleShot(0)`），避免在流结束处理器内重入编辑事务。该延迟不构成新授权：发出提交意图前重新核对同一 task id、`APPLYING` 阶段与候选当前可应用性。 |
+| 最终提交边界 | 组合根在发出 `EDIT_APPLY_AI_CANDIDATE` 前仍会提交输入法并执行一次 `QApplication.processEvents()`，这是该自动化写入唯一的可重入窗口。因此**最后一次事件处理之后、唯一编辑事务之前**再做一次授权复核（面板私有 `authorize_task_apply`，只由组合根在提交边界调用）：必须仍是同一 task id、仍处于 `APPLYING`、候选仍是同一 `candidate_id` 且可应用、计划 `binding` 仍等于任务冻结目标、fresh 目标身份仍等于任务身份、发送目标仍等于确认时冻结的服务目标。复核之后到事务开始之间不得再开放事件处理窗口。拒绝时零写入：已 `CANCELLED`/`CLOSED`/被替换的任务保持其撤回状态（不报为失败，候选本身仍可在显式入口手动 Apply），候选或基线已不适用则按既有 typed 原因投影 `STALE`/`TARGET_CHANGED`。手动 Apply（无任务驱动）不经过这条复核证明，行为不变。 |
+
+### 11.3 history、Undo/Redo
+
+- 成功只有**一个** `ProjectEditRequest`：粗剪为 `AI rough cut`，增量为 `AI timeline edit`；一个 history entry、一次 Undo 完整撤销整批、一次 Redo 恢复同一结果。
+- 自动应用不产生“预览事务”“临时提交”或第二 history entry；重复 Apply 仍由 `AiCandidateOwner.begin_apply` 拒绝。
+
+### 11.4 失败、取消与失效
+
+| 情况 | 行为 |
+| --- | --- |
+| provider 失败 | 任务 `FAILED(GENERATION)`；`Retry` 复用同一冻结请求，不写 Timeline。 |
+| 本地解析/校验失败 | 任务按 typed 原因失败，不写 Timeline；可 `Retry`（同一冻结请求）或重新开始。 |
+| 自动应用失败（stale/锁定/编辑拒绝） | Project/history/dirty/revision/redo 分支零变化，显示 typed 失败；Apply 阶段不可 Retry，只能重新开始。基线已移动或授权不一致时投影 `STALE`，其余编辑拒绝投影 `FAILED(APPLY)`（`AiEditTaskOwner.apply_failed`，`retryable=False`）。 |
+| 目标 Sequence 非空 | 直接走增量路径：不清空、不覆盖、不整体重排；超出支持范围时以 typed 原因拒绝并说明。 |
+| 工程/编辑版本/素材授权变化 | 任务 `STALE`：迟到的答案不被解析、不被写入，也不自动 rebase 到新基线。生成期间发生的变化同样投影 `STALE`，不会退化为“可 Retry 的解析失败”。 |
+| 服务目标变化 | 任务 `TARGET_CHANGED`，在确认、每个真正发送的阶段、Retry 与自动 Apply 的最终提交边界复核；旧授权内容不发往新 endpoint/模型。 |
+| 用户 Stop / 关闭助手 | 取消请求与抽帧、撤销推进与接受迟到结果的资格，并丢弃待执行的自动 Apply；迟到结果不生成 Clip。取消/关闭即使发生在自动 Apply 自己的事件泵内（已在提交路径上）也由最终提交边界复核拦下，Project/history/dirty/revision/redo 分支零变化。 |
+| 切换到其他标签 | 助手与任务属于该标签；自动 Apply 只在该标签仍是当前命令目标时执行（标签自身已失效即在提交前拒绝），否则不写入任何工程。迟到结果不会落到其他标签的 Project。 |
+| 自动导出/发布/整段上传 | 仍禁止；模型不能调用 Project/Timeline API、Shell 或任意工具。 |
+
+### 11.5 非目标
+
+自动导出/自动发布、自动重试循环、通用 Agent 循环与工具注册表、MCP/RAG/多 Agent、多候选与 Partial Accept、候选持久化、非空时间线整条重建、多 Sequence、把领域能力开放给模型调用。
+
+### 11.6 验证入口
+
+- `tests/app/test_ai_edit_task.py`：`ANALYZE → GENERATE → APPLY → APPLIED` 顺序、元数据模式直通、两种闭合格式与目标类型的一致性、跨标签绑定、`APPLYING` 阶段的 apply 失败与不可 Retry。
+- `tests/app/test_ai_edit_task_apply.py`：真实 `Workspace`/`WorkspaceCommandRouter` 上的一次事务、一个 history entry（`AI rough cut` / `AI timeline edit`）、一次 Undo/一次 Redo，以及被拒绝的 Apply 对 Project/history/dirty/revision/redo 分支的零变化。
+- `tests/ui/test_qt_workspace_assistant_edit_task_semantic.py`：一次点击“生成并应用”后 Timeline 直接出现 Clip、确认前工程零变化、成功状态（Clip 数/轨道/时长/音频/Undo 提示）、非空 Sequence 走增量路径、生成期间工程变化投影 stale 且零写入、Stop/关闭助手/切标签不写入、360×420 浮窗与窄侧边栏的确认/停止/成功状态可达、中英文。
+- 同一文件的最终提交边界回归（在自动 Apply 自己的事件泵内用真实控件产生 intent）：关闭助手、Stop、切换发送目标、`重新开始` 任务替换、切换到其他标签五种情况均零写入；被撤回路径的 Project 语义快照、history（含 cursor/can_undo/can_redo/next_undo/next_redo）、dirty、project revision 与 edit version 逐值不变。
+- `tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py`：真实 `preview_25fps.mp4` 解码 → Fake provider → 候选校验 → 自动写入的真实闭环；断言 Timeline 出现真实 Clip、只有一个 history entry、一次 Undo/Redo 正确，且提交后的工程逐值等于候选自身操作批产生的值。

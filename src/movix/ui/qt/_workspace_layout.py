@@ -1446,6 +1446,17 @@ class _WorkspaceLayout(QObject):
 
         return self.assistant.panel.begin_candidate_apply(candidate_id)
 
+    def authorize_assistant_candidate_apply(self, plan: object) -> bool:
+        """Prove at the commit boundary that this Apply still owns its task.
+
+        The composition root calls this after the Apply's last
+        event-processing window and before its one editing transaction, so a
+        Stop, a close, a replaced task, a changed destination or a stale target
+        delivered in that window cannot be followed by a write.
+        """
+
+        return self.assistant.panel.authorize_task_apply(plan)
+
     def mark_assistant_candidate_applied(self, candidate_id: str) -> None:
         self.assistant.panel.mark_candidate_applied(candidate_id)
 

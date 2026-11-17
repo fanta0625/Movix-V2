@@ -2089,13 +2089,23 @@ class WorkspaceDriver(QtSemanticDriver):
         ).isEnabled()
 
     def click_assistant_edit_analysis(self) -> None:
+        """Toggle the edit-task frame authorization on its own indicator.
+
+        The checkbox is stretched across the review row, so its geometric
+        centre can fall outside its clickable label area; a user toggles the
+        box itself, which is what this semantic action does.
+        """
+
+        from PySide6.QtCore import QPoint
         from PySide6.QtWidgets import QCheckBox
 
+        box = self._assistant_ai_widget(
+            "movix-assistant-task-frames", QCheckBox
+        )
         self._click_widget(
-            self._assistant_ai_widget(
-                "movix-assistant-task-frames", QCheckBox
-            ),
+            box,
             description="edit task frame analysis",
+            position=QPoint(8, box.height() // 2),
         )
 
     def assistant_status_text(self) -> str:

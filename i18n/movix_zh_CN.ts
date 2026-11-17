@@ -6886,6 +6886,54 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
 <context>
     <name>_WorkspaceAssistantPanel</name>
     <message>
+        <source>Audio: no audio was added.</source>
+        <translation>音频：未添加任何音频。</translation>
+    </message>
+    <message>
+        <source>existing track {name}</source>
+        <translation>现有轨道 {name}</translation>
+    </message>
+    <message>
+        <source>no editable Media track</source>
+        <translation>没有可编辑的 Media 轨道</translation>
+    </message>
+    <message>
+        <source>Candidate format: {value}</source>
+        <translation>候选格式：{value}</translation>
+    </message>
+    <message>
+        <source>sequential rough cut - new Clips on one Media track starting at 0 s</source>
+        <translation>顺序粗剪 - 在一条 Media 轨上从 0 秒开始生成新 Clip</translation>
+    </message>
+    <message>
+        <source>incremental timeline edit - structural changes to the existing Clips only, nothing is cleared, overwritten or re-ordered wholesale</source>
+        <translation>增量时间线编辑 - 只对现有 Clip 做结构修改，不清空、不覆盖、不整体重排</translation>
+    </message>
+    <message>
+        <source>Confirming this task authorizes generating and writing the resulting Clips into this Project in one editing transaction. If any step fails, the Project, its history and its revision are left unchanged. One Undo removes the whole written batch.</source>
+        <translation>确认本任务即授权生成剪辑，并以一次编辑事务把结果 Clip 写入当前工程。任一步骤失败时，工程、历史与 revision 保持不变。一次 Undo 撤销整批已写入内容。</translation>
+    </message>
+    <message>
+        <source>Generated Clips: {count}</source>
+        <translation>生成的 Clip：{count}</translation>
+    </message>
+    <message>
+        <source>Changed Clips: {count}</source>
+        <translation>变更的 Clip：{count}</translation>
+    </message>
+    <message>
+        <source>Audio: unchanged - the existing Clips keep their own audio.</source>
+        <translation>音频：不变 - 现有 Clip 保留各自的原声。</translation>
+    </message>
+    <message>
+        <source>Written to the Timeline in one transaction. One Undo removes the whole batch and one Redo restores it.</source>
+        <translation>已通过一次事务写入时间线。一次 Undo 撤销整批，一次 Redo 恢复。</translation>
+    </message>
+    <message>
+        <source>This candidate belongs to the confirmed edit task and is written by it; there is no second Apply here.</source>
+        <translation>该候选属于已确认的剪辑任务，由该任务写入；这里没有第二次 Apply。</translation>
+    </message>
+    <message>
         <source>Suggest edits sends the authorized timeline structure (tracks and clips with their exact record and source ranges), even without attached assets.</source>
         <translation>建议剪辑会发送已授权的时间线结构（轨道与片段及其精确记录和源区间），即使未附带素材。</translation>
     </message>
@@ -7514,8 +7562,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>粗剪用于空时间线</translation>
     </message>
     <message>
-        <source>Chat only talks about the cut. Edit starts one reviewed task that can generate a previewable candidate.</source>
-        <translation>聊天只会讨论这次剪辑；剪辑模式会启动一个可生成可预览候选的受审阅任务。</translation>
+        <source>Chat only talks about the cut. Edit starts one reviewed task that generates the cut and writes it into the Timeline.</source>
+        <translation>Chat 只讨论剪辑。Edit 会启动一个受审阅的任务，生成剪辑并写入时间线。</translation>
     </message>
     <message>
         <source>a custom service</source>
@@ -8264,6 +8312,50 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
 <context>
     <name>_AssistantEditTaskView</name>
     <message>
+        <source>Generating the cut plan…</source>
+        <translation>正在生成剪辑计划……</translation>
+    </message>
+    <message>
+        <source>Writing the Clips into the Timeline…</source>
+        <translation>正在把 Clip 写入时间线……</translation>
+    </message>
+    <message>
+        <source>Written to the timeline in one undoable step</source>
+        <translation>已写入时间线，可一次撤销</translation>
+    </message>
+    <message>
+        <source>Generate and apply</source>
+        <translation>生成并应用</translation>
+    </message>
+    <message>
+        <source>Generate the cut and write the resulting Clips into this Project in one undoable step.</source>
+        <translation>生成剪辑，并把结果 Clip 以一次可撤销的操作写入当前工程。</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet and the Project is unchanged. One confirmation authorizes generating the cut, writing the resulting Clips into this Project and - if frames stay enabled - uploading the listed stills.</source>
+        <translation>尚未发送任何内容，工程也没有变化。一次确认即授权生成剪辑、把结果 Clip 写入当前工程，并在保留抽帧时上传列出的静帧。</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet and the Project is unchanged. One confirmation authorizes generating the cut from metadata only (no picture is uploaded) and writing the resulting Clips into this Project.</source>
+        <translation>尚未发送任何内容，工程也没有变化。一次确认即授权仅按元数据生成剪辑（不上传任何画面），并把结果 Clip 写入当前工程。</translation>
+    </message>
+    <message>
+        <source>If any step fails, nothing is written: the Project, its history and its revision stay exactly as they are.</source>
+        <translation>任一步骤失败都不会写入：工程、历史与 revision 保持原样。</translation>
+    </message>
+    <message>
+        <source>When it succeeds, the Clips appear on the Timeline and one Undo removes the whole batch.</source>
+        <translation>成功后 Clip 会直接出现在时间线上，一次 Undo 可撤销整批操作。</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>停止</translation>
+    </message>
+    <message>
+        <source>Written to the Timeline. One Undo removes the whole batch; this task keeps no second copy of the timeline.</source>
+        <translation>已写入时间线。一次 Undo 撤销整批操作；本任务不保留时间线的第二份副本。</translation>
+    </message>
+    <message>
         <source>The AI service this task was confirmed for changed</source>
         <translation>该任务确认时使用的 AI 服务已改变</translation>
     </message>
@@ -8333,28 +8425,8 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>未生成候选：画面分析失败或取消后不会继续生成。</translation>
     </message>
     <message>
-        <source>Nothing has been sent yet. Starting the task sends the request text above and no pictures; the result will have no visual evidence.</source>
-        <translation>尚未发送任何内容。启动任务只发送上面的请求文本、不发送图片；结果没有画面依据。</translation>
-    </message>
-    <message>
-        <source>Nothing has been sent yet. Starting the task sends the request text above and, if frames stay enabled, the listed stills. Apply stays a separate action.</source>
-        <translation>尚未发送任何内容。启动任务会发送上面的请求文本，并在保留抽帧时发送列出的静帧。Apply 仍是独立动作。</translation>
-    </message>
-    <message>
-        <source>One transaction, one Undo. This task keeps no second copy of the timeline.</source>
-        <translation>一次事务、一次 Undo。本任务不保留时间线的第二份副本。</translation>
-    </message>
-    <message>
-        <source>Preview and Apply belong to the candidate below; nothing is written until you apply it.</source>
-        <translation>预览与 Apply 属于下方的候选；在你应用之前不会写入任何内容。</translation>
-    </message>
-    <message>
         <source>Retry step</source>
         <translation>重试该步骤</translation>
-    </message>
-    <message>
-        <source>Start</source>
-        <translation>开始</translation>
     </message>
     <message>
         <source>Start over</source>
@@ -8419,18 +8491,6 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Analyzing the authorized representative frames…</source>
         <translation>正在分析已授权代表帧…</translation>
-    </message>
-    <message>
-        <source>Generating a previewable candidate…</source>
-        <translation>正在生成可预览候选…</translation>
-    </message>
-    <message>
-        <source>Candidate ready for review</source>
-        <translation>候选已就绪，可审阅</translation>
-    </message>
-    <message>
-        <source>Applied to the timeline in one undoable step</source>
-        <translation>已通过一次可撤销操作应用到时间线</translation>
     </message>
     <message>
         <source>The task did not complete</source>

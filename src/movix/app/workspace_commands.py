@@ -6989,7 +6989,7 @@ class WorkspaceCommandRouter:
             if payload.request.expected != current:
                 return self._command_rejected(
                     origin,
-                    WorkspaceCommandRejectionCode.COMMAND_STATE_STALE,
+                    WorkspaceCommandRejectionCode.TARGET_STALE,
                     workspace_snapshot=a,
                     target_snapshot=b,
                     details=(("reason", "ai_candidate_stale"),),

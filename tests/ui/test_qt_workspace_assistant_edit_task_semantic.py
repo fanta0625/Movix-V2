@@ -1,16 +1,18 @@
 """Edit mode through the real Workspace, Assistant, Media Panel and Monitor.
 
-One Send in Edit mode opens one review; confirming it authorizes the steps the
-review listed and nothing else. These tests drive the real panel controls and
-capture the actual provider request on the production gateway seam.
+One Send in Edit mode opens one review; confirming it authorizes the whole loop
+the review listed - generating the cut *and* writing it into the Timeline - and
+nothing else. These tests drive the real panel controls and capture the actual
+provider request on the production gateway seam.
 
-Pinned here: Chat stays read-only; the review is shown before anything is sent;
-starting the task is the only way an answer becomes a candidate; unchecking the
-frame analysis sends no picture and decodes nothing; the frozen authorization
-does not follow a later selection change; a used Sequence is refused without
-clearing it and offers the explicit incremental entry; Preview changes nothing,
-Apply is one transaction with one Undo and one Redo; Stop and a closed tab leave
-no late candidate.
+Pinned here: Chat stays read-only; the review is shown before anything is sent
+or written; one click on "Generate and apply" is the only confirmation, and the
+Clips appear without a second Apply; unchecking the frame analysis sends no
+picture and decodes nothing; the frozen authorization does not follow a later
+selection change; a Sequence that already carries content routes to the
+incremental format instead of being cleared; a moved baseline or changed
+destination ends the task with no write; Stop and a closed assistant leave no
+late candidate and no Clip.
 """
 
 from __future__ import annotations
@@ -22,7 +24,13 @@ import sys
 
 import pytest
 
-from movix.app._ai_provider import AiChatRole
+from movix.app._ai_edit_task import AiEditTaskPhase
+from movix.app._ai_provider import (
+    AiChatRole,
+    AiStreamEvent,
+    AiStreamEventKind,
+)
+from movix.core import Time, create_project_semantic_snapshot
 from movix.app._ai_provider_fakes import FakeChatScript, provider_failure
 
 from tests.ui.support.assistant_ai_fakes import make_assistant_gateway
@@ -35,6 +43,10 @@ from tests.ui.test_qt_workspace_assistant_candidate_semantic import (  # noqa: F
     _request,
     _session,
     _workspace_layout_preferences_scope,
+)
+from tests.ui.test_qt_workspace_assistant_incremental_semantic import (
+    _CONTEXT_MARKER,
+    _trim_last_clip,
 )
 from tests.ui.test_qt_workspace_window import (
     _dispose_window,
@@ -133,6 +145,69 @@ def _wait_candidate(driver: WorkspaceDriver) -> None:
     )
 
 
+class _IncrementalAnsweringProvider:
+    """Answer the incremental request from the frozen timeline context.
+
+    The answer is a real model answer for this context: it copies the identity
+    facts Movix sent and proposes one legal trim, so the local parser, the
+    review and the one transaction all run unchanged.
+    """
+
+    def __init__(self) -> None:
+        self.script = FakeChatScript()
+        self.requests: list[object] = []
+
+    def stream(self, request, *, emit, is_cancelled) -> None:
+        self.requests.append(request)
+        system = _system_text(request)
+        index = system.find(_CONTEXT_MARKER)
+        if index < 0:
+            raise AssertionError("the request carried no timeline context")
+        payload = json.loads(system[index + len(_CONTEXT_MARKER):])
+        document = _trim_last_clip(payload)
+        document["authorization_id"] = payload["authorization_id"]
+        emit(
+            AiStreamEvent(
+                AiStreamEventKind.TEXT_DELTA,
+                request.request_id,
+                text=_fence(document),
+            )
+        )
+        emit(
+            AiStreamEvent(
+                AiStreamEventKind.REQUEST_FINISHED,
+                request.request_id,
+                status="finished",
+            )
+        )
+
+    def probe(self, *, timeout_seconds: float) -> None:
+        raise AssertionError("the incremental flow never probes")
+
+
+class _IncrementalProviders:
+    """The provider factory of the incremental request."""
+
+    def __init__(self) -> None:
+        self.providers: list[_IncrementalAnsweringProvider] = []
+
+    def factory(self, config, api_key) -> _IncrementalAnsweringProvider:
+        provider = _IncrementalAnsweringProvider()
+        self.providers.append(provider)
+        return provider
+
+
+def _wait_applied(driver: WorkspaceDriver) -> None:
+    """Wait for the one confirmed loop to write its Clips."""
+
+    driver.wait_for(
+        lambda: "Written to the Timeline"
+        in driver.assistant_edit_task_texts()[2],
+        description="the applied edit task",
+        timeout_ms=_WAIT_MS,
+    )
+
+
 # -- behaviour -------------------------------------------------------------
 
 
@@ -183,7 +258,16 @@ def test_chat_stays_read_only_and_edit_mode_reviews_before_sending(
         assert driver.assistant_edit_analysis_enabled() is False
         assert driver.assistant_edit_analysis_checked() is False
         assert "Make a five second highlight reel." in summary
-        assert "Nothing has been sent yet." in state
+        assert "Nothing has been sent yet and the Project is unchanged." in (
+            state
+        )
+        # The one confirmation discloses the write, its atomicity and Undo.
+        assert "writing the resulting Clips into this Project" in state
+        assert "If any step fails, nothing is written" in state
+        assert "one Undo removes the whole batch" in state
+        assert driver.assistant_edit_task_button("start").text() == (
+            "Generate and apply"
+        )
         assert driver.assistant_edit_task_button_state("start") == (True, True)
         for key, value in before.items():
             assert _project_baseline(window, source)[key] == value, key
@@ -213,9 +297,16 @@ def test_one_confirmed_task_generates_and_applies_as_one_transaction(
         assert "Target length: 5 s" in driver.assistant_edit_task_texts()[1]
         assert "Audio: silent" in driver.assistant_edit_task_texts()[1]
         assert "about 5 s" in driver.assistant_edit_task_texts()[1]
+        # Nothing has been sent or written while the review is open.
+        for key, value in before.items():
+            assert _project_baseline(window, source)[key] == value, key
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
         providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        # One click is the whole confirmation: it authorizes the generation and
+        # the write, so no second Apply is ever required.
         driver.click_assistant_edit_task("start")
-        _wait_candidate(driver)
+        _wait_applied(driver)
         # Exactly one request was sent, and it carries the frozen task.
         request = _request(providers)
         assert "movix.ai.rough-cut.v1" in _system_text(request)
@@ -225,27 +316,7 @@ def test_one_confirmed_task_generates_and_applies_as_one_transaction(
         assert "about 5 s" in user_text
         assert "silent" in user_text
         assert _images(request) == []
-        # The candidate is reviewed, not applied.
-        assert "not applied" in driver.assistant_candidate_texts()[0]
-        for key, value in before.items():
-            assert _project_baseline(window, source)[key] == value, key
 
-        driver.click_assistant_candidate("preview")
-        driver.wait_for(
-            lambda: runtime.preview_runtime.candidate_preview_active,
-            description="the isolated candidate preview",
-            timeout_ms=_WAIT_MS,
-        )
-        for key, value in before.items():
-            assert _project_baseline(window, source)[key] == value, key
-        driver.click_assistant_candidate("preview")
-        driver.wait_for(
-            lambda: not runtime.preview_runtime.candidate_preview_active,
-            description="the Program Monitor to return",
-            timeout_ms=_WAIT_MS,
-        )
-
-        driver.click_assistant_candidate("apply")
         driver.wait_for(
             lambda: session.observe().editing.history.entry_count == 1,
             description="one edit-task history entry",
@@ -254,25 +325,39 @@ def test_one_confirmed_task_generates_and_applies_as_one_transaction(
         state = session.observe()
         assert state.editing.history.next_undo.name == "AI rough cut"
         assert state.state.is_dirty is True
-        # The task surface reports the settled phase, not a second writer.
-        driver.wait_for(
-            lambda: "Applied to the timeline"
-            in driver.assistant_edit_task_texts()[2],
-            description="the applied task phase",
-            timeout_ms=_WAIT_MS,
+        # The Timeline really carries the written Clip, and the one candidate
+        # surface is now its applied detail view rather than a second Apply.
+        written = state.project.timeline.get_track(
+            state.project.sequence.main_media_track_id
         )
-        assert driver.assistant_edit_task_texts()[0] == "Edit task (applied)"
+        assert len(written.items) == 1
+        assert state.project.timeline.duration == Time.seconds(3)
+        assert "applied" in driver.assistant_candidate_texts()[0]
         assert driver.assistant_candidate_button_state("apply") == (
             False,
             False,
         )
+        # The applied state reports what was written, on which track, for how
+        # long, with which audio policy and that one Undo reverts it.
+        applied_text = driver.assistant_edit_task_texts()[2]
+        assert driver.assistant_edit_task_texts()[0] == "Edit task (applied)"
+        assert "Generated Clips: 1" in applied_text
+        assert "Total duration: 3 s" in applied_text
+        assert "Audio: each clip keeps its own audio streams." in applied_text
+        assert "One Undo removes the whole batch" in applied_text
+        # The task never opened an isolated candidate preview.
+        assert runtime.preview_runtime.candidate_preview_active is False
 
+        # One Undo reverts the whole batch, one Redo restores it, and the
+        # whole loop left exactly one history entry.
         window._actions["undo"].trigger()
         driver.wait_for(
             lambda: session.observe().editing.history.cursor == 0,
             description="the whole task to undo",
             timeout_ms=_WAIT_MS,
         )
+        assert session.observe().project.timeline.clips == ()
+        assert session.observe().editing.history.can_undo is False
         window._actions["redo"].trigger()
         driver.wait_for(
             lambda: session.observe().editing.history.cursor == 1,
@@ -280,6 +365,9 @@ def test_one_confirmed_task_generates_and_applies_as_one_transaction(
             timeout_ms=_WAIT_MS,
         )
         assert session.observe().editing.history.entry_count == 1
+        assert len(
+            session.observe().project.timeline.clips
+        ) == 1
     finally:
         _dispose_window(window, app)
 
@@ -335,7 +423,7 @@ def test_unchecking_the_frame_authorization_sends_no_picture(
         _dispose_window(window, app)
 
 
-def test_a_used_sequence_is_refused_and_offers_the_incremental_entry(
+def test_a_used_sequence_routes_to_the_incremental_format(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gateway, providers, _keys = make_assistant_gateway(tmp_path)
@@ -349,10 +437,12 @@ def test_a_used_sequence_is_refused_and_offers_the_incremental_entry(
         _open_edit_mode(driver)
         driver.select_assistant_asset_scope("project")
         _send_edit_request(driver, "Make a three second cut.")
+        assert "Candidate format: sequential rough cut" in (
+            driver.assistant_edit_task_texts()[1]
+        )
         providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
         driver.click_assistant_edit_task("start")
-        _wait_candidate(driver)
-        driver.click_assistant_candidate("apply")
+        _wait_applied(driver)
         driver.wait_for(
             lambda: session.observe().editing.history.entry_count == 1,
             description="the applied cut",
@@ -363,40 +453,58 @@ def test_a_used_sequence_is_refused_and_offers_the_incremental_entry(
             filled.sequence.main_media_track_id
         ).items
 
-        requests_before = len(providers.providers)
+        # The same Sequence now carries content. The confirmed task routes to
+        # the existing incremental format instead of clearing, rebuilding or
+        # re-ordering the Timeline, and the review says so before it starts.
+        incremental = _IncrementalProviders()
+        gateway._provider_factory = incremental.factory
         before = _project_baseline(window, source)
-        # The same Sequence now has content: the Edit mode refuses before
-        # sending, clears nothing and offers the explicit incremental entry.
-        _send_edit_request(driver, "Make another cut.")
-        driver.wait_for(
-            lambda: "already has content" in driver.assistant_edit_task_text(),
-            description="the non-empty Sequence refusal",
-            timeout_ms=_WAIT_MS,
-        )
-        assert len(providers.providers) == requests_before
-        assert driver.assistant_edit_task_button_state("start")[0] is False
-        assert driver.assistant_edit_task_button_state("suggest") == (
+        _send_edit_request(driver, "Trim the last clip a little.")
+        review = driver.assistant_edit_task_texts()[1]
+        assert "Candidate format: incremental timeline edit" in review
+        assert "nothing is cleared, overwritten" in review
+        assert driver.assistant_edit_task_button_state("start") == (
             True,
             True,
         )
-        after = _project_baseline(window, source)
-        assert after["snapshot"] == before["snapshot"]
-        assert after["history"] == before["history"]
+        after_review = _project_baseline(window, source)
+        assert after_review["snapshot"] == before["snapshot"]
+        assert after_review["history"] == before["history"]
 
-        # The alternative is an explicit action with its own authorization and
-        # its own closed request format, not a silent conversion of the same
-        # request into the other candidate type.
-        providers.use_script(FakeChatScript(deltas=("ok",)))
-        driver.click_assistant_edit_task("suggest")
+        driver.click_assistant_edit_task("start")
         driver.wait_for(
-            lambda: len(providers.providers) > requests_before,
-            description="the incremental request",
+            lambda: session.observe().editing.history.entry_count == 2,
+            description="the applied incremental edit",
             timeout_ms=_WAIT_MS,
         )
-        request = _request(providers)
+        request = _request(incremental)
         assert "movix.ai.timeline-edit.v1" in _system_text(request)
         assert "movix.ai.rough-cut.v1" not in _system_text(request)
-        assert "Make another cut." in _user_text(request)
+        assert "Trim the last clip a little." in _user_text(request)
+        state = session.observe()
+        assert state.editing.history.next_undo.name == "AI timeline edit"
+        # The existing content is still there: it was shortened, not replaced.
+        assert len(filled.timeline.clips) == len(state.project.timeline.clips)
+        _wait_applied(driver)
+        applied_text = driver.assistant_edit_task_texts()[2]
+        assert "Changed Clips: 1" in applied_text
+        assert "Total duration: 2 s" in applied_text
+
+        # One Undo restores the previous cut, one Redo re-applies the trim.
+        window._actions["undo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor == 1,
+            description="the incremental edit to undo",
+            timeout_ms=_WAIT_MS,
+        )
+        assert session.observe().project.timeline.duration == Time.seconds(3)
+        window._actions["redo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor == 2,
+            description="the incremental edit to redo",
+            timeout_ms=_WAIT_MS,
+        )
+        assert session.observe().project.timeline.duration == Time.seconds(2)
     finally:
         _dispose_window(window, app)
 
@@ -480,6 +588,374 @@ def test_stop_withdraws_the_task_and_leaves_no_late_candidate(
         _dispose_window(window, app)
 
 
+def test_an_unparseable_answer_fails_the_step_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    before = _project_baseline(window, source)
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a three second cut.")
+        # The model answers with prose only: no closed candidate, no write.
+        providers.use_script(FakeChatScript(deltas=("I would cut it here.",)))
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: driver.assistant_edit_task_texts()[0]
+            == "Edit task not completed",
+            description="the failed generation step",
+            timeout_ms=_WAIT_MS,
+        )
+        state_text = driver.assistant_edit_task_texts()[2]
+        assert "Step that failed: candidate generation" in state_text
+        # Nothing reached the Project, and the confirmed task offers its own
+        # recovery entries instead of a half-written result.
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
+        assert session.observe().project.timeline.clips == ()
+        assert driver.assistant_edit_task_button_state("start")[0] is False
+        assert driver.assistant_edit_task_button_state("retry") == (
+            True,
+            True,
+        )
+        for key, value in before.items():
+            assert _project_baseline(window, source)[key] == value, key
+    finally:
+        _dispose_window(window, app)
+
+
+def test_the_task_stop_withdraws_a_running_step_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a three second cut.")
+        script = providers.use_script(
+            FakeChatScript(
+                deltas=(_plan_text(),),
+                start_delay_seconds=0.5,
+                honour_cancel=True,
+            )
+        )
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: driver.assistant_edit_task_button_state("cancel")
+            == (True, True),
+            description="the stop entry while running",
+            timeout_ms=_WAIT_MS,
+        )
+        # The review's own button is now the user's Stop: one click withdraws
+        # the step that is running.
+        driver.click_assistant_edit_task("cancel")
+        driver.wait_for(
+            lambda: "The task was cancelled"
+            in driver.assistant_edit_task_texts()[2],
+            description="the cancelled task",
+            timeout_ms=_WAIT_MS,
+        )
+        driver.wait_for(
+            script.finished.is_set,
+            description="the scripted provider to stop",
+            timeout_ms=_WAIT_MS,
+        )
+        for _ in range(10):
+            driver.process_events()
+        assert driver.assistant_candidate_visible() is False
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
+        assert session.observe().project.timeline.clips == ()
+    finally:
+        _dispose_window(window, app)
+
+
+# -- the commit boundary of the automatic Apply ----------------------------
+
+
+def _in_commit_pump(
+    monkeypatch: pytest.MonkeyPatch,
+    panel: object,
+    action,
+) -> list[bool]:
+    """Run one real user action inside the Apply's own event pump.
+
+    The composition root already commits the input method and pumps pending Qt
+    events before it dispatches the Apply. This helper only controls *when*
+    the already scheduled pump delivers, so the user's real control click lands
+    in that window instead of racing it; the action itself is a real click on a
+    real control. ``_task_applying`` is the panel's reservation of the one
+    Apply, so the two conditions together identify exactly that window.
+    """
+
+    from PySide6.QtWidgets import QApplication
+
+    original = QApplication.processEvents
+    fired: list[bool] = []
+
+    def pump(*args, **kwargs):
+        # ``processEvents`` is static, so an instance call also passes the
+        # application as the first argument; forward exactly what the caller
+        # would have forwarded.
+        forwarded = (
+            args[1:] if args and isinstance(args[0], QApplication) else args
+        )
+        if (
+            not fired
+            and panel._task_applying
+            and panel.ai_session.edit_task.phase
+            is AiEditTaskPhase.APPLYING
+        ):
+            fired.append(True)
+            action()
+        return original(*forwarded, **kwargs)
+
+    monkeypatch.setattr(QApplication, "processEvents", pump)
+    return fired
+
+
+def _apply_facts(session) -> dict[str, object]:
+    """Every fact an automatic Apply must leave exactly as it was."""
+
+    observation = session.observe()
+    return {
+        "project": create_project_semantic_snapshot(observation.project),
+        "history": observation.editing.history,
+        "dirty": observation.state.is_dirty,
+        "revision": observation.state.project_revision,
+        "version": observation.editing.version,
+    }
+
+
+def _wait_apply_settled(driver: WorkspaceDriver, panel: object) -> None:
+    """Wait until the Apply really ended instead of assuming it did."""
+
+    driver.wait_for(
+        lambda: not panel._task_applying,
+        description="the automatic Apply to settle",
+        timeout_ms=_WAIT_MS,
+    )
+    for _ in range(10):
+        driver.process_events()
+
+
+def test_closing_the_assistant_inside_the_commit_pump_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    panel = driver.assistant_panel()
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a highlight reel.")
+        before = _apply_facts(session)
+        providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        fired = _in_commit_pump(
+            monkeypatch, panel, driver.click_assistant_collapse
+        )
+        driver.click_assistant_edit_task("start")
+        # The close was delivered by the Apply's own pump, so the write had to
+        # re-prove its authorization afterwards.
+        driver.wait_for(
+            lambda: bool(fired),
+            description="the close inside the commit pump",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, panel)
+        assert panel.ai_session.edit_task.phase is AiEditTaskPhase.CANCELLED
+        # The withdrawn write left no Clip, no history entry, no dirty flag,
+        # no revision and no redo branch behind.
+        assert _apply_facts(session) == before
+        assert session.observe().project.timeline.clips == ()
+        assert driver.assistant_presented() == "hidden"
+    finally:
+        _dispose_window(window, app)
+
+
+def test_stop_inside_the_commit_pump_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    panel = driver.assistant_panel()
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a highlight reel.")
+        before = _apply_facts(session)
+        providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        fired = _in_commit_pump(
+            monkeypatch,
+            panel,
+            lambda: driver.click_assistant_edit_task("cancel"),
+        )
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: bool(fired),
+            description="the Stop inside the commit pump",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, panel)
+        # The same Stop the user pressed is what the panel still shows: the
+        # Apply did not resurrect the task to report a write it could not
+        # make.
+        assert panel.ai_session.edit_task.phase is AiEditTaskPhase.CANCELLED
+        assert "The task was cancelled" in (
+            driver.assistant_edit_task_texts()[2]
+        )
+        assert _apply_facts(session) == before
+        assert session.observe().project.timeline.clips == ()
+    finally:
+        _dispose_window(window, app)
+
+
+def test_a_destination_change_inside_the_commit_pump_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    panel = driver.assistant_panel()
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a highlight reel.")
+        before = _apply_facts(session)
+        providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        fired = _in_commit_pump(
+            monkeypatch, panel, lambda: _save_destination(driver)
+        )
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: bool(fired),
+            description="the settings change inside the commit pump",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, panel)
+        # The confirmed task belongs to the destination that was reviewed,
+        # so the new one ends it instead of receiving the write.
+        assert panel.ai_session.edit_task.phase is (
+            AiEditTaskPhase.TARGET_CHANGED
+        )
+        assert "The AI service this task was confirmed for changed" in (
+            driver.assistant_edit_task_texts()[2]
+        )
+        assert _apply_facts(session) == before
+        assert session.observe().project.timeline.clips == ()
+    finally:
+        _dispose_window(window, app)
+
+
+def test_a_replaced_task_inside_the_commit_pump_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    panel = driver.assistant_panel()
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a highlight reel.")
+        before = _apply_facts(session)
+        providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        # The review's own regenerate entry re-freezes the task from the
+        # current Project, so the candidate the old task produced no longer has
+        # a task.
+        fired = _in_commit_pump(
+            monkeypatch,
+            panel,
+            lambda: driver.click_assistant_candidate("regenerate"),
+        )
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: bool(fired),
+            description="the task replacement inside the commit pump",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, panel)
+        assert panel.ai_session.edit_task.phase is AiEditTaskPhase.REVIEW
+        assert driver.assistant_edit_task_texts()[0] == (
+            "Edit task (not started)"
+        )
+        # The old candidate writes nothing for the task that replaced it.
+        assert _apply_facts(session) == before
+        assert session.observe().project.timeline.clips == ()
+    finally:
+        _dispose_window(window, app)
+
+
+def test_a_tab_change_inside_the_commit_pump_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway, providers, _keys = make_assistant_gateway(tmp_path)
+    app, window, source = _open_workspace(
+        tmp_path, monkeypatch, gateway=gateway
+    )
+    driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
+    panel = driver.assistant_panel()
+    try:
+        _open_assistant(driver)
+        _open_edit_mode(driver)
+        driver.select_assistant_asset_scope("project")
+        _send_edit_request(driver, "Make a highlight reel.")
+        before = _apply_facts(session)
+        providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        fired = _in_commit_pump(
+            monkeypatch,
+            panel,
+            lambda: _new_named_project(
+                window, tmp_path / "tab-b.movix", "Tab B"
+            ),
+        )
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: bool(fired),
+            description="the tab change inside the commit pump",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, panel)
+        # A task of a tab that is no longer current writes into no Project
+        # at all, and its own tab keeps the untouched baseline.
+        assert panel.ai_session.edit_task.phase is AiEditTaskPhase.STALE
+        assert _apply_facts(session) == before
+        assert session.observe().project.timeline.clips == ()
+    finally:
+        _dispose_window(window, app)
+
+
 def test_a_project_change_makes_the_task_stale_without_rebasing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -494,12 +970,18 @@ def test_a_project_change_makes_the_task_stale_without_rebasing(
         _open_edit_mode(driver)
         driver.select_assistant_asset_scope("project")
         _send_edit_request(driver, "Make a three second cut.")
-        providers.use_script(FakeChatScript(deltas=(_plan_text(),)))
+        providers.use_script(
+            FakeChatScript(deltas=(_plan_text(),), start_delay_seconds=0.6)
+        )
         driver.click_assistant_edit_task("start")
-        _wait_candidate(driver)
-        assert driver.assistant_candidate_button_state("apply")[1] is True
-
-        # One committed Project edit moves the baseline.
+        driver.wait_for(
+            lambda: "Generating the cut plan"
+            in driver.assistant_edit_task_texts()[2],
+            description="the running generation",
+            timeout_ms=_WAIT_MS,
+        )
+        # One committed Project edit moves the frozen baseline while the
+        # request is still running.
         assert window._dispatch_track_add() is not None
         driver.wait_for(
             lambda: session.observe().editing.history.entry_count == 1,
@@ -507,21 +989,18 @@ def test_a_project_change_makes_the_task_stale_without_rebasing(
             timeout_ms=_WAIT_MS,
         )
         driver.wait_for(
-            lambda: driver.assistant_candidate_button_state("apply")[1]
-            is False,
-            description="the candidate to become inapplicable",
-            timeout_ms=_WAIT_MS,
-        )
-        driver.wait_for(
-            lambda: driver.assistant_edit_task_texts()[0] == "Edit task"
-            and "no longer matches"
+            lambda: "no longer matches"
             in driver.assistant_edit_task_texts()[2],
             description="the stale task phase",
             timeout_ms=_WAIT_MS,
         )
-        # Nothing is written and the task stays review-only.
+        # The late answer is never written and is not retried against the new
+        # baseline: the task only reports that it no longer matches.
         assert driver.assistant_edit_task_button_state("retry")[0] is False
-        assert session.observe().editing.history.entry_count == 1
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.editing.history.next_undo.name != "AI rough cut"
+        assert state.project.timeline.clips == ()
 
         # The recovery action is a new task frozen from the current Project,
         # not a rebase of the stale one.
@@ -529,15 +1008,16 @@ def test_a_project_change_makes_the_task_stale_without_rebasing(
         driver.click_assistant_edit_task("regenerate")
         driver.wait_for(
             lambda: driver.assistant_edit_task_texts()[0]
-            == "Edit task (not started)",
-            description="the new review after the stale task",
+            == "Edit task (not started)"
+            or "empty video track" in driver.assistant_edit_task_text(),
+            description="the new attempt after the stale task",
             timeout_ms=_WAIT_MS,
         )
         # The request text is preserved for the new attempt, and the fresh
         # resolution reports its own honest refusal (the Project now has a
         # Media track that is not the main one).
         assert driver.assistant_draft_text() == "Make a three second cut."
-        assert "empty video track" in driver.assistant_edit_task_text()
+        assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose_window(window, app)
 
@@ -567,7 +1047,9 @@ def test_an_edit_task_belongs_to_its_own_tab(
         assert driver.assistant_candidate_visible() is False
         assert driver.assistant_mode() == "chat"
         assert driver.assistant_send_text() == "Send"
-        assert driver.assistant_edit_task_texts()[0] == "Edit task (not started)"
+        assert driver.assistant_edit_task_texts()[0] == (
+            "Edit task (not started)"
+        )
     finally:
         _dispose_window(window, app)
 
@@ -648,6 +1130,49 @@ def test_the_edit_task_surface_is_reachable_at_the_small_window(
             button.mapTo(panel, button.rect().bottomRight())
         )
         assert panel.draft.isVisible() and panel.send_button.isVisible()
+
+        # The running step keeps its one withdrawal reachable in the narrow
+        # sidebar: a user can always stop before the Clips are written.
+        driver.click_assistant_edit_analysis()
+        driver.wait_for(
+            lambda: not driver.assistant_edit_analysis_checked(),
+            description="the metadata-only review",
+            timeout_ms=_WAIT_MS,
+        )
+        providers.use_script(
+            FakeChatScript(deltas=(_plan_text(),), start_delay_seconds=0.6)
+        )
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: driver.assistant_edit_task_button_state("cancel")
+            == (True, True),
+            description="the stop entry while running",
+            timeout_ms=_WAIT_MS,
+        )
+        driver.reveal_assistant_edit_task("cancel")
+        stop = driver.assistant_edit_task_button("cancel")
+        assert panel.rect().contains(
+            stop.mapTo(panel, stop.rect().bottomRight())
+        )
+
+        # The success state is reachable there too, with its own Undo advice.
+        driver.wait_for(
+            lambda: _session(window).observe().editing.history.entry_count
+            == 1,
+            description="the written batch",
+            timeout_ms=_WAIT_MS,
+        )
+        driver.reveal_assistant_edit_task("regenerate")
+        start_over = driver.assistant_edit_task_button("regenerate")
+        assert start_over.isVisible()
+        assert panel.rect().contains(
+            start_over.mapTo(panel, start_over.rect().bottomRight())
+        )
+        status = panel.edit_view.state
+        driver._scroll_to_widget(status, description="the applied status")
+        assert panel.rect().contains(
+            status.mapTo(panel, status.rect().topLeft())
+        )
     finally:
         _dispose_window(window, app)
         translation.close()
@@ -857,7 +1382,7 @@ def test_a_provider_that_cannot_start_ends_the_step_without_a_crash(
         # recovery entry: the task is not left spinning in "generating".
         assert "Step that failed: candidate generation" in state
         assert "The provider settings are incomplete." in state
-        assert "Generating a previewable candidate" not in state
+        assert "Generating the cut plan" not in state
         assert escaped == []
         assert driver.assistant_candidate_visible() is False
         assert driver.assistant_edit_task_button_state("retry") == (
@@ -904,7 +1429,7 @@ def test_closing_the_assistant_revokes_the_running_task(
         )
         driver.click_assistant_edit_task("start")
         driver.wait_for(
-            lambda: "Generating a previewable candidate"
+            lambda: "Generating the cut plan"
             in driver.assistant_edit_task_texts()[2],
             description="the running generation",
             timeout_ms=_WAIT_MS,
@@ -965,7 +1490,7 @@ def test_closing_the_floating_window_revokes_the_running_task(
         )
         driver.click_assistant_edit_task("start")
         driver.wait_for(
-            lambda: "Generating a previewable candidate"
+            lambda: "Generating the cut plan"
             in driver.assistant_edit_task_texts()[2],
             description="the running generation",
             timeout_ms=_WAIT_MS,
@@ -1019,13 +1544,13 @@ def test_moving_the_panel_between_presentations_keeps_the_task(
             description="the embedded assistant",
             timeout_ms=_WAIT_MS,
         )
-        _wait_candidate(driver)
-        assert "not applied" in driver.assistant_candidate_texts()[0]
+        _wait_applied(driver)
+        assert "applied" in driver.assistant_candidate_texts()[0]
     finally:
         _dispose_window(window, app)
 
 
-def test_hiding_the_tab_keeps_the_task(
+def test_a_late_result_never_writes_after_the_tab_was_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gateway, providers, _keys = make_assistant_gateway(tmp_path)
@@ -1033,6 +1558,7 @@ def test_hiding_the_tab_keeps_the_task(
         tmp_path, monkeypatch, gateway=gateway
     )
     driver = WorkspaceDriver(window, application=app)
+    session = _session(window)
     try:
         _open_assistant(driver)
         _open_edit_mode(driver)
@@ -1042,7 +1568,7 @@ def test_hiding_the_tab_keeps_the_task(
             FakeChatScript(deltas=(_plan_text(),), start_delay_seconds=0.3)
         )
         driver.click_assistant_edit_task("start")
-        # A tab that is only hidden is not a user close: the task keeps going.
+        # The user leaves this tab while the confirmed request is still running.
         _new_named_project(window, tmp_path / "tab-b.movix", "Tab B")
         _settle_layout(window)
         driver.wait_for(
@@ -1050,14 +1576,27 @@ def test_hiding_the_tab_keeps_the_task(
             description="the provider to answer while the tab is hidden",
             timeout_ms=_WAIT_MS,
         )
+        for _ in range(20):
+            driver.process_events()
+        # The late answer never becomes a Clip in either Project: the write of
+        # a task that is not the current tab is refused, not deferred.
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().project.timeline.clips == ()
+        assert session.observe().state.is_dirty is False
         driver.select_tab(0)
         driver.wait_for(
             lambda: driver.assistant_presented() == "window",
             description="the first tab's assistant again",
             timeout_ms=_WAIT_MS,
         )
-        _wait_candidate(driver)
-        assert "not applied" in driver.assistant_candidate_texts()[0]
+        driver.wait_for(
+            lambda: "no longer matches"
+            in driver.assistant_edit_task_texts()[2],
+            description="the settled task after the tab returned",
+            timeout_ms=_WAIT_MS,
+        )
+        assert session.observe().editing.history.entry_count == 0
+        assert driver.assistant_edit_task_button_state("retry")[0] is False
     finally:
         _dispose_window(window, app)
 

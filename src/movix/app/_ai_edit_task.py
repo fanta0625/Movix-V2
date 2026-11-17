@@ -17,6 +17,14 @@ first and reports each terminal result back with the task identity it started.
 A result that belongs to a replaced, cancelled or closed task changes nothing,
 so a late answer can never advance a newer task.
 
+One confirmation authorizes the whole loop the review disclosed, including the
+write: after the validated candidate is presented the panel applies it through
+the one editing transaction (``APPLYING``) instead of asking the user to press
+Apply again. This module still performs no write; it only owns which step may
+run next, so a candidate can never be committed without the confirmed task
+that produced it. A task whose target Sequence already carries content uses
+the incremental closed format; an empty one uses the sequential rough cut.
+
 Two authorizations are kept apart here exactly as the Product requires them:
 
 - choosing assets and entering Edit mode authorizes a text/metadata request
@@ -45,7 +53,12 @@ import threading
 from movix.core import Time
 
 from ._ai_asset_context import AiAssetContextScope
-from ._ai_candidate_plan import AiCandidateBinding, AiCandidateTarget
+from ._ai_candidate_plan import (
+    AiCandidateIdentity,
+    AiCandidateKind,
+    AiCandidateTarget,
+)
+from ._ai_incremental_candidate import AiIncrementalTarget
 from ._ai_provider import AiProviderConfig
 from ._ai_visual_analysis import AiVisualSamplingPlan, format_exact_seconds
 
@@ -78,7 +91,7 @@ class AiEditTaskPhase(str, Enum):
     REVIEW = "review"
     ANALYZING = "analyzing"
     GENERATING = "generating"
-    CANDIDATE = "candidate"
+    APPLYING = "applying"
     APPLIED = "applied"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -100,6 +113,7 @@ class AiEditTaskStep(str, Enum):
     NONE = "none"
     ANALYZE = "analyze"
     GENERATE = "generate"
+    APPLY = "apply"
 
 
 class AiEditTaskErrorCode(str, Enum):
@@ -227,10 +241,19 @@ class AiEditTask:
     value the request was frozen against, so the generation step never rereads
     the current selection. Changing the selection mid-task therefore cannot
     widen or narrow what the provider is asked about.
+
+    ``kind`` is the closed candidate format this task is authorized to produce
+    and, in the same confirmed step, to apply. It is decided locally from the
+    target Sequence: an empty Sequence gets the sequential rough cut, a
+    Sequence that already carries content gets the incremental edit. A task
+    never switches format after it was reviewed, so the review, the sent
+    request, the parsed candidate and the committed batch always describe the
+    same closed format.
     """
 
     task_id: str
-    target: AiCandidateTarget
+    kind: AiCandidateKind
+    target: AiCandidateTarget | AiIncrementalTarget
     scope: AiAssetContextScope
     selected_asset_ids: tuple[str, ...]
     request_text: str
@@ -242,8 +265,15 @@ class AiEditTask:
     def __post_init__(self) -> None:
         if not isinstance(self.task_id, str) or not self.task_id:
             raise TypeError("task_id must be a non-empty string")
-        if not isinstance(self.target, AiCandidateTarget):
-            raise TypeError("target must be an AiCandidateTarget")
+        if not isinstance(self.kind, AiCandidateKind):
+            raise TypeError("kind must be an AiCandidateKind")
+        expected = (
+            AiCandidateTarget
+            if self.kind is AiCandidateKind.ROUGH_CUT
+            else AiIncrementalTarget
+        )
+        if not isinstance(self.target, expected):
+            raise TypeError("target must match the frozen candidate kind")
         if not isinstance(self.scope, AiAssetContextScope):
             raise TypeError("scope must be an AiAssetContextScope")
         if self.scope is AiAssetContextScope.NONE:
@@ -261,12 +291,12 @@ class AiEditTask:
         if self.visual_plan is not None:
             if not isinstance(self.visual_plan, AiVisualSamplingPlan):
                 raise TypeError("visual_plan must be an AiVisualSamplingPlan")
-            if self.visual_plan.identity != self.binding.identity:
+            if self.visual_plan.identity != self.identity:
                 raise ValueError("the plan belongs to another tab or revision")
             if self.visual_plan.is_local:
                 raise ValueError("an edit task authorizes a whole-asset plan")
             if self.visual_plan.authorized_asset_ids != (
-                self.binding.authorized_asset_ids
+                self.authorized_asset_ids
             ):
                 raise ValueError(
                     "the plan must describe exactly the authorized assets"
@@ -280,12 +310,12 @@ class AiEditTask:
                 )
 
     @property
-    def binding(self) -> AiCandidateBinding:
-        return self.target.binding
+    def identity(self) -> AiCandidateIdentity:
+        return self.target.binding.identity
 
     @property
     def authorized_asset_ids(self) -> tuple[str, ...]:
-        return self.binding.authorized_asset_ids
+        return self.target.binding.authorized_asset_ids
 
     @property
     def analyze_frames(self) -> bool:
@@ -301,22 +331,22 @@ class AiEditTask:
 
 
 def plan_matches_authorization(
-    target: AiCandidateTarget,
+    target: AiCandidateTarget | AiIncrementalTarget,
     plan: AiVisualSamplingPlan | None,
 ) -> bool:
-    """Whether this analysis plan may be attached to this candidate target.
+    """Whether this analysis plan may be attached to this edit task target.
 
     A plan only samples Assets with exactly one confirmed, bound video Stream
     and a persisted media baseline; any other authorized Asset is listed in
-    ``excluded``. A candidate request must carry an analysis of *all* the
+    ``excluded``. A generation request must carry an analysis of *all* the
     Assets it authorizes, so a plan that covers fewer Assets cannot be attached
     and the review has to say that plainly instead of dropping it silently.
     """
 
     if plan is None:
         return False
-    if not isinstance(target, AiCandidateTarget):
-        raise TypeError("target must be an AiCandidateTarget")
+    if not isinstance(target, (AiCandidateTarget, AiIncrementalTarget)):
+        raise TypeError("target must be an edit-task target")
     if not isinstance(plan, AiVisualSamplingPlan):
         raise TypeError("plan must be an AiVisualSamplingPlan or None")
     return (
@@ -421,6 +451,7 @@ class AiEditTaskOwner:
             return self._phase in {
                 AiEditTaskPhase.ANALYZING,
                 AiEditTaskPhase.GENERATING,
+                AiEditTaskPhase.APPLYING,
             }
 
     @property
@@ -460,7 +491,8 @@ class AiEditTaskOwner:
     def begin(
         self,
         *,
-        target: AiCandidateTarget,
+        kind: AiCandidateKind,
+        target: AiCandidateTarget | AiIncrementalTarget,
         scope: AiAssetContextScope,
         selected_asset_ids: tuple[str, ...],
         request_text: str,
@@ -475,10 +507,14 @@ class AiEditTaskOwner:
         a metadata-only task. The two are never inferred from each other.
         ``service`` is the destination the same review showed; it is frozen here
         so a later settings change cannot redirect the confirmed data.
+        ``kind`` is the closed format the review named, so the request, the
+        candidate and the committed batch stay the same format.
         """
 
-        if not isinstance(target, AiCandidateTarget):
-            raise TypeError("target must be an AiCandidateTarget")
+        if not isinstance(kind, AiCandidateKind):
+            raise TypeError("kind must be an AiCandidateKind")
+        if not isinstance(target, (AiCandidateTarget, AiIncrementalTarget)):
+            raise TypeError("target must be an edit-task target")
         if not isinstance(requirements, AiEditTaskRequirements):
             raise TypeError("requirements must be an AiEditTaskRequirements")
         if not isinstance(service, AiEditServiceTarget):
@@ -491,6 +527,7 @@ class AiEditTaskOwner:
             self._counter += 1
             task = AiEditTask(
                 task_id=f"{_TASK_ID_PREFIX}-{self._counter}",
+                kind=kind,
                 target=target,
                 scope=scope,
                 selected_asset_ids=tuple(selected_asset_ids),
@@ -590,16 +627,22 @@ class AiEditTaskOwner:
             )
             return True
 
-    def generation_succeeded(self, task_id: str) -> bool:
-        """A validated candidate is presented: the task is now reviewable."""
+    def generation_succeeded(self, task_id: str) -> AiEditTaskStep:
+        """A validated candidate is presented: the confirmed loop applies it.
+
+        The confirmation the user gave already authorized writing the reviewed
+        candidate, so this returns ``APPLY`` instead of stopping at a review
+        that would need a second click. The commit itself stays with the one
+        editing transaction; this owner only names the step.
+        """
 
         with self._lock:
             self._require_task(task_id)
             if self._phase is not AiEditTaskPhase.GENERATING:
-                return False
-            self._phase = AiEditTaskPhase.CANDIDATE
+                return AiEditTaskStep.NONE
+            self._phase = AiEditTaskPhase.APPLYING
             self._failure = None
-            return True
+            return AiEditTaskStep.APPLY
 
     def generation_failed(
         self,
@@ -640,11 +683,11 @@ class AiEditTaskOwner:
             return AiEditTaskStep.GENERATE
 
     def applied(self, task_id: str) -> bool:
-        """The reviewed candidate was committed by the one editing transaction."""
+        """The presented candidate was committed by the one editing transaction."""
 
         with self._lock:
             self._require_task(task_id)
-            if self._phase is not AiEditTaskPhase.CANDIDATE:
+            if self._phase is not AiEditTaskPhase.APPLYING:
                 return False
             self._phase = AiEditTaskPhase.APPLIED
             self._failure = None
@@ -653,7 +696,7 @@ class AiEditTaskOwner:
     def apply_failed(self, task_id: str, code: str) -> bool:
         with self._lock:
             self._require_task(task_id)
-            if self._phase is not AiEditTaskPhase.CANDIDATE:
+            if self._phase is not AiEditTaskPhase.APPLYING:
                 return False
             self._phase = AiEditTaskPhase.FAILED
             self._failure = AiEditFailure(
@@ -733,6 +776,7 @@ class AiEditTaskOwner:
                 AiEditTaskPhase.REVIEW,
                 AiEditTaskPhase.ANALYZING,
                 AiEditTaskPhase.GENERATING,
+                AiEditTaskPhase.APPLYING,
                 AiEditTaskPhase.FAILED,
             }:
                 return False
@@ -766,14 +810,17 @@ class AiEditTaskOwner:
 
     # -- frozen-input checks ------------------------------------------------
 
-    def accepts_binding(self, target: AiCandidateTarget) -> bool:
+    def accepts_target(
+        self,
+        target: AiCandidateTarget | AiIncrementalTarget,
+    ) -> bool:
         """Whether a freshly read target is still exactly the frozen one."""
 
-        if not isinstance(target, AiCandidateTarget):
-            raise TypeError("target must be an AiCandidateTarget")
+        if not isinstance(target, (AiCandidateTarget, AiIncrementalTarget)):
+            raise TypeError("target must be an edit-task target")
         with self._lock:
             task = self._task
-            return task is not None and target.binding == task.binding
+            return task is not None and target.binding == task.target.binding
 
     def accepts_task(self, task_id: str) -> bool:
         with self._lock:
@@ -786,6 +833,7 @@ class AiEditTaskOwner:
         return self._phase in {
             AiEditTaskPhase.ANALYZING,
             AiEditTaskPhase.GENERATING,
+            AiEditTaskPhase.APPLYING,
         }
 
     def _require_task(self, task_id: str) -> AiEditTask:

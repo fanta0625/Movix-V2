@@ -7,12 +7,15 @@ and never writes the Project; the panel freezes the values and drives every
 step.
 
 The surface exists because one Send in Edit mode authorizes more than a chat
-message: the request text, the authorized assets and - only when the user keeps
+message: the request text, the authorized assets, - only when the user keeps
 that choice checked - the low-resolution representative frames of the confirmed
-analysis review. The review therefore lists the target Sequence, the authorized
+analysis review, and the write of the resulting Clips into the Project. The
+review therefore lists the target Sequence, the target track, the authorized
 assets, the confirmed duration and audio requirements, the exact request text,
 and either the full frame-analysis disclosure or an explicit statement that
-this task has no visual evidence to work from.
+this task has no visual evidence to work from. The same review states that
+confirming writes the Clips, that a failure writes nothing and that one Undo
+removes the whole batch.
 """
 
 from __future__ import annotations
@@ -63,9 +66,9 @@ _PHASE_TEXT: dict[AiEditTaskPhase, str] = {
     AiEditTaskPhase.ANALYZING: (
         "Analyzing the authorized representative frames…"
     ),
-    AiEditTaskPhase.GENERATING: "Generating a previewable candidate…",
-    AiEditTaskPhase.CANDIDATE: "Candidate ready for review",
-    AiEditTaskPhase.APPLIED: "Applied to the timeline in one undoable step",
+    AiEditTaskPhase.GENERATING: "Generating the cut plan…",
+    AiEditTaskPhase.APPLYING: "Writing the Clips into the Timeline…",
+    AiEditTaskPhase.APPLIED: "Written to the timeline in one undoable step",
     AiEditTaskPhase.FAILED: "The task did not complete",
     AiEditTaskPhase.CANCELLED: "The task was cancelled",
     AiEditTaskPhase.STALE: "This task no longer matches the current Project",
@@ -170,8 +173,14 @@ class _AssistantEditTaskView(QWidget):
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(6)
-        self.start_button = QPushButton(self.tr("Start"), self)
+        self.start_button = QPushButton(self.tr("Generate and apply"), self)
         self.start_button.setObjectName("movix-assistant-task-start")
+        self.start_button.setToolTip(
+            self.tr(
+                "Generate the cut and write the resulting Clips into this "
+                "Project in one undoable step."
+            )
+        )
         self.start_button.clicked.connect(self.start_requested.emit)
         self.cancel_button = QPushButton(self.tr("Cancel"), self)
         self.cancel_button.setObjectName("movix-assistant-task-cancel")
@@ -271,22 +280,36 @@ class _AssistantEditTaskView(QWidget):
                     note,
                     edit_task_phase_text(AiEditTaskPhase.REVIEW),
                     self.tr(
-                        "Nothing has been sent yet. Starting the task sends "
-                        "the request text above and, if frames stay enabled, "
-                        "the listed stills. Apply stays a separate action."
+                        "Nothing has been sent yet and the Project is "
+                        "unchanged. One confirmation authorizes generating "
+                        "the cut, writing the resulting Clips into this "
+                        "Project and - if frames stay enabled - uploading "
+                        "the listed stills."
                     )
                     if analysis_available
                     else self.tr(
-                        "Nothing has been sent yet. Starting the task sends "
-                        "the request text above and no pictures; the result "
-                        "will have no visual evidence."
+                        "Nothing has been sent yet and the Project is "
+                        "unchanged. One confirmation authorizes generating "
+                        "the cut from metadata only (no picture is uploaded) "
+                        "and writing the resulting Clips into this Project."
+                    ),
+                    self.tr(
+                        "If any step fails, nothing is written: the Project, "
+                        "its history and its revision stay exactly as they "
+                        "are."
+                    ),
+                    self.tr(
+                        "When it succeeds, the Clips appear on the Timeline "
+                        "and one Undo removes the whole batch."
                     ),
                 )
                 if part
             )
         )
+        self.start_button.setText(self.tr("Generate and apply"))
         self.start_button.setVisible(True)
         self.start_button.setEnabled(can_start)
+        self.cancel_button.setText(self.tr("Cancel"))
         self.cancel_button.setVisible(True)
         self.cancel_button.setEnabled(True)
         self.retry_button.setVisible(False)
@@ -313,7 +336,11 @@ class _AssistantEditTaskView(QWidget):
             )
         )
         self.start_button.setVisible(False)
-        self.cancel_button.setVisible(False)
+        # The one withdrawal stays reachable while a step runs: a user must be
+        # able to stop before the Clips are written.
+        self.cancel_button.setText(self.tr("Stop"))
+        self.cancel_button.setVisible(True)
+        self.cancel_button.setEnabled(True)
         self.retry_button.setVisible(False)
         self.regenerate_button.setVisible(False)
         self.suggest_button.setVisible(False)
@@ -379,8 +406,9 @@ class _AssistantEditTaskView(QWidget):
         note: str = "",
         can_regenerate: bool = False,
         can_suggest: bool = False,
+        applied_summary: str = "",
     ) -> None:
-        """A settled phase: candidate ready, applied, cancelled or stale."""
+        """A settled phase: applied, cancelled, stale or a changed target."""
 
         self.setVisible(True)
         self.title.setText(
@@ -392,18 +420,13 @@ class _AssistantEditTaskView(QWidget):
         self.controls.setVisible(True)
         self._set_controls_enabled(False)
         lines = [part for part in (note, edit_task_phase_text(phase)) if part]
-        if phase is AiEditTaskPhase.CANDIDATE:
+        if phase is AiEditTaskPhase.APPLIED:
+            if applied_summary:
+                lines.append(applied_summary)
             lines.append(
                 self.tr(
-                    "Preview and Apply belong to the candidate below; nothing "
-                    "is written until you apply it."
-                )
-            )
-        elif phase is AiEditTaskPhase.APPLIED:
-            lines.append(
-                self.tr(
-                    "One transaction, one Undo. This task keeps no second "
-                    "copy of the timeline."
+                    "Written to the Timeline. One Undo removes the whole "
+                    "batch; this task keeps no second copy of the timeline."
                 )
             )
         elif phase is AiEditTaskPhase.STALE:
@@ -436,7 +459,6 @@ class _AssistantEditTaskView(QWidget):
         self.regenerate_button.setVisible(
             phase
             in {
-                AiEditTaskPhase.CANDIDATE,
                 AiEditTaskPhase.APPLIED,
                 AiEditTaskPhase.CANCELLED,
                 AiEditTaskPhase.STALE,

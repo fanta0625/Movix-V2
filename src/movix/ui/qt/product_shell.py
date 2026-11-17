@@ -321,6 +321,12 @@ from movix.ui._keyframe_editor import ANIMATABLE_PARAMETERS
 
 _RETRY_OVERWRITE_DECLINED = object()
 
+#: The automatic Apply of an Assistant edit task lost its authorization
+#: before its one editing transaction. Nothing was written and nothing has to be
+#: reported: the panel already shows the phase the user chose, and the candidate
+#: itself stays available for an explicit Apply.
+_AI_APPLY_WITHDRAWN = object()
+
 #: Bounded coalescing window for the session-only monitor draft echo. A change
 #: opens the window; later changes only replace the pending value, and the newest
 #: value is consumed no later than one window after it opened.
@@ -10498,6 +10504,8 @@ class WorkspaceWindow(QMainWindow):
             )
             return
         result = self._dispatch_ai_candidate_apply(runtime, request, plan)
+        if result is _AI_APPLY_WITHDRAWN:
+            return
         if result is not None and result.status is CommandResultStatus.EXECUTED:
             runtime.workspace_layout.mark_assistant_candidate_applied(
                 plan.candidate_id
@@ -10512,12 +10520,15 @@ class WorkspaceWindow(QMainWindow):
         runtime: _TabRuntime,
         request: object,
         plan: AiCandidatePlan | AiIncrementalPlan,
-    ) -> WorkspaceCommandResult | None:
+    ) -> WorkspaceCommandResult | None | object:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
         input_method = QApplication.inputMethod()
         if input_method is not None:
             input_method.commit()
+        # The last re-entrancy window of this Apply: everything the user does
+        # here (Stop, a close, another tab, a new destination, an edit) is
+        # delivered before the checks below read the current state.
         QApplication.processEvents()
         self._publish_qt_interaction()
         state = self._workspace.observe()
@@ -10536,6 +10547,16 @@ class WorkspaceWindow(QMainWindow):
             return None
         target = self._target_for_tab(tab)
         snapshot = self._command_router.snapshot()
+        # The final commit boundary of this write. No event processing may
+        # follow the proof below and precede the one editing transaction, so an
+        # automatic Apply whose task was cancelled, closed, replaced,
+        # retargeted or made stale inside the window above is refused here with
+        # zero side effects. A manual Apply that no task drives is proven by
+        # that click.
+        if not runtime.workspace_layout.authorize_assistant_candidate_apply(
+            plan
+        ):
+            return _AI_APPLY_WITHDRAWN
         result = self._command_router.dispatch(
             WorkspaceCommandInvocation(
                 f"ai-candidate-{uuid4().hex}",

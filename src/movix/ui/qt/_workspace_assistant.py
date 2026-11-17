@@ -5,9 +5,12 @@ suggestions, one read scope over the tab's already-imported Assets, one AI
 conversation and one Edit-mode task per tab. Suggestions only fill that draft.
 The visible Chat/Edit mode decides what Send does: in Chat it sends a read-only
 message, in Edit it opens one reviewed task instead of sending anything, and
-that review is the only place an edit request becomes a provider request. A chat
-message is therefore still never treated as an editing command, and the text of
-a message never switches the routing. The read scope attaches only metadata of
+that review is the only place an edit request becomes a provider request and a
+Timeline write. One confirmation therefore covers the generation *and* the
+write: the panel applies the validated candidate through the one editing
+transaction instead of asking for a second click. A chat message is still never
+treated as an editing command, and the text of a message never switches the
+routing. The read scope attaches only metadata of
 Assets the user authorized for that one request: it never uploads media, never
 infers an authorization from Timeline clips or the playhead, and never writes to
 the Project.
@@ -37,6 +40,7 @@ from PySide6.QtCore import (
     QRect,
     QSize,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -283,11 +287,21 @@ class _WorkspaceAssistantPanel(QWidget):
         self._task_detail = ""
         self._task_refusal: AiCandidateError | None = None
         self._task_updating = False
+        # The task whose validated candidate is waiting for its one automatic
+        # Apply in the next event-loop turn. Cancel, close, Stop or a stale
+        # baseline drop it, so a late candidate can never commit.
+        self._task_apply_pending: str | None = None
         # One Apply of this task's candidate is reserved: the commit itself
         # moves the Project revision, so the freshness re-check of that same
         # commit must not turn the task stale before it reports "applied". A
         # real later change is re-checked after the apply settles.
         self._task_applying = False
+        # The task identity an automatic Apply is currently emitting for. The
+        # Apply channel of this panel is a direct connection, so this value is
+        # present exactly while that one call runs: the commit boundary can
+        # tell an automatic write apart from a user's own Apply and prove that
+        # the same task still holds the right to write.
+        self._automatic_apply_task_id: str | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -365,7 +379,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self.mode_select.setToolTip(
             self.tr(
                 "Chat only talks about the cut. Edit starts one reviewed task "
-                "that can generate a previewable candidate."
+                "that generates the cut and writes it into the Timeline."
             )
         )
         self.mode_select.addItem(self.tr("Chat"), AiAssistantMode.CHAT.value)
@@ -849,6 +863,7 @@ class _WorkspaceAssistantPanel(QWidget):
             AiEditTaskPhase.REVIEW,
             AiEditTaskPhase.ANALYZING,
             AiEditTaskPhase.GENERATING,
+            AiEditTaskPhase.APPLYING,
         }:
             return
         if self.ai_session.can_cancel:
@@ -861,6 +876,7 @@ class _WorkspaceAssistantPanel(QWidget):
         if self._ai_shutdown:
             return
         self._ai_shutdown = True
+        self._task_apply_pending = None
         self._analysis_scene_probing = False
         self._analysis_sampling = False
         self._analysis_sampling_is_local = False
@@ -1579,10 +1595,56 @@ class _WorkspaceAssistantPanel(QWidget):
         except (AiEditTaskError, TypeError):
             return None
 
+    def _resolve_edit_task_target(
+        self,
+        snapshot: AiCandidateSnapshot,
+    ) -> tuple[
+        AiCandidateKind,
+        AiCandidateTarget | AiIncrementalTarget | None,
+        AiCandidateError | None,
+    ]:
+        """Decide the closed candidate format of one Edit-mode task.
+
+        The two existing local authorities stay the only ones that decide what
+        a request may contain: an empty target Sequence resolves the sequential
+        rough cut, and a Sequence that already carries content resolves the
+        incremental edit. The routing is therefore the existing typed refusal
+        of the rough cut (``TARGET_SEQUENCE_NOT_EMPTY``) rather than a second
+        rule that could disagree with it. Nothing is cleared, overwritten or
+        re-ordered: a request that neither format can serve is refused with its
+        own reason.
+        """
+
+        try:
+            return (
+                AiCandidateKind.ROUGH_CUT,
+                resolve_candidate_target(
+                    snapshot,
+                    scope=self._candidate_scope(),
+                    selected_asset_ids=self._candidate_selection(),
+                ),
+                None,
+            )
+        except AiCandidateError as error:
+            if error.code is not AiCandidateErrorCode.TARGET_SEQUENCE_NOT_EMPTY:
+                return AiCandidateKind.ROUGH_CUT, None, error
+        try:
+            return (
+                AiCandidateKind.TIMELINE_EDIT,
+                resolve_incremental_target(
+                    snapshot,
+                    scope=self._candidate_scope(),
+                    selected_asset_ids=self._candidate_selection(),
+                ),
+                None,
+            )
+        except AiCandidateError as error:
+            return AiCandidateKind.TIMELINE_EDIT, None, error
+
     def _task_visual_plan(
         self,
         snapshot: AiCandidateSnapshot,
-        target: AiCandidateTarget,
+        target: AiCandidateTarget | AiIncrementalTarget,
         service: AiEditServiceTarget,
     ) -> tuple[AiVisualSamplingPlan | None, str]:
         """Freeze the frame analysis of exactly these authorized assets.
@@ -1712,6 +1774,25 @@ class _WorkspaceAssistantPanel(QWidget):
         ]
         return ", ".join(names)
 
+    def _task_track_text(self, task: AiEditTask) -> str:
+        """Which track the written Clips land on, read from the frozen value."""
+
+        project = task.target.project
+        if task.kind is AiCandidateKind.TIMELINE_EDIT:
+            names = [
+                self.tr("existing track {name}").format(name=track.name)
+                for track in project.timeline.tracks
+                if track.id in task.target.binding.authorized_track_ids
+            ]
+            return ", ".join(names) or self.tr("no editable Media track")
+        track_id = project.sequence.main_media_track_id
+        if track_id is None:
+            return self.tr("a new Media track")
+        try:
+            return project.timeline.get_track(track_id).name
+        except Exception:  # noqa: BLE001 - a missing track is not fatal
+            return self.tr("a new Media track")
+
     def _task_summary(
         self,
         task: AiEditTask,
@@ -1721,13 +1802,6 @@ class _WorkspaceAssistantPanel(QWidget):
         """The reviewed facts of one task; no time conversion happens in Qt."""
 
         project = task.target.project
-        track_name = ""
-        track_id = project.sequence.main_media_track_id
-        if track_id is not None:
-            try:
-                track_name = project.timeline.get_track(track_id).name
-            except Exception:  # noqa: BLE001 - a missing track is not fatal
-                track_name = ""
         duration = task.requirements.target_seconds
         if duration is None:
             length_text = self.tr(
@@ -1771,7 +1845,7 @@ class _WorkspaceAssistantPanel(QWidget):
                 name=project.sequence.name
             ),
             self.tr("Target track: {track}").format(
-                track=track_name or self.tr("a new Media track")
+                track=self._task_track_text(task)
             ),
             self.tr("Authorized assets ({count}): {names}").format(
                 count=len(task.authorized_asset_ids),
@@ -1780,6 +1854,20 @@ class _WorkspaceAssistantPanel(QWidget):
             self.tr("Target length: {value}").format(value=length_text),
             self.tr("Audio: {value}").format(value=audio_text),
             self.tr("Generation basis: {value}").format(value=basis_text),
+            self.tr("Candidate format: {value}").format(
+                value=(
+                    self.tr(
+                        "sequential rough cut - new Clips on one Media track "
+                        "starting at 0 s"
+                    )
+                    if task.kind is AiCandidateKind.ROUGH_CUT
+                    else self.tr(
+                        "incremental timeline edit - structural changes to the "
+                        "existing Clips only, nothing is cleared, overwritten "
+                        "or re-ordered wholesale"
+                    )
+                )
+            ),
             self.tr(
                 "Text request to {provider} at {endpoint}, model {model}."
             ).format(
@@ -1801,6 +1889,14 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         lines.extend(
             [
+                "",
+                self.tr(
+                    "Confirming this task authorizes generating and writing "
+                    "the resulting Clips into this Project in one editing "
+                    "transaction. If any step fails, the Project, its history "
+                    "and its revision are left unchanged. One Undo removes the "
+                    "whole written batch."
+                ),
                 "",
                 self.tr("Request text sent to the provider:"),
                 task.message,
@@ -1848,17 +1944,15 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         try:
             snapshot = source()
-            target = resolve_candidate_target(
-                snapshot,
-                scope=self._candidate_scope(),
-                selected_asset_ids=self._candidate_selection(),
-            )
-        except AiCandidateError as error:
-            self._show_task_refusal(error)
-            return
+            kind, target, refusal = self._resolve_edit_task_target(snapshot)
         except Exception:  # noqa: BLE001 - never crash the panel
             self._show_task_refusal(
                 AiCandidateError(AiCandidateErrorCode.STALE)
+            )
+            return
+        if target is None:
+            self._show_task_refusal(
+                refusal or AiCandidateError(AiCandidateErrorCode.STALE)
             )
             return
         service = self._task_service_target()
@@ -1882,6 +1976,7 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         try:
             task = owner.begin(
+                kind=kind,
                 target=target,
                 scope=self._candidate_scope(),
                 selected_asset_ids=self._candidate_selection(),
@@ -1901,6 +1996,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self._task_detail = ""
         self._task_owns_analysis = False
         self._task_generation = False
+        self._task_apply_pending = None
         self._task_reuses_analysis = (
             self._reusable_task_analysis(task) is not None
         )
@@ -1991,21 +2087,36 @@ class _WorkspaceAssistantPanel(QWidget):
             )
             return
         try:
-            context = build_candidate_request_context(
-                target=task.target,
-                scope=task.scope,
-                selected_asset_ids=task.selected_asset_ids,
-                analysis=analysis,
-            )
+            context: AiCandidateContext | AiIncrementalContext
+            if task.kind is AiCandidateKind.TIMELINE_EDIT:
+                context = build_incremental_request_context(
+                    target=task.target,
+                    scope=task.scope,
+                    selected_asset_ids=task.selected_asset_ids,
+                    analysis=analysis,
+                )
+            else:
+                context = build_candidate_request_context(
+                    target=task.target,
+                    scope=task.scope,
+                    selected_asset_ids=task.selected_asset_ids,
+                    analysis=analysis,
+                )
         except AiCandidateError as error:
             self._fail_task_generation(task, error.code)
             return
         except Exception:  # noqa: BLE001 - typed refusals only
             self._fail_task_generation(task, AiCandidateErrorCode.STALE)
             return
-        self._candidate_context = context
-        self._incremental_context = None
-        self._candidate_kind = AiCandidateKind.ROUGH_CUT
+        # The frozen format of this task is the one the answer is parsed as, so
+        # a task can never present a candidate of another closed format.
+        if task.kind is AiCandidateKind.TIMELINE_EDIT:
+            self._incremental_context = context  # type: ignore[assignment]
+            self._candidate_context = None
+        else:
+            self._candidate_context = context  # type: ignore[assignment]
+            self._incremental_context = None
+        self._candidate_kind = task.kind
         self._candidate_request_text = task.message
         self._candidate_failure = None
         self._candidate_retryable = False
@@ -2035,8 +2146,27 @@ class _WorkspaceAssistantPanel(QWidget):
     def _edit_task_or_none(self) -> AiEditTask | None:
         return self.ai_session.edit_task.task
 
+    def _task_baseline_moved(self) -> bool:
+        """Whether this tab's Project, revision or target moved under a task."""
+
+        task = self._edit_task_or_none()
+        source = self._candidate_source
+        if task is None or source is None:
+            return True
+        try:
+            snapshot = source()
+        except Exception:  # noqa: BLE001 - an unreadable baseline is stale
+            return True
+        return snapshot.identity != task.identity
+
     def _finish_task_generation(self) -> None:
-        """Settle the generation step from the candidate that was presented."""
+        """Settle the generation step and start the confirmed Apply.
+
+        The confirmation the user already gave covers the write, so a validated
+        candidate continues into the one editing transaction instead of resting
+        on a review that would need a second click. A candidate the local check
+        blocked never gets there: the task goes stale and nothing is written.
+        """
 
         owner = self.ai_session.edit_task
         task = owner.task
@@ -2045,10 +2175,152 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         if self.ai_session.candidate_status.blocked is not None:
             owner.mark_stale(task.task_id)
-        else:
-            owner.generation_succeeded(task.task_id)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        try:
+            step = owner.generation_succeeded(task.task_id)
+        except AiEditTaskError:  # pragma: no cover - task already settled
+            self._render_edit_task()
+            self._sync_conversation()
+            return
         self._render_edit_task()
         self._sync_conversation()
+        if step is AiEditTaskStep.APPLY:
+            self._schedule_task_apply(task)
+
+    def _schedule_task_apply(self, task: AiEditTask) -> None:
+        """Queue the one Apply after the current event has been delivered.
+
+        Committing inside the stream-finished handler would run the editing
+        transaction (and its own event pumping) re-entrantly. The next turn is
+        not a new authorization: :meth:`_apply_task_candidate` re-checks the
+        same task, its phase and the candidate's current applicability.
+        """
+
+        self._task_apply_pending = task.task_id
+        QTimer.singleShot(0, self._apply_task_candidate)
+
+    def _apply_task_candidate(self) -> None:
+        """Commit the validated candidate of the confirmed task, once."""
+
+        task_id = self._task_apply_pending
+        self._task_apply_pending = None
+        if task_id is None or self._ai_shutdown:
+            return
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if (
+            task is None
+            or task.task_id != task_id
+            or owner.phase is not AiEditTaskPhase.APPLYING
+        ):
+            # A cancelled, closed, replaced or stale task keeps its right to
+            # withdraw: a queued Apply of it never writes anything.
+            return
+        if not self._ensure_task_service(task):
+            return
+        status = self.ai_session.candidate_status
+        plan = status.plan
+        if plan is None or not status.can_apply:
+            owner.apply_failed(
+                task.task_id,
+                (
+                    status.blocked
+                    or AiCandidateErrorCode.STALE
+                ).value,
+            )
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        # The one Apply channel of this tab: the composition root re-checks the
+        # candidate against the current Project and commits the same operation
+        # batch through the single editing transaction. The emitting call is the
+        # only window in which this Apply is the automatic one, so the task
+        # identity is recorded for exactly that window.
+        self._automatic_apply_task_id = task.task_id
+        try:
+            self.candidate_apply_requested.emit(plan)
+        finally:
+            self._automatic_apply_task_id = None
+
+    def authorize_task_apply(self, plan: object) -> bool:
+        """Prove, at the commit boundary, that this Apply still owns its task.
+
+        :meth:`_apply_task_candidate` checks the same facts before it emits,
+        but the composition root still commits the input method and delivers
+        pending events before it dispatches. A Stop, a close, a replaced task,
+        a changed destination or a refreshed candidate lands in that window, so
+        the automatic write re-proves here - after the last event-processing
+        window and before the one editing transaction - that the confirmed task
+        still holds its apply right for exactly this candidate.
+
+        A refusal writes nothing and settles what the panel can honestly show:
+        a withdrawn task keeps its withdrawal, and an inapplicable candidate
+        keeps its typed reason. A manual Apply that no task is driving never
+        reaches this proof, so the explicit Apply of an existing candidate stays
+        available.
+        """
+
+        task_id = self._automatic_apply_task_id
+        if task_id is None:
+            return True
+        if self._task_apply_authorized(task_id, plan):
+            return True
+        self._task_applying = False
+        return False
+
+    def _task_apply_authorized(self, task_id: str, plan: object) -> bool:
+        """Whether the task named by one automatic Apply may still write."""
+
+        if self._ai_shutdown:
+            return False
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or task.task_id != task_id:
+            # A replaced or cleared task owns nothing: its right to withdraw
+            # wins and there is nothing left to report.
+            return False
+        if owner.phase is not AiEditTaskPhase.APPLYING:
+            # Cancelled, closed, stale, retargeted or already settled: the
+            # panel already shows the phase the user chose.
+            return False
+        status = self.ai_session.candidate_status
+        if (
+            status.plan is None
+            or status.plan.candidate_id
+            != getattr(plan, "candidate_id", None)
+            or not status.can_apply
+        ):
+            if status.blocked is not None:
+                self.mark_candidate_apply_failed(status.blocked)
+            return False
+        if getattr(plan, "binding", None) != task.target.binding:
+            owner.mark_stale(task.task_id)
+            self._render_edit_task()
+            self._render_candidate()
+            return False
+        if not self._task_target_current(task):
+            return False
+        if not self._ensure_task_service(task):
+            self._render_edit_task()
+            return False
+        return True
+
+    def _task_target_current(self, task: AiEditTask) -> bool:
+        """Whether a fresh read still describes what the task froze."""
+
+        source = self._candidate_source
+        try:
+            snapshot = None if source is None else source()
+        except Exception:  # noqa: BLE001 - an unreadable target is stale
+            snapshot = None
+        if getattr(snapshot, "identity", None) == task.identity:
+            return True
+        self.ai_session.edit_task.mark_stale(task.task_id)
+        self._render_edit_task()
+        self._render_candidate()
+        return False
 
     def _fail_task_generation(
         self,
@@ -2124,7 +2396,7 @@ class _WorkspaceAssistantPanel(QWidget):
                 current = None if source is None else source()
             except Exception:  # noqa: BLE001 - stale is the honest answer
                 current = None
-            if current is None or current.identity != task.binding.identity:
+            if current is None or current.identity != task.identity:
                 owner.mark_stale(task.task_id)
                 self._render_edit_task()
                 return
@@ -2192,6 +2464,7 @@ class _WorkspaceAssistantPanel(QWidget):
         if self._task_generation:
             self._candidate_request_id = None
         self._task_generation = False
+        self._task_apply_pending = None
         owner.cancel(task.task_id)
         self._render_edit_task()
         self._render_analysis()
@@ -2205,6 +2478,7 @@ class _WorkspaceAssistantPanel(QWidget):
         owned_analysis = self._task_owns_analysis
         owner.clear()
         self._task_applying = False
+        self._task_apply_pending = None
         self._task_plan = None
         self._task_plan_error = ""
         self._task_reuses_analysis = False
@@ -2248,6 +2522,97 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         except ValueError:  # pragma: no cover - closed rest
             return failure.code
+
+    def _task_applied_summary(self) -> str:
+        """What the one transaction really wrote, in the review's own terms.
+
+        Every number comes from the presented plan and the applied Project: no
+        second preview engine, no re-parsing of the answer and no guess about
+        what the Timeline now contains.
+        """
+
+        status = self.ai_session.candidate_status
+        plan = status.plan if status.applied else None
+        if plan is None:  # pragma: no cover - applied implies a plan
+            return ""
+        lines: list[str] = []
+        if isinstance(plan, AiCandidatePlan):
+            review = review_candidate(plan)
+            lines.append(
+                self.tr("Generated Clips: {count}").format(
+                    count=len(plan.clips)
+                )
+            )
+            lines.append(
+                self.tr("Target track: {track}").format(
+                    track=plan.target_track_name
+                )
+            )
+            lines.append(
+                self.tr("Total duration: {duration} s").format(
+                    duration=review.total_seconds
+                )
+            )
+            if review.audio_policy is AiCandidateAudioPolicy.ORIGINAL:
+                lines.append(
+                    self.tr("Audio: each clip keeps its own audio streams.")
+                )
+            elif review.audio_policy is AiCandidateAudioPolicy.SILENT:
+                lines.append(self.tr("Audio: no audio was added."))
+            else:
+                lines.append(
+                    self.tr(
+                        "Audio: mixed - some clips keep their own audio, some "
+                        "are silent."
+                    )
+                )
+        else:
+            review = review_incremental_candidate(plan)
+            changed = {
+                change.clip_id
+                for operation in review.operations
+                for change in operation.changes
+            }
+            lines.append(
+                self.tr("Changed Clips: {count}").format(count=len(changed))
+            )
+            lines.append(
+                self.tr("Target track: {track}").format(
+                    track=", ".join(review.track_names) or "-"
+                )
+            )
+            duration = self._applied_timeline_duration()
+            if duration:
+                lines.append(
+                    self.tr("Total duration: {duration} s").format(
+                        duration=duration
+                    )
+                )
+            lines.append(
+                self.tr(
+                    "Audio: unchanged - the existing Clips keep their own "
+                    "audio."
+                )
+            )
+        lines.append(
+            self.tr(
+                "Written to the Timeline in one transaction. One Undo removes "
+                "the whole batch and one Redo restores it."
+            )
+        )
+        return "\n".join(lines)
+
+    def _applied_timeline_duration(self) -> str:
+        """The committed Timeline duration of this tab, as exact seconds."""
+
+        source = self._candidate_source
+        if source is None:
+            return ""
+        try:
+            project = source().project
+            return format_exact_seconds(project.timeline.duration)
+        except Exception:  # noqa: BLE001 - display only, never fatal
+            return ""
 
     def _render_edit_task(self) -> None:
         """Project the real phase; never a percentage the model did not give."""
@@ -2296,6 +2661,7 @@ class _WorkspaceAssistantPanel(QWidget):
         if phase in {
             AiEditTaskPhase.ANALYZING,
             AiEditTaskPhase.GENERATING,
+            AiEditTaskPhase.APPLYING,
         }:
             self.edit_view.show_progress(phase, summary=summary)
             return
@@ -2316,6 +2682,11 @@ class _WorkspaceAssistantPanel(QWidget):
             note="",
             can_regenerate=can_send,
             can_suggest=False,
+            applied_summary=(
+                self._task_applied_summary()
+                if phase is AiEditTaskPhase.APPLIED
+                else ""
+            ),
         )
 
     # -- analysis ------------------------------------------------------------
@@ -2447,8 +2818,9 @@ class _WorkspaceAssistantPanel(QWidget):
                 AiCandidateErrorCode.STALE,
                 AiCandidateErrorCode.AUTHORIZATION_MISMATCH,
             }
-            and self.ai_session.edit_task.phase is AiEditTaskPhase.CANDIDATE
+            and self.ai_session.edit_task.phase is AiEditTaskPhase.APPLYING
         ):
+            self._task_apply_pending = None
             self.ai_session.edit_task.mark_stale()
             self._render_edit_task()
         self._render_candidate()
@@ -2465,20 +2837,22 @@ class _WorkspaceAssistantPanel(QWidget):
     def mark_candidate_applied(self, candidate_id: str) -> None:
         self._candidate_previewing = False
         self._task_applying = False
+        self._task_apply_pending = None
         self.ai_session.mark_candidate_applied(candidate_id)
         plan = self.ai_session.candidate_status.plan
         task = self.ai_session.edit_task.task
         if task is not None and plan is not None:
-            if plan.binding == task.binding:
-                self.ai_session.edit_task.applied(task.task_id)
+            if plan.binding == task.target.binding:
                 self._task_generation = False
-                self._render_edit_task()
+                if self.ai_session.edit_task.applied(task.task_id):
+                    self._render_edit_task()
         self._render_candidate()
 
     def mark_candidate_apply_failed(self, code: object) -> None:
         if not isinstance(code, AiCandidateErrorCode):
             raise TypeError("code must be an AiCandidateErrorCode")
         self._task_applying = False
+        self._task_apply_pending = None
         self.ai_session.mark_candidate_apply_failed(code)
         task = self.ai_session.edit_task.task
         if task is not None:
@@ -2520,8 +2894,9 @@ class _WorkspaceAssistantPanel(QWidget):
             status.blocked is not None
             and not self._task_applying
             and self.ai_session.edit_task.phase
-            is AiEditTaskPhase.CANDIDATE
+            is AiEditTaskPhase.APPLYING
         ):
+            self._task_apply_pending = None
             self.ai_session.edit_task.mark_stale()
             self._render_edit_task()
         self._render_candidate()
@@ -2539,7 +2914,7 @@ class _WorkspaceAssistantPanel(QWidget):
         except Exception:  # noqa: BLE001 - stale is the honest answer
             snapshot = None
         identity = getattr(snapshot, "identity", None)
-        if identity != task.binding.identity:
+        if identity != task.identity:
             owner.mark_stale(task.task_id)
             self._render_edit_task()
 
@@ -2784,6 +3159,17 @@ class _WorkspaceAssistantPanel(QWidget):
         """
 
         text = getattr(message, "text", "")
+        if self._task_generation and self._task_baseline_moved():
+            # A baseline that moved while the request ran ends the confirmed
+            # task as stale. The answer is not parsed or written against the
+            # new Project, and it is not retried onto it either.
+            self._task_generation = False
+            task = self._edit_task_or_none()
+            if task is not None:
+                self.ai_session.edit_task.mark_stale(task.task_id)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
         kind = self._candidate_kind
         try:
             project = self._candidate_project_for_parse()
@@ -3012,7 +3398,12 @@ class _WorkspaceAssistantPanel(QWidget):
         self.candidate_retry_button.setVisible(False)
         self.candidate_regenerate_button.setVisible(True)
         self.candidate_regenerate_button.setEnabled(self.ai_session.can_send)
-        reviewable = not status.applied
+        # A candidate that belongs to a confirmed Edit-mode task is written by
+        # that task's own step: this surface is its detail view, so it never
+        # asks for a second Apply. The standalone entries keep their explicit
+        # review/preview/apply actions.
+        task_owned = self.ai_session.edit_task.task is not None
+        reviewable = not status.applied and not task_owned
         self.candidate_preview_button.setVisible(reviewable)
         self.candidate_reject_button.setVisible(reviewable)
         self.candidate_preview_button.setEnabled(
@@ -3292,6 +3683,11 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         if status.blocked is not None:
             return candidate_error_text(AiCandidateError(status.blocked))
+        if self.ai_session.edit_task.task is not None:
+            return self.tr(
+                "This candidate belongs to the confirmed edit task and is "
+                "written by it; there is no second Apply here."
+            )
         return self.tr(
             "Review this candidate, preview it, then apply it or reject it."
         )

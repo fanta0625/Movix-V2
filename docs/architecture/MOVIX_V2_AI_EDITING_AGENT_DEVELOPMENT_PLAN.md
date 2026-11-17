@@ -804,3 +804,46 @@ Assistant 面板（movix.ui.qt）
   - 修复：`hide_assistant`（唯一用户关闭边界）先调用面板 `revoke_task_on_close()`：仅当阶段为 `REVIEW`/`ANALYZING`/`GENERATING` 时撤销（取消请求与抽帧、清空请求身份、转 `CANCELLED`）；`hide_for_page`（标签暂时隐藏）与 `_move_panel`（浮窗↔侧边栏）不触发，已完成的候选与失败面保持原状。
 
 **聚焦验证**：`tests/app/test_ai_edit_task.py`（26 项，新增服务目标规范化、变更即停、model/图像模型/provider 变更、不可读目标、跨目标计划拒绝）；`tests/ui/test_qt_workspace_assistant_edit_task_semantic.py`（19 项，新增“审阅后改 endpoint 即停且零发送 + 新目标需重新审阅”“另一标签改共享配置即停”“Retry 前改配置即停”“provider 无法启动进入 typed 失败且 Retry 可恢复”“header ✕ 与浮窗关闭撤销运行中任务（生成中/抽帧中）”“浮窗↔侧边栏与隐藏标签不误取消”）。原始复现脚本在修复后三项全部失败于“候选不再出现 / 不再有 NameError”，即缺陷不再复现；正式回归为上述测试。
+
+## 19. P1 已实现：确认后自动生成并应用到 Timeline（2026-11-24 交付）
+
+用户结果与不变量由 [AI Candidate Edit Plan §11](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md#11-确认后自动生成并应用到-timeline2026-11-24-交付) 与 [Product §12.11](../product/AI_EDITING_REQUIREMENTS_V0_1.md#1211-p1-已实现ai-生成并应用-timeline-clip2026-11-24) 拥有；本节只记录实现落点、owner 复用关系与证据。
+
+### 19.1 UI 编排变化
+
+- 任务面主操作改为“生成并应用”（`movix-assistant-task-start`），hint/文案说明一次确认同时授权生成与写入，并给出“失败不修改工程 / 一次 Undo 撤销整批”。阶段文案改为真实阶段：生成剪辑计划、写入 Timeline（`APPLYING`），成功后显示生成的 Clip 数、目标轨、总时长、音频策略与 Undo 提示。
+- 运行期间取消入口变为“停止”（`movix-assistant-task-cancel`），在 360×420 浮窗与 240px 侧边栏都可滚动到达；成功状态与“重新开始”同样可达。
+- 面板在生成完成后的下一事件循环触发**一次**自动 Apply（`QTimer.singleShot(0, _apply_task_candidate)`），并复用既有 `candidate_apply_requested` 通道；发出提交意图前重新核对同一 task id、`APPLYING` 阶段与候选可应用性。任务拥有的候选面变为只读详情：隐藏 Preview/Apply/Reject，仅保留重新开始。
+- 最终提交边界（2026-11-24 返修）：组合根在 `EDIT_APPLY_AI_CANDIDATE` 之前仍会提交输入法并执行一次 `QApplication.processEvents()`，因此发出意图前的检查不足以覆盖这一段。现在在**最后一次事件处理之后、唯一编辑事务之前**由面板 `authorize_task_apply` 再证明同一次授权（task id、`APPLYING`、`candidate_id`、`binding`、fresh 目标身份、冻结的服务目标），复核后到事务开始之间不再开放事件处理。拒绝时返回组合根内部的 withdrawn 结果：不写入、不把已撤回的任务报成失败，候选仍可由显式 Apply 使用。
+- 助手身份说明与模式 tooltip 同步改为“生成剪辑并写入时间线”，不再描述为“需要用户单独点击 Apply 的预览候选”。
+- Edit 模式发送前按目标 Sequence 内容路由：空 → 顺序粗剪，非空 → 既有增量剪辑；路由复用粗剪既有 typed 拒绝 `TARGET_SEQUENCE_NOT_EMPTY`，不新增第二套判定规则，也不在任务生命周期内切换格式。
+
+### 19.2 既有 owner 复用关系
+
+| 能力 | 复用的 owner | 本次变化 |
+| --- | --- | --- |
+| 任务阶段/冻结/取消/Retry/STALE | `movix.app._ai_edit_task`（`AiEditTaskOwner`） | 新增 `APPLYING` 阶段与 `APPLY` 步骤；`generation_succeeded` 返回 `APPLY`；`AiEditTask` 增加冻结的 `AiCandidateKind` 与两种 target（粗剪/增量）；`accepts_binding` → `accepts_target`。 |
+| 请求生命周期 | `AiConversationOwner` | 不变（同一 send/取消/迟到丢弃/Retry）。 |
+| 抽帧与分析 | `AiVisualAnalysisOwner` + 媒体抽帧 | 不变。 |
+| 候选身份/审阅/Apply 资格 | `AiCandidateOwner` | 不变；任务拥有期间候选面只读。 |
+| 提交事务 | `WorkspaceCommandRouter` + `ProjectSession` editing + `build_edit_candidate` | 不变；自动 Apply 仍走 `EDIT_APPLY_AI_CANDIDATE`。 |
+| Preview 隔离 | 既有候选预览通道 | 不变；Edit 模式不再经过它，独立入口仍可使用。 |
+
+### 19.3 同批修复
+
+- `EDIT_APPLY_AI_CANDIDATE` 在 `request.expected` 与当前编辑版本不符时引用了不存在的拒绝码（`WorkspaceCommandRejectionCode.COMMAND_STATE_STALE`），会抛 `AttributeError` 而不是 typed 拒绝。自动 Apply 使这条路径成为常规路径，故改为既有 `TARGET_STALE` + `ai_candidate_stale` 明细，零事务且保留 redo 分支。
+- 生成期间工程变化时，旧实现把迟到的答案拿去按新工程解析并报告为“可 Retry 的解析失败”。现在先复核冻结身份，变化即 `STALE`，答案不解析、不写入、不重试到新基线。
+
+### 19.4 交付证据
+
+- `tests/app/test_ai_edit_task.py`（30 项）：`ANALYZE → GENERATE → APPLY → APPLIED`、元数据直通、两种闭合格式与目标类型一致性、增量 target 的跨标签绑定、`APPLYING` 阶段的 typed apply 失败与不可 Retry。
+- `tests/app/test_ai_edit_task_apply.py`（4 项）：真实 Workspace/Router 上一次事务、一个 history entry（`AI rough cut` / `AI timeline edit`）、一次 Undo/Redo；被拒绝的 Apply 对 Project/history/dirty/revision/redo 分支零变化；两种格式各自闭合 payload。
+- `tests/ui/test_qt_workspace_assistant_edit_task_semantic.py`（26 项）：一次点击后 Timeline 直接出现 Clip、确认前工程零变化、成功状态四项事实、非空 Sequence 自动走增量并保留既有内容、生成期间工程变化投影 stale 且零写入、Stop/关闭/切标签不写入、360×420 与窄侧边栏的确认/停止/成功状态可达、中英文。
+- 同文件的提交边界回归（5 项，均在该 Apply 自己的事件泵内用真实控件产生 intent）：关闭助手、Stop、切换发送目标、`重新开始` 任务替换、切换到其他标签全部零写入，被撤回路径的 Project 快照/history（含 redo 分支）/dirty/revision/edit version 逐值不变；把提交边界复核临时关闭后其中 4 项即重新出现写入，证明它们是该缺陷的正式回归。
+- `tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py`（2 项）：真实 `preview_25fps.mp4` 解码 → Fake provider → 真实校验 → 自动写入；提交后的工程逐值等于候选自身操作批产生的值，只有一个 history entry，一次的 Undo/Redo 正确。
+- 回归：`tests/app` 全量 2172 项、AI/助手 UI 135 项、i18n 一致性 44 项全部通过。
+
+### 19.5 剩余边界
+
+- `DEFERRED`：正式 Windows 物理 GUI/DPI/焦点/输入法、物理声音、真实服务商剪辑内容质量与计费。
+- 未实现（非目标）：自动导出/发布、自动重试循环、通用 Agent 循环与工具注册表、MCP/RAG/多 Agent、多候选、Partial Accept、候选持久化、非空时间线整条重建、多 Sequence。

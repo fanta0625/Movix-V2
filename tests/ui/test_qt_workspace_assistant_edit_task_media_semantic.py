@@ -2,16 +2,18 @@
 
 Only the provider is scripted. The frame analysis is decoded by the production
 media owner from the real 160x96 ``preview_25fps.mp4`` fixture, the candidate is
-validated and previewed on the production Program/Monitor/editing stack, and
-Apply is the one editing transaction.
+validated and written on the production Program/Monitor/editing stack, and the
+write is the one editing transaction.
 
-Pinned here: one Send in Edit mode runs the authorized frames step and then
-continues into candidate generation without a second confirmation; the review
-decodes nothing before it is confirmed; the generation request carries the
-frozen analysis and no picture; the candidate preview shows the candidate's own
-decoded source frame while the Project stays untouched; Apply is one
-transaction with one Undo and one Redo; and a generation that fails after a
-successful analysis keeps that analysis and retries only the generation.
+Pinned here: one Send in Edit mode runs the authorized frames step, generates
+the cut and writes the Clips without a second confirmation; the review decodes
+nothing before it is confirmed; the generation request carries the frozen
+analysis and no picture; the Clips appear on the real Timeline while the
+Project stayed untouched until that single moment; the committed Project is
+exactly the value the presented candidate's own operation batch produces; the
+write is one history entry with one Undo and one Redo; and a generation that
+fails after a successful analysis keeps that analysis and retries only the
+generation.
 """
 
 from __future__ import annotations
@@ -39,14 +41,15 @@ from movix.app._ai_provider import (  # noqa: E402
     AiStreamEvent,
     AiStreamEventKind,
 )
-from movix.core import Time  # noqa: E402
+from movix.app._ai_candidate_plan import (  # noqa: E402
+    candidate_preview_project,
+)
+from movix.core import Time, create_project_semantic_snapshot  # noqa: E402
 from tests.ui.support.semantic import WorkspaceDriver  # noqa: E402
 from tests.ui.test_qt_workspace_assistant_candidate_media_semantic import (  # noqa: E402
     _ASSET_ID,
     _STREAM_ID,
-    _candidate_frame_at,
     _open_workspace,
-    _reference_frame_colors,
 )
 from tests.ui.test_qt_workspace_assistant_candidate_semantic import (  # noqa: F401
     _assistant_ai_scope,
@@ -247,7 +250,7 @@ def test_one_request_runs_the_authorized_frames_and_the_candidate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gateway, providers, _keys = _gateway(tmp_path)
-    app, window, source, driver, preview = _open_workspace(
+    app, window, source, driver, _preview = _open_workspace(
         tmp_path, monkeypatch, gateway=gateway
     )
     session = window.workspace.get_project_session(
@@ -255,7 +258,6 @@ def test_one_request_runs_the_authorized_frames_and_the_candidate(
         session_id=window._current_runtime().session_id,
     )
     before = _project_baseline(window, source)
-    reference = _reference_frame_colors()
     try:
         _open_assistant(driver)
         _start_edit_task(driver, "Cut the analyzed opening.")
@@ -266,11 +268,12 @@ def test_one_request_runs_the_authorized_frames_and_the_candidate(
         assert providers.requests == []
         assert window.workspace.media_thumbnail_owner.active_work_count == 0
         assert _project_baseline(window, source) == before
+        before_project = session.observe().project
 
         driver.click_assistant_edit_task("start")
         driver.wait_for(
-            driver.assistant_candidate_visible,
-            description="the candidate after the analysis",
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="the written cut",
             timeout_ms=_WAIT_MS,
         )
         requests = providers.requests
@@ -291,41 +294,33 @@ def test_one_request_runs_the_authorized_frames_and_the_candidate(
         assert "A synthetic colour ramp." in system
         assert "a1f1" in system
         candidate_text = driver.assistant_candidate_texts()
-        assert "not applied" in candidate_text[0]
+        # The one candidate surface is the applied detail of the written cut.
+        assert "applied" in candidate_text[0]
         assert "Basis: 4 authorized representative frames" in candidate_text[1]
-        for key, value in before.items():
-            assert _project_baseline(window, source)[key] == value, key
-
-        # The review shows the candidate's own decoded frame.
-        driver.click_assistant_candidate("preview")
-        driver.wait_for(
-            lambda: window._current_runtime().preview_runtime
-            .candidate_preview_active,
-            description="the candidate preview",
-            timeout_ms=_WAIT_MS,
-        )
-        _candidate_frame_at(
-            driver,
-            preview,
-            program_time=Time.zero(),
-            source_frame=0,
-            reference=reference,
-        )
-        # The Monitor is showing the candidate, so its own timecode readout is
-        # the candidate's; every Project fact stays exactly as it was.
-        for key, value in _project_facts(before).items():
-            assert _project_baseline(window, source)[key] == value, key
-
-        driver.click_assistant_candidate("apply")
-        driver.wait_for(
-            lambda: session.observe().editing.history.entry_count == 1,
-            description="one edit-task history entry",
-            timeout_ms=_WAIT_MS,
+        # The task never needed a second confirmation: exactly one click wrote
+        # the Clips.
+        assert driver.assistant_candidate_button_state("apply") == (
+            False,
+            False,
         )
         state = session.observe()
+        assert state.editing.history.entry_count == 1
         assert state.editing.history.next_undo.name == "AI rough cut"
         assert state.state.is_dirty is True
         assert state.project.timeline.duration == Time.seconds(1)
+        written = state.project.timeline.get_track(
+            state.project.sequence.main_media_track_id
+        )
+        assert len(written.items) == 1
+
+        # The committed Project is exactly the value the presented candidate's
+        # own operation batch produces: review and write are the same batch.
+        panel = driver.assistant_panel()
+        plan = panel.ai_session.candidate_status.plan
+        assert plan is not None
+        assert create_project_semantic_snapshot(
+            candidate_preview_project(plan, project=before_project)
+        ) == create_project_semantic_snapshot(state.project)
 
         window._actions["undo"].trigger()
         driver.wait_for(
@@ -387,16 +382,21 @@ def test_a_failed_generation_keeps_the_analysis_and_retries_only_it(
         providers.fail_generation = False
         driver.click_assistant_edit_task("retry")
         driver.wait_for(
-            driver.assistant_candidate_visible,
-            description="the candidate after the retry",
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="the written cut after the retry",
             timeout_ms=_WAIT_MS,
         )
+        # Retry repeated only the generation request, and the write of the
+        # confirmed loop then happened once.
         assert provider_analysis_request_count(providers) == 1
         retry_request = providers.requests[-1]
         assert _images(retry_request) == []
         assert "A synthetic colour ramp." in _system_text(retry_request)
         assert "movix.ai.rough-cut.v1" in _system_text(retry_request)
-        assert session.observe().editing.history.entry_count == 0
+        state = session.observe()
+        assert state.editing.history.next_undo.name == "AI rough cut"
+        assert state.state.is_dirty is True
+        assert state.project.timeline.duration == Time.seconds(1)
     finally:
         _dispose_window(window, app)
 
