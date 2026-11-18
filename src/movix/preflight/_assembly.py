@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from movix.core import LocalSemanticMediaTarget, MediaValidationState
+from movix.core import LocalSemanticMediaTarget
 from movix.core._project import Project
 from movix.media import (
     AssetMediaObservation,
@@ -166,7 +166,6 @@ def build_program_consumer_preflight_request(
             delivery,
             expected_scope=expected_scope,
             expected_target=asset.semantic_media_target,
-            asset_validation=asset.validation.state,
             provisional_media_policy=provisional_media_policy,
             consumer_kind=consumer_kind,
         )
@@ -275,7 +274,6 @@ def _validated_observation(
     *,
     expected_scope: MediaObservationScope,
     expected_target: LocalSemanticMediaTarget,
-    asset_validation: MediaValidationState,
     provisional_media_policy: ProvisionalMediaPolicy,
     consumer_kind: ConsumerKind,
 ) -> tuple[AssetMediaObservation, MediaLocationObservation]:
@@ -289,14 +287,14 @@ def _validated_observation(
         raise ValueError("delivery scope must match the exact consumer request")
     if request.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN:
         # Quick-index evidence reaches only the consumers that declare it. The
-        # realtime Preview may use it for media that is not fully verified yet
-        # (a verified Asset keeps requiring the facts Preview consumes), and the
-        # offline Export family proves the consumed ranges at real PTS instead
-        # of asking for whole-file cadence evidence.
+        # realtime Preview resolves every frame from its real presentation time
+        # and the offline Export family proves the consumed ranges, so neither
+        # asks for whole-file cadence evidence; a verified Asset keeps the
+        # cadence proof of its persisted validation record and is never decoded
+        # end to end again just to be admitted.
         if not (
             provisional_media_policy is ProvisionalMediaPolicy.ON_DEMAND_PTS
             and consumer_kind is ConsumerKind.PREVIEW
-            and asset_validation is not MediaValidationState.FULL_SCAN_READY
         ) and not (
             provisional_media_policy is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
             and consumer_kind is ConsumerKind.EXPORT

@@ -1733,10 +1733,13 @@ PyAV 17.1.0、同一台机器；自动测量在 offscreen Qt 上完成，因此�
 
 ### 20.4 重开：剩余瓶颈
 
-- **变更后的第一次打开仍是 25 s**：新安装/素材被改/缓存被清时，`FULL_SCAN_READY` 素材按
+- **变更后的第一次打开仍是 25 s（已由交互准入规则取代，2026-11-19）**：本节测量时
+  `FULL_SCAN_READY` 素材按
   [§10.3](../../media/MEDIA_PROBE_IMPORT_V0_1.md#103-preview-门禁决策provisionalmediapolicy) 的
   Preview 证据要求必须重跑一次整文件 cadence 校验（7227 帧 4K 解码约 25 s，已接近该文件纯解码
-  吞吐）。要消除它只能改消费者证据声明（quick 索引 + 运行时按真实 PTS 证明），属于产品/契约决定。
+  吞吐）。该消费者证据声明已完成：[§10.8](../../media/MEDIA_PROBE_IMPORT_V0_1.md#108-交互准入不为已验证素材重扫2026-11-19-交付)
+  的交互准入只做 quick index，本节上表的 25 s/27 s 现在是“历史代码态”的证据，不再是当前首帧成本；
+  本节其余测量（缓存命中、waveform、导出）不受影响。
 - **waveform 剩余成本是 Python 逐样本归一化**：修复后 129 次 decode 约 9.3 s，profiling 显示其中
   `_normalize`/`_frame_channel_values` 的逐样本 genexpr 约 35 ms/chunk、`decode_chunk` 的逐样本
   写入约 26 ms/chunk，即约 85% 是纯 Python 样本循环，而非容器读取。继续优化需要原生峰值内核或

@@ -281,7 +281,23 @@ def _timeline_media_observation_request(
     project: Project,
     asset_id: str,
     scope: MediaObservationScope,
+    *,
+    ready_cadence_mode: CadenceProbeMode = CadenceProbeMode.NONE,
 ) -> MediaObservationRequest:
+    """Request the container index one Timeline consumer consumes.
+
+    The Timeline card projection is interactive: it samples real source time
+    for the filmstrip/waveform and never derives frames from whole-file
+    cadence. Cadence evidence is owned by the persisted
+    ``MediaValidationRecord`` that the background verification publishes, so a
+    verified Asset is re-proved from the container index instead of being
+    decoded end to end again just to draw its card.
+
+    ``ready_cadence_mode`` keeps the exact transition-handle admission, which
+    needs the proven cadence facts of a verified Asset, on its own complete
+    evidence without inventing a second plan.
+    """
+
     asset = project.get_asset(asset_id)
     target = asset.semantic_media_target
     if not isinstance(target, LocalSemanticMediaTarget):
@@ -296,7 +312,7 @@ def _timeline_media_observation_request(
         ),
         scope=scope,
         cadence_probe_mode=(
-            CadenceProbeMode.FULL_SCAN
+            ready_cadence_mode
             if asset.validation.state is MediaValidationState.FULL_SCAN_READY
             else CadenceProbeMode.NONE
         ),
@@ -484,9 +500,12 @@ def _build_media_observation_batch_plan_with_result(
 
     ``provisional_cadence_mode`` chooses the evidence level of an Asset that is
     not ``FULL_SCAN_READY``; ``ready_cadence_mode`` chooses it for a verified
-    Asset. Consumers that require complete evidence keep ``FULL_SCAN`` for both;
-    the offline Export family declares ``NONE`` for both because it proves only
-    the source intervals it actually consumes at real presentation time.
+    Asset. Consumers that require complete evidence keep ``FULL_SCAN`` for both.
+    The interactive consumers (Preview and its offline ``Export`` counterpart)
+    declare ``NONE`` for both: they prove the source facts they actually
+    consume at real presentation time, and a verified Asset keeps the cadence
+    proof of its persisted validation record instead of being decoded end to
+    end again on every admission.
     """
 
     if not isinstance(provisional_cadence_mode, CadenceProbeMode):

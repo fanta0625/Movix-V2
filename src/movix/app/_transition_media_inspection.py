@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from movix.core import Project, Time, TransitionKind
 from movix.media import (
     AssetObservedMedia,
+    CadenceProbeMode,
     MediaObservationBatchDelivery,
     MediaObservationBatchRequest,
     MediaObservationLifecycle,
@@ -60,7 +61,14 @@ def _transition_media_request(
         clips = (clip,)
     asset_ids = sorted({clip.video_elements[0].asset_id for clip in clips})
     return MediaObservationBatchRequest(tuple(
-        _timeline_media_observation_request(project, asset_id, scope)
+        _timeline_media_observation_request(
+            project,
+            asset_id,
+            scope,
+            # Exact transition handles need the proven cadence facts of a
+            # verified Asset; the interactive card projection does not.
+            ready_cadence_mode=CadenceProbeMode.FULL_SCAN,
+        )
         for asset_id in asset_ids
     ))
 

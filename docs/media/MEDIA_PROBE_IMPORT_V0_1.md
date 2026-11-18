@@ -378,12 +378,13 @@ Asset 的 `expected_media_baseline` 拥有；observation/decoder token 不持久
 
 | 消费者 | PENDING | READY | FAILED |
 | --- | --- | --- | --- |
-| Media Panel 卡片 | 可用，显示 `Verifying media` | 可用 | 可用，显示 `Media verification failed` 与重试提示 |
-| Timeline 放置/移动/普通 trim/filmstrip | 可用（不声明 verified） | 可用 | 可用 |
-| Preview（`ON_DEMAND_PTS`，见 §10.3） | 可用：唯一生产解码会话按真实 PTS 播放，并显示 `Verifying media` | 完整路径 | 阻塞 `media_validation_failed` |
+| Media Panel 卡片 | 可用，显示 `Verifying media` | 可用（quick index 复核，不再重扫） | 可用，显示 `Media verification failed` 与重试提示 |
+| Source 放置 admission（Append/Insert/Overwrite、Media Panel drop） | 可用（不声明 verified） | 可用（quick index 复核） | 可用 |
+| Timeline 放置/移动/普通 trim/filmstrip | 可用（不声明 verified） | 可用（quick index 复核，卡片可声明 verified） | 可用 |
+| Preview（`ON_DEMAND_PTS`，见 §10.3） | 可用：唯一生产解码会话按真实 PTS 播放，并显示 `Verifying media` | 可用（quick index 复核，播放期按真实 PTS 证明） | 阻塞 `media_validation_failed` |
 | Preview（`REQUIRE_FULL_SCAN`） | 阻塞 `media_validation_pending` | 完整路径 | 阻塞 `media_validation_failed` |
 | Export / Burn-in / delivery（`CONSUMED_RANGE_PTS`，见 §9.7a） | 可用：只做 quick index 预检，导出时按真实 PTS 验证实际消费区间 | 可用（quick index，不再重扫） | 按 `failure` token 分流：见 §9.7a |
-| 转场 handle 精确 admission（`_inspect_transition_media`，含 Paste 转场） | 阻塞 `media_validation_pending` | 可用 | 阻塞 `media_validation_failed` |
+| 转场 handle 精确 admission（`_inspect_transition_media`，含 Paste 转场） | 阻塞 `media_validation_pending` | 完整路径（FULL_SCAN） | 阻塞 `media_validation_failed` |
 
 输入颜色不是本节的证据等级：颜色 admission 由 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)
 独立决定。普通可支持 SDR 素材（8-bit、≥1280×720）缺失颜色 metadata 时使用唯一 BT.709 limited 默认
@@ -397,6 +398,12 @@ Preview/Export 门禁由共享 `movix.preflight` 在 Program 消费者 evidence 
 只允许 `ConsumerKind.EXPORT` 声明，装配与求值两侧都校验这一配对。精确转场 handle 另由 app 的
 `_inspect_transition_media` 在请求任何 handle 取帧前以同一状态拒绝。Timeline 的 provisional 媒体卡片
 显示 `unverified`，不把 quick 事实写成 `match`。
+
+**证据等级与请求等级是两件事（2026-11-19 交付）**：`ready` 只表示持久记录的 cadence 已证明，
+不等于每次准入都要重读整文件的 cadence。交互消费者（Media Panel 卡片、Source 放置、Timeline 卡片、
+`ON_DEMAND_PTS` Preview）一律用 quick index 复核 `FULL_SCAN_READY` 素材，cadence 证据来自
+持久 `MediaValidationRecord`，实际消费的帧由各自运行时按真实 PTS 证明（§10.8）；只有后台完整校验、
+显式 Recheck 与精确转场 handle admission 会为已验证素材请求 `FULL_SCAN`。
 
 ### 9.7a 导出证据规则（2026-11-07 交付）
 
@@ -505,10 +512,11 @@ owner）；filmstrip 调度归 [Timeline Filmstrip §6](TIMELINE_FILMSTRIP_SAMPL
   Relink/Replace/Stream Reselect（media facts 变化）同样按强制重新观察，而**新导入**的 Asset
   不是强制请求——同一未变文件的重复导入仍可复用 retained 结果，这是本批的性能目标之一。
 - Media Panel 对未完成完整校验的 Asset 使用 `NONE` 快速 observation，立即异步生成卡片首帧，
-  不等待后台 `FULL_SCAN`。Source Monitor 与普通放置（拖放、Append/Insert/Overwrite）同样按
-  Asset 证据等级观察：未 READY 使用 `NONE`，READY 使用 `FULL_SCAN`；快速事实仅准入
-  unverified 素材，不声明完整 cadence。显式 Recheck 仍强制 `FULL_SCAN`。后台完整校验由既有
-  validation owner 订阅，READY 后卡片重规划复用 retained 完整 observation。
+  不等待后台 `FULL_SCAN`。Media Panel 卡片、Source Monitor 与普通放置（拖放、Append/Insert/Overwrite）
+  同属交互准入：两者都对同一尺寸的容器索引请求 `MediaObservationRequest(cadence_probe_mode=NONE)`，
+  不等 READY 素材的整文件扫描（cadence 证据来自持久记录，§10.8）；快速事实仅准入 unverified 素材，
+  不声明自证 cadence。显式 Recheck 仍强制 `FULL_SCAN`。后台完整校验由既有
+  validation owner 订阅，READY 后卡片重规划直接复用 retained 完整 observation。
 
 ### 10.2 显式重试（Media Panel Recheck）
 
@@ -532,17 +540,20 @@ Preview 等待完整校验，「可播放时间」就是整个编辑体验的主
   打开唯一生产解码会话，逐帧按真实 presentation time 求值（`movix.media.preview_video` 返回被选帧
   的实际 `presentation_time`），从不把 header 声明当作 cadence；解码失败、binding 不符或文件
   revision 变化都是既有 typed 失败，不会静默播出。
-- Preview 的 observation 批次对 `FULL_SCAN_READY` 素材仍要求 `FULL_SCAN` 证据，只有非 READY 素材
-  使用 quick 证据；装配期同时拒绝「已 READY 却只有 quick 证据」的请求。Export 相反：它一律用
-  quick 证据并在渲染期按真实 PTS 证明消费区间（§9.7a），两者是各自消费者声明，不是同一份证据。
+- Preview 的 observation 批次对任何证据等级的素材都只用 quick index（`CadenceProbeMode.NONE`）：
+  `ON_DEMAND_PTS` 按真实 PTS 逐帧证明实际消费的画面，`FULL_SCAN_READY` 素材的 cadence 证据来自
+  持久 `MediaValidationRecord`，不为“已 READY 却只有 quick 证据”重扫整段（§10.8）；源事实比较只在
+  观察侧没有 cadence 证据时跳过 cadence 字段，其余物理事实仍逐值比较，真实冲突照旧阻塞。
+  Export 同理：它一律用 quick 证据并在渲染期按真实 PTS 证明消费区间（§9.7a），两种消费者各自声明，
+  不是同一份证据。
 - 该策略只解除「完整校验」这一档：输入颜色确认、LUT 解析、capability、binding 与时间事实等既有门禁
   仍由各自 owner 独立判定，provisional 素材在这些条件不满足时照旧以它们自己的 typed reason 阻塞
   Preview。真实 Workspace 证据见 §10.6 的 provisional 预览用例（先经正式 Color 控件确认输入颜色，
   再在 `FULL_SCAN` 被人为阻塞时得到真实画面）。
 - 完整校验完成后的 Project revision 会让 Preview 重新接受同一套证据（既有 refresh 路径）；
   因此在 PENDING 窗口播放的界面必须显式标注：Preview 舞台状态位显示 `Verifying media`，该提示
-  来自被接受的 delivery（任一成员非 `FULL_SCAN` 即 provisional），全 READY 后自动清除，只影响显示，
-  不写 Project/history/revision。
+  来自已接受的 delivery 与 Project 中这些 Asset 的持久记录（任一被接受 Asset 的 `validation` 不是
+  `FULL_SCAN_READY` 即 provisional），全 READY 后自动清除，只影响显示，不写 Project/history/revision。
 - Export、Delivery、Burn-in 声明 `CONSUMED_RANGE_PTS` 并按 §9.7a 只证明实际消费区间；
   Transitions 精确 handle admission 与其余消费者继续使用 `REQUIRE_FULL_SCAN`。三种策略共用同一份
   preflight 实现，差别只是消费者声明与其自己的运行时证据。
@@ -611,14 +622,57 @@ FAILED 对 Preview 仍阻塞）、`tests/app/test_media_validation.py`（重试 
 | 可观察 | `persisted_observation_hits`、`persisted_observation_writes`、`physical_scan_count` |
 
 未关闭的代价：**变更后的第一次**打开（新安装、素材被改、缓存被清）仍需一次整文件 cadence 校验，
-约 25 s。要在那一次也给出首帧，只能把 Preview/Timeline 首帧的证据要求从“整文件 cadence”改为
-“quick 索引 + 运行时按真实 PTS 证明”，那是 §10.3 的消费者声明变更，属于产品/契约决定，未在本批
-擅自实施。
+约 25 s。该代价已由 §10.8 消除：交互消费者不再为已验证素材请求整文件 cadence，只做 quick index
+复核。本文保留本节作为缓存层的语义与证据；缓存命中仍只在同一 `MediaObservationWorkKey` 上生效。
 
 自动证据：`tests/media/test_observation_disk_cache.py`（往返、Asset 重定向、cadence 分键、五种损坏
 记录即 miss 并删除、截断、目录缺失、项/字节上限淘汰、`discard`/`clear`、默认根目录覆盖）、
 `tests/media/test_observation_owner.py`（新 owner 复用持久记录且零物理扫描、文件变化后重扫、
 `force_refresh` 绕过、关闭时逐次扫描）。
+
+### 10.8 交互准入不为已验证素材重扫（2026-11-19 交付）
+
+用户结果：AI 粗剪应用后（同样适用于手动落轨与重开工程），Timeline 卡片不再长时间停在
+`V pending`，Program Monitor 不再显示零时长 / “时间线已结束”，且可立即播放。真实工程
+`C:\Users\xin\Videos\测试.movix`（3 段各 20 s、Program 60 s；素材 21.92 GB / 10.51 GB /
+25.46 GB，中间 10.51 GB 素材为 `FULL_SCAN_READY`）上，交互观察只做 quick index；该工程三个
+素材各一次快查，没有整文件扫描。
+
+根因：§10.3 旧规则要求 Preview “对 `FULL_SCAN_READY` 素材仍要 `FULL_SCAN` 证据”，装配期还显式
+拒绝“已 READY 却只有 quick 证据”的请求；Timeline 卡片与 Source/Media Panel 准入同样按证据等级
+请求 `FULL_SCAN`。于是每次刷新、应用或重开都会为一个已验证素材重读整文件：真实素材只有两份快查
+能完成，整批要等那一次全片解码，卡片停在 `pending`、Preview 没有可接受的 Program，时长为零。
+
+实施（同一规则，四个交互消费者 + 共享 preflight）：
+
+| 位置 | 规则 |
+| --- | --- |
+| `movix.app.media_observation_planning` | Timeline 卡片计划固定请求 `CadenceProbeMode.NONE`；`ready_cadence_mode` 参数保留给精确转场 handle admission，它仍对已验证素材请求 `FULL_SCAN` |
+| `movix.preflight` 装配 | `ON_DEMAND_PTS` + `PREVIEW` 接受 quick index，不再按 `MediaValidationState` 拒绝已验证素材的 quick 交付；`REQUIRE_FULL_SCAN` 与 `CONSUMED_RANGE_PTS` 的既有配对与拒绝不变 |
+| `movix.preflight` 求值 | quick index 缺少 cadence 时，只有声明按需采样的消费者（`ON_DEMAND_PTS` Preview、`CONSUMED_RANGE_PTS` Export）跳过该字段比较；其他消费者仍以 `source_declaration_fact_missing` / `source_declaration_mismatch` 阻塞 |
+| `_WorkspacePreviewRuntime` | 观察批次对两种证据等级都请求 quick index；舞台 `Verifying media` 提示改由**被接受 Asset 的持久 `validation`** 派生（任一不是 `FULL_SCAN_READY` 即 provisional），不再按请求 cadence 推断 |
+| `_WorkspaceTimelineResourceRuntime` | 卡片状态投影对已验证素材可由 quick index 得到 `match`（`Media verified`），provisional 仍为 `unverified`（`Media verifying`）；`pending` 只在交付前出现 |
+| `_WorkspaceSourceRuntime` / Media Panel 卡片 | 放置准入与卡片观察固定 quick index；Media Panel 的 `force_refresh`（Recheck）仍是唯一强制 `FULL_SCAN` 的交互入口 |
+
+保持不变的语义：后台完整校验仍是唯一自动 `FULL_SCAN` 的 owner（仍只为未验证素材启动，失败不自动
+重扫）；持久 baseline/comparison（cadence 之外逐值比较）、绑定不符、文件替换/缺失、迟到结果 stale、
+`FULL_SCAN_FAILED` 分流与精确转场 handle 的 `FULL_SCAN` 证据全部不变；Export/Delivery/Burn-in 仍按
+§9.7a 只证明实际消费区间。差别只是“已验证素材的交互准入”不再重读整文件。
+
+自动证据：`tests/app/test_timeline_media_observation_planning.py`（两种证据等级都只请求 `NONE`，
+quick index 投影 `match`/`unverified`）、`tests/app/test_preview_program_preflight_adapter.py`
+（已验证素材 + quick index → Ready，真实源事实冲突仍 `media_changed`）、
+`tests/preflight/test_media_validation_gate.py`（`ON_DEMAND_PTS` 放行 quick index，`REQUIRE_FULL_SCAN`
+仍以源事实缺失阻塞）、`tests/ui/test_qt_timeline_resource_runtime.py`（已验证素材 + quick 交付投影
+`match`，且端口从不收到 `FULL_SCAN`）、`tests/ui/test_qt_verified_media_interactive_semantic.py`
+（真实 Workspace + 脚本化 provider：混合证据等级的 AI 粗剪在 `FULL_SCAN` 未完成时即有真实节目时长、
+首帧、跨剪点帧与可见缩略图像素，且 Undo/Redo 与保存后重开一致；全 READY 工程不显示
+`Verifying media`）。真实工程只读复核（offscreen 正式 Workspace）：60 s 节目时长、三张卡片缩略图
+ready+visible、22 s/45 s 真实画面与跨首个剪点播放，观察端口只收到 `none`，工程字节不变。
+
+未覆盖：物理窗口/DPI/present/RHI 与严格性能仍 `DEFERRED`（§10.4 与优化计划 §20 的测量仍是那一
+代码态的历史证据）；Media Panel 的显式 Recheck 与后台完整校验仍会为一个未验证素材解码整文件，
+那是它们的语义，不是交互准入。
 
 ## 11. Preview 交互期间的 FULL_SCAN 让位（2026-11-08 交付）
 

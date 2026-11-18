@@ -59,6 +59,7 @@ from movix.app.media_observation_planning import (
 from movix.core import (
     EntityId,
     FrameRate,
+    MediaValidationState,
     Project,
     Time,
     create_cover_content_digest,
@@ -1588,6 +1589,13 @@ class _WorkspacePreviewRuntime(QObject):
             correlation = _preview_correlation_from_scope(
                 plan.scope,
                 request_id=request_id,
+                # Preview is the ``ON_DEMAND_PTS`` consumer: it decodes the
+                # confirmed binding and resolves every frame from its real
+                # presentation time, so a verified Asset is re-proved from the
+                # container index. Requesting ``FULL_SCAN`` here would decode a
+                # verified file end to end again before the first frame is
+                # admitted, which is not evidence this consumer uses.
+                ready_cadence_mode=CadenceProbeMode.NONE,
                 request_revision=request_revision,
             )
             if not self._is_current_admission(admission):
@@ -1946,7 +1954,7 @@ class _WorkspacePreviewRuntime(QObject):
             return
         self._playback_correlation = delivery_correlation
         self._set_provisional_verification(
-            _delivery_is_provisional(delivery_members)
+            _delivery_is_provisional(self._project, delivery_members)
         )
         source_revisions = {
             member.request.asset_id: member.revision
@@ -2748,18 +2756,27 @@ class _WorkspacePreviewRuntime(QObject):
 __all__: list[str] = []
 
 
-def _delivery_is_provisional(delivery_members: object) -> bool:
+def _delivery_is_provisional(
+    project: object,
+    delivery_members: object,
+) -> bool:
     """Report whether any admitted Asset is still shown from quick evidence.
 
-    Quick-index evidence is the only reason Preview can start before full
-    verification; the notice is derived from the accepted delivery itself, so
-    it clears automatically once every Asset is verified.
+    The notice follows the persisted evidence level of the accepted Assets, not
+    the cadence mode this consumer asked for: Preview never asks for whole-file
+    cadence, so a request mode can no longer distinguish provisional media. An
+    Asset whose durable record is ``FULL_SCAN_READY`` is proven media, and the
+    notice clears automatically as soon as that record reaches the tab.
     """
 
-    return any(
-        member.request.cadence_probe_mode is not CadenceProbeMode.FULL_SCAN
-        for member in delivery_members
-    )
+    get_asset = getattr(project, "get_asset", None)
+    for member in delivery_members:
+        asset = get_asset(member.request.asset_id) if callable(get_asset) else None
+        if asset is None or (
+            asset.validation.state is not MediaValidationState.FULL_SCAN_READY
+        ):
+            return True
+    return False
 
 
 def _preview_correlation_from_scope(

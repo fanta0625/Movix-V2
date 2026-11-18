@@ -888,9 +888,16 @@ def _media_issues(
                     if contribution.source == dependency.source
                 ),
                 allow_unproven_cadence=(
-                    provisional_media_policy
-                    is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
-                    and correlation.consumer_kind is ConsumerKind.EXPORT
+                    (
+                        provisional_media_policy
+                        is ProvisionalMediaPolicy.ON_DEMAND_PTS
+                        and correlation.consumer_kind is ConsumerKind.PREVIEW
+                    )
+                    or (
+                        provisional_media_policy
+                        is ProvisionalMediaPolicy.CONSUMED_RANGE_PTS
+                        and correlation.consumer_kind is ConsumerKind.EXPORT
+                    )
                 ),
             )
     return invalid, blocked
@@ -1225,6 +1232,14 @@ def _validate_source_facts(
     *,
     allow_unproven_cadence: bool = False,
 ) -> None:
+    """Compare the observed source facts with the declared Program facts.
+
+    ``allow_unproven_cadence`` is set only by consumers that declare bounded
+    on-demand sampling (``ON_DEMAND_PTS`` Preview and ``CONSUMED_RANGE_PTS``
+    Export). Their quick-index observation proves no cadence, so the exact
+    cadence declaration is not contradicted by its absence; a quick index that
+    reports different proven facts still blocks.
+    """
     if actual.first_presentation_time is None:
         _source_issue(
             ProgramPreflightBlockedCode.SOURCE_PRESENTATION_TIMING_MISSING,

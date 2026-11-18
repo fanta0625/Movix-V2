@@ -601,3 +601,70 @@ def test_viewport_plan_marks_the_playhead_sample_interactive() -> None:
         TimelineFilmstripSamplePriority.INTERACTIVE.value
         < TimelineFilmstripSamplePriority.VISIBLE.value
     )
+
+
+def test_timeline_runtime_marks_a_verified_asset_from_the_container_index(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A verified Asset is re-proved from the index, never decoded again.
+
+    The persisted ``FULL_SCAN_READY`` record owns the cadence proof, so the
+    Timeline card may claim verified media from a fresh container index. Asking
+    for ``FULL_SCAN`` here left every Clip on ``V pending`` for the whole length
+    of a whole-file scan.
+    """
+
+    from movix.core import ContainerStreamBinding, StreamKind
+    from movix.media import AssetObservedMedia, CadenceProbeMode
+    from movix.media import observation_owner as owner_module
+    from tests.app.test_timeline_media_observation_planning import _timeline_project
+    from tests.preflight.expected_media_support import (
+        container_index_observation,
+    )
+
+    project = _timeline_project(
+        binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+        expected_baseline=_baseline_for_test(),
+    )
+    render_owner, adapter = _rendered_timeline(project)
+    modes: list[CadenceProbeMode] = []
+
+    def observe(asset_id, _target, *, location, **kwargs):
+        modes.append(kwargs.get("cadence_probe_mode", CadenceProbeMode.NONE))
+        assert kwargs.get("cadence_probe_mode") is not CadenceProbeMode.FULL_SCAN
+        observation = container_index_observation(_observed_for_test())
+        return AssetObservedMedia(
+            asset_id,
+            location,
+            observation.revision_signature,
+        )
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    observation_owner = owner_module.MediaObservationOwner(max_workers=2)
+    runtime = _resource_runtime(
+        project,
+        render_owner,
+        adapter,
+        observation_owner,
+    )
+    try:
+        _wait_until(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        assert {
+            clip_id: visual.token
+            for clip_id, visual in _resource_visuals_by_clip(render_owner).items()
+        } == {
+            "clip-a-1": "match",
+            "clip-a-2": "match",
+            "clip-b": "match",
+        }
+        token_summary, status_summary = _qml_resource_summary(adapter)
+        assert "clip-00000001:V:match" in token_summary
+        assert "Media verified" in status_summary
+        assert set(modes) == {CadenceProbeMode.NONE}
+    finally:
+        runtime.close()
+        observation_owner.close()

@@ -49,7 +49,9 @@ from tests.preflight.expected_media_support import (
 )
 
 
-def _evaluate(project, observation):
+def _evaluate(project, observation, *, cadence_probe_mode=None):
+    from movix.media import CadenceProbeMode
+
     delivery = media_delivery(
         project.get_asset("asset-1"),
         observation,
@@ -61,6 +63,11 @@ def _evaluate(project, observation):
         project_revision=0,
         source_context_id="source-preview-gate",
         source_context_revision=0,
+        cadence_probe_mode=(
+            CadenceProbeMode.FULL_SCAN
+            if cadence_probe_mode is None
+            else cadence_probe_mode
+        ),
     )
     return evaluate_preview_program_preflight(
         project,
@@ -303,3 +310,77 @@ def test_consumer_batch_plan_covers_exact_sorted_program_assets(asset_count: int
     )
     assert len(plan.request.requests) == asset_count
     assert all(request.scope == plan.scope for request in plan.request.requests)
+
+
+def test_verified_asset_is_admitted_from_the_container_index() -> None:
+    """Preview proves frames on demand, so a verified Asset is not re-scanned.
+
+    The persisted ``FULL_SCAN_READY`` record is the cadence proof; the fresh
+    container index re-proves identity, size, mtime, stream table, timing,
+    raster, PAR and display transform. Asking for ``FULL_SCAN`` here would
+    decode the whole file again before the first frame could be admitted.
+    """
+
+    from movix.core import MediaValidationState
+    from movix.media import CadenceProbeMode
+
+    from tests.preflight.expected_media_support import (
+        container_index_observation,
+    )
+
+    project, asset = project_with_video(
+        project_id="project-preview-container-index",
+        expected_baseline=expected_media_baseline(),
+    )
+    assert (
+        asset.validation.state is MediaValidationState.FULL_SCAN_READY
+    )
+    before = create_project_semantic_snapshot(project)
+
+    result = _evaluate(
+        project,
+        container_index_observation(observed(asset)),
+        cadence_probe_mode=CadenceProbeMode.NONE,
+    )
+
+    assert isinstance(result.result, ProgramPreflightReady)
+    assert create_project_semantic_snapshot(project) == before
+
+
+def test_container_index_still_reports_a_real_source_conflict() -> None:
+    """Quick evidence never hides a changed file or a broken binding."""
+
+    from movix.core import MediaValidationState
+    from movix.media import CadenceProbeMode
+
+    from tests.preflight.expected_media_support import (
+        container_index_observation,
+    )
+
+    baseline = expected_media_baseline()
+    project, asset = project_with_video(
+        project_id="project-preview-container-index-conflict",
+        expected_baseline=baseline,
+    )
+    assert (
+        asset.validation.state is MediaValidationState.FULL_SCAN_READY
+    )
+    changed = container_index_observation(
+        observed(
+            asset,
+            signature=replace(baseline, size_bytes=baseline.size_bytes + 1),
+        )
+    )
+
+    result = _evaluate(
+        project,
+        changed,
+        cadence_probe_mode=CadenceProbeMode.NONE,
+    )
+
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    codes = {issue.code for issue in result.result.issues}
+    assert ProgramPreflightBlockedCode.MEDIA_CHANGED in codes
+    assert project.get_asset(asset.id).validation.state is (
+        MediaValidationState.FULL_SCAN_READY
+    )

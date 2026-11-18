@@ -1290,6 +1290,16 @@ class _WorkspaceSourceRuntime(QObject):
         asset: Asset,
         target: LocalSemanticMediaTarget,
     ) -> MediaObservationBatchRequest:
+        """Request the container index interactive placement admission needs.
+
+        Placement consumes the observed container facts (durations, coded
+        raster, PAR, display transform, colour) and the persisted Asset facts
+        for conform; it never derives frames from whole-file cadence. Cadence
+        evidence stays owned by the persisted ``MediaValidationRecord``, so a
+        verified Asset is re-proved from the index instead of being decoded
+        end to end before the drop can be admitted.
+        """
+
         request = MediaObservationRequest(
             asset_id=asset.id,
             target=target,
@@ -1299,11 +1309,7 @@ class _WorkspaceSourceRuntime(QObject):
                 target.resolved_location_key,
             ),
             scope=self._observation_scope(),
-            cadence_probe_mode=(
-                CadenceProbeMode.FULL_SCAN
-                if asset.validation.is_full_scan_ready
-                else CadenceProbeMode.NONE
-            ),
+            cadence_probe_mode=CadenceProbeMode.NONE,
         )
         return MediaObservationBatchRequest(requests=(request,))
 

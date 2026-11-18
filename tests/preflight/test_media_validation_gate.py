@@ -21,6 +21,7 @@ from movix.core import (
     MediaValidationFailure,
     MediaValidationState,
     StreamKind,
+    VideoFrameRateMode,
 )
 
 from tests.preflight.test_evidence_matrix import (
@@ -264,3 +265,80 @@ def test_preflight_request_rejects_an_unknown_provisional_policy() -> None:
     request = _request(program, asset=_asset(program))
     with pytest.raises(TypeError, match="provisional_media_policy"):
         replace(request, provisional_media_policy="on_demand_pts")
+
+
+def _container_index_asset(
+    program,
+    *,
+    validation: MediaValidationState = MediaValidationState.FULL_SCAN_READY,
+):
+    """Return the same Asset evidence with no proven cadence (quick index)."""
+
+    from movix.media import CadenceProbeMode
+
+    asset = _asset(program)
+    signature = asset.observation.revision_signature
+    observation = replace(
+        asset.observation,
+        revision_signature=replace(
+            signature,
+            physical_streams=tuple(
+                replace(
+                    stream,
+                    frame_rate_mode=VideoFrameRateMode.UNKNOWN,
+                    frame_rate=None,
+                )
+                if stream.kind is StreamKind.VIDEO
+                else stream
+                for stream in signature.physical_streams
+            ),
+        ),
+    )
+    return replace(
+        asset,
+        observation=observation,
+        observation_provenance=replace(
+            asset.observation_provenance,
+            work_key=replace(
+                asset.observation_provenance.work_key,
+                cadence_probe_mode=CadenceProbeMode.NONE,
+            ),
+        ),
+        validation=validation,
+    )
+
+
+def test_on_demand_preview_admits_a_verified_asset_from_the_container_index() -> None:
+    """The persisted record is the cadence proof; Preview never re-scans.
+
+    A verified Asset is re-proved from the fresh container index for every
+    consuming fact except cadence. ``ON_DEMAND_PTS`` Preview resolves frames
+    from real presentation time, so the missing cadence in that index is not a
+    contradiction it must refuse; every other consumer keeps requiring the
+    proven cadence facts.
+    """
+
+    program = _program(binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11))
+    asset = _container_index_asset(program)
+    request = _request(program, asset=asset)
+
+    complete_required = preflight.evaluate_program_consumer_preflight(request)
+    assert isinstance(complete_required, preflight.ProgramPreflightBlocked)
+    assert {
+        issue.code
+        for issue in complete_required.issues
+        if isinstance(issue, preflight.ProgramPreflightSourceFactIssue)
+    } >= {
+        preflight.ProgramPreflightBlockedCode.SOURCE_DECLARATION_MISMATCH,
+        preflight.ProgramPreflightBlockedCode.SOURCE_DECLARATION_FACT_MISSING,
+    }
+
+    on_demand = preflight.evaluate_program_consumer_preflight(
+        replace(
+            request,
+            provisional_media_policy=(
+                preflight.ProvisionalMediaPolicy.ON_DEMAND_PTS
+            ),
+        )
+    )
+    assert isinstance(on_demand, preflight.ProgramPreflightReady)

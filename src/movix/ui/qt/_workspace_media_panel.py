@@ -72,6 +72,7 @@ from movix.core import (
     MediaValidationState,
     PhysicalStreamSignature,
     Project,
+    VideoFrameRateMode,
     VideoStream,
     VideoElement,
     media_bin_path,
@@ -3091,6 +3092,16 @@ def _request_for_asset(
     *,
     force_refresh: bool = False,
 ) -> MediaObservationRequest:
+    """Request the card evidence level this interactive panel consumes.
+
+    A card projects the container facts, the binding match and the representative
+    frame; whole-file cadence is owned by the persisted ``MediaValidationRecord``
+    that the background verification publishes. A verified Asset is therefore
+    re-proved from the index instead of being decoded end to end again on every
+    refresh or reopen. ``force_refresh`` is the explicit user Recheck and keeps
+    requesting the complete scan.
+    """
+
     target = asset.semantic_media_target
     if not isinstance(target, LocalSemanticMediaTarget):
         raise TypeError("Media Panel observation requires a local media target")
@@ -3105,7 +3116,7 @@ def _request_for_asset(
         scope=scope,
         cadence_probe_mode=(
             CadenceProbeMode.FULL_SCAN
-            if force_refresh or asset.validation.is_full_scan_ready
+            if force_refresh
             else CadenceProbeMode.NONE
         ),
         force_refresh=force_refresh,
@@ -3845,6 +3856,14 @@ def _thumbnail_stream_matches_observation(
     stream: VideoStream,
     observation: AssetObservedMedia,
 ) -> bool:
+    """Report whether the fresh observation still describes this Stream.
+
+    A quick index proves no cadence, so its ``unknown`` cadence can never
+    contradict the cadence a verified Asset already persists; the cadence
+    comparison applies only when the observation itself carries one. Every
+    other physical fact must still be identical.
+    """
+
     if stream.binding is None:
         return False
     signature = next(
@@ -3865,6 +3884,15 @@ def _thumbnail_stream_matches_observation(
     )
     if signature is None:
         return False
+    if (
+        signature.frame_rate_mode is VideoFrameRateMode.UNKNOWN
+        and signature.frame_rate is None
+    ):
+        signature = replace(
+            signature,
+            frame_rate_mode=stream.frame_rate_mode,
+            frame_rate=stream.frame_rate,
+        )
     return (
         signature.duration == stream.duration
         and signature.presentation_offset == stream.presentation_offset

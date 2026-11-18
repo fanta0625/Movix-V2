@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 
 from movix.core import (
@@ -20,6 +21,7 @@ from movix.core import (
 from movix.media import (
     AssetMediaObservation,
     AssetObservedMedia,
+    CadenceProbeMode,
     MediaLocationObservation,
     MediaObservationBatchDelivery,
     MediaObservationBatchRequest,
@@ -178,6 +180,7 @@ def media_delivery(
     request_location: MediaLocationObservation | None = None,
     evidence_set_id: str = "owner-media-set-1",
     revision: int = 17,
+    cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN,
 ) -> MediaObservationDelivery:
     request = MediaObservationRequest(
         asset.id,
@@ -193,6 +196,7 @@ def media_delivery(
             source_context_id,
             source_context_revision,
         ),
+        cadence_probe_mode=cadence_probe_mode,
     )
     ready = isinstance(observation, AssetObservedMedia)
     failure = None
@@ -215,6 +219,37 @@ def media_delivery(
         revision,
         observation,
         failure,
+    )
+
+
+def container_index_observation(
+    observation: AssetObservedMedia,
+) -> AssetObservedMedia:
+    """Return the same observation with no proven cadence (quick index).
+
+    A quick container index proves every consuming fact except cadence: the
+    video streams stay ``frame_rate_mode=unknown`` with no frame rate, exactly
+    as ``CadenceProbeMode.NONE`` produces them.
+    """
+
+    if not isinstance(observation, AssetObservedMedia):
+        raise TypeError("observation must be an AssetObservedMedia")
+    signature = observation.revision_signature
+    return replace(
+        observation,
+        revision_signature=replace(
+            signature,
+            physical_streams=tuple(
+                replace(
+                    stream,
+                    frame_rate_mode=VideoFrameRateMode.UNKNOWN,
+                    frame_rate=None,
+                )
+                if stream.kind is StreamKind.VIDEO
+                else stream
+                for stream in signature.physical_streams
+            ),
+        ),
     )
 
 

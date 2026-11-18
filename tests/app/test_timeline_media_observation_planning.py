@@ -7,6 +7,8 @@ from movix.core import (
     CaptionCue,
     ContainerStreamBinding,
     FrameRate,
+    MediaValidationRecord,
+    MediaValidationState,
     StreamKind,
     Time,
     TimeRange,
@@ -34,11 +36,17 @@ def _timeline_project(
     asset_a_streams: tuple[
         tuple[str, ContainerStreamBinding | None], ...
     ] | None = None,
+    validation: MediaValidationRecord | None = None,
+    expected_baseline: object | None = None,
 ):
     project = make_empty_project(
         name="Timeline resource planning",
         project_id="timeline-resource-project",
         edit_rate=FrameRate(25, 1),
+    )
+    provisional = (
+        validation is not None
+        and validation.state is MediaValidationState.FULL_SCAN_PENDING
     )
     for asset_id in ("asset-a", "asset-b"):
         stream_specs = (
@@ -56,11 +64,13 @@ def _timeline_project(
                 VideoStream(
                     id=stream_id,
                     duration=Time.seconds(10),
-                    frame_rate=FrameRate(25, 1),
+                    frame_rate=None if provisional else FrameRate(25, 1),
                     binding=stream_binding,
                 )
                 for stream_id, stream_binding in stream_specs
             ),
+            expected_media_baseline=expected_baseline,
+            validation=validation,
         )
     editor = project.edit_timeline(project.timeline.id)
     video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
@@ -327,3 +337,105 @@ def test_timeline_binding_classification_reports_changed_revision() -> None:
     )
     assert changed_classification.token == "changed"
     assert changed_classification.status_text == "Media changed"
+
+
+@pytest.mark.parametrize(
+    "validation",
+    (
+        MediaValidationRecord.ready(),
+        MediaValidationRecord.pending(FrameRate(25, 1)),
+    ),
+    ids=("verified", "provisional"),
+)
+def test_timeline_request_never_asks_for_a_whole_file_cadence_scan(
+    validation: MediaValidationRecord,
+) -> None:
+    """The Timeline card samples real source time, not whole-file cadence.
+
+    A verified Asset keeps the cadence proof of its persisted validation record;
+    re-decoding it end to end just to draw its card left every Clip on
+    ``V pending`` for the length of a full scan.
+    """
+
+    from movix.media import CadenceProbeMode
+
+    project = _timeline_project(validation=validation)
+    plan = planning._build_timeline_media_observation_plan(
+        project,
+        session_id="session-1",
+        project_revision=7,
+        tab_id="tab-1",
+        runtime_id="runtime-1",
+        runtime_generation=2,
+        source_context_id="source-1",
+        source_context_revision=3,
+    )
+
+    assert plan.request.requests
+    assert {
+        request.cadence_probe_mode for request in plan.request.requests
+    } == {CadenceProbeMode.NONE}
+
+
+def test_timeline_verified_asset_projects_match_from_the_container_index() -> None:
+    """The persisted record carries cadence; the index re-proves the rest."""
+
+    from tests.preflight.expected_media_support import (
+        container_index_observation,
+        expected_media_baseline,
+    )
+
+    baseline = expected_media_baseline()
+    classification = planning._classify_timeline_media_against_asset(
+        asset_baseline=baseline,
+        observation=container_index_observation(
+            _observed_for_baseline(baseline)
+        ),
+        expected_asset_id="asset-a",
+        expected_binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+        asset_validation=MediaValidationState.FULL_SCAN_READY,
+    )
+
+    assert classification.token == "match"
+    assert classification.status_text == "Media verified"
+
+
+def test_timeline_provisional_asset_projects_unverified_from_the_index() -> None:
+    """A quick index never claims verified media for a provisional Asset."""
+
+    from tests.preflight.expected_media_support import (
+        container_index_observation,
+        expected_media_baseline,
+    )
+
+    baseline = expected_media_baseline()
+    classification = planning._classify_timeline_media_against_asset(
+        asset_baseline=baseline,
+        observation=container_index_observation(
+            _observed_for_baseline(baseline)
+        ),
+        expected_asset_id="asset-a",
+        expected_binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+        asset_validation=MediaValidationState.FULL_SCAN_PENDING,
+    )
+
+    assert classification.token == "unverified"
+    assert classification.status_text == "Media verifying"
+
+
+def _observed_for_baseline(baseline):
+    from movix.media import (
+        AssetObservedMedia,
+        MediaLocationObservation,
+        MediaUriKind,
+    )
+
+    return AssetObservedMedia(
+        "asset-a",
+        MediaLocationObservation(
+            "/project/media/asset-a.mov",
+            MediaUriKind.ABSOLUTE_LOCAL,
+            "asset-a-location",
+        ),
+        baseline,
+    )
