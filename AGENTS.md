@@ -105,6 +105,7 @@ movix.preflight 只依赖core/program/media公共纯值和标准库；不依赖a
 movix.export   可依赖core/program/media公共API/preflight公共纯API；纯plan/profile/capability不依赖PyAV，只在backend边界使用optional PyAV；不依赖app/editing/Qt
 movix.ui及viewmodel 可依赖core；保持纯Python且不依赖PySide6
 movix.app      可依赖core/editing/program/media公共API/preflight公共纯API/ui纯Python边界；不直接依赖PyAV/PySide6
+movix.cli      无界面composition leaf，可依赖core/editing/program/media/preflight/export/app公共API与标准库；不依赖PySide6/ui.qt，不拥有第二工程格式、编辑规则、writer或渲染路径；只由movix.application_entry在无界面argv下延迟导入
 movix.ui.qt    可依赖core/ui/app/media/export公共API与PySide6；只在既有adapter边界使用optional PyAV
 movix.ui.qt.application composition root可依赖core/compiler/app/export/ui.qt，由movix启动
 examples       仅是开发/兼容consumer

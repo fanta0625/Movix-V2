@@ -26,6 +26,7 @@
 | `movix.ui` | 24 | §10.1 |
 | `movix.ui.viewmodel` | 8 | §10.2 |
 | `movix.ui.qt` | 19 | §10.3 |
+| `movix.cli` | 25 | §10.4 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
@@ -236,6 +237,18 @@
 | Workspace product shell / `movix.ui.qt.product_shell` | `WorkspaceWindow` | [Workspace Lifecycle / Command Delegation](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Desktop UI Foundation §5.4.1：消息弹窗开发接入](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#541-通用消息弹窗开发接入规则)，`tests/ui/test_qt_workspace_window.py` |
 
 private aggregate Exit dialog、command adapters、Canvas session和NPE test harness即使可从owner module定向导入，也不属于上述公共入口。
+
+### 10.4 `movix.cli`（25）
+
+无界面 composition leaf：唯一 consumer 是 `movix.application_entry` 在无界面 argv 下的延迟委托；`movix.ui.qt` 不导入它。公共名称是 CLI 与本地 MCP 共用的有类型操作、结果与稳定失败值；argv、输出格式、退出码、MCP 协议面与操作语义由 [Headless Automation](app/HEADLESS_AUTOMATION_CLI_MCP_V0_1.md) 拥有，本表只导航当前名称。
+
+| 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
+| --- | --- | --- |
+| 操作与结果 / `movix.cli.models` | `EDIT_OPERATION_KINDS`, `EditOperation`, `SplitClipOperation`, `TrimClipOperation`, `MoveClipOperation`, `AddCrossDissolveOperation`, `AddClipEffectOperation`, `InspectRequest`, `InspectResult`, `ValidateRequest`, `ValidateResult`, `ValidationIssue`, `EditRequest`, `EditResult`, `PreviewFrameRequest`, `PreviewFrameResult`, `ExportRequest`, `ExportResult`, `TrackView`, `ClipView`, `ElementView`, `TransitionView` | [Headless Automation §4](app/HEADLESS_AUTOMATION_CLI_MCP_V0_1.md), `tests/cli/test_headless_operations.py` |
+| 操作实现 / `movix.cli._operations` | `inspect_project`, `validate_project`, `edit_project`, `preview_frame`, `export_video`, `operation_catalog` | [Headless Automation §4/§7/§8](app/HEADLESS_AUTOMATION_CLI_MCP_V0_1.md), `tests/cli/test_headless_render_export.py` |
+| 稳定失败值 / `movix.cli.errors` | `OperationFailure`, `UsageError`, `CliExitCode` | [Headless Automation §5](app/HEADLESS_AUTOMATION_CLI_MCP_V0_1.md), `tests/cli/test_cli_entry.py` |
+
+`movix.cli.main`（argv/输出/退出码）、`movix.cli.mcp`（stdio 协议面）与 `movix.cli._project`/`_render` 是 composition 内部模块，不是公共导入面。
 
 ## 11. 维护规则
 

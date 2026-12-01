@@ -9,7 +9,7 @@ description = "AI-programmable timeline core and visual video editor"
 requires-python = ">=3.11"
 dependencies = []
 
-[project.gui-scripts]
+[project.scripts]
 movix = "movix.application_entry:main"
 
 [project.optional-dependencies]

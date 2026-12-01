@@ -12,6 +12,7 @@
 - 受限 Debug 设计状态：`REVIEW-DESIGN-RDI-DEBUG-CROSS-PLATFORM-001A6 = Accepted`，接受 `RDI-REQ-067`–`079`、`RDI-SC-031`–`042`、`DESIGN-RDI-DEBUG-EXISTING-TERMINAL-ONLY-REOPEN-001A3` 与 `REPAIR-DESIGN-RDI-DEBUG-CROSS-PLATFORM-TARGET-001A5`；`REVIEW-DESIGN-RDI-DEBUG-TERMINAL-FAIL-FAST-001A8 = Accepted` 正式接受 A7 的运行中终端失效强退策略，A6 其余 Accepted 决定保持不变。该设计只登记设计；固定两跳 Debug launcher 实现已由 `REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 接受，lifecycle/fatal-only Diagnostics foundation 已由 `REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 接受；本段不宣称完整 Debug、Diagnostics、Product 或发布完成。它保留对 001A2 的 `FreeConsole`、`AllocConsole`、新建 Debug 控制台、三阶段流程和运行中失效处理的 REOPEN，并只覆盖 launcher argv、Qt-free bootstrap 和 Debug terminal effect 边界，不重开 Workspace、Window、Router 或 event loop。
 - Local Diagnostics 实现边界复审状态：`REVIEW-DESIGN-LOCAL-DIAGNOSTICS-IMPLEMENTATION-BOUNDARIES-001C3 = Accepted`；正式接受 C1 Frontier 1/2 与 C2 Frontier 3，C1/C2 的 `DECIDED` 文字继续作为历史记录。`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已接受固定两跳正式入口，`REVIEW-IMPL-LOCAL-DIAGNOSTICS-FOUNDATION-001E1 = Accepted` 已接受 lifecycle/fatal-only runtime、redaction、file/terminal sink 和唯一 Qt fatal bridge；当前受限 Local Diagnostics view、Copy Summary、Open Log Folder 已由 001F7 接受，完整 Product 闭环和版本支持仍未完成，尚未发布。
 - Windows Debug launcher discovery 修订：历史 `DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6 = DECIDED` 保留；`REVIEW-DESIGN-WINDOWS-DEBUG-GUI-LAUNCHER-001D6R = Accepted` 正式接受固定两跳 Windows terminal discovery。该 REVIEW 只 `REOPEN` A6 的 Windows terminal discovery 与 Win32 permission 子集，A8 保持不变，并 `SUPERSEDE` `AttachConsole(ATTACH_PARENT_PROCESS)` 直接父进程路线；`REVIEW-IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-001D7R = Accepted` 已验证 `IMPL-WINDOWS-DEBUG-GUI-LAUNCHER-PARENT-CHAIN-001D7` 的固定两跳正式入口和两项人工 smoke。该实现接受不代表完整 Debug、Diagnostics 或 Product 完成；native launcher 与 Linux Debug 继续 `DEFERRED`，本批不建立 ADR。
+- 统一无界面命令修订：`UNIFIED-MOVIX-CONSOLE-ENTRY-2026-11-30 = Accepted` 把唯一 `movix` 的安装形状从 `[project.gui-scripts]` 改为 `[project.scripts]`，使桌面启动、CLI 子命令与本地 MCP 服务共用同一命令；它 `SUPERSEDE` 上述固定两跳 discovery、`AttachConsole(explicit PID)` 与 Win32 许可清单（`§3.4`、`§14.3` 顶部注记），并 `SUPERSEDE` 普通模式“无控制台语义”的表述为“快捷方式启动会显示随会话存在的控制台窗口”。终端等待、`--debug` 流复用与 fail-closed、运行中终端失效强退、唯一 composition root 与普通 `movix [PROJECT]` 语义不变。无界面 surface 的契约见 [Headless Automation](HEADLESS_AUTOMATION_CLI_MCP_V0_1.md)。
 
 ## 2. 目标与非目标
 
@@ -49,16 +50,16 @@ Welcome 不创建 Project、不写 Project JSON、不拥有 publication/path res
 
 ### 3.2 唯一正式产品启动方式
 
-第一代 Accepted 基线的 GUI script target 历史上为 `movix.ui.qt.application:main`，它仍是普通模式的 Qt composition owner。当前 `pyproject.toml` 已指向 `movix.application_entry:main`，bootstrap、Diagnostics runtime/redaction/file/terminal sink 和 Qt fatal bridge 随本次 changeset 纳入本地 `v2`；001D7R 已接受固定两跳正式入口，001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition，001F7 已接受当前受限 Diagnostics 产品面；完整 Product 闭环仍未实现，尚未发布。当前配置形状为：
+第一代 Accepted 基线的 GUI script target 历史上为 `movix.ui.qt.application:main`，它仍是普通模式的 Qt composition owner。当前 `pyproject.toml` 已指向 `movix.application_entry:main`，bootstrap、Diagnostics runtime/redaction/file/terminal sink 和 Qt fatal bridge 已纳入本地 `v2`；001E1 已接受 lifecycle/fatal-only runtime/file/Qt composition，001F7 已接受当前受限 Diagnostics 产品面；完整 Product 闭环仍未实现，尚未发布。**统一安装入口修订（2026-11-30，见 §3.4）把唯一的 `movix` 命令改为 console script，并同时提供无界面 CLI/MCP 子命令**，当前配置形状为：
 
 ```toml
-[project.gui-scripts]
-movix = "movix.application_entry:main"  # 001D7/001E1 accepted in this changeset
+[project.scripts]
+movix = "movix.application_entry:main"
 ```
 
-`movix.application_entry:main(argv: Sequence[str] | None = None) -> int` 是当前 bootstrap 的入口形状，但它不是公共 API；它只解析 profile、建立终端 effect 并延迟委托 `movix.ui.qt.application:main`。后者仍是唯一 Qt composition root、QApplication/Window/Workspace/Router/event-loop owner，仍不从 `movix.ui.qt` package root 导出，不进入 `__all__`、Package API Map 或当前公共数量。安装入口仍只有一个 `movix` GUI script，不另设 console script 或行为不同的 `python -m` 管线；001D7 固定两跳实现已接受并随本次 changeset 纳入本地 `v2`，尚未发布。
+`movix.application_entry:main(argv: Sequence[str] | None = None) -> int` 是当前 bootstrap 的入口形状，但它不是公共 API；它只解析 profile，按 §3.4 的分派表选择一次委托：桌面模式建立终端 effect 后延迟委托 `movix.ui.qt.application:main`，无界面命令延迟委托 `movix.cli.main`。后者仍是唯一 Qt composition root、QApplication/Window/Workspace/Router/event-loop owner，仍不从 `movix.ui.qt` package root 导出，不进入 `__all__`、Package API Map 或当前公共数量。安装入口仍只有一个 `movix` 命令，不另设第二个命令行、行为不同的 shell wrapper 或独立 `python -m` 管线。
 
-`examples/timeline_viewer.py` 保留为开发/兼容薄委托，不删除；实施时最多把可选 PROJECT 参数转交同一个 `main` 或 owner-internal 的 `_run_application`，不得保留独立 QApplication、WorkspaceWindow、New/Open 或 event-loop 逻辑。本设计返修不修改 example。
+`examples/timeline_viewer.py` 保留为开发/兼容薄委托，不删除；它最多把可选 PROJECT 参数转交同一个 `main` 或 owner-internal 的 `_run_application`，不得保留独立 QApplication、WorkspaceWindow、New/Open 或 event-loop 逻辑。
 
 ### 3.3 入口异常与返回码
 
@@ -69,6 +70,8 @@ Accepted 基线要求入口模块导入无副作用：不创建 QApplication、W
 - 无 PROJECT：创建 window 后显示零标签 Welcome，不创建 demo Project 或空 tab。
 - PROJECT 存在：解析为 absolute `Path`，调用现有 `WorkspaceWindow.open_project(path)`。
 - PROJECT 不存在：解析为 absolute `Path`，调用现有 `WorkspaceWindow.new_project(path)`，保持当前 example 的兼容语义。
+- `movix -- PATH`：`--` 之后的 token 一律不是命令，`PATH` 按上面两条的既有语义打开或新建。
+- 首 token（`--` 之前）属于 §3.4 的无界面命令名时，该次调用是无界面调用，不创建 QApplication；`--json`/`--version`/`--help` 同样属于无界面调用。
 - initial New/Open 成功只在 Workspace 发布 tab 后进入 Editor；取消、pending、rejected、failed、stale 继续在 Welcome 显示结构化 feedback，不关闭应用、不创建 phantom tab、不把业务失败转为 process exit code。
 - argv 解析错误在创建 QApplication 或 Window 前返回 `2`。
 - `--exit-after-ms` 不属于正式 argv Contract；后继自动测试使用私有注入或 Qt fixture，不形成第二产品管线。
@@ -80,10 +83,22 @@ Accepted 基线要求入口模块导入无副作用：不创建 QApplication、W
 | `0` | `application.exec()` 正常返回 | 只在 Workspace 已 `CLOSED`、terminal close effect 已 exactly-once 消费、真实窗口已关闭后返回 |
 | `2` | argv/参数解析错误 | 不创建 QApplication 或 WorkspaceWindow |
 | `3` | 检测到不允许由正式入口接管的既有 QApplication | 不创建 WorkspaceWindow，不嵌套 event loop；提示调用方使用测试/嵌入 seam |
-| `1` | event loop 提前结束或检测到 program/invariant failure | 不补做 lifecycle、不伪造正常关闭；可传播 failure 诊断 |
+| `1` | event loop 提前结束或检测到 program/invariant failure；无界面调用则是操作失败 | 不补做 lifecycle、不伪造正常关闭；可传播 failure 诊断 |
+| `130` | 无界面调用被取消（`Ctrl+C` 或导出取消） | 不把取消伪装成成功，也不发布部分产物 |
 | 其他异常 | 未知程序错误 | 未知程序错误由同一 composition-owned fatal bridge 接收并保持 unknown、统一 redaction、一次有界投递并唯一强退，不输出 raw traceback，也不伪装成业务 rejection |
 
-普通 `movix` 的 PySide6 或 Qt 入口依赖缺失仍不属于 Workspace 业务结果，不承诺稳定返回码，也不改变普通模式无控制台语义。第 14 节 Accepted 设计仅规定 Debug profile 在 Qt 导入前使用受限标准库终端 effect；该设计不重构 `movix.ui.qt.__init__`，不把入口移入 `movix.app`，不创建第二产品入口或第二 composition root，也不增加第三方 Windows 依赖。正式开发环境仍必须安装项目声明的 `desktop-preview` optional dependency。
+普通 `movix` 的 PySide6 或 Qt 入口依赖缺失仍不属于 Workspace 业务结果，不承诺稳定返回码。第 14 节 Accepted 设计仅规定 Debug profile 在 Qt 导入前使用受限标准库终端 effect；该设计不重构 `movix.ui.qt.__init__`，不把入口移入 `movix.app`，不创建第二产品入口或第二 composition root，也不增加第三方 Windows 依赖。正式开发环境仍必须安装项目声明的 `desktop-preview` optional dependency。
+
+### 3.4 统一无界面命令修订（2026-11-30，Accepted）
+
+`movix` 必须同时是桌面启动、CLI 子命令和本地 MCP 服务的唯一命令；干净工程的详细 capability/CLI/MCP 契约见 [Headless Automation](HEADLESS_AUTOMATION_CLI_MCP_V0_1.md)。本条只记录受影响的启动结果：
+
+1. **安装形状**：唯一 `movix` 从 `[project.gui-scripts]` 切换为 `[project.scripts]`。GUI-subsystem launcher 无法向启动终端输出或让 shell 等待，因此 CLI/MCP 在它之下不成立；这是同一命令的安装形状切换，不是第二命令或第二 composition root。
+2. **终端等待（新用户结果）**：从 PowerShell/Windows Terminal 执行时 shell 等待进程结束，stdout/stderr 被继承；`movix --json` 因此可被脚本与管道消费。
+3. **桌面快捷方式（成本与修订）**：console-subsystem launcher 由 Windows 为其继承或建立控制台窗口，因此从快捷方式/资源管理器启动桌面模式会显示一个随会话存在的控制台窗口，关闭它会结束 Movix。此前“普通模式无控制台语义”的表述被本条 `SUPERSEDE`。bootstrap 不调用任何控制台 API：不 attach、不 `FreeConsole`/`AllocConsole`、不隐藏窗口、不建立 HWND/窗口逻辑。
+4. **Debug 终端（`SUPERSEDE` 固定两跳）**：`RDI-REQ-070`/`RDI-REQ-071` 的“有效 OS handles 重绑 → 固定两跳解析 → `AttachConsole(explicit PID)`”路线被 `SUPERSEDE WITH 继承的可写标准流` 取代；仅当启动终端已可写时才进入 Debug，否则在 Qt 前 fail-closed 返回 `1`。运行期间终端生命线失效的立即强退（`RDI-REQ-075`–`077`、A8）不变。`AttachConsole`、`CreateToolhelp32Snapshot`、`Process32*`、`OpenProcess`、`GetProcessTimes`、`GetStdHandle`、`SetStdHandle`、`GetConsoleMode` 均不再被调用，bootstrap 不使用 `ctypes`。
+5. **单一分派点**：`movix.application_entry:main` 是唯一分派点；`_CLI_COMMANDS` 与 `movix.cli.main.COMMANDS` 由测试断言同源，普通 PROJECT 语义、唯一 QApplication/Window/Workspace/Router/event loop 与 Debug handoff 均不变。
+6. **验证**：`tests/test_application_entry.py` 覆盖安装形状、分派、`--` 逃生、Debug 流复用/fail-closed 与“bootstrap 不调用控制台 API”；`tests/cli/` 覆盖无界面结果；桌面在 CLI 产物上的真实窗口体验仍按 §11.2 的人工/自动验收规则处理。
 
 ## 4. QApplication、WorkspaceWindow 与 event loop 生命周期
 
@@ -372,6 +387,8 @@ WITH      this candidate's current Windows-only, pre-Qt, standard-library-restri
 4. effect 成功后，bootstrap 去掉 `--debug`，只调用一次 `movix.ui.qt.application:main`，并传播其既有返回结果；bootstrap 不包裹或吞掉未知 Qt 异常，未知异常由唯一 composition-owned fatal bridge 接收并按 001E1 边界处理。
 
 ### 14.3 Windows 调用许可、固定两跳顺序与失败优先级
+
+> **2026-11-30 `SUPERSEDE`（见 §3.4）**：唯一 `movix` 已切换为 console script，启动终端即输出终端；本节描述的“OS handles 重绑 → 固定两跳解析 → 显式 PID `AttachConsole`”路线与其许可清单被 `SUPERSEDE WITH 继承的可写标准流` 取代，相关实现与调用已删除。以下文字保留为历史理由；当前可观察结果是“标准流可写则进入 Debug，否则 Qt 前 fail-closed 返回 `1`”，运行中终端失效强退不变。
 
 Windows 只允许 Python 标准库，以及 `ctypes` 对既有标准流/console effect 的受限调用：`GetStdHandle`、`GetConsoleMode`、`SetStdHandle`、`GetLastError` 和 `AttachConsole`。在 001D6R 中，`AttachConsole` 只能接收解析出的显式 terminal PID；`AttachConsole(ATTACH_PARENT_PROCESS)` 直接父进程路线已被 supersede。Python 标准库可围绕这些句柄重绑并探测 `sys.stdout`/`sys.stderr` 的可写性。
 

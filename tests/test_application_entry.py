@@ -1,6 +1,7 @@
-import ctypes
 import importlib
+import json
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -10,6 +11,10 @@ import pytest
 
 def _entry_module():
     return importlib.import_module("movix.application_entry")
+
+
+def _project_root() -> Path:
+    return Path(__file__).parents[1]
 
 
 class _TerminalStream:
@@ -34,164 +39,6 @@ class _TerminalStream:
         return len(value)
 
 
-class _FakeKernel32:
-    def __init__(
-        self,
-        *,
-        attach: bool = True,
-        stdout_mode: bool = True,
-        stderr_mode: bool = True,
-        set_stdout: bool = True,
-        set_stderr: bool = True,
-        stdout_handle: int = 101,
-        stderr_handle: int = 102,
-        existing_stdout_mode: bool = False,
-        existing_stderr_mode: bool = False,
-        existing_stdout_handle: int = 201,
-        existing_stderr_handle: int = 202,
-        process_entries: list[tuple[int, int, str]] | None = None,
-        process_times: dict[int, int] | None = None,
-        snapshot_result: int = 900,
-        process_first_result: bool = True,
-        process_next_error: int | None = None,
-        open_fail_pids: set[int] | None = None,
-        time_fail_pids: set[int] | None = None,
-        close_fail_handles: set[int] | None = None,
-    ) -> None:
-        self.attach = attach
-        self.attached = False
-        self.calls = []
-        self.existing_stderr_handle = existing_stderr_handle
-        self.existing_stderr_mode = existing_stderr_mode
-        self.existing_stdout_handle = existing_stdout_handle
-        self.existing_stdout_mode = existing_stdout_mode
-        self.stdout_mode = stdout_mode
-        self.stderr_mode = stderr_mode
-        self.set_stderr = set_stderr
-        self.set_stdout = set_stdout
-        self.stderr_handle = stderr_handle
-        self.stdout_handle = stdout_handle
-        self.process_entries = list(process_entries or [])
-        self.process_times = dict(process_times or {})
-        self.snapshot_result = snapshot_result
-        self.process_first_result = process_first_result
-        self.process_next_error = process_next_error
-        self.open_fail_pids = set(open_fail_pids or set())
-        self.time_fail_pids = set(time_fail_pids or set())
-        self.close_fail_handles = set(close_fail_handles or set())
-        self._last_error = 5
-        self._snapshot_cursors = {}
-        self._handles_by_pid = {}
-
-    def AttachConsole(self, process_id: int) -> bool:
-        self.calls.append(("AttachConsole", process_id))
-        self.attached = self.attach
-        return self.attach
-
-    def CreateToolhelp32Snapshot(self, flags: int, process_id: int) -> int:
-        self.calls.append(("CreateToolhelp32Snapshot", flags, process_id))
-        if not self.snapshot_result:
-            self._last_error = 6
-            return self.snapshot_result
-        self._snapshot_cursors[self.snapshot_result] = 0
-        return self.snapshot_result
-
-    def Process32FirstW(self, snapshot: int, entry: object) -> bool:
-        self.calls.append(("Process32FirstW", snapshot))
-        self._snapshot_cursors[snapshot] = 0
-        if not self.process_first_result or not self.process_entries:
-            self._last_error = 5 if self.process_first_result else 6
-            return False
-        self._fill_process_entry(entry, self.process_entries[0])
-        return True
-
-    def Process32NextW(self, snapshot: int, entry: object) -> bool:
-        self.calls.append(("Process32NextW", snapshot))
-        if self.process_next_error is not None:
-            self._last_error = self.process_next_error
-            return False
-        index = self._snapshot_cursors[snapshot] + 1
-        if index >= len(self.process_entries):
-            self._last_error = 18
-            return False
-        self._snapshot_cursors[snapshot] = index
-        self._fill_process_entry(entry, self.process_entries[index])
-        return True
-
-    def OpenProcess(self, access: int, inherit_handle: bool, process_id: int) -> int:
-        self.calls.append(("OpenProcess", access, inherit_handle, process_id))
-        if process_id in self.open_fail_pids:
-            self._last_error = 5
-            return 0
-        handle = 1000 + process_id
-        self._handles_by_pid[handle] = process_id
-        return handle
-
-    def GetProcessTimes(
-        self,
-        process_handle: int,
-        creation_time: object,
-        exit_time: object,
-        kernel_time: object,
-        user_time: object,
-    ) -> bool:
-        process_id = self._handles_by_pid[process_handle]
-        self.calls.append(("GetProcessTimes", process_handle, process_id))
-        if process_id in self.time_fail_pids:
-            self._last_error = 5
-            return False
-        value = self.process_times[process_id]
-        filetime = creation_time._obj
-        filetime.dwLowDateTime = value & 0xFFFFFFFF
-        filetime.dwHighDateTime = value >> 32
-        return True
-
-    def CloseHandle(self, process_handle: int) -> bool:
-        self.calls.append(("CloseHandle", process_handle))
-        if process_handle in self.close_fail_handles:
-            self._last_error = 6
-            return False
-        return True
-
-    @staticmethod
-    def _fill_process_entry(entry: object, record: tuple[int, int, str]) -> None:
-        process_entry = entry._obj
-        process_entry.th32ProcessID = record[0]
-        process_entry.th32ParentProcessID = record[1]
-        process_entry.szExeFile = record[2]
-
-    def handle_for_pid(self, process_id: int) -> int:
-        return 1000 + process_id
-
-    def GetConsoleMode(self, handle: int, mode: object) -> bool:
-        self.calls.append(("GetConsoleMode", handle))
-        if self.attached:
-            return self.stdout_mode if handle == self.stdout_handle else self.stderr_mode
-        return (
-            self.existing_stdout_mode
-            if handle == self.existing_stdout_handle
-            else self.existing_stderr_mode
-        )
-
-    def GetLastError(self) -> int:
-        self.calls.append(("GetLastError",))
-        return self._last_error
-
-    def GetStdHandle(self, handle_kind: int) -> int:
-        self.calls.append(("GetStdHandle", handle_kind))
-        if self.attached:
-            return self.stdout_handle if handle_kind == -11 else self.stderr_handle
-        return (
-            self.existing_stdout_handle
-            if handle_kind == -11
-            else self.existing_stderr_handle
-        )
-
-    def SetStdHandle(self, handle_kind: int, handle: int) -> bool:
-        self.calls.append(("SetStdHandle", handle_kind, handle))
-        return self.set_stdout if handle_kind == -11 else self.set_stderr
-
-
 class _DelegateCalls(list):
     """Keep handoff assertions while recording the private version scalar."""
 
@@ -212,49 +59,22 @@ def _capture_delegate(monkeypatch, module, result: int = 17):
     return calls
 
 
-def _parent_process_entries(
-    *,
-    current_pid: int = 400,
-    launcher_pid: int = 300,
-    terminal_pid: int = 200,
-    launcher_name: str = "MoViX.ExE",
-    current_parent: int | None = None,
-    launcher_parent: int | None = None,
-    include_launcher: bool = True,
-    include_terminal: bool = True,
-) -> list[tuple[int, int, str]]:
-    current_parent = launcher_pid if current_parent is None else current_parent
-    launcher_parent = terminal_pid if launcher_parent is None else launcher_parent
-    entries = [(current_pid, current_parent, "python.exe")]
-    if include_launcher:
-        entries.append((launcher_pid, launcher_parent, launcher_name))
-    if include_terminal:
-        entries.append((terminal_pid, 1, "WindowsTerminal.exe"))
-    return entries
+def _capture_headless(monkeypatch, module, result: int = 19):
+    calls = []
+
+    def delegate(argv):
+        calls.append(list(argv))
+        return result
+
+    monkeypatch.setattr(module, "_delegate_to_cli", delegate)
+    return calls
 
 
-def _parent_process_times(
-    *,
-    current_pid: int = 400,
-    launcher_pid: int = 300,
-    terminal_pid: int = 200,
-    current_time: int = 300,
-    launcher_time: int = 200,
-    terminal_time: int = 100,
-) -> dict[int, int]:
-    return {
-        current_pid: current_time,
-        launcher_pid: launcher_time,
-        terminal_pid: terminal_time,
-    }
+def _forbid_qt_import(monkeypatch, module) -> None:
+    def fail_qt_import(name: str):
+        raise AssertionError(f"Qt imported for {name}")
 
-
-def _configure_parent_debug(monkeypatch, module, kernel32, *, current_pid: int = 400):
-    monkeypatch.setattr(module.sys, "platform", "win32")
-    monkeypatch.setattr(module.sys, "stdout", _TerminalStream(writable=False))
-    monkeypatch.setattr(module.sys, "stderr", _TerminalStream(writable=False))
-    monkeypatch.setattr(module.os, "getpid", lambda: current_pid)
-    monkeypatch.setattr(module, "_kernel32", lambda: kernel32)
+    monkeypatch.setattr(module.importlib, "import_module", fail_qt_import)
 
 
 def test_bootstrap_import_does_not_load_qt() -> None:
@@ -269,11 +89,7 @@ def test_bootstrap_import_does_not_load_qt() -> None:
 
 def test_invalid_argv_returns_two_without_importing_qt(monkeypatch) -> None:
     module = _entry_module()
-
-    def fail_qt_import(name: str):
-        raise AssertionError(f"Qt imported for {name}")
-
-    monkeypatch.setattr(module.importlib, "import_module", fail_qt_import)
+    _forbid_qt_import(monkeypatch, module)
 
     assert module.main(["--unknown-option"]) == 2
 
@@ -295,7 +111,7 @@ def test_normal_mode_skips_terminal_effect_and_delegates_once_with_existing_argv
     assert calls.application_versions == [module.__version__]
 
 
-def test_windows_existing_writable_streams_are_reused_without_attach(monkeypatch) -> None:
+def test_debug_reuses_the_launching_terminal_streams(monkeypatch) -> None:
     module = _entry_module()
     stdout = _TerminalStream()
     stderr = _TerminalStream()
@@ -304,11 +120,6 @@ def test_windows_existing_writable_streams_are_reused_without_attach(monkeypatch
     monkeypatch.setattr(module.sys, "platform", "win32")
     monkeypatch.setattr(module.sys, "stdout", stdout)
     monkeypatch.setattr(module.sys, "stderr", stderr)
-    monkeypatch.setattr(
-        module,
-        "_attach_parent_terminal_and_rebind",
-        lambda: (_ for _ in ()).throw(AssertionError("AttachConsole called")),
-    )
 
     assert module.main(["--debug", "relative-project.movix"]) == 17
     assert calls[0][0] == ["relative-project.movix"]
@@ -318,429 +129,29 @@ def test_windows_existing_writable_streams_are_reused_without_attach(monkeypatch
     assert capability._stderr is stderr
 
 
-def test_windows_existing_os_handles_are_rebound_without_attach(monkeypatch) -> None:
-    module = _entry_module()
-    stdout_handle = 0x1_0000_0001
-    stderr_handle = 0x1_0000_0002
-    kernel32 = _FakeKernel32(
-        existing_stdout_handle=stdout_handle,
-        existing_stderr_handle=stderr_handle,
-        existing_stdout_mode=True,
-        existing_stderr_mode=True,
-    )
-    rebound_stdout = _TerminalStream()
-    rebound_stderr = _TerminalStream()
-    calls = _capture_delegate(monkeypatch, module)
-
-    monkeypatch.setattr(module.sys, "platform", "win32")
-    monkeypatch.setattr(module.sys, "stdout", None)
-    monkeypatch.setattr(module.sys, "stderr", None)
-    monkeypatch.setattr(module, "_kernel32", lambda: kernel32)
-    monkeypatch.setattr(
-        module,
-        "_rebind_console_streams",
-        lambda stdout_handle, stderr_handle: (rebound_stdout, rebound_stderr),
-    )
-
-    assert module.main(["--debug"]) == 17
-    capability = calls[0][1]._consume()
-    assert capability._stdout is rebound_stdout
-    assert capability._stderr is rebound_stderr
-    assert kernel32.calls == [
-        ("GetStdHandle", -11),
-        ("GetStdHandle", -12),
-        ("GetConsoleMode", stdout_handle),
-        ("GetConsoleMode", stderr_handle),
-    ]
-
-
-def test_windows_invalid_existing_handles_attach_fixed_two_hop_and_rebind(monkeypatch) -> None:
-    module = _entry_module()
-    stdout_handle = 0x1_0000_0001
-    stderr_handle = 0x1_0000_0002
-    kernel32 = _FakeKernel32(
-        stdout_handle=stdout_handle,
-        stderr_handle=stderr_handle,
-        process_entries=_parent_process_entries(),
-        process_times=_parent_process_times(),
-    )
-    rebound_stdout = _TerminalStream()
-    rebound_stderr = _TerminalStream()
-    calls = _capture_delegate(monkeypatch, module)
-
-    _configure_parent_debug(monkeypatch, module, kernel32)
-    monkeypatch.setattr(
-        module,
-        "_rebind_console_streams",
-        lambda stdout_handle, stderr_handle: (rebound_stdout, rebound_stderr),
-    )
-
-    assert module.main(["--debug"]) == 17
-    handoff = calls[0][1]
-    capability = handoff._consume()
-    assert capability._stdout is rebound_stdout
-    assert capability._stderr is rebound_stderr
-    assert [call for call in kernel32.calls if call[0] == "AttachConsole"] == [
-        ("AttachConsole", 200)
-    ]
-    assert [call for call in kernel32.calls if call[0] == "CreateToolhelp32Snapshot"] == [
-        ("CreateToolhelp32Snapshot", module._TH32CS_SNAPPROCESS, 0)
-    ]
-    assert len([call for call in kernel32.calls if call[0] == "Process32FirstW"]) == 3
-    assert len([call for call in kernel32.calls if call[0] == "Process32NextW"]) == 3
-    open_calls = [call for call in kernel32.calls if call[0] == "OpenProcess"]
-    assert open_calls == [
-        ("OpenProcess", module._PROCESS_QUERY_LIMITED_INFORMATION, False, 400),
-        ("OpenProcess", module._PROCESS_QUERY_LIMITED_INFORMATION, False, 300),
-        ("OpenProcess", module._PROCESS_QUERY_LIMITED_INFORMATION, False, 200),
-    ]
-    close_calls = [call for call in kernel32.calls if call[0] == "CloseHandle"]
-    assert [call[1] for call in close_calls] == [900, 1400, 1300, 1200]
-    attach_index = kernel32.calls.index(("AttachConsole", 200))
-    terminal_close_index = kernel32.calls.index(("CloseHandle", 1200))
-    assert attach_index < terminal_close_index
-    assert kernel32.calls.index(("SetStdHandle", -11, stdout_handle)) > terminal_close_index
-
-
-def test_windows_invalid_existing_handles_and_attach_failure_return_one_before_qt(
-    monkeypatch,
-) -> None:
-    module = _entry_module()
-    kernel32 = _FakeKernel32(
-        attach=False,
-        process_entries=_parent_process_entries(),
-        process_times=_parent_process_times(),
-    )
-
-    _configure_parent_debug(monkeypatch, module, kernel32)
-    monkeypatch.setattr(
-        module.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(AssertionError(f"Qt imported for {name}")),
-    )
-
-    assert module.main(["--debug"]) == 1
-    assert ("AttachConsole", 200) in kernel32.calls
-    assert ("CloseHandle", 1200) in kernel32.calls
-    assert not any(call[0] == "SetStdHandle" for call in kernel32.calls)
-
-
 @pytest.mark.parametrize(
-    ("entries", "times"),
-    [
-        (
-            _parent_process_entries(launcher_name="python.exe"),
-            _parent_process_times(),
-        ),
-        (
-            _parent_process_entries(current_parent=0),
-            _parent_process_times(),
-        ),
-        (
-            _parent_process_entries(launcher_parent=400),
-            _parent_process_times(),
-        ),
-        (
-            _parent_process_entries(current_parent=301),
-            _parent_process_times(),
-        ),
-        (
-            _parent_process_entries(include_launcher=False),
-            _parent_process_times(),
-        ),
-        (
-            _parent_process_entries(include_terminal=False),
-            _parent_process_times(),
-        ),
-        (
-            _parent_process_entries(),
-            _parent_process_times(current_time=100, launcher_time=200, terminal_time=300),
-        ),
-    ],
+    "stdout",
+    [_TerminalStream(writable=False), None],
 )
-def test_fixed_two_hop_rejects_invalid_parent_chain_before_attach(
+def test_debug_without_writable_streams_fails_closed_before_qt(
     monkeypatch,
-    entries,
-    times,
+    stdout,
 ) -> None:
     module = _entry_module()
-    kernel32 = _FakeKernel32(process_entries=entries, process_times=times)
-
-    _configure_parent_debug(monkeypatch, module, kernel32)
-    monkeypatch.setattr(
-        module.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(AssertionError(f"Qt imported for {name}")),
-    )
-
-    assert module.main(["--debug"]) == 1
-    assert not any(call[0] == "AttachConsole" for call in kernel32.calls)
-
-
-def test_fixed_two_hop_rejects_zero_and_duplicate_process_ids(monkeypatch) -> None:
-    module = _entry_module()
-    entries = _parent_process_entries(current_parent=400)
-    kernel32 = _FakeKernel32(process_entries=entries, process_times=_parent_process_times())
-
-    _configure_parent_debug(monkeypatch, module, kernel32)
-    monkeypatch.setattr(
-        module.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(AssertionError(f"Qt imported for {name}")),
-    )
-
-    assert module.main(["--debug"]) == 1
-    assert not any(call[0] == "AttachConsole" for call in kernel32.calls)
-
-    kernel32 = _FakeKernel32(
-        process_entries=_parent_process_entries(launcher_parent=0),
-        process_times=_parent_process_times(),
-    )
-    monkeypatch.setattr(module, "_kernel32", lambda: kernel32)
-
-    assert module.main(["--debug"]) == 1
-    assert not any(call[0] == "AttachConsole" for call in kernel32.calls)
-
-
-def test_kernel32_declares_exact_allowed_function_signatures(monkeypatch) -> None:
-    module = _entry_module()
-
-    class _Function:
-        argtypes = None
-        restype = None
-
-    class _Kernel32:
-        AttachConsole = _Function()
-        CloseHandle = _Function()
-        CreateToolhelp32Snapshot = _Function()
-        GetConsoleMode = _Function()
-        GetLastError = _Function()
-        GetProcessTimes = _Function()
-        GetStdHandle = _Function()
-        OpenProcess = _Function()
-        Process32FirstW = _Function()
-        Process32NextW = _Function()
-        SetStdHandle = _Function()
-
-    kernel32 = _Kernel32()
-    calls = []
-
-    def load_kernel32(name: str, *, use_last_error: bool):
-        calls.append((name, use_last_error))
-        return kernel32
-
-    monkeypatch.setattr(module.ctypes, "WinDLL", load_kernel32, raising=False)
-
-    assert module._kernel32() is kernel32
-    assert calls == [("kernel32", True)]
-    assert kernel32.GetStdHandle.argtypes == [module._DWORD]
-    assert kernel32.GetStdHandle.restype is module._HANDLE
-    assert kernel32.GetConsoleMode.argtypes == [module._HANDLE, module._LPDWORD]
-    assert kernel32.GetConsoleMode.restype is module._BOOL
-    assert kernel32.AttachConsole.argtypes == [module._DWORD]
-    assert kernel32.AttachConsole.restype is module._BOOL
-    assert kernel32.SetStdHandle.argtypes == [module._DWORD, module._HANDLE]
-    assert kernel32.SetStdHandle.restype is module._BOOL
-    assert kernel32.GetLastError.argtypes == []
-    assert kernel32.GetLastError.restype is module._DWORD
-    assert kernel32.CreateToolhelp32Snapshot.argtypes == [module._DWORD, module._DWORD]
-    assert kernel32.CreateToolhelp32Snapshot.restype is module._HANDLE
-    assert kernel32.Process32FirstW.argtypes == [
-        module._HANDLE,
-        module._LPPROCESSENTRY32W,
-    ]
-    assert kernel32.Process32FirstW.restype is module._BOOL
-    assert kernel32.Process32NextW.argtypes == [
-        module._HANDLE,
-        module._LPPROCESSENTRY32W,
-    ]
-    assert kernel32.Process32NextW.restype is module._BOOL
-    assert kernel32.OpenProcess.argtypes == [
-        module._DWORD,
-        module._BOOL,
-        module._DWORD,
-    ]
-    assert kernel32.OpenProcess.restype is module._HANDLE
-    assert kernel32.GetProcessTimes.argtypes == [
-        module._HANDLE,
-        module._LPFILETIME,
-        module._LPFILETIME,
-        module._LPFILETIME,
-        module._LPFILETIME,
-    ]
-    assert kernel32.GetProcessTimes.restype is module._BOOL
-    assert kernel32.CloseHandle.argtypes == [module._HANDLE]
-    assert kernel32.CloseHandle.restype is module._BOOL
-
-
-def test_win32_process_types_are_64_bit_compatible() -> None:
-    module = _entry_module()
-
-    assert ctypes.sizeof(module._HANDLE) == ctypes.sizeof(ctypes.c_void_p)
-    assert ctypes.sizeof(module._DWORD) == 4
-    assert ctypes.sizeof(module._ULONG_PTR) == ctypes.sizeof(ctypes.c_void_p)
-    assert ctypes.sizeof(module._FILETIME) == 8
-    field_names = [name for name, _field_type in module._PROCESSENTRY32W._fields_]
-    assert field_names == [
-        "dwSize",
-        "cntUsage",
-        "th32ProcessID",
-        "th32DefaultHeapID",
-        "th32ModuleID",
-        "cntThreads",
-        "th32ParentProcessID",
-        "pcPriClassBase",
-        "dwFlags",
-        "szExeFile",
-    ]
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        "snapshot",
-        "first",
-        "next",
-        "open_current",
-        "open_launcher",
-        "open_terminal",
-        "time_current",
-        "time_launcher",
-        "time_terminal",
-        "close_snapshot",
-        "close_current",
-        "close_launcher",
-        "close_terminal",
-        "attach",
-        "post_attach_handles",
-        "post_attach_stdout_invalid",
-        "post_attach_stderr_invalid",
-        "set_stdout",
-        "set_stderr",
-        "rebind",
-    ],
-)
-def test_windows_terminal_failures_return_one_before_qt(monkeypatch, failure: str) -> None:
-    module = _entry_module()
-    kwargs = {
-        "process_entries": _parent_process_entries(),
-        "process_times": _parent_process_times(),
-    }
-    if failure == "snapshot":
-        kwargs["snapshot_result"] = 0
-    elif failure == "first":
-        kwargs["process_first_result"] = False
-    elif failure == "next":
-        kwargs["process_entries"] = [
-            (999, 1, "unrelated.exe"),
-            *_parent_process_entries(),
-        ]
-        kwargs["process_next_error"] = 5
-    elif failure.startswith("open_"):
-        kwargs["open_fail_pids"] = {
-            {"open_current": 400, "open_launcher": 300, "open_terminal": 200}[failure]
-        }
-    elif failure.startswith("time_"):
-        kwargs["time_fail_pids"] = {
-            "time_current": {400},
-            "time_launcher": {300},
-            "time_terminal": {200},
-        }[failure]
-    elif failure.startswith("close_"):
-        kwargs["close_fail_handles"] = {
-            "close_snapshot": {900},
-            "close_current": {1400},
-            "close_launcher": {1300},
-            "close_terminal": {1200},
-        }[failure]
-    elif failure == "attach":
-        kwargs["attach"] = False
-    elif failure == "post_attach_handles":
-        kwargs["stdout_mode"] = False
-    elif failure == "post_attach_stdout_invalid":
-        kwargs["stdout_handle"] = 0
-    elif failure == "post_attach_stderr_invalid":
-        kwargs["stderr_handle"] = 0
-    elif failure == "set_stdout":
-        kwargs["set_stdout"] = False
-    elif failure == "set_stderr":
-        kwargs["set_stderr"] = False
-
-    kernel32 = _FakeKernel32(**kwargs)
-    _configure_parent_debug(monkeypatch, module, kernel32)
-    if failure == "rebind":
-        monkeypatch.setattr(module, "_rebind_console_streams", lambda *handles: None)
-    monkeypatch.setattr(
-        module.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(AssertionError(f"Qt imported for {name}")),
-    )
-
-    assert module.main(["--debug"]) == 1
-
-
-def test_existing_os_handle_rebind_failure_does_not_attach_or_import_qt(
-    monkeypatch,
-) -> None:
-    module = _entry_module()
-    kernel32 = _FakeKernel32(
-        existing_stdout_mode=True,
-        existing_stderr_mode=True,
-    )
-
+    _forbid_qt_import(monkeypatch, module)
     monkeypatch.setattr(module.sys, "platform", "win32")
-    monkeypatch.setattr(module.sys, "stdout", None)
-    monkeypatch.setattr(module.sys, "stderr", None)
-    monkeypatch.setattr(module, "_kernel32", lambda: kernel32)
-    monkeypatch.setattr(module, "_rebind_console_streams", lambda *handles: None)
-    monkeypatch.setattr(
-        module.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(AssertionError(f"Qt imported for {name}")),
-    )
+    monkeypatch.setattr(module.sys, "stdout", stdout)
+    monkeypatch.setattr(module.sys, "stderr", _TerminalStream())
 
     assert module.main(["--debug"]) == 1
-    assert not any(call[0] == "AttachConsole" for call in kernel32.calls)
 
 
-@pytest.mark.parametrize("writable", [True, False])
-def test_shared_console_handle_has_one_stream_owner(monkeypatch, writable: bool) -> None:
+def test_debug_without_writable_stderr_fails_closed_before_qt(monkeypatch) -> None:
     module = _entry_module()
-    shared_handle = 0x1_0000_0001
-    stream = _TerminalStream(writable=writable)
-    opened_handles = []
-
-    def open_stream(handle: object) -> object:
-        opened_handles.append(handle)
-        return stream
-
-    monkeypatch.setattr(module, "_open_console_text_stream", open_stream)
-    monkeypatch.setattr(module.sys, "stdout", module.sys.stdout)
-    monkeypatch.setattr(module.sys, "stderr", module.sys.stderr)
-
-    rebound = module._rebind_console_streams(shared_handle, shared_handle)
-    assert opened_handles == [shared_handle]
-    if writable:
-        assert rebound == (stream, stream)
-        assert module.sys.stdout is stream
-        assert module.sys.stderr is stream
-        stream.close()
-    else:
-        assert rebound is None
-    assert stream.close_calls == 1
-
-
-def test_non_windows_debug_fails_closed_without_importing_qt(monkeypatch) -> None:
-    module = _entry_module()
-
+    _forbid_qt_import(monkeypatch, module)
     monkeypatch.setattr(module.sys, "platform", "linux")
-    monkeypatch.setattr(module.sys, "stdout", _TerminalStream(writable=False))
+    monkeypatch.setattr(module.sys, "stdout", _TerminalStream())
     monkeypatch.setattr(module.sys, "stderr", _TerminalStream(writable=False))
-    monkeypatch.setattr(
-        module.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(AssertionError(f"Qt imported for {name}")),
-    )
 
     assert module.main(["--debug"]) == 1
 
@@ -765,6 +176,55 @@ def test_debug_option_removal_preserves_project_after_double_dash(monkeypatch) -
     assert module.main(["--debug", "--", "--debug"]) == 17
     assert calls == [(["--", "--debug"], calls[0][1])]
     assert calls[0][1]._consume() is capability
+
+
+def test_headless_subcommand_is_dispatched_without_qt(monkeypatch) -> None:
+    module = _entry_module()
+    calls = _capture_headless(monkeypatch, module)
+    _forbid_qt_import(monkeypatch, module)
+
+    assert module.main(["inspect", "a.movix"]) == 19
+    assert module.main(["--json", "validate", "a.movix"]) == 19
+    assert module.main(["mcp", "serve"]) == 19
+    assert calls == [
+        ["inspect", "a.movix"],
+        ["--json", "validate", "a.movix"],
+        ["mcp", "serve"],
+    ]
+
+
+def test_explicit_separator_keeps_a_project_path_that_names_a_command(
+    monkeypatch,
+) -> None:
+    module = _entry_module()
+    calls = _capture_delegate(monkeypatch, module)
+    headless: list[list[str]] = []
+
+    monkeypatch.setattr(
+        module,
+        "_delegate_to_cli",
+        lambda argv: headless.append(list(argv)) or 19,
+    )
+
+    assert module.main(["--", "inspect"]) == 17
+    assert calls[0][0] == ["--", "inspect"]
+    assert headless == []
+
+
+def test_bootstrap_command_table_matches_the_cli_surface() -> None:
+    module = _entry_module()
+    from movix.cli.main import COMMANDS, GLOBAL_HEADLESS_OPTIONS
+
+    assert module._CLI_COMMANDS == frozenset(COMMANDS)
+    assert module._CLI_GLOBAL_OPTIONS == GLOBAL_HEADLESS_OPTIONS
+
+
+def test_a_path_that_is_not_a_command_keeps_desktop_semantics(monkeypatch) -> None:
+    module = _entry_module()
+    calls = _capture_delegate(monkeypatch, module)
+
+    assert module.main(["my project.movix"]) == 17
+    assert calls[0][0] == ["my project.movix"]
 
 
 class _ProjectionTextStream(_TerminalStream):
@@ -1943,46 +1403,68 @@ def test_workspace_projection_rejects_chain_and_frame_overflow() -> None:
     assert not module._is_workspace_projection(frame_overflow)
 
 
-def test_gui_script_has_one_qt_free_bootstrap_and_no_forbidden_terminal_api() -> None:
+def test_installed_command_is_one_console_script_over_the_qt_free_bootstrap() -> None:
     module = _entry_module()
     project_root = Path(__file__).resolve().parents[1]
     with (project_root / "pyproject.toml").open("rb") as project_file:
         project = tomllib.load(project_file)
     source = Path(module.__file__).read_text(encoding="utf-8")
 
-    assert project["project"]["gui-scripts"] == {"movix": "movix.application_entry:main"}
-    assert source.count('import_module("movix.ui.qt.application")') == 1
-    allowed_kernel32_calls = {
-        "GetStdHandle",
-        "GetConsoleMode",
-        "SetStdHandle",
-        "GetLastError",
-        "AttachConsole",
-        "CreateToolhelp32Snapshot",
-        "Process32FirstW",
-        "Process32NextW",
-        "OpenProcess",
-        "GetProcessTimes",
-        "CloseHandle",
+    assert project["project"]["scripts"] == {
+        "movix": "movix.application_entry:main"
     }
-    assert set(re.findall(r"kernel32\.([A-Za-z0-9_]+)", source)) == allowed_kernel32_calls
-    assert module._PROCESS_QUERY_LIMITED_INFORMATION == 0x1000
+    assert "gui-scripts" not in project["project"]
+    assert source.count('import_module("movix.ui.qt.application")') == 1
+    assert source.count('import_module("movix.cli.main")') == 1
+    # The console script inherits the launching terminal, so the bootstrap owns
+    # no console API at all: it never attaches, creates or hides a console.
     for forbidden in (
+        "ctypes",
+        "AttachConsole",
         "FreeConsole",
         "AllocConsole",
+        "GetStdHandle",
+        "SetStdHandle",
         "GetConsoleWindow",
         "Dwm",
         "winreg",
-        "AttachConsole(-1)",
-        "_ATTACH_PARENT_PROCESS",
-        "GetCurrentProcessId",
-        "GetModuleFileName",
-        "QueryFullProcessImageName",
-        "CommandLineToArgvW",
-        "GetCommandLine",
         "fallback",
     ):
         assert forbidden not in source
+
+
+def test_headless_invocation_keeps_stdout_machine_readable(tmp_path) -> None:
+    project_root = _project_root()
+    sys.path.insert(0, str(project_root))
+    try:
+        from tests.cli import support
+    finally:
+        sys.path.remove(str(project_root))
+    project = support.build_two_clip_project(tmp_path)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from movix.application_entry import main; raise SystemExit(main())",
+            "--json",
+            "inspect",
+            str(project),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(project_root),
+        timeout=600,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["ok"] is True
+    assert payload["command"] == "inspect"
+    assert payload["result"]["project"]["edit_rate"] == {
+        "numerator": 25,
+        "denominator": 1,
+    }
 
 
 def _timeline_renderer_projection(**overrides: bytes) -> bytes:
