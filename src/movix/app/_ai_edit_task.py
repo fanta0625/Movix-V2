@@ -57,10 +57,17 @@ from ._ai_candidate_plan import (
     AiCandidateIdentity,
     AiCandidateKind,
     AiCandidateTarget,
+    binding_matches_target,
 )
 from ._ai_incremental_candidate import AiIncrementalTarget
+from ._ai_longform import AiLongformPlan
 from ._ai_provider import AiProviderConfig
 from ._ai_visual_analysis import AiVisualSamplingPlan, format_exact_seconds
+from ._ai_voiceover import (
+    AiSpeechEvidence,
+    AiTranscriptSelection,
+    AiVoiceoverAsset,
+)
 
 __all__ = ()
 
@@ -70,10 +77,18 @@ _TASK_ID_PREFIX = "ai-edit-task"
 
 
 class AiAssistantMode(str, Enum):
-    """Which routing the Assistant's input currently uses."""
+    """Which routing the Assistant's input currently uses.
+
+    ``CHAT`` is read-only, ``EDIT`` starts one reviewed edit task and
+    ``COMMAND`` turns one message into one strict, locally validated Chat edit
+    command that is written through the one editing transaction. The mode is the
+    only routing: no keyword in the text upgrades or downgrades it, and switching
+    modes never widens an authorization by itself.
+    """
 
     CHAT = "chat"
     EDIT = "edit"
+    COMMAND = "command"
 
 
 class AiEditAudioPolicy(str, Enum):
@@ -89,10 +104,18 @@ class AiEditTaskPhase(str, Enum):
 
     IDLE = "idle"
     REVIEW = "review"
+    TRANSCRIBING = "transcribing"
     ANALYZING = "analyzing"
+    SCANNING = "scanning"
+    INSPECTING = "inspecting"
     GENERATING = "generating"
+    #: A voice-over candidate is presented in the isolated preview and waits for
+    #: the user's explicit Apply. It is still this task's candidate, so it is a
+    #: phase of the task, not a second review surface.
+    PREVIEW = "preview"
     APPLYING = "applying"
     APPLIED = "applied"
+    BUDGET_EXHAUSTED = "budget_exhausted"
     FAILED = "failed"
     CANCELLED = "cancelled"
     STALE = "stale"
@@ -102,7 +125,10 @@ class AiEditTaskPhase(str, Enum):
 class AiEditFailureStage(str, Enum):
     """Which step of the task failed, so Retry can repeat only that step."""
 
+    SPEECH = "speech"
     FRAMES = "frames"
+    COARSE = "coarse"
+    DETAIL = "detail"
     GENERATION = "generation"
     APPLY = "apply"
 
@@ -111,7 +137,10 @@ class AiEditTaskStep(str, Enum):
     """The one step the panel must drive next."""
 
     NONE = "none"
+    TRANSCRIBE = "transcribe"
     ANALYZE = "analyze"
+    SCAN = "scan"
+    INSPECT = "inspect"
     GENERATE = "generate"
     APPLY = "apply"
 
@@ -204,10 +233,17 @@ class AiEditTaskRequirements:
 
     target_seconds: Time | None = None
     audio: AiEditAudioPolicy = AiEditAudioPolicy.ORIGINAL
+    transcript: AiTranscriptSelection | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.audio, AiEditAudioPolicy):
             raise TypeError("audio must be an AiEditAudioPolicy")
+        if self.transcript is not None and not isinstance(
+            self.transcript, AiTranscriptSelection
+        ):
+            raise TypeError(
+                "transcript must be an AiTranscriptSelection or None"
+            )
         if self.target_seconds is None:
             return
         if not isinstance(self.target_seconds, Time):
@@ -261,6 +297,13 @@ class AiEditTask:
     requirements: AiEditTaskRequirements
     service: AiEditServiceTarget
     visual_plan: AiVisualSamplingPlan | None
+    longform_plan: AiLongformPlan | None = None
+    voiceover: AiVoiceoverAsset | None = None
+    speech: AiSpeechEvidence | None = None
+    #: A voice-over cut stops at a previewed candidate and waits for the user's
+    #: explicit Apply (Product §12.14). Every other task keeps the confirmed
+    #: generate-and-apply loop of ``AIE-REQ-237``/``238``.
+    preview_before_apply: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.task_id, str) or not self.task_id:
@@ -288,6 +331,60 @@ class AiEditTask:
             raise TypeError("requirements must be an AiEditTaskRequirements")
         if not isinstance(self.service, AiEditServiceTarget):
             raise TypeError("service must be an AiEditServiceTarget")
+        if self.longform_plan is not None:
+            if not isinstance(self.longform_plan, AiLongformPlan):
+                raise TypeError("longform_plan must be an AiLongformPlan")
+            if self.visual_plan is not None:
+                raise ValueError("a task has one authorized frame strategy")
+            if self.longform_plan.identity != self.identity:
+                raise ValueError("the long-form plan belongs to another revision")
+            if self.longform_plan.request_text != self.message:
+                raise ValueError("the long-form plan carries another user goal")
+            if self.longform_plan.vision_model != self.service.vision_model:
+                raise ValueError("the plan must use the frozen service target")
+            if self.longform_plan.endpoint != self.service.endpoint:
+                raise ValueError("the plan must use the frozen service target")
+            if self.longform_plan.authorized_asset_ids != (
+                self.authorized_asset_ids
+            ):
+                raise ValueError("the plan must cover exactly the authorized assets")
+        if self.requirements.transcript is not None and self.voiceover is None:
+            raise ValueError(
+                "a voice-over task always resolves the take it will read"
+            )
+        if self.voiceover is not None:
+            if not isinstance(self.voiceover, AiVoiceoverAsset):
+                raise TypeError("voiceover must be an AiVoiceoverAsset")
+            if self.kind is not AiCandidateKind.ROUGH_CUT:
+                raise ValueError(
+                    "a voice-over fine cut always builds a sequential candidate"
+                )
+            if self.voiceover.asset_id not in self.authorized_asset_ids:
+                raise ValueError("the take is not an authorized Asset")
+            if self.visual_plan is not None or self.longform_plan is not None:
+                raise ValueError("a task has one evidence strategy")
+        if not isinstance(self.preview_before_apply, bool):
+            raise TypeError("preview_before_apply must be a bool")
+        if self.preview_before_apply and self.voiceover is None:
+            raise ValueError(
+                "only a voice-over task previews its candidate before writing"
+            )
+        if self.speech is not None:
+            if not isinstance(self.speech, AiSpeechEvidence):
+                raise TypeError("speech must be an AiSpeechEvidence")
+            if self.voiceover is None:
+                raise ValueError("speech evidence belongs to a voice-over task")
+            if (
+                self.speech.asset.asset_id != self.voiceover.asset_id
+                or self.speech.asset.audio_stream_id
+                != self.voiceover.audio_stream_id
+                or self.speech.asset.video_stream_id
+                != self.voiceover.video_stream_id
+            ):
+                raise ValueError(
+                    "the speech evidence describes another take than the one "
+                    "this task resolved"
+                )
         if self.visual_plan is not None:
             if not isinstance(self.visual_plan, AiVisualSamplingPlan):
                 raise TypeError("visual_plan must be an AiVisualSamplingPlan")
@@ -319,14 +416,18 @@ class AiEditTask:
 
     @property
     def analyze_frames(self) -> bool:
-        return self.visual_plan is not None
+        return self.visual_plan is not None or self.longform_plan is not None
 
     @property
     def vision_model(self) -> str:
+        if self.longform_plan is not None:
+            return self.longform_plan.vision_model
         return "" if self.visual_plan is None else self.visual_plan.vision_model
 
     @property
     def endpoint(self) -> str:
+        if self.longform_plan is not None:
+            return self.longform_plan.endpoint
         return "" if self.visual_plan is None else self.visual_plan.endpoint
 
 
@@ -401,6 +502,14 @@ def compose_edit_request_text(
             "- Audio: choose the audio handling per segment and state that "
             "choice in each note."
         )
+    if requirements.transcript is not None:
+        lines.append(
+            "- This is a fine cut of one spoken take. The request carries a "
+            "timed transcript and the speech/pause spans Movix measured "
+            "locally. Keep the conclusion and the arguments it needs in "
+            "spoken order, drop whole sentences instead of trimming words, "
+            "and put every in/out point inside a listed pause."
+        )
     return "\n".join(lines)
 
 
@@ -445,12 +554,22 @@ class AiEditTaskOwner:
 
     @property
     def in_flight(self) -> bool:
-        """Whether a step of this task is still running."""
+        """Whether this task still occupies the panel and its acceptance right.
+
+        That is a running step (the transcript, frames, scan, generation or the
+        one Apply) or a presented voice-over candidate waiting for the user's
+        explicit Apply. While it holds, no new request and no mode change may
+        replace it, and a late result of it still belongs to it.
+        """
 
         with self._lock:
             return self._phase in {
+                AiEditTaskPhase.TRANSCRIBING,
                 AiEditTaskPhase.ANALYZING,
+                AiEditTaskPhase.SCANNING,
+                AiEditTaskPhase.INSPECTING,
                 AiEditTaskPhase.GENERATING,
+                AiEditTaskPhase.PREVIEW,
                 AiEditTaskPhase.APPLYING,
             }
 
@@ -499,6 +618,8 @@ class AiEditTaskOwner:
         requirements: AiEditTaskRequirements,
         service: AiEditServiceTarget,
         visual_plan: AiVisualSamplingPlan | None,
+        longform_plan: AiLongformPlan | None = None,
+        voiceover: AiVoiceoverAsset | None = None,
     ) -> AiEditTask:
         """Freeze one reviewed task; nothing is requested here.
 
@@ -519,6 +640,10 @@ class AiEditTaskOwner:
             raise TypeError("requirements must be an AiEditTaskRequirements")
         if not isinstance(service, AiEditServiceTarget):
             raise TypeError("service must be an AiEditServiceTarget")
+        if voiceover is not None and not isinstance(
+            voiceover, AiVoiceoverAsset
+        ):
+            raise TypeError("voiceover must be an AiVoiceoverAsset or None")
         with self._lock:
             if self._closed:
                 raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
@@ -536,6 +661,9 @@ class AiEditTaskOwner:
                 requirements=requirements,
                 service=service,
                 visual_plan=visual_plan,
+                longform_plan=longform_plan,
+                voiceover=voiceover,
+                preview_before_apply=voiceover is not None,
             )
             self._task = task
             self._failure = None
@@ -547,11 +675,17 @@ class AiEditTaskOwner:
         *,
         requirements: AiEditTaskRequirements,
         visual_plan: AiVisualSamplingPlan | None,
+        longform_plan: AiLongformPlan | None = None,
+        voiceover: AiVoiceoverAsset | None = None,
     ) -> AiEditTask:
         """Replace the review's own values before the user confirms them."""
 
         if not isinstance(requirements, AiEditTaskRequirements):
             raise TypeError("requirements must be an AiEditTaskRequirements")
+        if voiceover is not None and not isinstance(
+            voiceover, AiVoiceoverAsset
+        ):
+            raise TypeError("voiceover must be an AiVoiceoverAsset or None")
         with self._lock:
             if self._closed:
                 raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
@@ -572,6 +706,13 @@ class AiEditTaskOwner:
                 ),
                 requirements=requirements,
                 visual_plan=visual_plan,
+                longform_plan=longform_plan,
+                voiceover=voiceover,
+                speech=None,
+                # Choosing (or clearing) the transcript in the review decides
+                # the evidence strategy of this task, and with it whether the
+                # cut waits for the user's own Apply.
+                preview_before_apply=voiceover is not None,
             )
             return self._task
 
@@ -581,11 +722,75 @@ class AiEditTaskOwner:
         with self._lock:
             task = self._require_task(task_id)
             self._require_phase(AiEditTaskPhase.REVIEW)
+            if task.voiceover is not None:
+                # Local evidence first: it is measured from the take's own audio
+                # and reads one user-chosen file, so no step before it can send
+                # anything the review did not describe.
+                self._phase = AiEditTaskPhase.TRANSCRIBING
+                return AiEditTaskStep.TRANSCRIBE
+            if task.longform_plan is not None:
+                self._phase = AiEditTaskPhase.SCANNING
+                return AiEditTaskStep.SCAN
             if task.visual_plan is None:
                 self._phase = AiEditTaskPhase.GENERATING
                 return AiEditTaskStep.GENERATE
             self._phase = AiEditTaskPhase.ANALYZING
             return AiEditTaskStep.ANALYZE
+
+    def speech_succeeded(
+        self,
+        task_id: str,
+        evidence: AiSpeechEvidence,
+    ) -> AiEditTaskStep:
+        """The local voice-over evidence is ready: continue with the candidate.
+
+        The evidence is frozen into the task here, so the generation request,
+        the answered candidate and the review all describe the same measured
+        take. Evidence of another take changes nothing.
+        """
+
+        if not isinstance(evidence, AiSpeechEvidence):
+            raise TypeError("evidence must be an AiSpeechEvidence")
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.TRANSCRIBING:
+                return AiEditTaskStep.NONE
+            if task.voiceover is None:
+                return AiEditTaskStep.NONE
+            if (
+                evidence.asset.asset_id != task.voiceover.asset_id
+                or evidence.asset.video_stream_id
+                != task.voiceover.video_stream_id
+                or evidence.asset.audio_stream_id
+                != task.voiceover.audio_stream_id
+            ):
+                return AiEditTaskStep.NONE
+            self._task = replace(task, speech=evidence)
+            self._phase = AiEditTaskPhase.GENERATING
+            return AiEditTaskStep.GENERATE
+
+    def speech_failed(
+        self,
+        task_id: str,
+        code: str,
+        *,
+        retryable: bool = True,
+    ) -> bool:
+        """End the evidence step: no candidate may be generated after this."""
+
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.TRANSCRIBING:
+                return False
+            if task.voiceover is None:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.SPEECH,
+                code=code,
+                retryable=retryable,
+            )
+            return True
 
     def frames_succeeded(self, task_id: str) -> AiEditTaskStep:
         """The authorized frames were analyzed: continue with the candidate.
@@ -627,21 +832,116 @@ class AiEditTaskOwner:
             )
             return True
 
+    def scan_succeeded(self, task_id: str, *, needs_inspection: bool) -> AiEditTaskStep:
+        """One coarse batch succeeded: continue to closer looks or generation."""
+
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.SCANNING:
+                return AiEditTaskStep.NONE
+            if task.longform_plan is None:
+                return AiEditTaskStep.NONE
+            if needs_inspection:
+                self._phase = AiEditTaskPhase.INSPECTING
+                return AiEditTaskStep.INSPECT
+            self._phase = AiEditTaskPhase.GENERATING
+            return AiEditTaskStep.GENERATE
+
+    def inspection_succeeded(self, task_id: str) -> AiEditTaskStep:
+        """A bounded closer look succeeded: continue to generation."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.INSPECTING:
+                return AiEditTaskStep.NONE
+            self._phase = AiEditTaskPhase.GENERATING
+            return AiEditTaskStep.GENERATE
+
+    def scan_failed(
+        self,
+        task_id: str,
+        code: str,
+        *,
+        retryable: bool,
+    ) -> bool:
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.SCANNING:
+                return False
+            if task.longform_plan is None:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.COARSE,
+                code=code,
+                retryable=retryable,
+            )
+            return True
+
+    def inspection_failed(
+        self,
+        task_id: str,
+        code: str,
+        *,
+        retryable: bool,
+    ) -> bool:
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.INSPECTING:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.DETAIL,
+                code=code,
+                retryable=retryable,
+            )
+            return True
+
+    def budget_exhausted(self, task_id: str, code: str) -> bool:
+        """The confirmed, measurable budget ended this task honestly."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase not in {
+                AiEditTaskPhase.SCANNING,
+                AiEditTaskPhase.INSPECTING,
+            }:
+                return False
+            stage = (
+                AiEditFailureStage.COARSE
+                if self._phase is AiEditTaskPhase.SCANNING
+                else AiEditFailureStage.DETAIL
+            )
+            self._phase = AiEditTaskPhase.BUDGET_EXHAUSTED
+            self._failure = AiEditFailure(
+                stage=stage,
+                code=code,
+                retryable=False,
+            )
+            return True
+
     def generation_succeeded(self, task_id: str) -> AiEditTaskStep:
-        """A validated candidate is presented: the confirmed loop applies it.
+        """A validated candidate is presented: continue with the confirmed loop.
 
         The confirmation the user gave already authorized writing the reviewed
         candidate, so this returns ``APPLY`` instead of stopping at a review
         that would need a second click. The commit itself stays with the one
         editing transaction; this owner only names the step.
+
+        A voice-over candidate is the one exception (Product §12.14): the user
+        must see the real cut in the isolated preview before it is written, so
+        the task rests on ``PREVIEW`` and names no automatic step.
         """
 
         with self._lock:
-            self._require_task(task_id)
+            task = self._require_task(task_id)
             if self._phase is not AiEditTaskPhase.GENERATING:
                 return AiEditTaskStep.NONE
-            self._phase = AiEditTaskPhase.APPLYING
             self._failure = None
+            if task.preview_before_apply:
+                self._phase = AiEditTaskPhase.PREVIEW
+                return AiEditTaskStep.NONE
+            self._phase = AiEditTaskPhase.APPLYING
             return AiEditTaskStep.APPLY
 
     def generation_failed(
@@ -672,22 +972,47 @@ class AiEditTaskOwner:
             failure = self._failure
             if failure is None or not failure.retryable:
                 raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+            if failure.stage is AiEditFailureStage.SPEECH:
+                if task.voiceover is None:
+                    raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+                self._phase = AiEditTaskPhase.TRANSCRIBING
+                self._failure = None
+                return AiEditTaskStep.TRANSCRIBE
             if failure.stage is AiEditFailureStage.FRAMES:
                 if task.visual_plan is None:
                     raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
                 self._phase = AiEditTaskPhase.ANALYZING
                 self._failure = None
                 return AiEditTaskStep.ANALYZE
+            if failure.stage is AiEditFailureStage.COARSE:
+                if task.longform_plan is None:
+                    raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+                self._phase = AiEditTaskPhase.SCANNING
+                self._failure = None
+                return AiEditTaskStep.SCAN
+            if failure.stage is AiEditFailureStage.DETAIL:
+                if task.longform_plan is None:
+                    raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
+                self._phase = AiEditTaskPhase.INSPECTING
+                self._failure = None
+                return AiEditTaskStep.INSPECT
             self._phase = AiEditTaskPhase.GENERATING
             self._failure = None
             return AiEditTaskStep.GENERATE
 
     def applied(self, task_id: str) -> bool:
-        """The presented candidate was committed by the one editing transaction."""
+        """The presented candidate was committed by the one editing transaction.
+
+        ``PREVIEW`` is accepted because for a voice-over task the explicit Apply
+        of the previewed candidate *is* the write that confirmation authorized.
+        """
 
         with self._lock:
             self._require_task(task_id)
-            if self._phase is not AiEditTaskPhase.APPLYING:
+            if self._phase not in {
+                AiEditTaskPhase.APPLYING,
+                AiEditTaskPhase.PREVIEW,
+            }:
                 return False
             self._phase = AiEditTaskPhase.APPLIED
             self._failure = None
@@ -696,7 +1021,10 @@ class AiEditTaskOwner:
     def apply_failed(self, task_id: str, code: str) -> bool:
         with self._lock:
             self._require_task(task_id)
-            if self._phase is not AiEditTaskPhase.APPLYING:
+            if self._phase not in {
+                AiEditTaskPhase.APPLYING,
+                AiEditTaskPhase.PREVIEW,
+            }:
                 return False
             self._phase = AiEditTaskPhase.FAILED
             self._failure = AiEditFailure(
@@ -774,8 +1102,12 @@ class AiEditTaskOwner:
             self._require_task(task_id)
             if self._phase not in {
                 AiEditTaskPhase.REVIEW,
+                AiEditTaskPhase.TRANSCRIBING,
                 AiEditTaskPhase.ANALYZING,
+                AiEditTaskPhase.SCANNING,
+                AiEditTaskPhase.INSPECTING,
                 AiEditTaskPhase.GENERATING,
+                AiEditTaskPhase.PREVIEW,
                 AiEditTaskPhase.APPLYING,
                 AiEditTaskPhase.FAILED,
             }:
@@ -814,13 +1146,21 @@ class AiEditTaskOwner:
         self,
         target: AiCandidateTarget | AiIncrementalTarget,
     ) -> bool:
-        """Whether a freshly read target is still exactly the frozen one."""
+        """Whether a freshly read target still describes the frozen request.
+
+        The same judgement the candidate uses: the same authorization and the
+        same dependency facts. A background media verification moves the
+        Project revision and the evidence level only, so it never makes a
+        confirmed task refuse its own target.
+        """
 
         if not isinstance(target, (AiCandidateTarget, AiIncrementalTarget)):
             raise TypeError("target must be an edit-task target")
         with self._lock:
             task = self._task
-            return task is not None and target.binding == task.target.binding
+            return task is not None and binding_matches_target(
+                task.target.binding, target
+            )
 
     def accepts_task(self, task_id: str) -> bool:
         with self._lock:
@@ -831,8 +1171,12 @@ class AiEditTaskOwner:
 
     def _in_flight_locked(self) -> bool:
         return self._phase in {
+            AiEditTaskPhase.TRANSCRIBING,
             AiEditTaskPhase.ANALYZING,
+            AiEditTaskPhase.SCANNING,
+            AiEditTaskPhase.INSPECTING,
             AiEditTaskPhase.GENERATING,
+            AiEditTaskPhase.PREVIEW,
             AiEditTaskPhase.APPLYING,
         }
 

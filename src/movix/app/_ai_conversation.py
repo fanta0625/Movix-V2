@@ -35,6 +35,7 @@ from typing import Callable
 from ._ai_asset_context import AiAssetContextSnapshot
 from ._ai_assistant_identity import compose_assistant_system_prompt
 from ._ai_candidate_plan import AiCandidateContext
+from ._ai_chat_edit import AiChatEditContext
 from ._ai_incremental_candidate import AiIncrementalContext
 from ._ai_provider import (
     AiChatMessage,
@@ -64,6 +65,7 @@ AiRequestContext = (
     AiAssetContextSnapshot
     | AiCandidateContext
     | AiIncrementalContext
+    | AiChatEditContext
     | AiVisualContext
 )
 
@@ -381,13 +383,14 @@ class AiConversationOwner:
                 AiAssetContextSnapshot,
                 AiCandidateContext,
                 AiIncrementalContext,
+                AiChatEditContext,
                 AiVisualContext,
             ),
         ):
             raise TypeError(
                 "asset_context must be an AiAssetContextSnapshot, "
-                "AiCandidateContext, AiIncrementalContext, AiVisualContext "
-                "or None"
+                "AiCandidateContext, AiIncrementalContext, AiChatEditContext, "
+                "AiVisualContext or None"
             )
         with self._lock:
             if self._closed:

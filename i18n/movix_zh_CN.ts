@@ -1287,6 +1287,22 @@ Replace this exact file?
         <source>This media has no confirmed video or audio Stream, so the Source Monitor cannot open it. Confirm or reselect its Streams first.</source>
         <translation>该素材没有已确认的视频或音频流，源监视器无法打开它。请先确认或重新选择其流。</translation>
     </message>
+    <message>
+        <source>bounded long-form scan of the authorized source time, then automatic closer looks at the selected windows</source>
+        <translation>对已授权源时间做有界长视频扫描，再自动细看选中的窗口</translation>
+    </message>
+    <message>
+        <source>Coarse scan batch {done}/{total}. Uploaded {images}/{image_budget} picture(s), {requests}/{request_budget} request(s).</source>
+        <translation>粗筛批次 {done}/{total}。已上传 {images}/{image_budget} 张图片、{requests}/{request_budget} 个请求。</translation>
+    </message>
+    <message>
+        <source>Closer look batch {done} (of at most {total}). Uploaded {images}/{image_budget} picture(s), {requests}/{request_budget} request(s).</source>
+        <translation>细看批次 {done}（最多 {total} 批）。已上传 {images}/{image_budget} 张图片、{requests}/{request_budget} 个请求。</translation>
+    </message>
+    <message>
+        <source>Verifying transition media and exact handle frames…</source>
+        <translation>正在验证转场媒体与精确余量取帧…</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -7725,6 +7741,334 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The frame analysis does not cover exactly the authorized assets.</source>
         <translation>画面分析没有正好覆盖已授权的素材。</translation>
     </message>
+    <message>
+        <source>bounded long-form scan of the authorized source time, then automatic closer looks at the selected windows</source>
+        <translation>对已授权源时间做有界长视频扫描，再自动细看选中的窗口</translation>
+    </message>
+    <message>
+        <source>Coarse scan batch {done}/{total}. Uploaded {images}/{image_budget} picture(s), {requests}/{request_budget} request(s).</source>
+        <translation>粗筛批次 {done}/{total}。已上传 {images}/{image_budget} 张图片、{requests}/{request_budget} 个请求。</translation>
+    </message>
+    <message>
+        <source>Closer look batch {done} (of at most {total}). Uploaded {images}/{image_budget} picture(s), {requests}/{request_budget} request(s).</source>
+        <translation>细看批次 {done}（最多 {total} 批）。已上传 {images}/{image_budget} 张图片、{requests}/{request_budget} 个请求。</translation>
+    </message>
+    <message>
+        <source>Direct edit</source>
+        <translation>直接剪辑</translation>
+    </message>
+    <message>
+        <source>Run edit</source>
+        <translation>执行剪辑</translation>
+    </message>
+    <message>
+        <source>Send one edit instruction and write the validated result</source>
+        <translation>发送一条剪辑指令并写入已校验的结果</translation>
+    </message>
+    <message>
+        <source>Describe one edit, for example: delete the first 3 seconds of the selected clip.</source>
+        <translation>描述一条剪辑，例如：删掉所选片段的前 3 秒。</translation>
+    </message>
+    <message>
+        <source>Chat edit not executed</source>
+        <translation>对话剪辑未执行</translation>
+    </message>
+    <message>
+        <source>Chat edit (written)</source>
+        <translation>对话剪辑（已写入）</translation>
+    </message>
+    <message>
+        <source>Chat edit (not written)</source>
+        <translation>对话剪辑（未写入）</translation>
+    </message>
+    <message>
+        <source>The Timeline and Program Monitor show this Project. A Chat edit message has no second Apply.</source>
+        <translation>时间线与节目监视器显示的就是这个工程。对话剪辑消息没有第二次 Apply。</translation>
+    </message>
+    <message>
+        <source>Nothing has been written yet.</source>
+        <translation>尚未写入任何内容。</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>no validated AI service</source>
+        <translation>没有已校验的 AI 服务</translation>
+    </message>
+    <message>
+        <source>Direct edit reads this tab only: {tracks} tracks, {clips} clips, the selection ({selection}) and the playhead {playhead} s. No media, thumbnail, audio or other tab is sent. Service: {service}. Movix validates one closed command answer locally and may write one undoable editing step; a refused, cancelled or failed answer writes nothing.</source>
+        <translation>直接剪辑只读取当前标签：{tracks} 条轨道、{clips} 个片段、选择（{selection}）与播放头 {playhead} 秒。不上传媒体、缩略图、音频或其他标签。服务：{service}。Movix 在本地校验一个闭合命令答复，最多写入一次可撤销的编辑事务；被拒绝、取消或失败的答复不写入任何内容。</translation>
+    </message>
+    <message>
+        <source>Describe one edit first, for example: delete the first 3 seconds of the selected clip.</source>
+        <translation>请先描述一条剪辑，例如：删掉所选片段的前 3 秒。</translation>
+    </message>
+    <message>
+        <source>Instruction: {command}</source>
+        <translation>指令：{command}</translation>
+    </message>
+    <message>
+        <source>One editing step: {name}</source>
+        <translation>一次编辑事务：{name}</translation>
+    </message>
+    <message>
+        <source>Tracks this message may change: {tracks}</source>
+        <translation>这条消息可修改的轨道：{tracks}</translation>
+    </message>
+    <message>
+        <source>Assumptions: {items}</source>
+        <translation>前提：{items}</translation>
+    </message>
+    <message>
+        <source>Not supported: {items}</source>
+        <translation>不支持：{items}</translation>
+    </message>
+    <message>
+        <source>Warnings: {items}</source>
+        <translation>警告：{items}</translation>
+    </message>
+    <message>
+        <source>available</source>
+        <translation>可用</translation>
+    </message>
+    <message>
+        <source>not available</source>
+        <translation>不可用</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>未知</translation>
+    </message>
+    <message>
+        <source>Written to this Project as one history entry "{name}". Undo is {undo}; one Redo restores the same result.</source>
+        <translation>作为一条历史记录“{name}”写入本工程。撤销{undo}；一次重做可恢复相同结果。</translation>
+    </message>
+    <message>
+        <source>This message was rejected. Nothing was written and the Project is unchanged.</source>
+        <translation>这条消息已被拒绝。没有写入任何内容，工程保持不变。</translation>
+    </message>
+    <message>
+        <source>Validated locally; the one editing step is being written.</source>
+        <translation>已在本地校验，正在写入这一次编辑事务。</translation>
+    </message>
+    <message>
+        <source>This answer asked for: {items}</source>
+        <translation>这条答复要求了：{items}</translation>
+    </message>
+    <message>
+        <source>Retry resends the previous direct-edit request: the frozen timeline snapshot and the same command, with no media.</source>
+        <translation>重试会重发上一条直接剪辑请求：冻结的时间线快照与相同指令，不上传媒体。</translation>
+    </message>
+    <message>
+        <source>Retry reuses that request's authorization; it does not use the current timeline selection or asset scope.</source>
+        <translation>重试沿用该请求的授权；不使用当前的时间线选择或素材范围。</translation>
+    </message>
+    <message>
+        <source>Clip {clips}</source>
+        <translation>片段 {clips}</translation>
+    </message>
+    <message>
+        <source>from Track "{source}" to Track "{target}"</source>
+        <translation>从轨道“{source}”到轨道“{target}”</translation>
+    </message>
+    <message>
+        <source>on Track "{track}"</source>
+        <translation>位于轨道“{track}”</translation>
+    </message>
+    <message>
+        <source>after {operations}</source>
+        <translation>在 {operations} 之后</translation>
+    </message>
+    <message>
+        <source>close gaps from record time 0</source>
+        <translation>从记录时间 0 起关闭空隙</translation>
+    </message>
+    <message>
+        <source>rename to "{name}"</source>
+        <translation>重命名为“{name}”</translation>
+    </message>
+    <message>
+        <source>lock the Track</source>
+        <translation>锁定轨道</translation>
+    </message>
+    <message>
+        <source>unlock the Track</source>
+        <translation>解锁轨道</translation>
+    </message>
+    <message>
+        <source>mute the Track</source>
+        <translation>静音轨道</translation>
+    </message>
+    <message>
+        <source>unmute the Track</source>
+        <translation>取消轨道静音</translation>
+    </message>
+    <message>
+        <source>solo the Track</source>
+        <translation>独奏轨道</translation>
+    </message>
+    <message>
+        <source>clear solo</source>
+        <translation>清除独奏</translation>
+    </message>
+    <message>
+        <source>add a {kind} Track named "{name}"</source>
+        <translation>添加名为“{name}”的 {kind} 轨道</translation>
+    </message>
+    <message>
+        <source>remove the empty Track</source>
+        <translation>删除空轨道</translation>
+    </message>
+    <message>
+        <source>move to order {index}</source>
+        <translation>移动到顺序 {index}</translation>
+    </message>
+    <message>
+        <source>caption "{text}" from {start} to {end} s</source>
+        <translation>字幕“{text}”，从 {start} 到 {end} 秒</translation>
+    </message>
+    <message>
+        <source>cross dissolve of {frames} frames between {left} and {right}</source>
+        <translation>{frames} 帧交叉溶解，位于 {left} 与 {right} 之间</translation>
+    </message>
+    <message>
+        <source>delete the Clip</source>
+        <translation>删除片段</translation>
+    </message>
+    <message>
+        <source>delete {start}..{end} s</source>
+        <translation>删除 {start}..{end} 秒</translation>
+    </message>
+    <message>
+        <source>new record start {time} s</source>
+        <translation>新的记录起点 {time} 秒</translation>
+    </message>
+    <message>
+        <source>new record end {time} s</source>
+        <translation>新的记录终点 {time} 秒</translation>
+    </message>
+    <message>
+        <source>split at {time} s</source>
+        <translation>在 {time} 秒处分割</translation>
+    </message>
+    <message>
+        <source>duplicate immediately after the Clip</source>
+        <translation>紧随片段之后创建副本</translation>
+    </message>
+    <message>
+        <source>start at {time} s</source>
+        <translation>起点 {time} 秒</translation>
+    </message>
+    <message>
+        <source>level {level} dB</source>
+        <translation>电平 {level} dB</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>静音</translation>
+    </message>
+    <message>
+        <source>unmute</source>
+        <translation>取消静音</translation>
+    </message>
+    <message>
+        <source>fade in {start} s, fade out {end} s</source>
+        <translation>淡入 {start} 秒，淡出 {end} 秒</translation>
+    </message>
+    <message>
+        <source>opacity {value}</source>
+        <translation>不透明度 {value}</translation>
+    </message>
+    <message>
+        <source>blend mode {value}</source>
+        <translation>混合模式 {value}</translation>
+    </message>
+    <message>
+        <source>position ({x}, {y}), scale {scale}, rotation {rotation} deg</source>
+        <translation>位置 ({x}, {y})，缩放 {scale}，旋转 {rotation} 度</translation>
+    </message>
+    <message>
+        <source>speed {value}x</source>
+        <translation>速度 {value}x</translation>
+    </message>
+    <message>
+        <source>add an effect</source>
+        <translation>添加一个效果</translation>
+    </message>
+    <message>
+        <source>add the default {kind} effect</source>
+        <translation>添加默认 {kind} 效果</translation>
+    </message>
+    <message>
+        <source>add keyframes</source>
+        <translation>添加关键帧</translation>
+    </message>
+    <message>
+        <source>add {count} {parameter} keyframes</source>
+        <translation>添加 {count} 个 {parameter} 关键帧</translation>
+    </message>
+    <message>
+        <source>grading {values}</source>
+        <translation>调色 {values}</translation>
+    </message>
+    <message>
+        <source>apply the library LUT "{name}" at intensity {value}</source>
+        <translation>以强度 {value} 应用库 LUT“{name}”</translation>
+    </message>
+    <message>
+        <source>No transcript: this request is generated from metadata only. Reading a timed transcript here makes it a fine cut that keeps the conclusion and cuts only in measured pauses. The file itself is never uploaded.</source>
+        <translation>未指定转写：本次仅按元数据生成。在此读取带时间的转写会变成精剪：保留结论，只在测得的停顿处下刀。文件本身从不上传。</translation>
+    </message>
+    <message>
+        <source>Timed transcript {name}: read locally after you confirm. Movix measures the take's pauses locally, sends only the transcript text and the pause list to the text model, and uploads no audio and no media file. Every cut point must land inside a measured pause.</source>
+        <translation>带时间转写 {name}：确认后在本机读取。Movix 在本机测量素材停顿，只把转写文本与停顿列表发送给文本模型，不上传音频或媒体文件。每个剪点都必须落在测得的停顿内。</translation>
+    </message>
+    <message>
+        <source>Choose a timed transcript</source>
+        <translation>选择带时间的转写文件</translation>
+    </message>
+    <message>
+        <source>SubRip subtitles (*.srt);;All files (*)</source>
+        <translation>SubRip 字幕 (*.srt);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <source>    Transcript in this range: {lines}</source>
+        <translation>    本区间保留的转写：{lines}</translation>
+    </message>
+    <message>
+        <source>    Adjusted: {detail}</source>
+        <translation>    已调整：{detail}</translation>
+    </message>
+    <message>
+        <source>Voice-over evidence: transcript {name}, {cues} cue(s), {pauses} measured pause(s). Cue boundaries moved into a measured pause: {adjusted}. Transcript timing covers {covered} s of the {analyzed} s take.</source>
+        <translation>口播证据：转写 {name}，{cues} 条字幕，{pauses} 处测得的停顿。移入停顿的字幕边界：{adjusted} 处。转写时间覆盖 {analyzed} 秒素材中的 {covered} 秒。</translation>
+    </message>
+    <message>
+        <source>Transcription basis: the timed transcript {name} is read locally, and Movix measures the take's pauses from its own audio on this machine. No audio, media file or path is uploaded; only the transcript text and the pause list go to the text model.</source>
+        <translation>转写依据：带时间转写 {name} 在本机读取，素材停顿也由本机从素材音轨测量。不上传音频、媒体文件或路径，只有转写文本与停顿列表发送给文本模型。</translation>
+    </message>
+    <message>
+        <source>Cut rule: every in/out point must land inside a measured pause, so a sentence is never cut in half.</source>
+        <translation>剪切规则：每个入点/出点都必须落在测得的停顿内，因此不会把句子从中间切断。</translation>
+    </message>
+    <message>
+        <source>The transcript step did not complete: {code}</source>
+        <translation>转写步骤未完成：{code}</translation>
+    </message>
+    <message>
+        <source>Preview this cut, then apply it to write it into the Timeline in one undoable step. Rejecting or closing leaves the Project unchanged.</source>
+        <translation>先预览这段剪辑，再应用才会以一次可撤销操作写入时间线。拒绝或关闭都会保持工程不变。</translation>
+    </message>
+    <message>
+        <source>The cut is ready above. Preview it on this tab's Program Monitor, then press Apply to write it into the Timeline in one undoable step; nothing has been written yet.</source>
+        <translation>剪辑已在上面就绪。可先在本标签的节目监视器预览，再按 Apply 以一次可撤销操作写入时间线；目前尚未写入任何内容。</translation>
+    </message>
+    <message>
+        <source>Confirming this task authorizes reading the transcript, measuring the take's pauses, generating the cut and presenting it in an isolated preview. Nothing is written until you press Apply on that preview; the write is one editing transaction and one Undo removes the whole batch.</source>
+        <translation>确认本任务即授权读取转写、测量素材停顿、生成剪辑并在隔离预览中呈现。在你对该预览按下 Apply 之前不会写入任何内容；写入是一次数据库事务级的编辑提交，一次 Undo 撤销整批。</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -8008,6 +8352,18 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>The authorized metadata is too large for one request ({size} characters; limit {limit}). Narrow the scope or shorten notes.</source>
         <translation>授权元数据超过单次请求上限（{size} 字符，上限 {limit}）。请缩小范围或缩短备注。</translation>
+    </message>
+    <message>
+        <source>This edit adds a transition that current media cannot prove. Nothing was written. Check that both Clips still see their media, or shorten the transition and send the message again.</source>
+        <translation>这次编辑新增的转场无法用当前媒体证明。没有写入任何内容。请检查两个片段是否仍能读取其媒体，或缩短转场后重新发送。</translation>
+    </message>
+    <message>
+        <source>The plan cuts in the middle of a spoken line. A voice-over cut may only start and end inside a measured pause; generate a new plan and keep whole sentences.</source>
+        <translation>该计划在句中断开。口播精剪只能从测得的停顿处开始和结束；请重新生成计划并保留完整句子。</translation>
+    </message>
+    <message>
+        <source>The plan does not describe the take whose transcript and pauses were measured. Generate a new plan from the authorized take.</source>
+        <translation>该计划描述的不是已测量转写与停顿的那条素材。请从已授权素材重新生成计划。</translation>
     </message>
 </context>
 <context>
@@ -8503,6 +8859,70 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>This task no longer matches the current Project</source>
         <translation>该任务已不再匹配当前工程</translation>
+    </message>
+    <message>
+        <source>Scan long videos in bounded chunks</source>
+        <translation>分块扫描长视频</translation>
+    </message>
+    <message>
+        <source>Scan long videos in bounded chunks (unavailable: metadata only)</source>
+        <translation>分块扫描长视频（不可用：仅元数据）</translation>
+    </message>
+    <message>
+        <source>Coarse-scan the authorized source time in bounded chunks, then automatically inspect a bounded number of promising windows before generating the cut. The confirmed budget is shown in the summary.</source>
+        <translation>把已授权的源时间按有界块粗筛，再自动细看有限数量的候选窗口后生成剪辑。确认的预算在摘要中列出。</translation>
+    </message>
+    <message>
+        <source>Nothing has been sent yet and the Project is unchanged. This request uploads low-resolution pictures in bounded batches. One confirmation authorizes the scan, the closer look, generating the cut and writing the resulting Clips into this Project. You can stop it; this does not guarantee that a provider stops or stops billing.</source>
+        <translation>尚未发送任何内容，工程也没有变化。本请求将分批上传低分辨率画面。一次确认即授权粗筛、细看、生成剪辑并把结果 Clip 写入当前工程。你可以停止任务，但不保证服务商停止计算或停止计费。</translation>
+    </message>
+    <message>
+        <source>Successful batches are kept. Retry repeats only the failed batch with the same frozen inputs and budget.</source>
+        <translation>已成功的批次会保留。Retry 只用同一份冻结输入和预算重发失败的批次。</translation>
+    </message>
+    <message>
+        <source>The confirmed image budget was reached; coverage is partial</source>
+        <translation>已达到确认的图片预算；覆盖范围有限</translation>
+    </message>
+    <message>
+        <source>No further pictures will be uploaded and no unchecked interval is presented as watched. The reported coverage is the real coverage; start a new task with a larger confirmed budget to continue.</source>
+        <translation>不会再上传图片，也不会把未检查区间描述为已观看。显示的覆盖范围就是真实覆盖范围；如需继续，请用更大的已确认预算新建任务。</translation>
+    </message>
+    <message>
+        <source>Transcript (SRT)</source>
+        <translation>转写文本（SRT）</translation>
+    </message>
+    <message>
+        <source>Timed transcript file of the take</source>
+        <translation>口播素材的带时间转写文件</translation>
+    </message>
+    <message>
+        <source>Optional: paste the path of a timed .srt transcript</source>
+        <translation>可选：粘贴带时间的 .srt 转写文件路径</translation>
+    </message>
+    <message>
+        <source>A fine cut of one spoken take needs a timed transcript. Movix reads this one local file; it is never uploaded, and no speech recognition runs. The text and the pauses Movix measures locally are what the request carries.</source>
+        <translation>口播精剪需要一份带时间的转写。Movix 只读取这一个本地文件，不会上传，也不运行语音识别；请求携带的是转写文本和本机测得的停顿。</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>浏览……</translation>
+    </message>
+    <message>
+        <source>Choose the timed transcript file to read</source>
+        <translation>选择要读取的带时间转写文件</translation>
+    </message>
+    <message>
+        <source>Reading the transcript and measuring the take's pauses…</source>
+        <translation>正在读取转写并测量素材停顿……</translation>
+    </message>
+    <message>
+        <source>reading the transcript and measuring pauses</source>
+        <translation>读取转写并测量停顿</translation>
+    </message>
+    <message>
+        <source>Cut ready - preview it, then Apply writes it into the Timeline</source>
+        <translation>剪辑已就绪——先预览，按 Apply 才写入时间线</translation>
     </message>
 </context>
 </TS>

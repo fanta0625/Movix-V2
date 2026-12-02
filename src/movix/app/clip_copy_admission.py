@@ -1,20 +1,17 @@
-"""Fresh media and handle admission for pasted Timeline transitions.
+"""Paste/Duplicate presentation of the shared transition media admission.
 
 Owner: movix.app. A paste that copies Timeline transitions must prove that
 the exact candidate cut still binds current media and that the required
-handle frames decode, before anything is committed. This module orchestrates
-that proof through the two owners that already exist:
+handle frames decode, before anything is committed. The sequencing belongs to
+:mod:`movix.app._transition_admission` (one fresh observation, one extended
+handle proof, one terminal delivery); this module only freezes the paste
+request, maps the delivered result onto the paste vocabulary and keeps the
+public paste API stable.
 
-* MediaObservationOwner delivers the fresh FULL_SCAN source facts the
-  read-only transition inspector and the transition editor already use;
-* TransitionHandleOwner performs the cancellable background decode of the
-  extreme handle samples and freezes the TransitionAdmissionIdentity.
-
-It adds no second validator, decoder or commit path: it only sequences the
-existing owners, resolves the source mapping from the exact candidate graph
-the commit will publish, and delivers one immutable admission (or one typed
-failure/cancel/stale) to the caller. The Router rechecks every delivered
-identity immediately before the single Project transaction.
+It adds no second validator, decoder or commit path: the shared sequencer
+resolves the source mapping from the exact candidate graph the commit will
+publish, and the Router rechecks every delivered identity immediately before
+the single Project transaction.
 """
 
 from __future__ import annotations
@@ -22,9 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from hashlib import sha256
-from threading import RLock
 from typing import Callable
-from uuid import uuid4
 
 from movix.core import (
     CoreError,
@@ -32,31 +27,23 @@ from movix.core import (
     Project,
     Time,
     Transition,
-    TransitionKind,
 )
 from movix.editing import ProjectEditVersion, build_paste_candidate
 from movix.media import (
-    MediaObservationBatchDelivery,
     MediaObservationBatchRequest,
-    MediaObservationBatchSubscription,
-    MediaObservationLifecycle,
     MediaObservationScope,
 )
 
 from ._transition_admission import (
     TransitionAdmissionIdentity,
-    TransitionHandleDelivery,
-    TransitionHandleFailure,
-    TransitionHandleLifecycle,
     TransitionHandleOwner,
-    TransitionHandleRequest,
-    TransitionHandleSubscription,
+    TransitionMediaAdmissionDelivery,
+    TransitionMediaAdmissionFailure,
+    TransitionMediaAdmissionLifecycle,
     TransitionMediaRevision,
-)
-from ._transition_inspection import _cut_alignment
-from ._transition_media_inspection import (
-    _inspect_transition_media,
-    _transition_media_request,
+    begin_transition_media_admission,
+    prepare_transition_media_admission,
+    transition_media_revisions,
 )
 from .clip_copy import (
     ClipCopyCapture,
@@ -79,10 +66,6 @@ __all__ = (
     "prepare_clip_paste_admission",
     "transition_media_revisions",
 )
-
-
-_OBSERVATION_DELIVERY = "observation"
-_HANDLE_DELIVERY = "handle"
 
 
 class ClipPasteAdmissionLifecycle(str, Enum):
@@ -250,421 +233,104 @@ class ClipPasteAdmissionRunner:
         return self._cancel()
 
 
-def transition_media_revisions(
-    delivery: MediaObservationBatchDelivery,
-) -> tuple[TransitionMediaRevision, ...] | None:
-    """Exact fresh media identity of one READY observation batch.
+def _paste_failure(
+    failure: TransitionMediaAdmissionFailure,
+) -> ClipPasteAdmissionFailure:
+    """Map one generic admission failure onto the paste vocabulary."""
 
-    Returns None when any member carries no observed media, so an incomplete
-    delivery can never be used as admission evidence.
+    return {
+        TransitionMediaAdmissionFailure.OBSERVATION_FAILED:
+            ClipPasteAdmissionFailure.OBSERVATION_FAILED,
+        TransitionMediaAdmissionFailure.HANDLE_FAILED:
+            ClipPasteAdmissionFailure.HANDLE_FAILED,
+        TransitionMediaAdmissionFailure.WORKER_UNAVAILABLE:
+            ClipPasteAdmissionFailure.WORKER_UNAVAILABLE,
+        TransitionMediaAdmissionFailure.CANCELLED:
+            ClipPasteAdmissionFailure.CANCELLED,
+        TransitionMediaAdmissionFailure.STALE:
+            ClipPasteAdmissionFailure.STALE,
+        TransitionMediaAdmissionFailure.CLOSED:
+            ClipPasteAdmissionFailure.CLOSED,
+    }[failure]
+
+
+def _paste_lifecycle(
+    lifecycle: TransitionMediaAdmissionLifecycle,
+) -> ClipPasteAdmissionLifecycle:
+    """Map one generic admission lifecycle onto the paste vocabulary."""
+
+    return {
+        TransitionMediaAdmissionLifecycle.READY:
+            ClipPasteAdmissionLifecycle.READY,
+        TransitionMediaAdmissionLifecycle.FAILED:
+            ClipPasteAdmissionLifecycle.FAILED,
+        TransitionMediaAdmissionLifecycle.CANCELLED:
+            ClipPasteAdmissionLifecycle.CANCELLED,
+        TransitionMediaAdmissionLifecycle.STALE:
+            ClipPasteAdmissionLifecycle.STALE,
+        TransitionMediaAdmissionLifecycle.CLOSED:
+            ClipPasteAdmissionLifecycle.CLOSED,
+    }[lifecycle]
+
+
+class _ClipPasteAdmissionMapper:
+    """Presents the one transition admission in the paste vocabulary.
+
+    The sequencing, the fresh observation and the handle decode belong to
+    :mod:`movix.app._transition_admission`; this class only rebinds one
+    delivered result to the frozen paste request. A terminal result is
+    delivered exactly once, even when an owner answered synchronously from
+    inside the begin call.
     """
-
-    from movix.media import AssetObservedMedia
-
-    revisions: list[TransitionMediaRevision] = []
-    for member in delivery.members:
-        result = member.result
-        if not isinstance(result, AssetObservedMedia):
-            return None
-        revisions.append(
-            TransitionMediaRevision(
-                member.request.asset_id,
-                member.revision,
-                member.evidence_id,
-                member.evidence_set_id,
-                result.revision_signature,
-            )
-        )
-    return tuple(sorted(revisions, key=lambda value: value.asset_id))
-
-
-def _transition_clip_ids(transition: Transition) -> tuple[EntityId, ...]:
-    """Clip identities the transition binds, in inspector check order."""
-
-    if transition.kind is TransitionKind.CROSS_DISSOLVE:
-        assert transition.right_clip_id is not None
-        return (transition.left_clip_id, transition.right_clip_id)
-    return (transition.left_clip_id,)
-
-
-class _ClipPasteAdmissionOrchestrator:
-    """Sequences the existing observation and handle owners for one paste."""
 
     def __init__(
         self,
-        *,
-        observation_owner: object,
-        handle_owner: TransitionHandleOwner,
         request: ClipPasteAdmissionRequest,
         continuation: Callable[[ClipPasteAdmissionDelivery], None],
     ) -> None:
-        self._observation_owner = observation_owner
-        self._handle_owner = handle_owner
+        self._request = request
         self._continuation = continuation
-        self._lock = RLock()
         self._terminal = False
-        self._index = 0
-        # One owner call at a time may be in flight. The owners can deliver a
-        # terminal result synchronously from inside submit()/subscribe_batch
-        # (a failed native cancel token is the concrete case), which would run
-        # the next step before its subscription is registered and drop the
-        # result. Such deliveries are queued and replayed as soon as the call
-        # returned and the subscription is stored.
-        self._calling = 0
-        self._deferred: list[tuple[str, object]] = []
-        self._media: list[TransitionMediaRevision] = []
-        self._identities: list[TransitionAdmissionIdentity] = []
-        self._observation_subscription: (
-            MediaObservationBatchSubscription | None
-        ) = None
-        self._handle_subscription: TransitionHandleSubscription | None = None
-        self.runner = ClipPasteAdmissionRunner(
-            f"clip-paste-admission-{uuid4().hex}",
-            request,
-            _cancel=self.cancel,
-        )
 
-    @property
-    def request(self) -> ClipPasteAdmissionRequest:
-        return self.runner.request
-
-    def start(self) -> None:
-        self._start_next()
-
-    def cancel(self) -> bool:
-        return self._terminate(ClipPasteAdmissionLifecycle.STALE)
-
-    def close(self) -> bool:
-        return self._terminate(ClipPasteAdmissionLifecycle.CLOSED)
-
-    def _terminate(self, lifecycle: ClipPasteAdmissionLifecycle) -> bool:
-        with self._lock:
-            if self._terminal:
-                return False
-            self._terminal = True
-            observation_subscription = self._observation_subscription
-            handle_subscription = self._handle_subscription
-            self._observation_subscription = None
-            self._handle_subscription = None
-            failure = (
-                ClipPasteAdmissionFailure.CANCELLED
-                if lifecycle is ClipPasteAdmissionLifecycle.CANCELLED
-                else ClipPasteAdmissionFailure.CLOSED
-                if lifecycle is ClipPasteAdmissionLifecycle.CLOSED
-                else ClipPasteAdmissionFailure.STALE
+    def __call__(self, delivery: TransitionMediaAdmissionDelivery) -> None:
+        if self._terminal:
+            return
+        self._terminal = True
+        request = self._request
+        if delivery.lifecycle is TransitionMediaAdmissionLifecycle.READY:
+            evidence = delivery.admission
+            if evidence is None:  # pragma: no cover - DTO invariant
+                return
+            result = ClipPasteAdmissionDelivery(
+                delivery.subscription_id,
+                request,
+                ClipPasteAdmissionLifecycle.READY,
+                admission=ClipPasteAdmission(
+                    request.kind,
+                    request.digest,
+                    request.session_id,
+                    request.expected,
+                    request.scope,
+                    request.plan,
+                    evidence.media,
+                    evidence.transitions,
+                ),
             )
-            delivery = ClipPasteAdmissionDelivery(
-                self.runner.subscription_id,
-                self.runner.request,
-                lifecycle,
-                failure=failure,
-                failure_detail=lifecycle.value,
+        else:
+            failure = delivery.failure
+            if failure is None:  # pragma: no cover - DTO invariant
+                return
+            result = ClipPasteAdmissionDelivery(
+                delivery.subscription_id,
+                request,
+                _paste_lifecycle(delivery.lifecycle),
+                failure=_paste_failure(failure),
+                failure_detail=delivery.failure_detail,
             )
-        self._retire(observation_subscription, handle_subscription)
-        self._deliver(delivery)
-        return True
-
-    def _deliver(self, delivery: ClipPasteAdmissionDelivery) -> None:
         try:
-            self._continuation(delivery)
+            self._continuation(result)
         except BaseException:
             return
-
-    def _retire(
-        self,
-        observation_subscription: MediaObservationBatchSubscription | None,
-        handle_subscription: TransitionHandleSubscription | None,
-    ) -> None:
-        if observation_subscription is not None:
-            self._retire_batch(observation_subscription)
-        if handle_subscription is not None:
-            self._retire_handle(handle_subscription)
-
-    def _retire_batch(
-        self,
-        subscription: MediaObservationBatchSubscription,
-    ) -> None:
-        try:
-            self._observation_owner.mark_batch_stale(subscription)
-        except Exception:
-            pass
-
-    def _retire_handle(
-        self,
-        subscription: TransitionHandleSubscription,
-    ) -> None:
-        try:
-            self._handle_owner.mark_stale(subscription)
-        except Exception:
-            pass
-
-    def _fail(
-        self,
-        failure: ClipPasteAdmissionFailure,
-        detail: str | None = None,
-    ) -> None:
-        with self._lock:
-            if self._terminal:
-                return
-            self._terminal = True
-            observation_subscription = self._observation_subscription
-            handle_subscription = self._handle_subscription
-            self._observation_subscription = None
-            self._handle_subscription = None
-            delivery = ClipPasteAdmissionDelivery(
-                self.runner.subscription_id,
-                self.runner.request,
-                ClipPasteAdmissionLifecycle.FAILED,
-                failure=failure,
-                failure_detail=detail,
-            )
-        self._retire(observation_subscription, handle_subscription)
-        self._deliver(delivery)
-
-    def _start_next(self) -> None:
-        """Advance to the next transition, or publish the READY result."""
-
-        with self._lock:
-            if self._terminal:
-                return
-            request = self.runner.request
-            index = self._index
-            transitions = request.plan.transitions
-            ready: ClipPasteAdmissionDelivery | None = None
-            observation_request = None
-            if index >= len(transitions):
-                self._terminal = True
-                media = tuple(
-                    sorted(
-                        {value.signature: value for value in self._media}.values(),
-                        key=lambda value: value.asset_id,
-                    )
-                )
-                ready = ClipPasteAdmissionDelivery(
-                    self.runner.subscription_id,
-                    request,
-                    ClipPasteAdmissionLifecycle.READY,
-                    admission=ClipPasteAdmission(
-                        request.kind,
-                        request.digest,
-                        request.session_id,
-                        request.expected,
-                        request.scope,
-                        request.plan,
-                        media,
-                        tuple(self._identities),
-                    ),
-                )
-            else:
-                observation_request = request.observations[index]
-        if ready is not None:
-            self._deliver(ready)
-            return
-        self._subscribe_observation(observation_request)
-
-    def _subscribe_observation(
-        self,
-        observation_request: MediaObservationBatchRequest,
-    ) -> None:
-        """Subscribe one fresh observation batch and register its handle.
-
-        The owner may deliver the batch synchronously from inside
-        ``subscribe_batch``; that delivery is deferred until the subscription
-        is stored, so a terminal owner result can never be dropped and the
-        next step can never run against an unregistered subscription.
-        """
-
-        with self._lock:
-            if self._terminal:
-                return
-            self._calling += 1
-        try:
-            subscription = self._observation_owner.subscribe_batch(
-                observation_request,
-                self._on_observation,
-            )
-        except Exception:
-            with self._lock:
-                self._calling -= 1
-            self._fail(
-                ClipPasteAdmissionFailure.WORKER_UNAVAILABLE,
-                "observation",
-            )
-            self._drain_deferred()
-            return
-        with self._lock:
-            self._calling -= 1
-            retire: MediaObservationBatchSubscription | None = None
-            if self._terminal:
-                retire = subscription
-            else:
-                self._observation_subscription = subscription
-        if retire is not None:
-            self._retire_batch(retire)
-        self._drain_deferred()
-
-    def _submit_handle(self, handle_request: TransitionHandleRequest) -> None:
-        """Submit one handle proof and register its subscription.
-
-        ``TransitionHandleOwner.submit`` reports a failed native cancel token
-        synchronously, before it returns the subscription; deferring that
-        delivery keeps the single FAILED terminal result instead of silently
-        dropping it.
-        """
-
-        with self._lock:
-            if self._terminal:
-                return
-            self._calling += 1
-        try:
-            subscription = self._handle_owner.submit(
-                handle_request,
-                self._on_handle,
-            )
-        except Exception:
-            with self._lock:
-                self._calling -= 1
-            self._fail(ClipPasteAdmissionFailure.WORKER_UNAVAILABLE, "handle")
-            self._drain_deferred()
-            return
-        with self._lock:
-            self._calling -= 1
-            retire: TransitionHandleSubscription | None = None
-            if self._terminal:
-                retire = subscription
-            else:
-                self._handle_subscription = subscription
-        if retire is not None:
-            self._retire_handle(retire)
-        self._drain_deferred()
-
-    def _accept_delivery(self, kind: str, delivery: object) -> bool:
-        """True when a callback may run now, False when it was deferred."""
-
-        with self._lock:
-            if self._calling == 0:
-                return True
-            if self._terminal:
-                return False
-            self._deferred.append((kind, delivery))
-        return False
-
-    def _drain_deferred(self) -> None:
-        """Replay deliveries that arrived while an owner call was running."""
-
-        while True:
-            with self._lock:
-                if self._calling or self._terminal or not self._deferred:
-                    return
-                kind, delivery = self._deferred.pop(0)
-            if kind == _OBSERVATION_DELIVERY:
-                self._on_observation(delivery)
-            else:
-                self._on_handle(delivery)
-
-    def _on_observation(self, delivery: object) -> None:
-        if not self._accept_delivery(_OBSERVATION_DELIVERY, delivery):
-            return
-        with self._lock:
-            if self._terminal:
-                return
-            subscription = self._observation_subscription
-            if (
-                subscription is None
-                or not isinstance(delivery, MediaObservationBatchDelivery)
-                or delivery.subscription_id != subscription.subscription_id
-                or delivery.request != subscription.request
-            ):
-                return
-            self._observation_subscription = None
-            request = self.runner.request
-            transition = request.plan.transitions[self._index]
-        if delivery.lifecycle is not MediaObservationLifecycle.READY:
-            self._fail(
-                ClipPasteAdmissionFailure.OBSERVATION_FAILED,
-                delivery.lifecycle.value,
-            )
-            return
-        inspection = _inspect_transition_media(
-            request.candidate,
-            _transition_clip_ids(transition),
-            transition.duration_frames,
-            _cut_alignment(transition.alignment),
-            scope=request.scope,
-            delivery=delivery,
-            kind=transition.kind,
-        )
-        if inspection.reason is not None:
-            self._fail(
-                ClipPasteAdmissionFailure.OBSERVATION_FAILED,
-                inspection.reason,
-            )
-            return
-        media = transition_media_revisions(delivery)
-        if media is None:
-            self._fail(
-                ClipPasteAdmissionFailure.OBSERVATION_FAILED,
-                "evidence_incomplete",
-            )
-            return
-        with self._lock:
-            if self._terminal:
-                return
-            self._media.extend(media)
-        try:
-            handle_request = TransitionHandleRequest(
-                request.scope,
-                request.expected,
-                transition,
-                request.candidate,
-                media,
-            )
-        except Exception:
-            self._fail(ClipPasteAdmissionFailure.WORKER_UNAVAILABLE, "handle")
-            return
-        self._submit_handle(handle_request)
-
-    def _on_handle(self, delivery: object) -> None:
-        if not self._accept_delivery(_HANDLE_DELIVERY, delivery):
-            return
-        with self._lock:
-            if self._terminal:
-                return
-            subscription = self._handle_subscription
-            if (
-                subscription is None
-                or not isinstance(delivery, TransitionHandleDelivery)
-                or delivery.subscription_id != subscription.subscription_id
-                or delivery.request != subscription.request
-            ):
-                return
-            self._handle_subscription = None
-        if delivery.lifecycle is TransitionHandleLifecycle.READY:
-            with self._lock:
-                if self._terminal:
-                    return
-                self._identities.append(delivery.identity)
-                self._index += 1
-            self._start_next()
-            return
-        if delivery.lifecycle is TransitionHandleLifecycle.CANCELLED:
-            self._terminate(ClipPasteAdmissionLifecycle.CANCELLED)
-            return
-        if delivery.lifecycle is TransitionHandleLifecycle.STALE:
-            self._terminate(ClipPasteAdmissionLifecycle.STALE)
-            return
-        if delivery.lifecycle is TransitionHandleLifecycle.CLOSED:
-            self._terminate(ClipPasteAdmissionLifecycle.CLOSED)
-            return
-        failure = delivery.failure
-        self._fail(
-            ClipPasteAdmissionFailure.HANDLE_FAILED,
-            (
-                TransitionHandleFailure.WORKER_FAILED.value
-                if failure is None
-                else failure.value
-            ),
-        )
 
 
 def clip_paste_observation_scope(
@@ -749,15 +415,12 @@ def prepare_clip_paste_admission(
         )
     except CoreError as error:
         return error.code.value
-    observations = tuple(
-        _transition_media_request(
-            candidate,
-            _transition_clip_ids(transition),
-            scope,
-            kind=transition.kind,
-        )
-        for transition in plan.transitions
-    )
+    observations = prepare_transition_media_admission(
+        candidate,
+        tuple(plan.transitions),
+        scope=scope,
+        expected=expected,
+    ).observations
     return ClipPasteAdmissionRequest(
         kind,
         session_id,
@@ -792,11 +455,19 @@ def begin_clip_paste_admission(
         raise TypeError("handle_owner must be a TransitionHandleOwner")
     if not callable(continuation):
         raise TypeError("continuation must be callable")
-    orchestrator = _ClipPasteAdmissionOrchestrator(
+    runner = begin_transition_media_admission(
         observation_owner=observation_owner,
         handle_owner=handle_owner,
-        request=request,
-        continuation=continuation,
+        request=prepare_transition_media_admission(
+            request.candidate,
+            tuple(request.plan.transitions),
+            scope=request.scope,
+            expected=request.expected,
+        ),
+        continuation=_ClipPasteAdmissionMapper(request, continuation),
     )
-    orchestrator.start()
-    return orchestrator.runner
+    return ClipPasteAdmissionRunner(
+        runner.subscription_id,
+        request,
+        _cancel=runner.cancel,
+    )

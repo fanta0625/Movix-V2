@@ -45,7 +45,7 @@
 
 - 唯一物理实现：native/movix_native/src/compositor.rs 的共享 compositor；grade 与创意 LUT 都在 effect stack 之前执行（顺序固定为 grade → LUT），编译进同一层准备阶段。Preview 通过 NativeVideoExecutor 调用同一编译代码；Export 通过 movix.media.compose_program_canvas_layers 调用。不存在第二套 grade/LUT 近似。
 - 解码归一化：
-  - Preview 在 native decode session 显式设置 BT.709 系数与 limited range；
+  - Preview 在 native decode session 显式设置 BT.709 系数与实际输入范围；
   - Export 在 PyAV 转换阶段显式配置 colorspace；
   - 两端都以同一 matrix/range 语义为目标，编码/转换差异遵守契约中的有界容差。
 - scopes：native/movix_native/src/scopes.rs 对 compositor 输出的 RGB24 做一次 O(pixels) 统计；Qt 只画 grid，不在 Python/Qt 回调用 Python 遍历整帧。
@@ -67,7 +67,7 @@
 2. **白平衡在 Python 解析、native 执行**：CCT→xy→RGB 与 tint 是参数级、每帧不变的纯函数，放在 movix.media.color 便于独立 oracle 测试；像素级 kernel 在 Rust，保证两端同实现。native 只接收 6 个确定性 float。
 3. **中性不携带 kernel**：中性参数完全跳过 grade 路径，保证 byte-exact 既有结果。
 4. **解释归属 Sequence**：解释是节目级持久意图，绑定 Project 内 Asset/Stream；放 Sequence 使它随既有 SequenceChange/history 原子提交，避免为单一功能新增第二 history change family。
-5. **第一代支持集合很窄**：8-bit、BT.709、limited；其余明确阻塞而不是 tone map/贴标签。缺失元数据在 UI 中要求 Confirm；未确认时 Preview/Export 使用同一 fresh facts admission 明确阻塞，不存在按 profile 或 receipt assumption 放行的路径。
+5. **第一代支持集合很窄**：8-bit BT.709 输入支持 limited 和 full，输出为 limited。缺失元数据由 Preview/Export 共用 fresh facts admission，按 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 确认或采用默认解释。
 
 ## 7. 验证入口
 

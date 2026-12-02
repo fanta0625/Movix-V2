@@ -40,20 +40,27 @@ import json
 import re
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 from movix.core import (
     Asset,
     AudioStream,
     CoreError,
+    ExpectedMediaBaseline,
     FrameRate,
+    MediaValidationState,
+    PhysicalStreamSignature,
     ProgramCanvas,
     ProgramSettings,
     Project,
+    SemanticMediaTarget,
+    StreamKind,
     Time,
     TimeRange,
     TrackKind,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
     VideoStream,
 )
 from movix.core._clip import ElementKind
@@ -79,12 +86,24 @@ from ._ai_asset_context import (
     _frame_rate_text,
     _seconds_text,
 )
+from ._ai_voiceover import (
+    AiVoiceoverError,
+    AiVoiceoverErrorCode,
+    evidence_payload,
+    normalize_source_window,
+    segment_basis,
+)
 from ._frame_time import floor_time_to_frame
 from .placement import placement_video_transform
 
 if TYPE_CHECKING:  # avoids the visual-analysis/candidate import cycle
-    from ._ai_incremental_candidate import AiIncrementalPlan
+    from ._ai_incremental_candidate import (
+        AiIncrementalBinding,
+        AiIncrementalPlan,
+        AiIncrementalTarget,
+    )
     from ._ai_visual_analysis import AiVisualAnalysis
+    from ._ai_voiceover import AiSpeechEvidence
 
 __all__ = ()
 
@@ -174,6 +193,14 @@ class AiCandidateErrorCode(str, Enum):
     AUTHORIZATION_MISMATCH = "ai_candidate_authorization_mismatch"
     TIMELINE_CONTEXT_LIMIT = "ai_candidate_timeline_context_limit"
     UNSUPPORTED_OPERATION = "ai_candidate_unsupported_operation"
+    # A Direct edit that adds a transition is refused as a whole when current
+    # media cannot prove the exact handles, so the refusal never arrives as a
+    # late Preview failure after a committed Project.
+    TRANSITION_UNVERIFIED = "ai_candidate_transition_unverified"
+    # A talking-head cut is refused when a claimed boundary is not in a measured
+    # pause, instead of silently clipping a word.
+    CUT_NOT_ON_PAUSE = "ai_candidate_cut_not_on_pause"
+    VOICEOVER_EVIDENCE_INVALID = "ai_candidate_voiceover_evidence_invalid"
     STALE = "ai_candidate_stale"
     APPLIED = "ai_candidate_applied"
     REJECTED = "ai_candidate_rejected"
@@ -215,6 +242,7 @@ class AiCandidateKind(str, Enum):
 
     ROUGH_CUT = "rough_cut"
     TIMELINE_EDIT = "timeline_edit"
+    CHAT_EDIT = "chat_edit"
 
 
 class AiCandidateAudioMode(str, Enum):
@@ -294,12 +322,141 @@ class AiCandidateSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class AiCandidateAssetStreamFacts:
+    """The committed facts of one Stream an AI request may depend on.
+
+    ``frame_rate``/``frame_rate_mode`` are kept as observed: an unobserved
+    cadence is not a fact (see :func:`_cadence_matches`), which is the same rule
+    the media owner applies when it lets a full verification refine cadence.
+    """
+
+    stream_id: str
+    kind: StreamKind
+    duration: Time | None
+    presentation_offset: Time
+    frame_rate: FrameRate | None
+    frame_rate_mode: VideoFrameRateMode | None
+    display_transform: VideoDisplayTransform | None
+    sample_rate_hz: int | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.stream_id, str) or not self.stream_id:
+            raise ValueError("stream_id must be a non-empty string")
+        if not isinstance(self.kind, StreamKind):
+            raise TypeError("kind must be a StreamKind")
+        if self.duration is not None and not isinstance(self.duration, Time):
+            raise TypeError("duration must be a Time or None")
+        if not isinstance(self.presentation_offset, Time):
+            raise TypeError("presentation_offset must be a Time")
+        if self.frame_rate is not None and not isinstance(
+            self.frame_rate, FrameRate
+        ):
+            raise TypeError("frame_rate must be a FrameRate or None")
+        if self.frame_rate_mode is not None and not isinstance(
+            self.frame_rate_mode, VideoFrameRateMode
+        ):
+            raise TypeError(
+                "frame_rate_mode must be a VideoFrameRateMode or None"
+            )
+        if self.display_transform is not None and not isinstance(
+            self.display_transform, VideoDisplayTransform
+        ):
+            raise TypeError(
+                "display_transform must be a VideoDisplayTransform or None"
+            )
+        if self.sample_rate_hz is not None and (
+            isinstance(self.sample_rate_hz, bool)
+            or not isinstance(self.sample_rate_hz, int)
+        ):
+            raise TypeError("sample_rate_hz must be an int or None")
+
+
+@dataclass(frozen=True, slots=True)
+class AiCandidateBaselineFacts:
+    """One Asset baseline with its unproven cadence kept out of the identity.
+
+    ``streams`` holds each physical signature already stripped of cadence plus
+    the cadence pair that *was* observed, so a full verification that only
+    proves cadence changes no compared fact while a real Stream change does.
+    """
+
+    signature_kind: str
+    file_identity: str | None
+    size_bytes: int
+    modified_time_ns: int
+    streams: tuple[
+        tuple[
+            PhysicalStreamSignature,
+            VideoFrameRateMode | None,
+            FrameRate | None,
+        ],
+        ...,
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class AiCandidateAssetFacts:
+    """The committed facts of one authorized Asset.
+
+    The media *location* is part of the value on purpose: Relink, Replace or
+    Stream Reselect must refuse a candidate even when the new file happens to
+    carry identical Stream facts. The evidence level is deliberately absent -
+    it is what a background verification legitimately moves.
+    """
+
+    asset_id: str
+    display_name: str
+    media_target: SemanticMediaTarget
+    baseline: AiCandidateBaselineFacts | None
+    streams: tuple[AiCandidateAssetStreamFacts, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.asset_id, str) or not self.asset_id:
+            raise ValueError("asset_id must be a non-empty string")
+        if not isinstance(self.display_name, str):
+            raise TypeError("display_name must be text")
+        if self.baseline is not None and not isinstance(
+            self.baseline, AiCandidateBaselineFacts
+        ):
+            raise TypeError("baseline must be AiCandidateBaselineFacts or None")
+
+
+@dataclass(frozen=True, slots=True)
+class AiCandidateDependencyFacts:
+    """Every committed Project fact one AI request or candidate depends on.
+
+    This value replaces the Project revision as the staleness judgement: a
+    background media verification moves the revision and the evidence level but
+    leaves every field here unchanged, so a task and its candidate survive it,
+    while any change to what Apply actually reads refuses the candidate.
+
+    ``target_track`` is the rough cut's target-track decision and ``timeline``
+    is the incremental edit's authorized Timeline structure; exactly one of the
+    two is populated by the format that owns it.
+    """
+
+    project_id: str
+    sequence_id: str
+    graph_id: str
+    edit_rate: FrameRate
+    canvas: ProgramCanvas
+    target_track: tuple[bool, str | None, str | None] | None
+    assets: tuple[AiCandidateAssetFacts, ...]
+    timeline: tuple[object, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AiCandidateBinding:
     """The identity plus the one authorization a generated candidate owns.
 
     ``authorized_asset_ids`` is the exact Asset set this request was authorized
     for. It is a property of the candidate, not of the current selection: later
     selection changes never re-scope a candidate that was already generated.
+
+    ``dependencies`` is the frozen value of the facts that authorization
+    depends on (see :class:`AiCandidateDependencyFacts`). It is refreshed only
+    by the baseline bookkeeping of :func:`refresh_candidate_plan`, never by a
+    second judgement of what counts as a change.
     """
 
     identity: AiCandidateIdentity
@@ -307,6 +464,7 @@ class AiCandidateBinding:
     sequence_id: str
     graph_id: str
     authorized_asset_ids: tuple[str, ...]
+    dependencies: AiCandidateDependencyFacts
 
     def __post_init__(self) -> None:
         if not isinstance(self.identity, AiCandidateIdentity):
@@ -324,6 +482,16 @@ class AiCandidateBinding:
             raise TypeError("authorized_asset_ids must be a tuple of ids")
         if not self.authorized_asset_ids:
             raise ValueError("a candidate always authorizes at least one Asset")
+        if not isinstance(self.dependencies, AiCandidateDependencyFacts):
+            raise TypeError(
+                "dependencies must be AiCandidateDependencyFacts"
+            )
+        if (
+            self.dependencies.project_id != self.project_id
+            or self.dependencies.sequence_id != self.sequence_id
+            or self.dependencies.graph_id != self.graph_id
+        ):
+            raise ValueError("dependency facts must describe this binding")
 
     @property
     def edit_version(self) -> ProjectEditVersion:
@@ -362,6 +530,12 @@ class AiCandidateSegment:
     source_range: TimeRange
     note: str | None
     validation_state: str
+    #: Boundaries the local voice-over evidence had to move, one line each. An
+    #: empty tuple means the claimed window was already legal as stated.
+    cut_adjustments: tuple[str, ...] = ()
+    #: The transcript lines this exact source window keeps, so the review can
+    #: show the reason a segment was selected without replaying audio.
+    kept_transcript: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,6 +592,10 @@ class AiCandidatePlan:
     # review evidence only: the Plan's own ranges were validated locally and
     # applying it never depends on the analysis being current.
     analysis: "AiVisualAnalysis | None" = None
+    # The frozen transcript/pause evidence a talking-head cut was judged
+    # against, if any. It explains the ranges; it is not a second authority over
+    # them, and Apply re-validates the ranges only through the Project facts.
+    speech: "AiSpeechEvidence | None" = None
 
     def __post_init__(self) -> None:
         for name in ("candidate_id", "request_id", "target_track_id"):
@@ -448,6 +626,16 @@ class AiCandidatePlan:
             self.analysis, _visual_analysis_type()
         ):
             raise TypeError("analysis must be an AiVisualAnalysis or None")
+        if self.speech is not None and not isinstance(
+            self.speech, _speech_evidence_type()
+        ):
+            raise TypeError("speech must be an AiSpeechEvidence or None")
+        if self.speech is not None:
+            allowed = set(self.binding.authorized_asset_ids)
+            if self.speech.asset.asset_id not in allowed:
+                raise ValueError(
+                    "the speech evidence describes an unauthorized Asset"
+                )
 
     @property
     def kind(self) -> AiCandidateKind:
@@ -482,6 +670,7 @@ class AiCandidateContext:
     prompt: str
     epoch: str
     analysis: "AiVisualAnalysis | None" = None
+    speech: "AiSpeechEvidence | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.binding, AiCandidateBinding):
@@ -515,6 +704,15 @@ class AiCandidateContext:
             ):
                 raise ValueError(
                     "the analysis belongs to another tab or runtime"
+                )
+        if self.speech is not None:
+            if not isinstance(self.speech, _speech_evidence_type()):
+                raise TypeError("speech must be an AiSpeechEvidence or None")
+            if self.speech.asset.asset_id not in (
+                self.binding.authorized_asset_ids
+            ):
+                raise ValueError(
+                    "the speech evidence describes an unauthorized Asset"
                 )
 
     @property
@@ -576,6 +774,28 @@ _COVERAGE_WITH_ANALYSIS = (
     "were not shown, and do not invent source ranges that the provided frames "
     "do not support. Frame identifiers and their exact times are Movix data; "
     "you cannot add, rename or re-time them. "
+)
+
+
+_COVERAGE_WITH_TRANSCRIPT = (
+    "The JSON block also carries read-only voice-over evidence for a "
+    "talking-head take: a user-supplied timed transcript and the speech/pause "
+    "spans Movix measured locally from the take's own audio. The transcript is "
+    "text the user provided; its wording was not verified against the audio by "
+    "any speech recognizer, and a measured pause proves relative quiet, not a "
+    "sentence boundary. You have not heard the audio and you cannot see the "
+    "picture beyond any frames provided. "
+    "This request is a fine cut of one spoken take, not a highlight montage: "
+    "keep the speaker's conclusion and the arguments it needs, in their "
+    "original spoken order, and drop whole sentences rather than shaving words "
+    "off them. Aim for the requested total duration while staying inside the "
+    "legal cut boundaries below. "
+    "A segment boundary is legal only if it is the start or end of the "
+    "analyzed take, or an instant inside one of the listed pauses. A boundary "
+    "inside speech is refused by Movix; a boundary within 0.3 s of a pause is "
+    "moved into that pause on the frame grid and the move is reported to the "
+    "user. Never claim a cut preserves a sentence you dropped, and never pad "
+    "the duration with silence, a repeated range or a slowed-down segment. "
 )
 
 
@@ -671,6 +891,9 @@ def resolve_candidate_target(
         sequence_id=project.sequence.id,
         graph_id=project.timeline.id,
         authorized_asset_ids=tuple(asset.id for asset in authorized),
+        dependencies=_rough_cut_dependency_facts(
+            project, tuple(asset.id for asset in authorized)
+        ),
     )
     return AiCandidateTarget(binding=binding, project=project)
 
@@ -681,6 +904,7 @@ def build_candidate_request_context(
     scope: AiAssetContextScope,
     selected_asset_ids: tuple[str, ...] = (),
     analysis: "AiVisualAnalysis | None" = None,
+    speech: "AiSpeechEvidence | None" = None,
 ) -> AiCandidateContext:
     """Freeze the one generation request context of this Send.
 
@@ -724,13 +948,23 @@ def build_candidate_request_context(
                 AiCandidateErrorCode.UNAUTHORIZED_ASSET,
                 details="the analysis describes other Assets",
             )
+    if speech is not None:
+        if not isinstance(speech, _speech_evidence_type()):
+            raise TypeError("speech must be an AiSpeechEvidence or None")
+        if speech.asset.asset_id not in tuple(
+            asset.id for asset in authorized
+        ):
+            raise AiCandidateError(
+                AiCandidateErrorCode.UNAUTHORIZED_ASSET,
+                details="the voice-over evidence describes another Asset",
+            )
     facts = tuple(_asset_facts(asset) for asset in authorized)
     if not any(_fact_has_video(fact) for fact in facts):
         raise AiCandidateError(
             AiCandidateErrorCode.UNSUPPORTED_MEDIA,
             details="no authorized asset has a confirmed video stream",
         )
-    payload = _candidate_payload(binding, project, facts, analysis)
+    payload = _candidate_payload(binding, project, facts, analysis, speech)
     context_json = json.dumps(
         payload, ensure_ascii=False, indent=2, sort_keys=True
     )
@@ -740,7 +974,8 @@ def build_candidate_request_context(
             size=len(context_json),
         )
     prompt = (
-        f"{_candidate_instructions(analysis is not None)}\n\n"
+        f"{_candidate_instructions(analysis is not None, speech is not None)}"
+        f"\n\n"
         f"AUTHORIZED PROJECT AND ASSET CONTEXT (JSON, {CANDIDATE_SCHEMA}):\n"
         f"{context_json}"
     )
@@ -758,6 +993,7 @@ def build_candidate_request_context(
         prompt=prompt,
         epoch=epoch,
         analysis=analysis,
+        speech=speech,
     )
 
 
@@ -765,14 +1001,29 @@ def _visual_analysis_type() -> type:
     """The analysis value type, imported late to keep the module graph acyclic."""
 
     from ._ai_visual_analysis import AiVisualAnalysis
+    from ._ai_voiceover import AiSpeechEvidence
 
     return AiVisualAnalysis
 
 
-def _candidate_instructions(with_analysis: bool) -> str:
-    coverage = (
-        _COVERAGE_WITH_ANALYSIS if with_analysis else _COVERAGE_METADATA_ONLY
-    )
+def _speech_evidence_type() -> type:
+    """The voice-over evidence type, imported late for the same reason."""
+
+    from ._ai_voiceover import AiSpeechEvidence
+
+    return AiSpeechEvidence
+
+
+def _candidate_instructions(
+    with_analysis: bool,
+    with_transcript: bool = False,
+) -> str:
+    if with_analysis:
+        coverage = _COVERAGE_WITH_ANALYSIS
+    else:
+        coverage = _COVERAGE_METADATA_ONLY
+    if with_transcript:
+        coverage = chr(10).join((coverage, _COVERAGE_WITH_TRANSCRIPT))
     return _CANDIDATE_INSTRUCTIONS.replace("{coverage}", coverage)
 
 
@@ -807,6 +1058,7 @@ def _candidate_payload(
     project: Project,
     facts: tuple[AiAssetFacts, ...],
     analysis: "AiVisualAnalysis | None" = None,
+    speech: "AiSpeechEvidence | None" = None,
 ) -> dict[str, object]:
     program_settings = project.sequence.program_settings
     canvas = program_settings.canvas
@@ -827,6 +1079,8 @@ def _candidate_payload(
     }
     if analysis is not None:
         payload["analysis"] = _analysis_payload(analysis)
+    if speech is not None:
+        payload["voiceover_evidence"] = evidence_payload(speech)
     return payload
 
 
@@ -993,7 +1247,6 @@ def parse_candidate_response(
     edit_rate = program_settings.edit_rate
     record_cursor = Time.zero()
     uses: set[tuple[str, str, str, str]] = set()
-    warnings: list[str] = []
     for index, raw in enumerate(raw_segments):
         segment, clip = _parse_segment(
             raw,
@@ -1003,6 +1256,7 @@ def parse_candidate_response(
             program_settings=program_settings,
             edit_rate=edit_rate,
             record_cursor=record_cursor,
+            speech=context.speech,
         )
         key = (
             segment.asset_id,
@@ -1020,8 +1274,6 @@ def parse_candidate_response(
         segments.append(segment)
         clips.append(clip)
         record_cursor = clip.record_range.end
-        if segment.validation_state != "full_scan_ready":
-            warnings.append(segment.asset_id)
     create_track, existing_track_id, existing_track_name = (
         _target_track_decision(project)
     )
@@ -1045,8 +1297,14 @@ def parse_candidate_response(
         target_track_name=track_name,
         assumptions=assumptions,
         unsupported=unsupported,
-        warnings=tuple(dict.fromkeys(warnings)),
+        warnings=(
+            _rough_cut_warnings(
+                project, tuple(segment.asset_id for segment in segments)
+            )
+            + _speech_warnings(segments)
+        ),
         analysis=context.analysis,
+        speech=context.speech,
     )
 
 
@@ -1139,6 +1397,7 @@ def _parse_segment(
     program_settings: ProgramSettings,
     edit_rate: FrameRate,
     record_cursor: Time,
+    speech: "AiSpeechEvidence | None" = None,
 ) -> tuple[AiCandidateSegment, AiCandidateClip]:
     data = _mapping(raw, AiCandidateErrorCode.FIELD_TYPE)
     _require_closed_fields(data, _SEGMENT_FIELDS, _SEGMENT_REQUIRED)
@@ -1178,6 +1437,26 @@ def _parse_segment(
         raise AiCandidateError(
             AiCandidateErrorCode.RANGE_NOT_ALIGNED,
             segment_index=index,
+        )
+    adjustments: tuple[str, ...] = ()
+    if speech is not None:
+        if (
+            speech.asset.asset_id != asset.id
+            or speech.asset.video_stream_id != stream.id
+        ):
+            raise AiCandidateError(
+                AiCandidateErrorCode.VOICEOVER_EVIDENCE_INVALID,
+                segment_index=index,
+                details=(
+                    "a voice-over cut places the take whose transcript and "
+                    "pauses were measured"
+                ),
+            )
+        window, adjustments = _voiceover_window(
+            window,
+            speech,
+            edit_rate,
+            index=index,
         )
     if floor_time_to_frame(window.duration, edit_rate) < window.duration:
         raise AiCandidateError(
@@ -1232,6 +1511,10 @@ def _parse_segment(
         source_range=window,
         note=note,
         validation_state=asset.validation.state.value,
+        cut_adjustments=adjustments,
+        kept_transcript=(
+            () if speech is None else segment_basis(speech, window)
+        ),
     )
     return segment, clip
 
@@ -1388,20 +1671,316 @@ def _sequence_has_content(project: Project) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Dependency facts (the staleness judgement)
+# ---------------------------------------------------------------------------
+
+
+def _cadence_matches(
+    left_mode: VideoFrameRateMode | None,
+    left_rate: FrameRate | None,
+    right_mode: VideoFrameRateMode | None,
+    right_rate: FrameRate | None,
+) -> bool:
+    """Whether two cadence observations describe the same fact.
+
+    An unobserved cadence is not a fact: it is compatible with any observation.
+    This is the same rule the media owner states for provisional media - the
+    cadence fields are the only facts a background full verification may
+    legitimately refine - so proving cadence never refuses a task or candidate
+    that was generated from the quick index. A change between two *observed*
+    cadences still differs.
+    """
+
+    if left_mode in (None, VideoFrameRateMode.UNKNOWN) or right_mode in (
+        None,
+        VideoFrameRateMode.UNKNOWN,
+    ):
+        return True
+    return left_mode is right_mode and left_rate == right_rate
+
+
+def _without_cadence(
+    signature: PhysicalStreamSignature,
+) -> PhysicalStreamSignature:
+    if signature.kind is not StreamKind.VIDEO:
+        return signature
+    return replace(
+        signature,
+        frame_rate_mode=VideoFrameRateMode.UNKNOWN,
+        frame_rate=None,
+    )
+
+
+def _baseline_facts(
+    baseline: ExpectedMediaBaseline | None,
+) -> AiCandidateBaselineFacts | None:
+    if baseline is None:
+        return None
+    return AiCandidateBaselineFacts(
+        signature_kind=baseline.signature_kind,
+        file_identity=baseline.file_identity,
+        size_bytes=baseline.size_bytes,
+        modified_time_ns=baseline.modified_time_ns,
+        streams=tuple(
+            (
+                _without_cadence(signature),
+                signature.frame_rate_mode,
+                signature.frame_rate,
+            )
+            for signature in baseline.physical_streams
+        ),
+    )
+
+
+def _baseline_matches(
+    left: AiCandidateBaselineFacts | None,
+    right: AiCandidateBaselineFacts | None,
+) -> bool:
+    if left is None or right is None:
+        return left is right
+    if (
+        left.signature_kind != right.signature_kind
+        or left.file_identity != right.file_identity
+        or left.size_bytes != right.size_bytes
+        or left.modified_time_ns != right.modified_time_ns
+        or len(left.streams) != len(right.streams)
+    ):
+        return False
+    return all(
+        left_signature == right_signature
+        and _cadence_matches(left_mode, left_rate, right_mode, right_rate)
+        for (left_signature, left_mode, left_rate), (
+            right_signature,
+            right_mode,
+            right_rate,
+        ) in zip(left.streams, right.streams, strict=True)
+    )
+
+
+def _stream_dependency_facts(stream: object) -> AiCandidateAssetStreamFacts:
+    if isinstance(stream, VideoStream):
+        return AiCandidateAssetStreamFacts(
+            stream_id=stream.id,
+            kind=StreamKind.VIDEO,
+            duration=stream.duration,
+            presentation_offset=stream.presentation_offset,
+            frame_rate=stream.frame_rate,
+            frame_rate_mode=stream.frame_rate_mode,
+            display_transform=stream.display_transform,
+            sample_rate_hz=None,
+        )
+    assert isinstance(stream, AudioStream)
+    return AiCandidateAssetStreamFacts(
+        stream_id=stream.id,
+        kind=StreamKind.AUDIO,
+        duration=stream.duration,
+        presentation_offset=stream.presentation_offset,
+        frame_rate=None,
+        frame_rate_mode=None,
+        display_transform=None,
+        sample_rate_hz=stream.sample_rate,
+    )
+
+
+def _asset_dependency_facts(
+    project: Project,
+    asset_ids: tuple[str, ...],
+) -> tuple[AiCandidateAssetFacts, ...]:
+    """The committed facts of every authorized Asset, in authorization order.
+
+    Only the Asset's *confirmed* Streams are compared. A candidate can only
+    ever place confirmed Streams (``_resolve_components`` reads exactly those),
+    so an unconfirmed Stream appearing, being replaced or being re-observed is
+    not a fact Apply depends on and must not refuse a reviewed candidate. A
+    Stream Reselect changes the confirmed set itself, which is a change.
+    """
+
+    by_id = {asset.id: asset for asset in project.assets}
+    facts: list[AiCandidateAssetFacts] = []
+    for asset_id in asset_ids:
+        asset = by_id.get(asset_id)
+        if asset is None:
+            # A removed authorized Asset is a changed authorization, never a
+            # silently narrower request.
+            raise AiCandidateError(AiCandidateErrorCode.STALE)
+        confirmed = set(asset.confirmed_stream_ids)
+        facts.append(
+            AiCandidateAssetFacts(
+                asset_id=asset.id,
+                display_name=asset.user_metadata.display_name_for(asset.name),
+                media_target=asset.semantic_media_target,
+                baseline=_baseline_facts(asset.expected_media_baseline),
+                # ``Asset.streams`` order is the stable Core order the
+                # confirmed subset is normalized to, so the compared value
+                # never depends on how the confirmation was written.
+                streams=tuple(
+                    _stream_dependency_facts(stream)
+                    for stream in asset.streams
+                    if stream.id in confirmed
+                ),
+            )
+        )
+    return tuple(facts)
+
+
+def _dependency_facts(
+    project: Project,
+    *,
+    authorized_asset_ids: tuple[str, ...],
+    target_track: tuple[bool, str | None, str | None] | None,
+    timeline: tuple[object, ...] = (),
+) -> AiCandidateDependencyFacts:
+    """Read the one value that decides whether a request or candidate lives."""
+
+    program_settings = project.sequence.program_settings
+    return AiCandidateDependencyFacts(
+        project_id=project.id,
+        sequence_id=project.sequence.id,
+        graph_id=project.timeline.id,
+        edit_rate=program_settings.edit_rate,
+        canvas=program_settings.canvas,
+        target_track=target_track,
+        assets=_asset_dependency_facts(project, authorized_asset_ids),
+        timeline=timeline,
+    )
+
+
+def _rough_cut_dependency_facts(
+    project: Project,
+    asset_ids: tuple[str, ...],
+) -> AiCandidateDependencyFacts:
+    return _dependency_facts(
+        project,
+        authorized_asset_ids=asset_ids,
+        target_track=_target_track_decision(project),
+    )
+
+
+def _incremental_module() -> object:
+    """The sibling candidate format, imported late to keep the graph flat."""
+
+    from . import _ai_incremental_candidate
+
+    return _ai_incremental_candidate
+
+
+def _chat_edit_module() -> object:
+    """The Chat edit command format, imported late for the same reason."""
+
+    from . import _ai_chat_edit
+
+    return _ai_chat_edit
+
+
+def candidate_dependency_facts(
+    project: Project,
+    binding: "AiCandidateBinding | AiIncrementalBinding",
+) -> AiCandidateDependencyFacts:
+    """The facts the given frozen authorization depends on, read now.
+
+    Rough cuts and incremental edits depend on different Project facts, so each
+    format owns its projection; both produce this one value and every freshness
+    decision compares it (see :func:`validate_candidate_binding_against`).
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    incremental = _incremental_module()
+    if isinstance(binding, incremental.AiIncrementalBinding):
+        return incremental.incremental_dependency_facts(
+            project,
+            authorized_asset_ids=binding.authorized_asset_ids,
+        )
+    chat = _chat_edit_module()
+    if isinstance(binding, chat.AiChatEditBinding):
+        return chat.chat_edit_dependency_facts(project)
+    if not isinstance(binding, AiCandidateBinding):
+        raise TypeError("binding must be an AI candidate binding")
+    return _rough_cut_dependency_facts(project, binding.authorized_asset_ids)
+
+
+def _dependency_facts_match(
+    frozen: AiCandidateDependencyFacts,
+    fresh: AiCandidateDependencyFacts,
+) -> bool:
+    if (
+        frozen.project_id != fresh.project_id
+        or frozen.sequence_id != fresh.sequence_id
+        or frozen.graph_id != fresh.graph_id
+        or frozen.edit_rate != fresh.edit_rate
+        or frozen.canvas != fresh.canvas
+        or frozen.target_track != fresh.target_track
+        or frozen.timeline != fresh.timeline
+        or len(frozen.assets) != len(fresh.assets)
+    ):
+        return False
+    for frozen_asset, fresh_asset in zip(
+        frozen.assets, fresh.assets, strict=True
+    ):
+        if (
+            frozen_asset.asset_id != fresh_asset.asset_id
+            or frozen_asset.display_name != fresh_asset.display_name
+            or frozen_asset.media_target != fresh_asset.media_target
+            or len(frozen_asset.streams) != len(fresh_asset.streams)
+            or not _baseline_matches(
+                frozen_asset.baseline, fresh_asset.baseline
+            )
+        ):
+            return False
+        for frozen_stream, fresh_stream in zip(
+            frozen_asset.streams, fresh_asset.streams, strict=True
+        ):
+            if (
+                frozen_stream.stream_id != fresh_stream.stream_id
+                or frozen_stream.kind is not fresh_stream.kind
+                or frozen_stream.duration != fresh_stream.duration
+                or frozen_stream.presentation_offset
+                != fresh_stream.presentation_offset
+                or frozen_stream.display_transform
+                != fresh_stream.display_transform
+                or frozen_stream.sample_rate_hz != fresh_stream.sample_rate_hz
+                or not _cadence_matches(
+                    frozen_stream.frame_rate_mode,
+                    frozen_stream.frame_rate,
+                    fresh_stream.frame_rate_mode,
+                    fresh_stream.frame_rate,
+                )
+            ):
+                return False
+    return True
+
+
+def _rough_cut_warnings(
+    project: Project,
+    asset_ids: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Assets of this candidate whose media is not yet fully verified."""
+
+    by_id = {asset.id: asset for asset in project.assets}
+    return tuple(
+        dict.fromkeys(
+            asset_id
+            for asset_id in asset_ids
+            if asset_id in by_id
+            and by_id[asset_id].validation.state
+            is not MediaValidationState.FULL_SCAN_READY
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
 # Apply / preview
 # ---------------------------------------------------------------------------
 
 
 def _incremental_plan_type() -> type:
-    """The incremental plan type, imported late to keep the module graph flat."""
+    """The incremental plan type, imported late to keep the graph flat."""
 
-    from ._ai_incremental_candidate import AiIncrementalPlan
-
-    return AiIncrementalPlan
+    return _incremental_module().AiIncrementalPlan
 
 
 def candidate_kind(
-    plan: "AiCandidatePlan | AiIncrementalPlan",
+    plan: "AiCandidatePlan | AiIncrementalPlan | AiChatEditPlan",
 ) -> AiCandidateKind:
     """The closed format of one presented candidate."""
 
@@ -1409,6 +1988,8 @@ def candidate_kind(
         return AiCandidateKind.ROUGH_CUT
     if isinstance(plan, _incremental_plan_type()):
         return AiCandidateKind.TIMELINE_EDIT
+    if isinstance(plan, _chat_edit_module().AiChatEditPlan):
+        return AiCandidateKind.CHAT_EDIT
     raise TypeError("plan must be a presented candidate plan")
 
 
@@ -1450,6 +2031,8 @@ def candidate_edit_operations(
         return tuple(operations)
     if isinstance(plan, _incremental_plan_type()):
         return plan.edits
+    if isinstance(plan, _chat_edit_module().AiChatEditPlan):
+        return plan.edits
     raise TypeError("plan must be a presented candidate plan")
 
 
@@ -1470,6 +2053,15 @@ def build_candidate_edit_request(
             operations=candidate_edit_operations(plan),
             name="AI rough cut",
             impact_summary=tuple(clip.clip_id for clip in plan.clips),
+        )
+    if candidate_kind(plan) is AiCandidateKind.CHAT_EDIT:
+        chat = _chat_edit_module()
+        return ProjectEditRequest(
+            expected=expected,
+            operations=plan.edits,
+            name=chat.CHAT_EDIT_HISTORY_NAME,
+            impact_summary=plan.touched_clip_ids
+            or tuple(item.track_id for item in plan.operations),
         )
     assert not isinstance(plan, AiCandidatePlan)
     return ProjectEditRequest(
@@ -1502,6 +2094,126 @@ def candidate_preview_project(
     return build_edit_candidate(project, candidate_edit_operations(plan))
 
 
+def same_candidate_authorization(
+    left: "AiCandidateBinding | AiIncrementalBinding",
+    right: "AiCandidateBinding | AiIncrementalBinding",
+) -> bool:
+    """Whether two bindings authorize the same tab, Project and target.
+
+    The frozen revision and the captured dependency facts are excluded on
+    purpose: the baseline bookkeeping of :func:`refresh_candidate_plan` advances
+    both without changing what a candidate is, so a refreshed candidate still
+    belongs to the task that started it.
+    """
+
+    if type(left) is not type(right):
+        return False
+    if (
+        left.tab_id != right.tab_id
+        or left.session_id != right.session_id
+        or left.runtime_id != right.runtime_id
+        or left.runtime_generation != right.runtime_generation
+        or left.project_id != right.project_id
+        or left.sequence_id != right.sequence_id
+        or left.graph_id != right.graph_id
+    ):
+        return False
+    return getattr(left, "authorized_asset_ids", ()) == getattr(
+        right, "authorized_asset_ids", ()
+    ) and getattr(left, "authorized_track_ids", ()) == getattr(
+        right, "authorized_track_ids", ()
+    ) and getattr(left, "authorized_clip_ids", ()) == getattr(
+        right, "authorized_clip_ids", ()
+    )
+
+
+def _binding_identity_refusal(
+    binding: "AiCandidateBinding | AiIncrementalBinding",
+    *,
+    snapshot: AiCandidateSnapshot,
+) -> AiCandidateErrorCode | None:
+    """Whether the tab or the Project/Sequence/Timeline identity moved."""
+
+    if not isinstance(snapshot, AiCandidateSnapshot):
+        raise TypeError("snapshot must be an AiCandidateSnapshot")
+    identity = snapshot.identity
+    project = snapshot.project
+    if (
+        identity.tab_id != binding.tab_id
+        or identity.session_id != binding.session_id
+        or identity.runtime_id != binding.runtime_id
+        or identity.runtime_generation != binding.runtime_generation
+        or project.id != binding.project_id
+        or project.sequence.id != binding.sequence_id
+        or project.timeline.id != binding.graph_id
+    ):
+        return AiCandidateErrorCode.STALE
+    return None
+
+
+def _binding_dependency_refusal(
+    binding: "AiCandidateBinding | AiIncrementalBinding",
+    *,
+    snapshot: AiCandidateSnapshot,
+) -> AiCandidateErrorCode | None:
+    """Whether the facts the frozen authorization depends on changed."""
+
+    if not isinstance(snapshot, AiCandidateSnapshot):
+        raise TypeError("snapshot must be an AiCandidateSnapshot")
+    try:
+        fresh = candidate_dependency_facts(snapshot.project, binding)
+    except AiCandidateError as error:
+        return error.code
+    if not _dependency_facts_match(binding.dependencies, fresh):
+        return AiCandidateErrorCode.STALE
+    return None
+
+
+def validate_candidate_binding_against(
+    binding: "AiCandidateBinding | AiIncrementalBinding",
+    *,
+    snapshot: AiCandidateSnapshot,
+) -> AiCandidateErrorCode | None:
+    """Whether a frozen authorization still describes the current Project.
+
+    This is the one staleness judgement of the AI features and it never reads
+    the Project revision: tab/session/runtime identity and the dependency facts
+    of the authorization are compared value by value. A background media
+    verification moves the revision and the evidence level only, so it leaves
+    this check clean; anything Apply actually reads still refuses the request.
+    """
+
+    identity_code = _binding_identity_refusal(binding, snapshot=snapshot)
+    if identity_code is not None:
+        return identity_code
+    return _binding_dependency_refusal(binding, snapshot=snapshot)
+
+
+def binding_matches_target(
+    binding: "AiCandidateBinding | AiIncrementalBinding",
+    target: "AiCandidateTarget | AiIncrementalTarget",
+) -> bool:
+    """Whether a freshly resolved target still describes a frozen binding.
+
+    Used by a retry that re-reads the target and by the edit task's frozen-input
+    check: the same authorization and the same dependency facts, never the
+    revision the request happened to start at.
+    """
+
+    if not same_candidate_authorization(binding, target.binding):
+        return False
+    return (
+        validate_candidate_binding_against(
+            binding,
+            snapshot=AiCandidateSnapshot(
+                identity=target.binding.identity,
+                project=target.project,
+            ),
+        )
+        is None
+    )
+
+
 def validate_candidate_against(
     plan: "AiCandidatePlan | AiIncrementalPlan",
     *,
@@ -1517,48 +2229,19 @@ def validate_candidate_against(
         )
 
         return validate_incremental_candidate_against(plan, snapshot=snapshot)
+    if candidate_kind(plan) is AiCandidateKind.CHAT_EDIT:
+        return _chat_edit_module().validate_chat_edit_candidate_against(
+            plan, snapshot=snapshot
+        )
     assert isinstance(plan, AiCandidatePlan)
     binding = plan.binding
-    identity = snapshot.identity
+    snapshot_code = validate_candidate_binding_against(
+        binding, snapshot=snapshot
+    )
+    if snapshot_code is not None:
+        return snapshot_code
     project = snapshot.project
-    if identity.tab_id != binding.tab_id:
-        return AiCandidateErrorCode.STALE
-    if identity.session_id != binding.session_id:
-        return AiCandidateErrorCode.STALE
-    if identity.runtime_id != binding.runtime_id:
-        return AiCandidateErrorCode.STALE
-    if identity.runtime_generation != binding.runtime_generation:
-        return AiCandidateErrorCode.STALE
-    if identity.edit_version != binding.edit_version:
-        return AiCandidateErrorCode.STALE
-    if project.id != binding.project_id:
-        return AiCandidateErrorCode.STALE
-    if project.sequence.id != binding.sequence_id:
-        return AiCandidateErrorCode.STALE
-    if project.timeline.id != binding.graph_id:
-        return AiCandidateErrorCode.STALE
     program_settings = project.sequence.program_settings
-    if program_settings.edit_rate != plan.edit_rate:
-        return AiCandidateErrorCode.STALE
-    if program_settings.canvas != plan.canvas:
-        return AiCandidateErrorCode.STALE
-    try:
-        create_track, existing_track_id, _name = _target_track_decision(project)
-    except AiCandidateError as error:
-        return error.code
-    if create_track != plan.create_track:
-        return AiCandidateErrorCode.STALE
-    if create_track:
-        if existing_track_id is not None:
-            return AiCandidateErrorCode.STALE
-    elif existing_track_id != plan.target_track_id:
-        return AiCandidateErrorCode.STALE
-    present = {asset.id for asset in project.assets}
-    if any(
-        asset_id not in present
-        for asset_id in binding.authorized_asset_ids
-    ):
-        return AiCandidateErrorCode.STALE
     assets = {asset.id: asset for asset in project.assets}
     for index, (segment, clip) in enumerate(
         zip(plan.segments, plan.clips, strict=True)
@@ -1601,6 +2284,45 @@ def validate_candidate_against(
             if frozen.video_transform != fresh.video_transform:
                 return AiCandidateErrorCode.STALE
     return None
+
+
+def refresh_candidate_plan(
+    plan: "AiCandidatePlan | AiIncrementalPlan",
+    *,
+    snapshot: AiCandidateSnapshot,
+) -> tuple["AiCandidatePlan | AiIncrementalPlan", AiCandidateErrorCode | None]:
+    """Re-check one candidate and advance only its baseline bookkeeping.
+
+    When the dependency facts still hold, the frozen ``edit_version`` and the
+    captured facts move to the current revision and the rough cut's
+    ``warnings`` are re-derived (a media verification that completed is no
+    longer pending). The segments, Clips, ranges and every time value stay the
+    exact frozen values - nothing is rebased onto new content. A candidate that
+    no longer matches is returned unchanged with its typed refusal.
+    """
+
+    if not isinstance(snapshot, AiCandidateSnapshot):
+        raise TypeError("snapshot must be an AiCandidateSnapshot")
+    code = validate_candidate_against(plan, snapshot=snapshot)
+    if code is not None:
+        return plan, code
+    fresh = candidate_dependency_facts(snapshot.project, plan.binding)
+    binding = replace(
+        plan.binding,
+        identity=replace(
+            plan.binding.identity,
+            edit_version=snapshot.identity.edit_version,
+        ),
+        dependencies=fresh,
+    )
+    warnings = plan.warnings
+    if isinstance(plan, AiCandidatePlan):
+        warnings = _rough_cut_warnings(
+            snapshot.project, tuple(clip.asset_id for clip in plan.clips)
+        )
+    if binding == plan.binding and warnings == plan.warnings:
+        return plan, None
+    return replace(plan, binding=binding, warnings=warnings), None
 
 
 # ---------------------------------------------------------------------------
@@ -1702,13 +2424,21 @@ class AiCandidateOwner:
         *,
         snapshot: AiCandidateSnapshot,
     ) -> AiCandidateStatus:
-        """Re-evaluate applicability after a Project or tab identity change."""
+        """Re-evaluate applicability after a Project or tab identity change.
+
+        Only a dependent fact that actually changed blocks the candidate: an
+        evidence-level commit (background media verification) advances the
+        frozen baseline instead of turning a reviewed candidate inapplicable.
+        """
 
         with self._lock:
             plan = self._plan
             if plan is None or self._applied or self._rejected:
                 return self._status_locked()
-            self._blocked = validate_candidate_against(plan, snapshot=snapshot)
+            plan, self._blocked = refresh_candidate_plan(
+                plan, snapshot=snapshot
+            )
+            self._plan = plan
             if self._blocked is not None:
                 self._preview_active = False
             return self._status_locked()
@@ -1857,6 +2587,8 @@ class AiCandidateReviewSegment:
     note: str | None
     media_verification_pending: bool
     basis: tuple[AiCandidateReviewBasis, ...] = ()
+    cut_adjustments: tuple[str, ...] = ()
+    kept_transcript: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1882,6 +2614,57 @@ class AiCandidateReview:
     analysis_assets: tuple[AiCandidateReviewAnalysisAsset, ...] = ()
     analysis_frame_count: int = 0
     analysis_unsupported: tuple[str, ...] = ()
+    speech_transcript_name: str | None = None
+    speech_cue_count: int = 0
+    speech_pause_count: int = 0
+    speech_adjusted_cue_count: int = 0
+    speech_coverage_seconds: str | None = None
+    speech_analyzed_seconds: str | None = None
+
+
+def _voiceover_window(
+    window: TimeRange,
+    speech: "AiSpeechEvidence",
+    edit_rate: FrameRate,
+    *,
+    index: int,
+) -> tuple[TimeRange, tuple[str, ...]]:
+    """Apply the local pause evidence to one claimed segment window.
+
+    The evidence never *widens* a cut: a boundary the model placed in speech is
+    either moved into the pause it is within 0.3 s of, or the whole segment is
+    refused with a typed code. Nothing is silently clipped, and the move is
+    returned so the review can show it.
+    """
+
+    try:
+        return normalize_source_window(
+            window,
+            speech,
+            edit_rate,
+            segment_index=index,
+        )
+    except AiVoiceoverError as error:
+        code = (
+            AiCandidateErrorCode.CUT_NOT_ON_PAUSE
+            if error.code is AiVoiceoverErrorCode.CUT_NOT_ON_PAUSE
+            else AiCandidateErrorCode.ILLEGAL_RANGE
+        )
+        raise AiCandidateError(
+            code,
+            segment_index=index,
+            details=error.details or error.code.value,
+        ) from error
+
+
+def _speech_warnings(segments: list[AiCandidateSegment]) -> tuple[str, ...]:
+    """One reviewable line per moved boundary, in segment order."""
+
+    lines: list[str] = []
+    for index, segment in enumerate(segments, start=1):
+        for adjustment in segment.cut_adjustments:
+            lines.append(f"segment {index} {adjustment}")
+    return tuple(lines)
 
 
 def review_candidate(
@@ -1949,6 +2732,8 @@ def review_candidate(
                     segment.validation_state != "full_scan_ready"
                 ),
                 basis=tuple(basis),
+                cut_adjustments=segment.cut_adjustments,
+                kept_transcript=segment.kept_transcript,
             )
         )
     modes = {segment.audio_mode for segment in plan.segments}
@@ -1990,6 +2775,26 @@ def review_candidate(
                 )
                 for asset in plan.analysis.assets
             )
+        ),
+        speech_transcript_name=(
+            None if plan.speech is None else plan.speech.transcript_name
+        ),
+        speech_cue_count=0 if plan.speech is None else plan.speech.cue_count,
+        speech_pause_count=(
+            0 if plan.speech is None else plan.speech.pause_count
+        ),
+        speech_adjusted_cue_count=(
+            0 if plan.speech is None else plan.speech.adjusted_cue_count
+        ),
+        speech_coverage_seconds=(
+            None
+            if plan.speech is None
+            else format_exact_seconds(plan.speech.covered_duration)
+        ),
+        speech_analyzed_seconds=(
+            None
+            if plan.speech is None
+            else format_exact_seconds(plan.speech.asset.duration)
         ),
         analysis_frame_count=(
             0

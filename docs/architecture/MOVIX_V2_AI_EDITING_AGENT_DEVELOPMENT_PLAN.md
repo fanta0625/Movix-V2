@@ -847,3 +847,80 @@ Assistant 面板（movix.ui.qt）
 
 - `DEFERRED`：正式 Windows 物理 GUI/DPI/焦点/输入法、物理声音、真实服务商剪辑内容质量与计费。
 - 未实现（非目标）：自动导出/发布、自动重试循环、通用 Agent 循环与工具注册表、MCP/RAG/多 Agent、多候选、Partial Accept、候选持久化、非空时间线整条重建、多 Sequence。
+
+### 19.6 返修：后台媒体完整校验提交不再使已确认任务失效（2026-11-26）
+
+**用户可见根因**（本轮复核确认，不是猜测）：导入后的媒体在后台完成 `FULL_SCAN` 时，经唯一编辑事务提交 `SetAssetMediaValidationEdit`（`movix.app.media_validation`），`project_revision` +1；Edit 任务的失效判据当时比较 `AiCandidateIdentity`（含 revision），于是：
+
+1. `_task_baseline_moved()` 在解析答案前就把正在运行的确认任务判成 `STALE`；
+2. 面板 `refresh_candidate` / `_refresh_task_review` 用同一比较把候选一并失效；
+3. 自动 Apply 在 `STALE` 下不执行，Project/history/dirty/revision 全不变，用户看到“什么都没生成”。
+
+该事务只提升证据等级（`FULL_SCAN_PENDING` → `FULL_SCAN_READY`、未观测 cadence 变为观测值），不改 Sequence/Timeline/Clip 结构，但旧判据把“后台证据等级提交”等同于“用户改了工程”。
+
+**判定改为依赖事实**：`AiCandidateBinding`/`AiIncrementalBinding` 冻结 `AiCandidateDependencyFacts`（Project/Sequence/Timeline 身份、`edit_rate`/`canvas`、粗剪目标轨决定或增量 Track/Clip 结构与锁、授权 Asset 的展示名/位置身份/已确认 Stream 事实/baseline；未确认 Stream 不进依赖事实，它们的异步出现或观测变化不失效），`validate_candidate_binding_against` 是唯一判据，`validate_candidate_against` 在其上再逐值比较候选自己的操作值；两者的结果用于任务冻结复核、候选 `refresh`、Apply 前复核与组合根提交边界，不再读 `project_revision`。未观测 cadence 与任何观测值相容（与媒体 owner “完整校验只允许证明 cadence”的规则一致），已观测 cadence 之间的改变仍失效。`refresh_candidate_plan` 只在事实相等时推进 `edit_version` 并重新派生 `warnings`，段/Clip/区间/时间值逐值不变。增量格式的 `authorization_id` 摘要同步排除 Clip 证据等级，使迟到答案不会仅因证据提交被判 `STALE`。
+
+**证据**：`tests/app/test_ai_candidate_plan.py`（revision-only 提交不失效、`refresh_candidate_plan` 只做簿记、`warnings` 重新派生、Stream 时长/帧率/偏移/display transform/baseline/Relink/改名逐项仍 `STALE`、未确认 Stream 的再观测与新增不失效、owner 不复活）、`tests/app/test_ai_incremental_candidate.py`（证据提交不失效且迟到答案仍可解析、revision-only 提交可用、Relink 仍 `STALE`）、`tests/app/test_ai_edit_task.py`（`accepts_target` 对证据提交为真、对 Stream 事实变化为假）、`tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py::test_a_background_full_verification_never_stales_the_confirmed_task`（真实 `preview_25fps.mp4` 以快速索引导入，真实后台完整校验在生成答案在飞时经生产提交路径落库；确认后自动写入一个 `AI rough cut` 事务、一次 Undo 只撤销该批、一次 Redo 恢复）。该 UI 回归在恢复旧 revision 判据时超时失败，改回事实判据后稳定通过（红/绿已验证）。
+
+## 20. P1 已实现：长视频分块粗筛 → 候选窗口细看 → 生成应用（2026-11-25 交付）
+
+目标：在已 Accepted 的 AI 授权、媒体 owner、候选校验、自动 Apply 与 Undo/Redo 之上，补齐长素材覆盖的最小闭环；只解决本次实际未决的分块 owner、两阶段策略、一次确认授权、批次合并/失败/恢复与 Edit 任务接入。
+
+| 决定 | 选择与理由 |
+| --- | --- |
+| owner 与冻结输入 | `movix.app._ai_longform` 只拥有块/批次计划、覆盖账本和批次状态；授权、解码、provider、汇总、候选和 writer 仍是既有 owner。冻结输入是 task identity、Asset/Stream/baseline/edit rate、预算和服务目标。 |
+| 采样与成本 | 块长按 duration/预算推导并夹在 2–300 s，每块一个精确样本保证时间覆盖；224 px 粗筛、448 px 细看；每窗口 4 帧并跳过已发送时刻；48 图/8 请求/16 MiB/6 窗口/2 轮。数值来自现有请求帧与字节上限，按实际载荷检查。 |
+| 一次确认 | 审阅逐项披露分块数、服务商/endpoint/模型、低分辨率上传、自选窗口、硬限制与估算口径、写入和 Undo、Stop 边界；确认后仅在该冻结预算内推进。 |
+| 批次语义 | 成功批次按 `(kind,index)` 保留并复用；失败只重试当前批次；已检查/未检查/失败区间与真实用量逐项报告；迟到、取消、关闭、切标签、替换、基线/目标变化均撤销接受权。 |
+| Edit 接入 | `_ai_edit_task` 增加 SCAN/INSPECT 两步和 BUDGET_EXHAUSTED；汇总仍是 `AiVisualAnalysis`，候选格式、唯一事务和最终提交授权复核不变；空 Sequence 走顺序粗剪，非空 Sequence 仍走增量。 |
+
+复审返修只改现有 owner：把用量账本从成功缓存中拆出并按真实发送尝试计费；把“请求采样过的窗口”和“回答支持的窗口”拆开；为每个请求加入冻结用户目标与精确窗口清单；把帧去重身份改为 asset+stream+source time；把块长上限改为硬限制并显式报告未覆盖尾部；在候选进入 owner 前加入本地细看窗口闸门。没有新增执行路径或放宽预算/schema。
+
+外部参考只用于模式核对，未复制代码、未安装依赖：https://github.com/dreamers-laboratory/video-input-to-modern-llm 的两轮抽样/预算先估后发、https://github.com/tlq5l/agentic-video 的 `overview_chunks`/`inspect_window`/`refine_temporal_beam` 分层、https://github.com/kjx-talesofai/claude-skill-video-breakdown 的时间映射表思路。Movix 的 token/金额仍只按当前 provider 公示口径估算，不采用其他模型计费公式。
+
+交付证据：`tests/app/test_ai_longform.py`、`tests/app/test_ai_edit_task_longform.py`、`tests/ui/test_qt_workspace_assistant_longform_semantic.py`（真实媒体解码 + Fake provider + 真实候选校验/一次写入）。聚焦回归包括既有 AI app/助手 UI 测试全部通过；真实 provider 内容质量、计费与物理 GUI 仍 `DEFERRED`。
+
+
+## 21. P1 已实现：Chat 编辑命令直接执行（2026-11-26 交付）
+
+- 用户结果：`直接剪辑` 模式下一条自然语言指令直接产生一次可撤销的编辑事务。模式是唯一路由（Chat 只读 / Edit 审阅任务 / 直接剪辑执行），文本内容不改变路由。
+- owner：私有 `movix.app._ai_chat_edit` 拥有闭合格式 `movix.ai.chat-edit.v1`、冻结本地上下文（selection/primary/playhead）、授权与依赖事实、严格解析、确定性展开、审阅投影与失效判定。它不发送请求（`AiConversationOwner`）、不写工程（唯一 editing transaction）、不铸造第二候选 owner。
+- 接线：`ApplyAiIncrementalCandidatePayload.plan` 扩展为 `AiIncrementalPlan | AiChatEditPlan`，Router 仍走 `EDIT_APPLY_AI_CANDIDATE` 的同一复核函数；`_ai_candidate_plan` 的 `candidate_kind`/`candidate_edit_operations`/`build_candidate_edit_request`/`validate_candidate_against` 增加 Chat 分支，`refresh_candidate_plan` 的基线簿记复用不变。
+- UI：面板新增 `Direct edit` 模式项、发送前披露（读取范围/服务商/一次可撤销事务）、Direct edit 结果面（操作摘要 + `AI chat edit` + Undo 可用性）与排队 Apply 的最终提交边界复核；`bind_candidate_source` 增加 `edit_context` 与 `undo_available` 两个只读来源，组合根从命令投影读 accepted selection/playhead 与 `history.can_undo`。
+- 首批操作族：structural（delete clip/range、trim、move、close gap）、audio（level/mute/fade）、compositing（opacity/blend/transform）、speed、track rename/lock。
+- 2026-11-28 扩面（同一 owner、同一格式、同一 writer）：新增 `split_clip`、`duplicate_clip`、跨 Media 轨 `move_clip`、`add_effect`（文档默认参数）、`add_keyframes`、`set_color`、`set_lut`（本地库显示名解析）、`add_transition`（居中 Cross Dissolve）、`add_caption_cue`（既有 Caption 轨）、`add_track`/`remove_track`/`reorder_track`、`set_track_lock`（新增 `unlockable_track_ids`：已锁定轨只能被释放自己的锁）/`set_track_mute`/`set_track_solo`（请求该轨已有状态即拒绝，不留静默 NO_OP）。所有需要新身份的操作在解析期一次铸造并冻结；载荷新增 Timeline 转场事实、Track 静音/solo 与 cue 数、Clip 校色/LUT 显示名与强度/effect kind/逐参数关键帧数量，依赖事实同步扩展。仍未接线：graphics/title/贴纸与新 Caption 轨（需要 Inspector 的字体/资源身份）、effect 参数与 mask、关键帧编辑与删除、marker、输入颜色解释、多轨放置与主轨切换、字幕导入、media/lifecycle 命令；它们仍需各自确认门，模型必须写进 `unsupported`。
+- 证据：`tests/app/test_ai_chat_edit.py`、`tests/app/test_ai_chat_edit_apply.py`、`tests/ui/test_qt_workspace_assistant_chat_edit_semantic.py`、`tests/ui/test_qt_workspace_assistant_chat_edit_coverage_semantic.py`（真实媒体上的 Cross Dissolve 像素、opacity 关键帧变暗、split 后两侧源帧与字幕字形像素，均含一次 Undo/Redo）；Contract 见 [AI Candidate Edit Plan §13](../ai/AI_CANDIDATE_EDIT_PLAN_V0_1.md#13-chat-编辑命令direct-edit2026-11-26-交付)，用户行为见 [Product §12.13](../product/AI_EDITING_REQUIREMENTS_V0_1.md#1213-p1-已实现chat-编辑命令直接执行direct-edit2026-11-26)。
+- 剩余：把整段视频精剪授权接入直接剪辑（当前仍属 Edit 模式任务）、graphics/title/贴纸与新建 Caption 轨（需要字体/资源身份 owner）、effect 参数与 mask、关键帧编辑与删除、marker 与输入颜色解释、把 Edit 模式的重复闭环收敛到同一命令格式、真实 provider 内容质量与正式物理窗口/DPI/物理声音证据仍 `DEFERRED`。
+- 2026-11-28 返修（扩面复审三项阻塞）：① 新增转场不再只靠 Core 声明范围：组合根在写入前复用唯一 `TransitionHandleOwner` + `MediaObservationOwner`（同一 sequencer `prepare_transition_media_admission`/`begin_transition_media_admission`，已把 paste 的排序/同步失败/迟到处理提取为共享实现，`clip_copy_admission` 只做 DTO 映射）对冻结候选图完成 fresh 媒体事实、当前 source mapping 与 handle 极值帧真实解码；admission 期间取消/切标签/工程或媒体变化撤销资格，Router 以 `ApplyAiIncrementalCandidatePayload.transitions` 对同一候选逐条 `transition_admission_is_current` 复核，缺失/漂移整批拒绝，成功仍一次事务与一次 Undo/Redo。② Direct edit 操作摘要改为 app 侧 `AiChatEditOperationSummary` 事实投影，用户可见文案全部经既有 Qt translator（`_WorkspaceAssistantPanel` zh_CN），App 不依赖 Qt、无第二翻译系统；技术 kind、对象 ID 与用户/模型名称保持原值。③ 跨轨 `move_clip` 摘要显示源轨→目标轨与目标时间，“本消息修改的轨道”含源轨与目标轨并稳定去重，同轨移动保留单轨准确描述；真实 Workspace 摘要断言与最终 `MoveClipEdit`/Timeline 逐值一致。新增 `tests/app/test_ai_chat_edit_transition_admission.py` 及真实媒体失败→零写入→重试成功回归。
+- 2026-11-27 返修：`close_gap` 改为按“当前位置 + 本 Clip 时长”累计（三个及以上片段/多个空隙/先删首段或内部区间后真正无空隙，其他轨不动）；`unsupported` 非空在解析与 Apply 前复核两处都整条拒绝，面板显示逐项被拒请求；`set_speed` 不再要求视频 Element（纯音频 Clip 复用 Core `SetClipSpeedEdit`，越界速度以 `ILLEGAL_OPERATION` 拒绝）；新增真实媒体播放回归（时长/切点两侧源帧/跨切点播放/Undo-Redo 重播，以及 `FULL_SCAN_PENDING → READY` 不扰动已提交剪辑），并修掉失败后元数据摘要读取 Chat 上下文 `asset_count` 的崩溃。未新增 writer、第二播放路径或命令族。
+
+## 22. P1 已实现：口播精剪的转写与停顿证据（2026-12-01 交付）
+
+目标：让"把约三分钟口播剪成约 45 秒、保留结论与必要论据"成为既有 Edit 任务的一种证据策略，而不是第二个任务类型。基线（授权、候选格式、隔离预览、单事务写入、一次 Undo/Redo、stale 与最终提交复核）全部复用。
+
+| 决定 | 选择与理由 |
+| --- | --- |
+| 证据来源 | 用户显式选择的**带时间转写（SRT）**+ 该素材自身音频的**本机停顿测量**。不引入 ASR、不下载模型、不上传音频；离开设备的只有转写文本与停顿列表。共享 SRT 解析从 Caption owner 抽出一份（`caption_import._read_srt_cue_timecodes`），因此仓库仍只有一个 SRT 解析器。 |
+| 测量 owner | `movix.media._speech_evidence`（私有）：按 5 s 块解码到 16 kHz 单声道 float32、20 ms 一跳求均方、门限 `max(p10+8 dB, p90−35 dB)`、40 ms 迟滞、最小语音 120 ms、最小停顿 150 ms。有界内存、可取消、只用共享音频解码路径，不新增解码器。 |
+| 证据 owner | `movix.app._ai_voiceover`：cue 读取与校验（UTF-8、≤400 条、单条 ≤300 字符、有序、不重叠、在素材内）、cue 边界对齐（`pause`/`adjusted`/`utterance`/`media_edge`）、帧栅格切窗、切点规范化与拒绝、载荷与报告文本、单线程取证作业 `AiSpeechEvidenceJob`。 |
+| 任务接线 | `AiEditTaskRequirements.transcript` + `AiEditTask.voiceover/.speech` + `TRANSCRIBING` 阶段 + `SPEECH` 失败阶段 + `TRANSCRIBE` 步骤。`confirm` 先取证、成功才生成；失败 Retry 只重跑取证；迟到/取消/切标签不复活。 |
+| 候选接线 | `AiCandidateContext.speech` 进入 prompt（规则 + 只读证据 JSON），`parse_candidate_response` 对每段调用 `normalize_source_window`：停顿内接受、`0.3 s` 内吸附并逐条报告、超出容差整条 `CUT_NOT_ON_PAUSE`。`AiCandidatePlan.speech/segments[*].cut_adjustments/kept_transcript` 与 `AiCandidateReview` 同名投影供审阅显示。 |
+| 单一写入 | 不变：仍由 `EDIT_APPLY_AI_CANDIDATE` 一次事务写入，一个 `AI rough cut` history entry、一次 Undo/Redo；不新增 schema 字段、不新增 writer/preview 引擎。 |
+
+验证：
+
+- `tests/media/test_speech_evidence.py`、`tests/app/test_ai_voiceover.py`、`tests/app/test_ai_edit_task_voiceover.py`、`tests/ui/test_qt_workspace_assistant_voiceover_semantic.py`（真实生成的 A/V 素材 + 真实 SRT；正式 Workspace 语义 Driver；一次事务写入、Undo/Redo、句中切点零写入、取证失败 Retry）。
+- 本机测量（同机单次，不是性能门）：一段 180 s、40 段约 2.2 s 爆发 + 2.3 s 静音的 16 kHz 单声道素材，`analyze_speech_evidence` 端到端 `0.26 s`，输出 40 段语音 / 41 段停顿、语音总长精确 `88.0 s`；取证在私有工作线程内运行，界面线程只接收一次终态结果。
+- 未覆盖：真实讲述人素材与真实 provider 的成本/内容质量对照（本机无经授权口播素材、无法在不消耗用户凭据的前提下发起三路对比）、物理窗口/DPI/物理声音、本地 ASR 路线。
+
+### 22.1 复审返修（2026-12-01）
+
+三项复审阻塞的收口与证据：
+
+| 阻塞 | 修复 | 证据 |
+| --- | --- | --- |
+| 容差按"到停顿边界的距离"判定，帧对齐后的实际移动可超限 | `_normalize_boundary` 先算出真正会写入的编辑帧剪点，再以 `|aligned − requested| ≤ 0.3 s` 判定，并在多个候选停顿里取移动最小的合法剪点；超限的 details 报出最近合法剪点与距离。`_align_boundary`（cue 证据）用同一判据。 | `tests/app/test_ai_voiceover.py`：25 fps 下"0.72 s 请求 → 1.04 s 会被写入（0.32 s）"必须拒绝、0.72→1.00（0.28 s）接受、50 fps 下 0.72→1.02（正好 0.30 s）接受、cue 边界同规则。 |
+| SRT 文件名进入 provider 载荷，§14.2 两句话互相矛盾 | `evidence_payload` 去掉 `transcript_name`；文件名/路径只留在本机审阅与任务摘要；§14.2 两句改为一致表述（"进入载荷的只有 cue 文本与精确区间/停顿，文件名与路径不出设备"）。 | `tests/app/test_ai_voiceover.py`（载荷无 `transcript_name`、payload 文本不含文件名）、UI 语义测试对**完整请求文本**断言 SRT 名、SRT 绝对路径与媒体名都不出现，而 `voiceover_evidence`/cue 文本/停顿仍在。 |
+| 口播缺少写入前预览，直接走自动 Apply | `AiEditTask.preview_before_apply`（由 `voiceover` 冻结）+ `AiEditTaskPhase.PREVIEW`：生成成功后停在候选态，复用既有隔离预览与显式 Apply；`PREVIEW` 纳入在飞阶段、`applied()/apply_failed()` 接受它；候选失效时任务转 `STALE` 且 Apply 不可达。同时在飞阶段补齐 `TRANSCRIBING/SCANNING/INSPECTING`（此前它们不阻塞第二个任务）。 | `tests/app/test_ai_edit_task_voiceover.py`（PREVIEW 不安排自动 Apply、显式 Apply 结算、取消/stale/拒绝 apply 的矩阵、其他任务仍是 APPLY 自动写入、PREVIEW 期间新请求 BUSY）；`tests/ui/test_qt_workspace_assistant_voiceover_semantic.py`（预览前后工程/history/dirty/播放头不变、显式 Apply 一个 entry、Undo/Redo、Save+重开保留、预览期 Stop 零写入、生成后真实工程提交使候选失效且零写入）。 |
+
+公开行为变化：口播精剪改为"确认 → 取证 → 生成 → 预览 → 显式 Apply → 一次 Undo"，记入 Product `AIE-REQ-255`（容差按实际写入剪点）与新增 `AIE-REQ-257`（写入前预览是这个入口对 `AIE-REQ-237/238` 的唯一例外）。

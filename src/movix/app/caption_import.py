@@ -429,15 +429,52 @@ def _split_blocks(text: str) -> tuple[tuple[str, ...], ...]:
     return tuple(blocks)
 
 
-def _parse_block(
+@dataclass(frozen=True, slots=True)
+class _SrtCueTimecode:
+    """One SRT block reduced to its text and millisecond timecode.
+
+    This is the structure-level reading of an SRT file that both owners need:
+    the Caption import converts it to program frames, and the Assistant's
+    voice-over evidence uses the millisecond times as source presentation time.
+    Keeping it here means there is exactly one SRT parser in the repository.
+    """
+
+    index: int
+    start_ms: int | None
+    end_ms: int | None
+    text: str
+    diagnostics: tuple[CaptionImportDiagnostic, ...] = ()
+
+
+def _read_srt_cue_timecodes(text: str) -> tuple[_SrtCueTimecode, ...]:
+    """Read every SRT block of one document, without any frame conversion.
+
+    The function is total in the same sense as :func:`parse_srt_text`: a
+    malformed block becomes a value with diagnostics instead of raising, so a
+    caller can report every problem of the file at once.
+    """
+
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return tuple(
+        _read_block(block, index, None, with_index=True)
+        for index, block in enumerate(_split_blocks(normalized), start=1)
+    )
+
+
+def _read_block(
     block: tuple[str, ...],
     block_index: int,
-    request: CaptionImportRequest,
-) -> CaptionImportCue:
+    declared_index: int | None,
+    *,
+    with_index: bool,
+) -> _SrtCueTimecode:
+    """Parse one block's optional index, timecode line and body text."""
+
     diagnostics: list[CaptionImportDiagnostic] = []
     text_lines = list(block)
-    declared_index: int | None = None
-    if text_lines and text_lines[0].strip().isdigit():
+    if with_index and text_lines and text_lines[0].strip().isdigit():
         declared_index = int(text_lines[0].strip())
         text_lines = text_lines[1:]
     if declared_index is not None and declared_index != block_index:
@@ -449,24 +486,19 @@ def _parse_block(
             )
         )
     if not text_lines or "-->" not in text_lines[0]:
-        return CaptionImportCue(
+        diagnostics.append(
+            CaptionImportDiagnostic(
+                CaptionImportDiagnosticCode.MISSING_TIMECODE,
+                "The SRT block has no timecode line",
+                cue_index=block_index,
+            )
+        )
+        return _SrtCueTimecode(
             index=block_index,
+            start_ms=None,
+            end_ms=None,
             text="\n".join(text_lines).strip(),
-            original_start_ms=None,
-            original_end_ms=None,
-            start=None,
-            duration=None,
-            diagnostics=tuple(
-                diagnostics
-                + [
-                    CaptionImportDiagnostic(
-                        CaptionImportDiagnosticCode.MISSING_TIMECODE,
-                        "The SRT block has no timecode line",
-                        cue_index=block_index,
-                    )
-                ]
-            ),
-            cue_id=f"caption-cue-{uuid4().hex}",
+            diagnostics=tuple(diagnostics),
         )
     timecode_line = text_lines[0]
     body = "\n".join(text_lines[1:]).strip("\n")
@@ -506,6 +538,25 @@ def _parse_block(
                 cue_index=block_index,
             )
         )
+    return _SrtCueTimecode(
+        index=block_index,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        text=body,
+        diagnostics=tuple(diagnostics),
+    )
+
+
+def _parse_block(
+    block: tuple[str, ...],
+    block_index: int,
+    request: CaptionImportRequest,
+) -> CaptionImportCue:
+    reading = _read_block(block, block_index, None, with_index=True)
+    diagnostics = list(reading.diagnostics)
+    body = reading.text
+    start_ms = reading.start_ms
+    end_ms = reading.end_ms
     start: Time | None = None
     duration: Time | None = None
     if start_ms is not None and end_ms is not None:

@@ -74,11 +74,15 @@ from ._ai_asset_context import (
     _frame_rate_text,
 )
 from ._ai_candidate_plan import (
+    AiCandidateDependencyFacts,
     AiCandidateError,
     AiCandidateErrorCode,
     AiCandidateIdentity,
     AiCandidateKind,
     AiCandidateSnapshot,
+    _binding_dependency_refusal,
+    _binding_identity_refusal,
+    _dependency_facts,
     _mapping,
     _note_text,
     _notes,
@@ -334,7 +338,10 @@ class AiIncrementalBinding:
     """The locally minted identity and authorization of one candidate.
 
     Every field is read from already committed state; the provider never sees
-    this value and cannot influence any part of it.
+    this value and cannot influence any part of it. ``dependencies`` is the
+    frozen value of the Project facts this authorization depends on, so a
+    background evidence commit can advance the baseline without making the
+    candidate stale.
     """
 
     identity: AiCandidateIdentity
@@ -344,6 +351,7 @@ class AiIncrementalBinding:
     authorized_clip_ids: tuple[str, ...]
     authorized_track_ids: tuple[str, ...]
     authorized_asset_ids: tuple[str, ...]
+    dependencies: AiCandidateDependencyFacts
 
     def __post_init__(self) -> None:
         if not isinstance(self.identity, AiCandidateIdentity):
@@ -364,6 +372,16 @@ class AiIncrementalBinding:
                 raise ValueError(f"{name} must be a tuple of identities")
             if len(set(values)) != len(values):
                 raise ValueError(f"{name} must not repeat an identity")
+        if not isinstance(self.dependencies, AiCandidateDependencyFacts):
+            raise TypeError(
+                "dependencies must be AiCandidateDependencyFacts"
+            )
+        if (
+            self.dependencies.project_id != self.project_id
+            or self.dependencies.sequence_id != self.sequence_id
+            or self.dependencies.graph_id != self.graph_id
+        ):
+            raise ValueError("dependency facts must describe this binding")
 
     @property
     def edit_version(self) -> ProjectEditVersion:
@@ -639,6 +657,47 @@ def _sequence_has_content(project: Project) -> bool:
     return False
 
 
+def _timeline_dependency_token(project: Project) -> tuple[object, ...]:
+    """The committed Timeline facts an incremental edit depends on.
+
+    It is the same Track/Clip projection the request sends, minus the Clip
+    evidence level: a background full verification refines exactly that and
+    must not refuse a reviewed candidate.
+    """
+
+    tracks = _track_facts(project)
+    clips = _timeline_track_facts(project, tracks)
+    return tracks + tuple(
+        (
+            clip.clip_id,
+            clip.track_id,
+            clip.name,
+            clip.record_range,
+            clip.elements,
+        )
+        for clip in clips
+    )
+
+
+def incremental_dependency_facts(
+    project: Project,
+    *,
+    authorized_asset_ids: tuple[str, ...],
+) -> AiCandidateDependencyFacts:
+    """The authorized Timeline structure an incremental edit depends on.
+
+    The authorized Assets are the other half of the same value, so Relink,
+    Replace, Reselect, removal or a changed Stream fact still refuses it.
+    """
+
+    return _dependency_facts(
+        project,
+        authorized_asset_ids=authorized_asset_ids,
+        target_track=None,
+        timeline=_timeline_dependency_token(project),
+    )
+
+
 def _authorized_assets(
     project: Project,
     scope: AiAssetContextScope,
@@ -721,6 +780,7 @@ def resolve_incremental_target(
             details="the authorized scope names no committed Asset",
         )
     identity = snapshot.identity
+    asset_ids = tuple(asset.id for asset in assets)
     binding = AiIncrementalBinding(
         identity=identity,
         project_id=project.id,
@@ -728,7 +788,10 @@ def resolve_incremental_target(
         graph_id=project.timeline.id,
         authorized_clip_ids=authorized_clips,
         authorized_track_ids=authorized_tracks,
-        authorized_asset_ids=tuple(asset.id for asset in assets),
+        authorized_asset_ids=asset_ids,
+        dependencies=incremental_dependency_facts(
+            project, authorized_asset_ids=asset_ids
+        ),
     )
     return AiIncrementalTarget(binding=binding, project=project)
 
@@ -848,17 +911,42 @@ def _authorized_payload(
 
     The id is the content identity of the payload *before* it is added, so the
     same computation is reproducible from the current Project: a response for a
-    Timeline that moved on cannot match.
+    Timeline that moved on cannot match. The Clip evidence level is excluded
+    from that identity - it is what a background media verification refines -
+    while every Track, Clip, range, lock and authorization the operations read
+    stays covered.
     """
 
     base = _payload(binding, project, tracks, clips, assets, analysis)
     base_json = json.dumps(
-        base, ensure_ascii=False, indent=2, sort_keys=True
+        _authorization_facts(base), ensure_ascii=False, indent=2, sort_keys=True
     )
     authorization_id = _authorization_id(
         INCREMENTAL_SCHEMA, binding.project_revision, base_json
     )
     return {**base, "authorization_id": authorization_id}, authorization_id
+
+
+def _authorization_facts(
+    payload: dict[str, object],
+) -> dict[str, object]:
+    """The payload facts the authorization id is computed over."""
+
+    clips = payload.get("clips")
+    if not isinstance(clips, list):
+        return payload
+    return {
+        **payload,
+        "clips": [
+            {
+                key: value
+                for key, value in clip.items()
+                if key != "validation_state"
+            }
+            for clip in clips
+            if isinstance(clip, dict)
+        ],
+    }
 
 
 def _instructions(with_analysis: bool) -> str:
@@ -1936,28 +2024,10 @@ def validate_incremental_candidate_against(
     if not isinstance(snapshot, AiCandidateSnapshot):
         raise TypeError("snapshot must be an AiCandidateSnapshot")
     binding = plan.binding
-    identity = snapshot.identity
     project = snapshot.project
-    if (
-        identity.tab_id != binding.tab_id
-        or identity.session_id != binding.session_id
-        or identity.runtime_id != binding.runtime_id
-        or identity.runtime_generation != binding.runtime_generation
-    ):
-        return AiCandidateErrorCode.STALE
-    if identity.edit_version != binding.edit_version:
-        return AiCandidateErrorCode.STALE
-    if (
-        project.id != binding.project_id
-        or project.sequence.id != binding.sequence_id
-        or project.timeline.id != binding.graph_id
-    ):
-        return AiCandidateErrorCode.STALE
-    program_settings = project.sequence.program_settings
-    if program_settings.edit_rate != plan.edit_rate:
-        return AiCandidateErrorCode.STALE
-    if program_settings.canvas != plan.canvas:
-        return AiCandidateErrorCode.STALE
+    identity_code = _binding_identity_refusal(binding, snapshot=snapshot)
+    if identity_code is not None:
+        return identity_code
     present = {
         clip.id
         for track in project.timeline.tracks
@@ -1980,7 +2050,11 @@ def validate_incremental_candidate_against(
         return AiCandidateErrorCode.STALE
     if edits != plan.edits:
         return AiCandidateErrorCode.STALE
-    return None
+    # Last, the facts the authorization itself depends on: Track/Clip structure
+    # and locks are already proven above with their typed codes, so a Track
+    # locked under a reviewed plan still reports the reason instead of a bare
+    # staleness. A background media verification leaves this check clean.
+    return _binding_dependency_refusal(binding, snapshot=snapshot)
 
 
 # ---------------------------------------------------------------------------

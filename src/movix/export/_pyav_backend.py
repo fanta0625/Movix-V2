@@ -95,6 +95,7 @@ _FFMPEG_BT709 = 1
 _FFMPEG_COLOR_UNSPECIFIED = 2
 _FFMPEG_RANGE_UNSPECIFIED = 0
 _FFMPEG_LIMITED = 1
+_FFMPEG_FULL = 2
 _REQUIRED_FILTERS = frozenset({"buffer", "buffersink", "format", "colorspace"})
 # Consumption-checkpoint spacing for one source's whole-file stream
 # observation: a cheap identity/size/mtime fact is re-proved at every render
@@ -1227,7 +1228,7 @@ def _tight_rgb24_plane(frame: Any) -> bytes:
 class _Rgb24LayerConverter:
     """Normalize one decoded source frame into the shared compositor input.
 
-    This keeps only the source color normalization (BT.709 limited) and the
+    This keeps only the source color normalization (BT.709) and the
     RGB24 conversion; the Core display transform, source PAR, Clip Transform
     and composition are owned by the single shared `movix.media` compositor.
     """
@@ -1235,9 +1236,17 @@ class _Rgb24LayerConverter:
     def __init__(self, av: Any, template: Any) -> None:
         graph = av.filter.Graph()
         first = graph.add_buffer(template=template)
+        source_range = (
+            "pc"
+            if _source_is_full_range(template.color_range, template.format.name)
+            else "tv"
+        )
         nodes = [
             first,
-            graph.add("colorspace", "iall=bt709:irange=tv:all=bt709:range=tv"),
+            graph.add(
+                "colorspace",
+                f"iall=bt709:irange={source_range}:all=bt709:range={source_range}",
+            ),
             graph.add("format", "pix_fmts=rgb24"),
         ]
         sink = graph.add("buffersink")
@@ -1865,13 +1874,17 @@ def _source_range_state(
     raw_value: int | None,
     pixel_format: str,
 ) -> SourceColorFieldState:
-    if pixel_format.startswith("yuvj"):
-        return SourceColorFieldState.CONFLICTING
+    if _source_is_full_range(raw_value, pixel_format):
+        return SourceColorFieldState.TARGET
     return _color_field_state(
         raw_value,
         target=_FFMPEG_LIMITED,
         unspecified=_FFMPEG_RANGE_UNSPECIFIED,
     )
+
+
+def _source_is_full_range(raw_value: int | None, pixel_format: str) -> bool:
+    return raw_value == _FFMPEG_FULL or pixel_format.startswith("yuvj")
 
 
 def _chroma_subsampling(frame: Any) -> ExportChromaSubsampling | None:

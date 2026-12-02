@@ -160,6 +160,11 @@ FRAME_ROLES = frozenset(
         "local_first",
         "local_interior",
         "local_last",
+        "coarse",
+        "coarse_tail",
+        "detail_first",
+        "detail_interior",
+        "detail_last",
     }
 )
 _FRAME_REQUIRED = frozenset({"frame_id", "visible"})
@@ -365,6 +370,13 @@ class AiVisualSamplingPlan:
     kind: AiVisualRequestKind = AiVisualRequestKind.BASE
     analysis_range: TimeRange | None = None
     scene_hints: AiSceneAnalysis | None = None
+    #: Local aggregate values may collect the frames of several confirmed
+    #: batches for the candidate generator. Such a plan is never sent to a
+    #: provider, so the per-request image ceiling does not apply to it.
+    aggregate_only: bool = False
+    #: Long-form batches carry the frozen user goal here so every provider
+    #: manifest and the local window validator read the same requirement.
+    request_text: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.identity, AiCandidateIdentity):
@@ -398,7 +410,7 @@ class AiVisualSamplingPlan:
             self.scene_hints, AiSceneAnalysis
         ):
             raise TypeError("scene_hints must be an AiSceneAnalysis or None")
-        if self.frame_count > MAX_REQUEST_FRAMES:
+        if not self.aggregate_only and self.frame_count > MAX_REQUEST_FRAMES:
             raise ValueError("a plan never exceeds the request frame budget")
 
     @property
@@ -1845,11 +1857,19 @@ def validate_sampling_against(
     if project.sequence.program_settings.edit_rate != plan.edit_rate:
         return AiVisualErrorCode.STALE
     assets = {asset.id: asset for asset in project.assets}
+    # A FULL_SCAN may refine cadence and publish the same physical baseline
+    # while an Edit task is in flight. Reuse the candidate dependency rule so
+    # analysis stays usable through that evidence-only Project revision.
+    from ._ai_candidate_plan import _baseline_facts, _baseline_matches
+
     for stream in plan.streams:
         asset = assets.get(stream.asset_id)
         if asset is None:
             return AiVisualErrorCode.STALE
-        if asset.expected_media_baseline != stream.baseline:
+        if not _baseline_matches(
+            _baseline_facts(stream.baseline),
+            _baseline_facts(asset.expected_media_baseline),
+        ):
             return AiVisualErrorCode.STALE
         current = _single_confirmed_video_stream(asset)
         if current is None or current.id != stream.stream_id:
@@ -1858,7 +1878,10 @@ def validate_sampling_against(
             current.duration != stream.stream_duration
             or current.presentation_offset != stream.presentation_offset
             or current.display_transform != stream.display_transform
-            or current.frame_rate != stream.frame_rate
+            or (
+                stream.frame_rate is not None
+                and current.frame_rate != stream.frame_rate
+            )
         ):
             return AiVisualErrorCode.STALE
     return None

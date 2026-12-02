@@ -102,7 +102,7 @@ pub const DECODER_IMPLEMENTATION_VERSION: u32 = 1;
 /// The decoded RGB24 bytes depend on this policy as much as on the codec, so it
 /// is part of the cache identity: a future colour change must not reuse pixels
 /// produced under the previous interpretation.
-const DECODER_COLOR_IDENTITY: &str = "bt709-limited-to-rgb24-full/bilinear";
+const DECODER_COLOR_IDENTITY: &str = "bt709-source-range-to-rgb24-full/bilinear";
 
 /// One resolved video demand derived from the Program execution window.
 ///

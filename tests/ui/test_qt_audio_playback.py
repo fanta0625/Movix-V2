@@ -239,6 +239,42 @@ def test_pyav_audio_worker_emits_real_bounded_pcm_and_finished() -> None:
 
 
 @_requires_native
+def test_pyav_audio_worker_reports_device_write_failure() -> None:
+    _ensure_app()
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    class RejectingDevice:
+        def write(self, _block: PCMBlock) -> None:
+            raise PlaybackPortFailure(
+                PlaybackErrorKind.PLAYBACK,
+                "playback_buffer_discontinuity",
+                "PCM does not continue the device queue",
+            )
+
+    adapter = PyAVAudioDecoderAdapter()
+    buffered = []
+    errors = []
+    finished = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    adapter.worker_finished.connect(finished.append)
+    try:
+        adapter.bind_device(RejectingDevice())
+        adapter.request(_decode_request())
+        _wait_until(lambda: bool(finished))
+        assert len(errors) == 1
+        assert errors[0].code == "playback_buffer_discontinuity"
+        assert not buffered
+
+        adapter.bind_device(None)
+        adapter.request(_decode_request())
+        _wait_until(lambda: bool(buffered))
+        assert len(errors) == 1
+    finally:
+        adapter.close()
+
+
+@_requires_native
 def test_pyav_audio_worker_mixes_multiple_contributions_on_one_grid() -> None:
     _ensure_app()
     from movix.media import (

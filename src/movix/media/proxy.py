@@ -47,7 +47,7 @@ from .probe import (
     probe_local_media,
 )
 
-PROXY_GENERATOR_VERSION = 2
+PROXY_GENERATOR_VERSION = 3
 """Implementation version of the proxy generator and its parameters.
 
 Any change to the encode ladder, container, decoder or filter graph must bump
@@ -1391,6 +1391,7 @@ def generate_proxy_media(
         raise TypeError("plan must be a ProxyGenerationPlan")
     try:
         import av
+        from av.video.reformatter import ColorRange as AvColorRange
     except ModuleNotFoundError as error:  # pragma: no cover - optional
         raise ProxyGenerationError(
             "proxy_generation_unavailable",
@@ -1445,8 +1446,7 @@ def generate_proxy_media(
             )
         target_width = raster_plan.output_raster.width
         target_height = raster_plan.output_raster.height
-        rate = video.average_rate or video.guessed_rate
-        frame_rate = int(rate) if rate else 25
+        frame_rate = video.average_rate or video.guessed_rate or 25
 
         output = av.open(
             str(temporary),
@@ -1455,6 +1455,9 @@ def generate_proxy_media(
             options={"movflags": "+faststart"},
         )
         out_stream = output.add_stream(plan.spec.codec, rate=frame_rate)
+        # Keep variable-rate timestamps distinct across the encode and mux.
+        out_stream.codec_context.time_base = video.time_base
+        out_stream.time_base = video.time_base
         out_stream.width = target_width
         out_stream.height = target_height
         out_stream.pix_fmt = "yuv420p"
@@ -1469,6 +1472,12 @@ def generate_proxy_media(
         # Unrecognized tokens stay unwritten and are then rejected by the
         # equivalence proof instead of being silently dropped.
         _apply_original_color(out_stream, original_facts)
+        range_options = {}
+        if original_facts.color_range == "full":
+            range_options = {
+                "src_color_range": AvColorRange.JPEG,
+                "dst_color_range": AvColorRange.JPEG,
+            }
         for frame in source.decode(video):
             if cancelled():
                 raise ProxyGenerationError(PROXY_GENERATION_CANCELLED)
@@ -1476,6 +1485,7 @@ def generate_proxy_media(
                 width=target_width,
                 height=target_height,
                 format="yuv420p",
+                **range_options,
             )
             converted.pts = frame.pts
             converted.time_base = frame.time_base

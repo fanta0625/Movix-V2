@@ -354,7 +354,30 @@ class _PreviewAudioDecodeThread(QThread):
             return
         if not executor.finish(serial):
             return
-        self._supply_device(demand, mixed.blocks)
+        try:
+            self._supply_device(demand, mixed.blocks)
+        except Exception as error:
+            if isinstance(error, PlaybackPortFailure):
+                kind, code, message = error.kind, error.code, error.message
+            else:
+                kind = PlaybackErrorKind.PLAYBACK
+                code = "preview_playback_audio_worker_exception"
+                message = "Unexpected audio output failure"
+            self._signals.error_ready.emit(
+                _QueuedAudioDelivery(
+                    serial,
+                    False,
+                    PlaybackError(
+                        generation=demand.generation,
+                        device_epoch=demand.device_epoch,
+                        kind=kind,
+                        code=code,
+                        message=message,
+                    ),
+                )
+            )
+            self._emit_finished(demand, serial)
+            return
         blocks = tuple(
             PCMBlock(
                 generation=demand.generation,
@@ -408,8 +431,6 @@ class _PreviewAudioDecodeThread(QThread):
                     "playback_buffer_supply_closed",
                 ):
                     return
-                raise
-            except Exception:
                 raise
 
     def _emit_finished(self, demand, serial: int) -> None:

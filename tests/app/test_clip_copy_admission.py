@@ -792,3 +792,61 @@ def test_two_copied_transitions_are_admitted_in_plan_order_and_commit_once(
     pasted = {item.transition.id for item in admission.transitions}
     assert pasted <= {item.id for item in timeline.transitions}
     runner.cancel()
+
+
+def test_a_paste_that_copies_no_transition_is_ready_immediately(
+    tmp_path: Path,
+) -> None:
+    """The shared sequencer preserves the no-transition fast path."""
+
+    workspace, router = _open(tmp_path)
+    _select(
+        router,
+        selected=('clip-0',),
+        primary='clip-0',
+        playhead=Time.frames(50, FrameRate(25)),
+        target_tracks=('track',),
+    )
+    copied = _dispatch(router, CommandId.EDIT_COPY)
+    assert copied.status is CommandResultStatus.EXECUTED
+    target = router.snapshot().current_target
+    session = workspace.get_project_session(
+        tab_id=target.tab_id, session_id=target.session_id,
+    )
+    observation = session.observe()
+    scope = clip_paste_observation_scope(
+        session,
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+    assert scope is not None
+    capture = capture_clip_copy(
+        project=observation.project,
+        session_id=observation.editing.version.session_id,
+        selected_clip_ids=('clip-0',),
+        primary_clip_id='clip-0',
+    )
+    assert not isinstance(capture, str)
+    request = prepare_clip_paste_admission(
+        project=observation.project,
+        capture=capture,
+        session_id=observation.editing.version.session_id,
+        kind=ClipPasteKind.PASTE,
+        at=Time.frames(50, FrameRate(25)),
+        target_track_id='track',
+        expected=observation.editing.version,
+        scope=scope,
+    )
+    assert not isinstance(request, str), request
+    assert request.observations == ()
+    before = session.observe()
+    runner, deliveries, done = _admit(workspace, request)
+    _wait(done)
+    assert len(deliveries) == 1
+    assert deliveries[0].lifecycle is ClipPasteAdmissionLifecycle.READY
+    assert deliveries[0].admission is not None
+    assert deliveries[0].admission.transitions == ()
+    _assert_untouched(before, session)
+    runner.cancel()

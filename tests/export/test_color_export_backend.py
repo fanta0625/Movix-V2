@@ -19,6 +19,8 @@ from movix.core import (
     VideoDisplayTransform,
 )
 from movix.export import export_with_pyav
+from movix.export._pyav_backend import _Rgb24LayerConverter, _source_range_state
+from movix.export.validation import SourceColorFieldState
 from movix.media import CanvasCompositorLayer, compose_program_canvas_layers
 from tests.export.backend_support import (
     MEDIA_ROOT,
@@ -43,6 +45,21 @@ def _tight_rgb24(frame: object) -> bytes:
         start = row * plane.line_size
         output.extend(payload[start : start + width])
     return bytes(output)
+
+
+@pytest.mark.parametrize("pixel_format", ("yuv420p", "yuvj420p"))
+@pytest.mark.parametrize("level", (0, 16, 128, 218, 235, 255))
+def test_full_range_source_preserves_gray_levels(
+    pixel_format: str, level: int
+) -> None:
+    frame = av.VideoFrame(64, 64, pixel_format)
+    frame.time_base = Fraction(1, 25)
+    frame.color_range = 2
+    for plane, code in zip(frame.planes, (level, 128, 128)):
+        plane.update(bytes([code]) * plane.buffer_size)
+    assert _source_range_state(2, pixel_format) is SourceColorFieldState.TARGET
+    converter = _Rgb24LayerConverter(av, frame)
+    assert _tight_rgb24(converter.convert(frame)) == bytes([level]) * (64 * 64 * 3)
 
 
 def _source_frames(indexes: tuple[int, ...]) -> dict[int, bytes]:

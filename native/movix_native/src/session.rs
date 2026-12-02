@@ -31,19 +31,17 @@ const MAX_DECODER_THREADS: usize = 8;
 
 /// Configure one scaler with the first-generation source color policy.
 ///
-/// Limited-range BT.709 YUV enters and full-range RGB24 leaves. libswscale in
-/// this FFmpeg provider uses 0 for limited input and 1 for full input (the
-/// opposite of the older public documentation); the unit test below locks that
-/// convention so a future provider change cannot silently invert white/black.
-fn configure_bt709_limited_scaler(
+/// Convert BT.709 YUV using the decoded source range to full-range RGB24.
+fn configure_bt709_scaler(
     scaler: &mut ffmpeg::software::scaling::Context,
+    full_range: bool,
 ) {
     unsafe {
         let coefficients = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709 as c_int);
         ffi::sws_setColorspaceDetails(
             scaler.as_mut_ptr(),
             coefficients,
-            0,
+            c_int::from(full_range),
             coefficients,
             0,
             0,
@@ -300,7 +298,7 @@ pub struct VideoSourceSession {
     cursor_decoded: Option<DecodedFrame>,
     lookahead: Option<RawFrame>,
     scaler: Option<ffmpeg::software::scaling::Context>,
-    scaler_key: Option<(ffmpeg::format::Pixel, u32, u32, u32, u32)>,
+    scaler_key: Option<(ffmpeg::format::Pixel, u32, u32, u32, u32, bool)>,
     /// One reusable RGB24 output target. Allocating a fresh 4K frame per
     /// conversion cost a page-fault pass over tens of megabytes on every
     /// Preview frame; the scaler overwrites every pixel, so reuse is exact.
@@ -930,7 +928,15 @@ impl VideoSourceSession {
         let width = frame.width();
         let height = frame.height();
         let (out_width, out_height) = self.output_raster_size(width, height)?;
-        if self.scaler_key != Some((format, width, height, out_width, out_height)) {
+        use ffmpeg::format::Pixel;
+        let full_range = frame.color_range() == ffmpeg::color::Range::JPEG
+            || matches!(
+                format,
+                Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P
+                    | Pixel::YUVJ440P | Pixel::YUVJ411P
+            );
+        let scaler_key = (format, width, height, out_width, out_height, full_range);
+        if self.scaler_key != Some(scaler_key) {
             let mut scaler = ffmpeg::software::scaling::Context::get(
                 format,
                 width,
@@ -943,9 +949,9 @@ impl VideoSourceSession {
             .map_err(|error| DecodeError::ImageConversionFailed {
                 detail: format!("Unable to create a video scaler: {error}"),
             })?;
-            configure_bt709_limited_scaler(&mut scaler);
+            configure_bt709_scaler(&mut scaler, full_range);
             self.scaler = Some(scaler);
-            self.scaler_key = Some((format, width, height, out_width, out_height));
+            self.scaler_key = Some(scaler_key);
         }
         if self.rgb_key != Some((out_width, out_height)) {
             self.rgb_frame = Some(ffmpeg::frame::Video::new(
@@ -1162,10 +1168,13 @@ mod tests {
         }
         let mut scaler = Context::get(Pixel::YUV420P, 2, 2, Pixel::RGB24, 2, 2, Flags::BILINEAR)
             .expect("scaler");
-        configure_bt709_limited_scaler(&mut scaler);
+        configure_bt709_scaler(&mut scaler, false);
         let mut output = ffmpeg::frame::Video::new(Pixel::RGB24, 2, 2);
         scaler.run(&input, &mut output).expect("scale");
         assert_eq!(&output.data(0)[0..3], &[235, 235, 235]);
+        configure_bt709_scaler(&mut scaler, true);
+        scaler.run(&input, &mut output).expect("scale full-range input");
+        assert_eq!(&output.data(0)[0..3], &[218, 218, 218]);
     }
 
     #[test]

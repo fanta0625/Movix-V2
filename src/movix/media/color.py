@@ -184,8 +184,6 @@ class VideoColorFacts:
             values.append(f"transfer:{self.transfer}")
         if self.matrix is not None and self.matrix != "bt709":
             values.append(f"matrix:{self.matrix}")
-        if self.range is ColorRange.FULL:
-            values.append("range:full")
         if self.bit_depth is not None and self.bit_depth > 8:
             values.append(f"bit_depth:{self.bit_depth}")
         return tuple(values)
@@ -458,7 +456,7 @@ def resolve_color_readiness(
             ColorReadinessState.READY,
             facts,
             matrix=ColorMatrix.BT709,
-            range=DEFAULT_SDR_ASSUMED_RANGE,
+            range=facts.range or DEFAULT_SDR_ASSUMED_RANGE,
             assumed_fields=assumed,
         )
     return ColorReadiness(

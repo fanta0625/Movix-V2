@@ -52,7 +52,7 @@ def _facts(**values) -> VideoColorFacts:
     return VideoColorFacts(**base)
 
 
-def test_full_range_is_unsupported() -> None:
+def test_declared_full_range_is_ready() -> None:
     facts = _facts(
         range=ColorRange.FULL,
         range_state=ColorFieldState.TARGET,
@@ -64,9 +64,10 @@ def test_full_range_is_unsupported() -> None:
         transfer_state=ColorFieldState.TARGET,
         matrix_state=ColorFieldState.TARGET,
     )
-    assert facts.state is VideoColorState.UNSUPPORTED
+    assert facts.state is VideoColorState.COMPLETE_SUPPORTED
     readiness = resolve_color_readiness(facts, None)
-    assert readiness.state is ColorReadinessState.UNSUPPORTED_BLOCKED
+    assert readiness.state is ColorReadinessState.READY
+    assert readiness.range is ColorRange.FULL
 
 
 def test_untagged_fixture_is_missing_and_tagged_fixture_is_complete() -> None:

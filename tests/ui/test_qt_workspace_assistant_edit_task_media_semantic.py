@@ -21,6 +21,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import threading
 from typing import Callable
 
 import pytest
@@ -44,6 +45,7 @@ from movix.app._ai_provider import (  # noqa: E402
 from movix.app._ai_candidate_plan import (  # noqa: E402
     candidate_preview_project,
 )
+from movix.app._ai_edit_task import AiEditTaskPhase  # noqa: E402
 from movix.core import Time, create_project_semantic_snapshot  # noqa: E402
 from tests.ui.support.semantic import WorkspaceDriver  # noqa: E402
 from tests.ui.test_qt_workspace_assistant_candidate_media_semantic import (  # noqa: E402
@@ -55,6 +57,9 @@ from tests.ui.test_qt_workspace_assistant_candidate_semantic import (  # noqa: F
     _assistant_ai_scope,
     _project_baseline,
     _workspace_layout_preferences_scope,
+)
+from tests.ui.test_qt_workspace_assistant_edit_task_semantic import (  # noqa: E402
+    _wait_apply_settled,
 )
 from tests.ui.test_qt_workspace_window import _dispose_window  # noqa: E402
 
@@ -164,6 +169,12 @@ class _AnsweringProvider:
         system = _system_text(request)
         if "movix.ai.visual-analysis.v1" in system:
             text = self.owner.analysis_text
+        elif self.owner.generation_gate is not None:
+            # The candidate answer is in flight: the test decides when it is
+            # delivered, so a Project commit can land exactly in that window.
+            self.owner.generation_requested.set()
+            assert self.owner.generation_gate.wait(120)
+            text = self.owner.plan_text
         elif self.owner.fail_generation:
             emit(
                 AiStreamEvent(
@@ -203,6 +214,8 @@ class _AnsweringProviders:
         self.analysis_text = _analysis_text()
         self.plan_text = _plan_text()
         self.fail_generation = False
+        self.generation_gate: "threading.Event | None" = None
+        self.generation_requested = threading.Event()
         self.providers: list[_AnsweringProvider] = []
 
     def factory(self, config, api_key) -> _AnsweringProvider:
@@ -403,3 +416,152 @@ def test_a_failed_generation_keeps_the_analysis_and_retries_only_it(
 
 def provider_analysis_request_count(providers: _AnsweringProviders) -> int:
     return len([request for request in providers.requests if _images(request)])
+
+
+def test_a_background_full_verification_never_stales_the_confirmed_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reported defect: the evidence commit must not block the write.
+
+    The media is imported through the quick index, so the Asset is committed as
+    ``FULL_SCAN_PENDING`` and the tab's background runtime really verifies it
+    while the Edit task runs. Only the *timing* of that one commit is scripted:
+    it is held at the production commit seam and published after the generation
+    answer is in flight, which is exactly the window the user hit. The verified
+    evidence then reaches the Project through the same single transaction, and
+    the confirmed task still writes its one history entry with one Undo/Redo.
+    """
+
+    from types import SimpleNamespace
+
+    from movix.core import MediaValidationState
+    from movix.media import CadenceProbeMode
+    from movix.ui.qt import product_shell as shell_module
+
+    gateway, providers, _keys = _gateway(tmp_path)
+    real_apply = shell_module.apply_media_validation_update
+    held: dict[str, object] = {}
+
+    def hold_first(session, update):
+        if "update" not in held and update.streams is not None:
+            held["update"] = update
+            # Silence the caller without claiming a write: the test publishes
+            # this exact update later through the production path.
+            return SimpleNamespace(status=SimpleNamespace(value="no_op"))
+        return real_apply(session, update)
+
+    monkeypatch.setattr(
+        shell_module, "apply_media_validation_update", hold_first
+    )
+    app, window, source, driver, _preview = _open_workspace(
+        tmp_path,
+        monkeypatch,
+        gateway=gateway,
+        cadence_probe_mode=CadenceProbeMode.NONE,
+    )
+    runtime = window._current_runtime()
+    session = window.workspace.get_project_session(
+        tab_id=runtime.tab_id, session_id=runtime.session_id
+    )
+    assert (
+        session.observe().project.get_asset(_ASSET_ID).validation.state
+        is MediaValidationState.FULL_SCAN_PENDING
+    )
+    try:
+        _open_assistant(driver)
+        providers.generation_gate = threading.Event()
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: providers.generation_requested.is_set(),
+            description="the candidate answer in flight",
+            timeout_ms=_WAIT_MS,
+        )
+        driver.wait_for(
+            lambda: "update" in held,
+            description="the finished full verification",
+            timeout_ms=_WAIT_MS,
+        )
+        pending = session.observe()
+        assert (
+            pending.project.get_asset(_ASSET_ID).validation.state
+            is MediaValidationState.FULL_SCAN_PENDING
+        )
+        assert pending.project.timeline.clips == ()
+        # The verification publishes now, in the middle of the confirmed task,
+        # exactly as the background runtime would.
+        window._commit_media_validation_for_tab(runtime.tab_id, held["update"])
+        verified = session.observe()
+        assert (
+            verified.project.get_asset(_ASSET_ID).validation.state
+            is MediaValidationState.FULL_SCAN_READY
+        )
+        assert verified.editing.version.project_revision == (
+            pending.editing.version.project_revision + 1
+        )
+        assert verified.project.timeline.clips == ()
+        # The evidence commit itself is the one pre-existing history entry of
+        # this tab: the confirmed cut must add exactly one more.
+        evidence_entries = verified.editing.history.entry_count
+        evidence_cursor = verified.editing.history.cursor
+        assert evidence_cursor == evidence_entries
+
+        assert providers.generation_gate is not None
+        providers.generation_gate.set()
+        panel = driver.assistant_panel()
+        _wait_apply_settled(driver, panel)
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count
+            == evidence_entries + 1,
+            description="the written cut after the evidence commit",
+            timeout_ms=_WAIT_MS,
+        )
+        assert panel.ai_session.edit_task.phase is AiEditTaskPhase.APPLIED
+        title, _summary, state_text = driver.assistant_edit_task_texts()
+        assert title == "Edit task (applied)"
+        assert "no longer matches" not in state_text
+        assert "Generated Clips: 1" in state_text
+        state = session.observe()
+        assert state.editing.history.entry_count == evidence_entries + 1
+        assert state.editing.history.next_undo.name == "AI rough cut"
+        assert state.state.is_dirty is True
+        assert state.project.timeline.duration == Time.seconds(1)
+        written = state.project.timeline.get_track(
+            state.project.sequence.main_media_track_id
+        )
+        assert len(written.items) == 1
+        # The verified cadence is the committed Clip's own source cadence.
+        asset = state.project.get_asset(_ASSET_ID)
+        assert asset.get_stream(_STREAM_ID).frame_rate is not None
+
+        # One transaction: one Undo reverts the whole batch only, one Redo
+        # restores exactly the same value.
+        window._actions["undo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor
+            == evidence_cursor,
+            description="the whole batch undone",
+            timeout_ms=_WAIT_MS,
+        )
+        undone = session.observe()
+        assert undone.project.timeline.clips == ()
+        assert undone.project.get_asset(_ASSET_ID).validation.state is (
+            MediaValidationState.FULL_SCAN_READY
+        )
+        window._actions["redo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor
+            == evidence_cursor + 1,
+            description="the same batch redone",
+            timeout_ms=_WAIT_MS,
+        )
+        redone = session.observe()
+        assert redone.editing.history.entry_count == evidence_entries + 1
+        assert len(
+            redone.project.timeline.get_track(
+                redone.project.sequence.main_media_track_id
+            ).items
+        ) == 1
+        assert redone.project.timeline.duration == Time.seconds(1)
+    finally:
+        _dispose_window(window, app)

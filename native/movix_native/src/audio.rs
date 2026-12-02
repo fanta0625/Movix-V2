@@ -1125,6 +1125,9 @@ pub fn decode_segment<IO: BlockingIo>(
 
     let packet = OwnedPacket::new()?;
     let mut state = SegmentDecoder::new();
+    let is_aac = decoder.id() == ffmpeg::codec::Id::AAC;
+    let mut aac_packet_span: Option<(Rational, Rational)> = None;
+    let mut aac_packet_anchored = false;
     let mut eof_sent = false;
     loop {
         if cancelled() {
@@ -1135,13 +1138,25 @@ pub fn decode_segment<IO: BlockingIo>(
             ffi::avcodec_receive_frame(decoder.as_mut_ptr(), frame.as_mut_ptr())
         });
         if received == 0 {
-            let pts = frame.pts().ok_or_else(|| {
-                AudioError::new(
+            let physical = if let Some(pts) = frame.pts() {
+                let physical = physical_time(pts, &stream_time_base);
+                aac_packet_anchored =
+                    aac_packet_span.is_some_and(|(start, _)| physical == start);
+                physical
+            } else {
+                // AAC may return several frames from a single timestamped packet.
+                // Recover continuation timing only inside that packet's duration.
+                state.previous_end.filter(|start| {
+                    aac_packet_anchored && aac_packet_span.is_some_and(|(_, end)| {
+                        let duration =
+                            Rational::new(frame.samples() as i64, request.source_sample_rate);
+                        rat_add(start, &duration).cmp_to(&end) != std::cmp::Ordering::Greater
+                    })
+                }).ok_or_else(|| AudioError::new(
                     "media_audio_pts_discontinuity",
                     "Decoded audio frame has no usable PTS/time base",
-                )
-            })?;
-            let physical = physical_time(pts, &stream_time_base);
+                ))?
+            };
             io.detached(|| {
                 state.handle_frame(
                     request,
@@ -1170,6 +1185,8 @@ pub fn decode_segment<IO: BlockingIo>(
         if eof_sent {
             break;
         }
+        aac_packet_span = None;
+        aac_packet_anchored = false;
         unsafe { ffi::av_packet_unref(packet.as_ptr()) };
         let packet_ptr = packet.as_ptr() as usize;
         let read = io.read_frame(context, packet.as_ptr());
@@ -1200,6 +1217,9 @@ pub fn decode_segment<IO: BlockingIo>(
         if packet_stream != index {
             continue;
         }
+        let (packet_pts, packet_duration) = unsafe {
+            ((*packet.as_ptr()).pts, (*packet.as_ptr()).duration)
+        };
         let sent = io.detached(|| unsafe {
             ffi::avcodec_send_packet(
                 decoder.as_mut_ptr(),
@@ -1211,6 +1231,11 @@ pub fn decode_segment<IO: BlockingIo>(
                 "media_decode_failed",
                 "Unable to decode audio media file",
             ));
+        }
+        if sent == 0 && is_aac && packet_pts != ffi::AV_NOPTS_VALUE && packet_duration > 0 {
+            let start = physical_time(packet_pts, &stream_time_base);
+            let duration = physical_time(packet_duration, &stream_time_base);
+            aac_packet_span = Some((start, rat_add(&start, &duration)));
         }
     }
 

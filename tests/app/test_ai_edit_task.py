@@ -617,6 +617,132 @@ def test_close_ends_the_task_and_refuses_every_late_step() -> None:
     assert owner.cancel(task.task_id) is False
 
 
+def test_an_evidence_only_commit_keeps_the_frozen_target_accepted() -> None:
+    """A background media verification never ends a confirmed task."""
+
+    from movix.core import Asset, MediaValidationRecord
+
+    provisional = _project()
+    asset = provisional.get_asset("asset-a")
+    clone = provisional._clone_for_edit()
+    clone._replace_asset(
+        asset_id=asset.id,
+        replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=asset.semantic_media_target,
+            streams=(
+                VideoStream(
+                    "stream-a",
+                    Time.seconds(20),
+                    presentation_offset=_OFFSET,
+                    binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+                ),
+                AudioStream("stream-a1", Time.seconds(20), 48_000),
+            ),
+            expected_media_baseline=video_baseline_for(
+                duration=Time.seconds(20),
+                presentation_offset=_OFFSET,
+            ),
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            validation=MediaValidationRecord.pending(_EDIT_RATE),
+        ),
+    )
+    owner = AiEditTaskOwner()
+    task = _begin(owner, clone)
+    # The verification completed: cadence, baseline and evidence level moved,
+    # while every fact the task depends on is unchanged.
+    assert owner.accepts_target(_target(_project())) is True
+    # A real Stream fact changing still refuses the same target.
+    moved = _project()
+    editor = moved._clone_for_edit()
+    source = moved.get_asset("asset-a")
+    editor._replace_asset(
+        asset_id=source.id,
+        replacement=Asset(
+            id=source.id,
+            name=source.name,
+            semantic_media_target=source.semantic_media_target,
+            streams=(
+                VideoStream(
+                    "stream-a",
+                    Time.seconds(20),
+                    frame_rate=_EDIT_RATE,
+                    presentation_offset=Time.seconds(2),
+                    binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+                ),
+                AudioStream("stream-a1", Time.seconds(20), 48_000),
+            ),
+            expected_media_baseline=source.expected_media_baseline,
+            confirmed_stream_ids=source.confirmed_stream_ids,
+            metadata=source.metadata,
+        ),
+    )
+    assert owner.accepts_target(_target(editor)) is False
+    assert owner.phase is AiEditTaskPhase.REVIEW
+    assert task.task_id == owner.task.task_id
+
+
+def test_an_unconfirmed_stream_never_refuses_the_frozen_target() -> None:
+    """The task freezes only the Streams a candidate could place."""
+
+    from tests.app.test_ai_candidate_plan import _replace_asset
+
+    def with_unconfirmed_audio(
+        *,
+        video_duration: Time = Time.seconds(20),
+        unconfirmed: tuple[Time, int] = (Time.seconds(20), 48_000),
+        extra: int = 0,
+    ):
+        extra_duration, extra_sample_rate = unconfirmed
+        streams = [
+            VideoStream(
+                "stream-a",
+                video_duration,
+                frame_rate=_EDIT_RATE,
+                presentation_offset=_OFFSET,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream("stream-a1", Time.seconds(20), 48_000),
+            AudioStream("stream-unconfirmed", extra_duration, extra_sample_rate),
+        ]
+        for index in range(extra):
+            streams.append(
+                AudioStream(
+                    f"stream-unconfirmed-{index}",
+                    Time.seconds(2 + index),
+                    44_100,
+                )
+            )
+        return _replace_asset(
+            _project(), asset_id="asset-a", streams=tuple(streams)
+        )
+
+    owner = AiEditTaskOwner()
+    _begin(owner, with_unconfirmed_audio())
+    # The unconfirmed Stream is re-observed with other facts and another one
+    # appears: none of it is a fact this task depends on.
+    assert (
+        owner.accepts_target(
+            _target(
+                with_unconfirmed_audio(
+                    unconfirmed=(Time.seconds(9), 44_100), extra=2
+                )
+            )
+        )
+        is True
+    )
+    assert owner.phase is AiEditTaskPhase.REVIEW
+    # A confirmed Stream fact still refuses the same target.
+    assert (
+        owner.accepts_target(
+            _target(with_unconfirmed_audio(video_duration=Time.seconds(19)))
+        )
+        is False
+    )
+
+
 def test_two_tabs_never_share_a_task_or_a_binding() -> None:
     project = _project()
     first = AiEditTaskOwner()

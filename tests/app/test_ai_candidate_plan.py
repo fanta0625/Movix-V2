@@ -10,6 +10,7 @@ the session runtime can apply a candidate at most once.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -30,22 +31,30 @@ from movix.app._ai_candidate_plan import (
     extract_candidate_json,
     format_exact_seconds,
     parse_candidate_response,
+    refresh_candidate_plan,
     resolve_candidate_snapshot,
     resolve_candidate_target,
+    review_candidate,
     validate_candidate_against,
 )
 from movix.core import (
+    Asset,
+    AssetUserMetadata,
     AudioStream,
     create_project_semantic_snapshot,
     ContainerStreamBinding,
     CoreError,
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    MediaValidationRecord,
     ProgramCanvas,
     ProgramSettings,
     Project,
     StreamKind,
     Time,
     TrackKind,
+    VideoDisplayTransform,
     VideoStream,
 )
 from movix.editing import (
@@ -190,6 +199,96 @@ def _parse(text: str, project: Project | None = None, context=None):
         context=context if context is not None else _context(project),
         project=project if project is not None else _project(),
         request_id="request-1",
+    )
+
+
+def _replace_asset(
+    project: Project,
+    *,
+    asset_id: str = "asset-1",
+    streams=(),
+    expected_media_baseline=None,
+    validation=None,
+    user_metadata=None,
+    semantic_media_target=None,
+) -> Project:
+    """Clone one Project with exactly the named Asset facts of this scenario."""
+
+    asset = project.get_asset(asset_id)
+    clone = project._clone_for_edit()
+    clone._replace_asset(
+        asset_id=asset_id,
+        replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=(
+                asset.semantic_media_target
+                if semantic_media_target is None
+                else semantic_media_target
+            ),
+            streams=asset.streams if not streams else tuple(streams),
+            expected_media_baseline=(
+                asset.expected_media_baseline
+                if expected_media_baseline is None
+                else expected_media_baseline
+            ),
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            user_metadata=(
+                asset.user_metadata if user_metadata is None else user_metadata
+            ),
+            validation=(
+                asset.validation if validation is None else validation
+            ),
+        ),
+    )
+    return clone
+
+
+def _provisional_project() -> Project:
+    """The same Project while asset-1's cadence is only a pending index."""
+
+    return _replace_asset(
+        _project(),
+        streams=(
+            VideoStream(
+                "stream-v",
+                Time.seconds(20),
+                presentation_offset=_OFFSET,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream("stream-a1", Time.seconds(20), 48_000),
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=_OFFSET,
+        ),
+        validation=MediaValidationRecord.pending(_EDIT_RATE),
+    )
+
+
+def _verified_provisional_project() -> Project:
+    """The same Asset after its background full verification completed."""
+
+    provisional = _provisional_project()
+    return _replace_asset(
+        provisional,
+        streams=(
+            VideoStream(
+                "stream-v",
+                Time.seconds(20),
+                frame_rate=_EDIT_RATE,
+                presentation_offset=_OFFSET,
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream("stream-a1", Time.seconds(20), 48_000),
+        ),
+        expected_media_baseline=video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=_OFFSET,
+            frame_rate=_EDIT_RATE,
+        ),
+        validation=MediaValidationRecord.ready(),
     )
 
 
@@ -588,12 +687,264 @@ def test_silent_segments_still_place_a_video_only_clip() -> None:
 # -- freshness -------------------------------------------------------------
 
 
-def test_validation_reports_stale_after_the_baseline_moves() -> None:
+def test_validation_reports_stale_after_a_revision_only_commit() -> None:
+    """A commit that changes no dependent fact keeps the candidate usable."""
+
     project = _project()
     plan = _parse(_response([_segment()]), project)
     assert validate_candidate_against(plan, snapshot=_snapshot(project)) is None
+    # A background media verification moves the revision and the evidence
+    # level only: the reviewed candidate is still exactly applicable.
+    advanced = _snapshot(project, revision=1)
+    assert validate_candidate_against(plan, snapshot=advanced) is None
+
+
+def test_refresh_advances_only_the_baseline_bookkeeping() -> None:
+    project = _project()
+    plan = _parse(_response([_segment()]), project)
+    advanced = _snapshot(project, revision=7)
+    refreshed, code = refresh_candidate_plan(plan, snapshot=advanced)
+    assert code is None
+    assert refreshed.candidate_id == plan.candidate_id
+    assert refreshed.binding.project_revision == 7
+    # Every reviewed value is the frozen one: no segment, Clip, range, time,
+    # audio policy or identity is rebased onto the new baseline.
+    assert refreshed.segments == plan.segments
+    assert refreshed.clips == plan.clips
+    assert refreshed.total_duration == plan.total_duration
+    assert refreshed.target_track_id == plan.target_track_id
+    assert candidate_edit_operations(refreshed) == candidate_edit_operations(
+        plan
+    )
+    assert build_candidate_edit_request(
+        refreshed, expected=advanced.identity.edit_version
+    ).expected == advanced.identity.edit_version
+
+
+def test_media_verification_clears_the_pending_warning_only() -> None:
+    provisional = _provisional_project()
+    plan = _parse(_response([_segment()]), provisional)
+    assert plan.warnings == ("asset-1",)
+    assert review_candidate(plan).media_verification_pending is True
+    verified = _verified_provisional_project()
+    advanced = _snapshot(verified, revision=1)
+    assert validate_candidate_against(plan, snapshot=advanced) is None
+    refreshed, code = refresh_candidate_plan(
+        plan, snapshot=_snapshot(verified, revision=1)
+    )
+    assert code is None
+    assert refreshed.warnings == ()
+    assert review_candidate(refreshed).media_verification_pending is False
+    assert refreshed.segments == plan.segments
+    assert refreshed.clips == plan.clips
+    assert candidate_edit_operations(refreshed) == candidate_edit_operations(
+        plan
+    )
+
+
+def test_validation_reports_stale_after_a_stream_fact_changes() -> None:
+    project = _project()
+    plan = _parse(_response([_segment()]), project)
+    moved = _replace_asset(
+        project,
+        streams=(
+            VideoStream(
+                "stream-v",
+                Time.seconds(20),
+                frame_rate=_EDIT_RATE,
+                presentation_offset=Time.seconds(2),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream("stream-a1", Time.seconds(20), 48_000),
+        ),
+    )
     assert (
-        validate_candidate_against(plan, snapshot=_snapshot(project, revision=1))
+        validate_candidate_against(plan, snapshot=_snapshot(moved, revision=1))
+        is AiCandidateErrorCode.STALE
+    )
+
+
+def _camera_streams(
+    *,
+    duration: Time = Time.seconds(20),
+    frame_rate: FrameRate | None = _EDIT_RATE,
+    presentation_offset: Time = _OFFSET,
+    display_transform: VideoDisplayTransform | None = None,
+    unconfirmed_audio: tuple[Time, int] | None = None,
+    extra_unconfirmed_audio: int = 0,
+) -> tuple[object, ...]:
+    """The camera's Streams, optionally with Streams nobody confirmed."""
+
+    streams: list[object] = [
+        VideoStream(
+            "stream-v",
+            duration,
+            frame_rate=frame_rate,
+            presentation_offset=presentation_offset,
+            display_transform=(
+                VideoDisplayTransform()
+                if display_transform is None
+                else display_transform
+            ),
+            binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+        ),
+        AudioStream("stream-a1", duration, 48_000),
+    ]
+    if unconfirmed_audio is not None:
+        extra_duration, extra_sample_rate = unconfirmed_audio
+        streams.append(
+            AudioStream("stream-unconfirmed", extra_duration, extra_sample_rate)
+        )
+    for index in range(extra_unconfirmed_audio):
+        streams.append(
+            AudioStream(
+                f"stream-unconfirmed-{index}",
+                Time.seconds(3 + index),
+                44_100,
+            )
+        )
+    return tuple(streams)
+
+
+@pytest.mark.parametrize(
+    "streams",
+    [
+        pytest.param(
+            _camera_streams(duration=Time.seconds(19)),
+            id="duration",
+        ),
+        pytest.param(
+            _camera_streams(frame_rate=FrameRate(24)),
+            id="frame_rate",
+        ),
+        pytest.param(
+            _camera_streams(presentation_offset=Time.seconds(3)),
+            id="presentation_offset",
+        ),
+        pytest.param(
+            _camera_streams(
+                display_transform=VideoDisplayTransform(rotation_degrees_cw=90)
+            ),
+            id="display_transform",
+        ),
+    ],
+)
+def test_validation_reports_stale_for_every_stream_fact(
+    streams: tuple[object, ...],
+) -> None:
+    project = _project()
+    plan = _parse(_response([_segment()]), project)
+    changed = _replace_asset(project, streams=streams)
+    advanced = _snapshot(changed, revision=1)
+    assert (
+        validate_candidate_against(plan, snapshot=advanced)
+        is AiCandidateErrorCode.STALE
+    )
+    assert (
+        refresh_candidate_plan(plan, snapshot=_snapshot(changed, revision=1))[1]
+        is AiCandidateErrorCode.STALE
+    )
+
+
+def test_validation_reports_stale_when_the_media_baseline_changes() -> None:
+    project = _project()
+    plan = _parse(_response([_segment()]), project)
+    asset = project.get_asset("asset-1")
+    replaced = _replace_asset(
+        project,
+        expected_media_baseline=replace(
+            asset.expected_media_baseline, size_bytes=11
+        ),
+    )
+    assert (
+        validate_candidate_against(
+            plan, snapshot=_snapshot(replaced, revision=1)
+        )
+        is AiCandidateErrorCode.STALE
+    )
+
+
+def test_an_unconfirmed_stream_is_not_a_dependency_fact() -> None:
+    """Only confirmed Streams may refuse a candidate.
+
+    A rough cut can only place confirmed Streams, so an unconfirmed Stream
+    appearing, being replaced or being re-observed says nothing about what
+    Apply would write.
+    """
+
+    base = _replace_asset(
+        _project(),
+        streams=_camera_streams(
+            unconfirmed_audio=(Time.seconds(20), 48_000)
+        ),
+    )
+    plan = _parse(_response([_segment()]), base)
+    assert validate_candidate_against(plan, snapshot=_snapshot(base)) is None
+
+    # The unconfirmed Stream is re-observed with different facts and another
+    # unconfirmed Stream appears while the request is in flight.
+    changed = _replace_asset(
+        _project(),
+        streams=_camera_streams(
+            unconfirmed_audio=(Time.seconds(9), 44_100),
+            extra_unconfirmed_audio=2,
+        ),
+    )
+    advanced = _snapshot(changed, revision=5)
+    assert validate_candidate_against(plan, snapshot=advanced) is None
+    refreshed, code = refresh_candidate_plan(plan, snapshot=advanced)
+    assert code is None
+    assert refreshed.binding.project_revision == 5
+    assert refreshed.warnings == plan.warnings
+    assert refreshed.segments == plan.segments
+    assert refreshed.clips == plan.clips
+    assert candidate_edit_operations(refreshed) == candidate_edit_operations(
+        plan
+    )
+
+    # A confirmed Stream fact still refuses the same candidate.
+    for streams in (
+        _camera_streams(
+            duration=Time.seconds(19),
+            unconfirmed_audio=(Time.seconds(9), 44_100),
+        ),
+        _camera_streams(
+            display_transform=VideoDisplayTransform(rotation_degrees_cw=90),
+            unconfirmed_audio=(Time.seconds(9), 44_100),
+        ),
+    ):
+        confirmed_changed = _replace_asset(_project(), streams=streams)
+        assert (
+            validate_candidate_against(
+                plan, snapshot=_snapshot(confirmed_changed, revision=5)
+            )
+            is AiCandidateErrorCode.STALE
+        )
+
+
+def test_validation_reports_stale_after_a_relink_or_rename() -> None:
+    project = _project()
+    plan = _parse(_response([_segment()]), project)
+    relinked = _replace_asset(
+        project,
+        semantic_media_target=local_media_target("media/other-camera.mov"),
+    )
+    assert (
+        validate_candidate_against(
+            plan, snapshot=_snapshot(relinked, revision=1)
+        )
+        is AiCandidateErrorCode.STALE
+    )
+    # The Clip name of a rough cut comes from the Asset display name, so a
+    # rename changes what the reviewed candidate would write.
+    renamed = _replace_asset(
+        project,
+        user_metadata=AssetUserMetadata(display_name="Renamed camera"),
+    )
+    assert (
+        validate_candidate_against(
+            plan, snapshot=_snapshot(renamed, revision=1)
+        )
         is AiCandidateErrorCode.STALE
     )
 
@@ -688,19 +1039,47 @@ def test_owner_applies_a_candidate_at_most_once() -> None:
 
 
 def test_owner_blocks_rather_than_revives_a_stale_candidate() -> None:
+    provisional = _provisional_project()
+    plan = _parse(_response([_segment()]), provisional)
+    owner = AiCandidateOwner()
+    owner.present(plan)
+    # A completed verification is a baseline advance, not a change of facts.
+    owner.refresh(
+        snapshot=_snapshot(_verified_provisional_project(), revision=1)
+    )
+    assert owner.status.blocked is None
+    assert owner.status.plan.clips == plan.clips
+    assert owner.status.plan.warnings == ()
+    moved = _replace_asset(
+        _verified_provisional_project(),
+        user_metadata=AssetUserMetadata(display_name="Renamed camera"),
+    )
+    owner.refresh(snapshot=_snapshot(moved, revision=3))
+    status = owner.status
+    assert status.blocked is AiCandidateErrorCode.STALE
+    assert status.can_apply is False
+    # The reviewed value stays readable, it is just not applicable.
+    assert status.plan.candidate_id == plan.candidate_id
+    # Re-evaluation always uses the snapshot it is given: the same changed
+    # facts keep the candidate blocked instead of reviving it.
+    owner.refresh(snapshot=_snapshot(moved, revision=3))
+    assert owner.status.blocked is AiCandidateErrorCode.STALE
+
+
+def test_an_owner_refresh_advances_the_candidate_baseline() -> None:
     project = _project()
     plan = _parse(_response([_segment()]), project)
     owner = AiCandidateOwner()
     owner.present(plan)
-    owner.refresh(snapshot=_snapshot(project, revision=3))
-    status = owner.status
-    assert status.blocked is AiCandidateErrorCode.STALE
-    assert status.can_apply is False
-    assert status.plan is plan
-    # Re-evaluation always uses the snapshot it is given: the same stale
-    # baseline keeps the candidate blocked instead of reviving it.
-    owner.refresh(snapshot=_snapshot(project, revision=3))
-    assert owner.status.blocked is AiCandidateErrorCode.STALE
+    status = owner.refresh(snapshot=_snapshot(project, revision=2))
+    assert status.blocked is None
+    assert status.can_apply is True
+    assert status.plan is not plan
+    assert status.plan.candidate_id == plan.candidate_id
+    assert status.plan.binding.project_revision == 2
+    assert status.plan.segments == plan.segments
+    assert status.plan.clips == plan.clips
+    assert owner.begin_apply(plan.candidate_id) is None
 
 
 def test_owner_rejects_and_closes() -> None:

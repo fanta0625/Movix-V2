@@ -482,6 +482,50 @@ def test_generate_proxy_media_publishes_a_revision_bound_proxy(
     not PYAV_AVAILABLE,
     reason='PyAV is not installed; run python -m pip install -e ".[media]"',
 )
+def test_proxy_preserves_full_range_and_variable_timestamps(
+    tmp_path: Path,
+) -> None:
+    import av
+
+    source = tmp_path / "full-range.mp4"
+    time_base = Fraction(1, 1_000_000)
+    timestamps = (0, 4_167, 8_333, 33_333, 50_000, 66_667)
+    with av.open(str(source), mode="w") as container:
+        stream = container.add_stream("libx264", rate=60)
+        stream.width = 160
+        stream.height = 96
+        stream.pix_fmt = "yuv420p"
+        stream.time_base = time_base
+        stream.codec_context.time_base = time_base
+        stream.codec_context.color_range = 2
+        for timestamp in timestamps:
+            frame = av.VideoFrame(160, 96, "yuv420p")
+            frame.pts = timestamp
+            frame.time_base = time_base
+            frame.color_range = 2
+            for plane, value in zip(frame.planes, (218, 128, 128)):
+                plane.update(bytes([value]) * plane.buffer_size)
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode(None))
+
+    owner = ProxyMediaOwner(tmp_path / "proxies")
+    binding = ProxyBinding(source, "rev-a", ProxySpec())
+    plan = owner.plan(binding)
+    assert plan is not None
+    target = generate_proxy_media(plan)
+    with av.open(str(target)) as container:
+        frames = list(container.decode(video=0))
+    assert [frame.pts * frame.time_base for frame in frames] == [
+        timestamp * time_base for timestamp in timestamps
+    ]
+    assert all(frame.color_range == 2 for frame in frames)
+    assert all(abs(bytes(frame.planes[0])[0] - 218) <= 3 for frame in frames)
+
+
+@pytest.mark.skipif(
+    not PYAV_AVAILABLE,
+    reason='PyAV is not installed; run python -m pip install -e ".[media]"',
+)
 def test_cancelled_proxy_generation_keeps_the_original_and_state_failed(
     tmp_path: Path,
 ) -> None:

@@ -25,6 +25,7 @@ from movix.app._ai_candidate_plan import (
     candidate_edit_operations,
     candidate_kind,
     candidate_preview_project,
+    refresh_candidate_plan,
     resolve_candidate_snapshot,
     validate_candidate_against,
 )
@@ -46,9 +47,11 @@ from movix.app.project_session import (
 )
 from movix.core import (
     PROJECT_JSON_SCHEMA,
+    Asset,
     AudioStream,
     ContainerStreamBinding,
     FrameRate,
+    MediaValidationRecord,
     ProgramCanvas,
     ProgramSettings,
     Project,
@@ -56,6 +59,7 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    VideoDisplayTransform,
     VideoStream,
     create_project_semantic_snapshot,
 )
@@ -948,6 +952,230 @@ def test_plan_is_stale_after_any_project_or_identity_change() -> None:
             plan, snapshot=_snapshot(locked)
         )
         is AiCandidateErrorCode.TARGET_TRACK_LOCKED
+    )
+
+
+def test_a_revision_only_commit_keeps_the_candidate_usable() -> None:
+    project = _two_clips(_project())
+    context = _context(project)
+    plan = _parse(
+        _response(context, [_trim_end(context, "clip-2", "5")]),
+        project,
+        context,
+    )
+    assert (
+        validate_incremental_candidate_against(
+            plan, snapshot=_snapshot(project, revision=4)
+        )
+        is None
+    )
+    refreshed, code = refresh_candidate_plan(
+        plan, snapshot=_snapshot(project, revision=4)
+    )
+    assert code is None
+    assert refreshed.binding.project_revision == 4
+    assert refreshed.edits == plan.edits
+    assert refreshed.operations == plan.operations
+
+
+def _provisional_project() -> Project:
+    """The incremental Project while asset-1's cadence is only an index."""
+
+    project = _project()
+    asset = project.get_asset("asset-1")
+    clone = project._clone_for_edit()
+    clone._replace_asset(
+        asset_id=asset.id,
+        replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=asset.semantic_media_target,
+            streams=(
+                VideoStream(
+                    "stream-v",
+                    Time.seconds(20),
+                    binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+                ),
+                AudioStream("stream-a1", Time.seconds(20), 48_000),
+            ),
+            expected_media_baseline=video_baseline_for(
+                duration=Time.seconds(20)
+            ),
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            validation=MediaValidationRecord.pending(_EDIT_RATE),
+        ),
+    )
+    return clone
+
+
+def test_a_media_verification_does_not_stale_the_candidate() -> None:
+    provisional = _two_clips(_provisional_project())
+    verified = _two_clips(_project())
+    context = _context(provisional)
+    text = _response(context, [_trim_end(context, "clip-2", "5")])
+    plan = _parse(text, provisional, context)
+    assert (
+        validate_incremental_candidate_against(
+            plan, snapshot=_snapshot(verified, revision=1)
+        )
+        is None
+    )
+    # The finished answer still belongs to the verified baseline: the
+    # authorization identity covers the facts, not the evidence level.
+    reparsed = _parse(text, verified, context)
+    assert reparsed.edits == plan.edits
+    refreshed, code = refresh_candidate_plan(
+        plan, snapshot=_snapshot(verified, revision=1)
+    )
+    assert code is None
+    assert refreshed.binding.project_revision == 1
+    assert refreshed.edits == plan.edits
+
+
+def test_an_incremental_candidate_refuses_a_changed_authorized_asset() -> None:
+    from tests.app.test_ai_candidate_plan import _replace_asset
+
+    project = _two_clips(_project())
+    context = _context(project)
+    plan = _parse(
+        _response(context, [_trim_end(context, "clip-2", "5")]),
+        project,
+        context,
+    )
+    relinked = _replace_asset(
+        project,
+        semantic_media_target=local_media_target("media/other-camera.mov"),
+    )
+    assert (
+        validate_incremental_candidate_against(
+            plan, snapshot=_snapshot(relinked, revision=1)
+        )
+        is AiCandidateErrorCode.STALE
+    )
+
+
+def test_an_unconfirmed_stream_is_not_a_dependency_fact() -> None:
+    """Only confirmed Streams may refuse an incremental candidate."""
+
+    from tests.app.test_ai_candidate_plan import (
+        _camera_streams,
+        _replace_asset,
+    )
+
+    base = _two_clips(
+        _replace_asset(
+            _project(),
+            streams=_camera_streams(
+                unconfirmed_audio=(Time.seconds(20), 48_000)
+            ),
+        )
+    )
+    context = _context(base)
+    plan = _parse(
+        _response(context, [_trim_end(context, "clip-2", "5")]),
+        base,
+        context,
+    )
+    assert (
+        validate_incremental_candidate_against(
+            plan, snapshot=_snapshot(base)
+        )
+        is None
+    )
+
+    # The unconfirmed Stream is re-observed with different facts and another
+    # unconfirmed Stream appears while the request is in flight.
+    changed = _two_clips(
+        _replace_asset(
+            _project(),
+            streams=_camera_streams(
+                unconfirmed_audio=(Time.seconds(9), 44_100),
+                extra_unconfirmed_audio=2,
+            ),
+        )
+    )
+    assert (
+        validate_incremental_candidate_against(
+            plan, snapshot=_snapshot(changed, revision=3)
+        )
+        is None
+    )
+    refreshed, code = refresh_candidate_plan(
+        plan, snapshot=_snapshot(changed, revision=3)
+    )
+    assert code is None
+    assert refreshed.edits == plan.edits
+    assert refreshed.operations == plan.operations
+
+    # A confirmed Stream fact still refuses the same candidate.
+    confirmed_changed = _two_clips(
+        _replace_asset(
+            _project(),
+            streams=_camera_streams(
+                display_transform=VideoDisplayTransform(
+                    rotation_degrees_cw=90
+                ),
+                unconfirmed_audio=(Time.seconds(9), 44_100),
+            ),
+        )
+    )
+    assert (
+        validate_incremental_candidate_against(
+            plan, snapshot=_snapshot(confirmed_changed, revision=3)
+        )
+        is AiCandidateErrorCode.STALE
+    )
+
+
+def test_a_verified_baseline_still_applies_one_transaction() -> None:
+    """The evidence commit does not cost the answered candidate its write."""
+
+    provisional = _two_clips(_provisional_project())
+    verified = _two_clips(_project())
+    context = _context(provisional)
+    text = _response(context, [_trim_end(context, "clip-2", "5")])
+    plan = _parse(text, provisional, context)
+
+    session = _stage(verified)
+    before = session.observe()
+    live = resolve_candidate_snapshot(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=1,
+        project=before.project,
+        edit_version=before.editing.version,
+    )
+    assert validate_candidate_against(plan, snapshot=live) is None
+    plan, code = refresh_candidate_plan(plan, snapshot=live)
+    assert code is None
+    assert plan.binding.edit_version == live.identity.edit_version
+
+    request = build_candidate_edit_request(
+        plan, expected=live.identity.edit_version
+    )
+    result = session.editing.execute(request)
+    assert result.status.value == "committed"
+    after = session.observe()
+    assert after.editing.history.entry_count == (
+        before.editing.history.entry_count + 1
+    )
+    assert after.project.timeline.get_clip("clip-2").timeline_range == (
+        TimeRange(Time.seconds(3), Time.seconds(2))
+    )
+    session.editing.undo(expected=after.editing.version)
+    undone = session.observe()
+    assert undone.project.timeline.get_clip("clip-2").timeline_range == (
+        TimeRange(Time.seconds(3), Time.seconds(4))
+    )
+    session.editing.redo(expected=undone.editing.version)
+    redone = session.observe()
+    assert redone.editing.history.entry_count == (
+        before.editing.history.entry_count + 1
+    )
+    assert redone.project.timeline.get_clip("clip-2").timeline_range == (
+        TimeRange(Time.seconds(3), Time.seconds(2))
     )
 
 

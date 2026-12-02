@@ -92,6 +92,39 @@ def test_open_preroll_pause_and_resume_use_exact_duration_observation() -> None:
     assert ("resume", playing.device_epoch) in harness.device.effects
 
 
+@pytest.mark.parametrize("resume_before_delivery", [False, True])
+def test_pause_preserves_worker_pcm_already_in_device_queue(
+    resume_before_delivery: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _linked_harness()
+    monkeypatch.setattr(FakeAudioDevice, "accepts_worker_pcm", True)
+    coordinator = harness.coordinator
+    coordinator.play()
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    result = harness.audio_decoder.complete_next()
+    for block in result.blocks:
+        harness.device.write(block)
+
+    paused = coordinator.pause()
+    assert paused.playback_status is PlaybackStatus.PAUSED
+    assert paused.audio_request is not None
+    assert paused.audio_request.request_id == result.request_id
+    if resume_before_delivery:
+        coordinator.play()
+    assert len(harness.audio_decoder.requests) == 1
+
+    accepted = coordinator.accept_pcm_buffered(result)
+    assert accepted.error is None
+    assert accepted.submitted_until == result.timeline_range.end
+    if not resume_before_delivery:
+        assert accepted.playback_status is PlaybackStatus.PAUSED
+        assert len(harness.audio_decoder.requests) == 1
+        coordinator.play()
+    assert coordinator.state.playback_status is PlaybackStatus.PLAYING
+    assert coordinator.state.device_epoch == result.device_epoch
+
+
 def test_silent_only_run_uses_monotonic_clock_without_audio_device() -> None:
     scenario = make_composite_scenario(source_rate=None)
     scenario.editor.insert_media_clip(
@@ -164,7 +197,11 @@ def test_seek_into_tail_after_last_link_reselects_monotonic_for_remaining_run() 
     assert tail.video_request is not None
 
 
-def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence() -> None:
+@pytest.mark.parametrize("worker_pcm", [False, True])
+def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence(
+    worker_pcm: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     scenario = make_composite_av_clip_scenario(
         source_rate=None,
         video_bound=True,
@@ -175,6 +212,7 @@ def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence() -
         new_start=Time.seconds(1),
     )
     harness = _harness(scenario.project, scenario.timeline.id)
+    monkeypatch.setattr(FakeAudioDevice, "accepts_worker_pcm", worker_pcm)
 
     state = harness.coordinator.play()
 

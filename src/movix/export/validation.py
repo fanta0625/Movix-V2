@@ -249,7 +249,7 @@ def _default_sdr_assumption_applies(
     Qualification is the one `STANDARD_H264_SDR_V2` already declares: 8-bit
     4:2:0 at or above 720p in either orientation, with a bounded pixel aspect
     ratio. A field the file actually reports must already be the SDR target; an
-    explicit HDR/wide-gamut/full-range/10-bit signal is `CONFLICTING` and is
+    explicit HDR/wide-gamut/10-bit signal is outside the source envelope and is
     never assumed to be SDR.
     """
 

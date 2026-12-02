@@ -1889,3 +1889,68 @@ def test_composed_stage_badge_keeps_the_picture_nature_in_zh(
         panel.close()
     finally:
         owner.close()
+
+
+def test_direct_edit_summary_and_admission_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    """Every Direct-edit summary phrase comes from the one Qt translator."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        panel = "_WorkspaceAssistantPanel"
+        assert QCoreApplication.translate(panel, "Clip {clips}") == (
+            "片段 {clips}"
+        )
+        assert QCoreApplication.translate(
+            panel, 'from Track "{source}" to Track "{target}"'
+        ) == "从轨道“{source}”到轨道“{target}”"
+        assert QCoreApplication.translate(
+            panel, 'on Track "{track}"'
+        ) == "位于轨道“{track}”"
+        assert QCoreApplication.translate(
+            panel, "Tracks this message may change: {tracks}"
+        ) == "这条消息可修改的轨道：{tracks}"
+        assert QCoreApplication.translate(panel, "start at {time} s") == (
+            "起点 {time} 秒"
+        )
+        assert QCoreApplication.translate(
+            panel,
+            "cross dissolve of {frames} frames between {left} and {right}",
+        ) == "{frames} 帧交叉溶解，位于 {left} 与 {right} 之间"
+        assert QCoreApplication.translate(panel, 'rename to "{name}"') == (
+            "重命名为“{name}”"
+        )
+        assert QCoreApplication.translate(
+            panel, 'apply the library LUT "{name}" at intensity {value}'
+        ) == "以强度 {value} 应用库 LUT“{name}”"
+
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "Verifying transition media and exact handle frames…",
+        ) == "正在验证转场媒体与精确余量取帧…"
+        error = (
+            "This edit adds a transition that current media cannot prove. "
+            "Nothing was written. Check that both Clips still see their "
+            "media, or shorten the transition and send the message again."
+        )
+        assert QCoreApplication.translate("_AssistantAiSession", error) == (
+            "这次编辑新增的转场无法用当前媒体证明。没有写入任何内容。"
+            "请检查两个片段是否仍能读取其媒体，或缩短转场后重新发送。"
+        )
+    finally:
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "Clip {clips}"
+        ) == "Clip {clips}"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "Verifying transition media and exact handle frames…",
+        ) == "Verifying transition media and exact handle frames…"
+    finally:
+        fallback.close()

@@ -73,6 +73,12 @@ from movix.app._ai_visual_analysis import (
     AiSceneProbeSampler,
 )
 from movix.app._ai_scene_probe import AiSceneProbePlan
+from movix.app._ai_voiceover import (
+    AiSpeechEvidence,
+    AiSpeechEvidenceJob,
+    AiTranscriptSelection,
+    AiVoiceoverAsset,
+)
 from movix.app._ai_provider import (
     AiAuthMode,
     AI_PROVIDER_PRESETS,
@@ -101,6 +107,10 @@ class _AssistantAiSession(QObject):
     # One terminal result of the local scene pre-probe: ``AiSceneProbeSamples``
     # or the typed refusal. Nothing here ever reaches the provider.
     scene_probes_posted = Signal(object)
+    # One terminal result of the local voice-over evidence step:
+    # ``AiSpeechEvidence`` or ``AiSpeechEvidenceFailure``. The transcript file
+    # and the decoded audio never leave the device.
+    speech_posted = Signal(object)
 
     def __init__(
         self,
@@ -126,6 +136,10 @@ class _AssistantAiSession(QObject):
         self.analyses = AiVisualAnalysisOwner()
         self._sampler: AiVisualFrameSampler | None = None
         self._scene_sampler: AiSceneProbeSampler | None = None
+        # One local voice-over evidence job per tab: it reads the transcript the
+        # user chose and measures the take's pauses. It is not a request runner
+        # and holds no Project reference.
+        self._speech_job = AiSpeechEvidenceJob(emit=self._post_speech)
         self._probe = AiConnectionTestOwner(
             tester=gateway.test_connection,
             emit=self._post_probe_result,
@@ -296,6 +310,40 @@ class _AssistantAiSession(QObject):
             self._scene_sampler is not None and self._scene_sampler.running
         )
 
+    @property
+    def speech_running(self) -> bool:
+        return not self._closed and self._speech_job.running
+
+    def start_speech(
+        self,
+        asset: AiVoiceoverAsset,
+        selection: AiTranscriptSelection,
+        edit_rate: object,
+    ) -> bool:
+        """Start the local evidence step of one confirmed voice-over task."""
+
+        if self._closed:
+            return False
+        return self._speech_job.start(
+            asset=asset,
+            selection=selection,
+            edit_rate=edit_rate,
+        )
+
+    def cancel_speech(self) -> None:
+        self._speech_job.cancel()
+
+    def _post_speech(self, result: object) -> None:
+        """Marshal one local evidence result; a retired tab publishes nothing."""
+
+        if self._closed:
+            return
+        try:
+            self.speech_posted.emit(result)
+        except RuntimeError:
+            self._closed = True
+            self._speech_job.close()
+
     def present_analysis(self, analysis: AiVisualAnalysis) -> AiVisualStatus:
         return self.analyses.present(analysis)
 
@@ -346,6 +394,7 @@ class _AssistantAiSession(QObject):
             self._sampler.close()
         if self._scene_sampler is not None:
             self._scene_sampler.close()
+        self._speech_job.close()
 
     def _on_destroyed(self) -> None:
         # A destroyed tab also ends its conversation: the worker must not raise
@@ -1061,6 +1110,17 @@ def candidate_error_text(error: AiCandidateError) -> str:
             "The authorized assets do not include a usable video stream for "
             "this rough cut."
         )
+    if code is AiCandidateErrorCode.CUT_NOT_ON_PAUSE:
+        return _translate(
+            "The plan cuts in the middle of a spoken line. A voice-over cut "
+            "may only start and end inside a measured pause; generate a new "
+            "plan and keep whole sentences."
+        )
+    if code is AiCandidateErrorCode.VOICEOVER_EVIDENCE_INVALID:
+        return _translate(
+            "The plan does not describe the take whose transcript and pauses "
+            "were measured. Generate a new plan from the authorized take."
+        )
     if code in (
         AiCandidateErrorCode.RANGE_NOT_ALIGNED,
         AiCandidateErrorCode.ILLEGAL_RANGE,
@@ -1145,6 +1205,12 @@ def candidate_error_text(error: AiCandidateError) -> str:
         return _translate(
             "The plan is not a legal set of timeline operations (conflicting, "
             "unsupported, out of order or overlapping). Nothing was applied."
+        )
+    if code is AiCandidateErrorCode.TRANSITION_UNVERIFIED:
+        return _translate(
+            "This edit adds a transition that current media cannot prove. "
+            "Nothing was written. Check that both Clips still see their "
+            "media, or shorten the transition and send the message again."
         )
     if code is AiCandidateErrorCode.AUTHORIZATION_MISMATCH:
         return _translate(

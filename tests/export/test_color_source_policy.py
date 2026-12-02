@@ -162,9 +162,11 @@ def test_conflicting_and_unsupported_sources_never_become_supported() -> None:
     with pytest.raises(Exception):
         validate_source_color(conflicting, _spec(STANDARD_H264_SDR_V2))
 
-    full_range = _observation(range=SourceColorFieldState.CONFLICTING, raw_range=2)
+    unknown_range = _observation(
+        range=SourceColorFieldState.CONFLICTING, raw_range=3
+    )
     with pytest.raises(Exception):
-        validate_source_color(full_range, _spec(STANDARD_H264_SDR_V2))
+        validate_source_color(unknown_range, _spec(STANDARD_H264_SDR_V2))
 
     wide_gamut = _observation(primaries=SourceColorFieldState.CONFLICTING)
     with pytest.raises(Exception):

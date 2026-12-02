@@ -100,15 +100,17 @@ def _flavor() -> MediaPathFlavor:
     )
 
 
-def _project_file(directory: Path) -> Path:
+def _project_file(
+    directory: Path,
+    *,
+    cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN,
+) -> Path:
     """One real imported Asset on an empty Sequence (the candidate target)."""
 
     media = directory / _MEDIA_NAME
     shutil.copy2(_MEDIA_ROOT, media)
     stat = media.stat()
-    probe = probe_local_media(
-        media, cadence_probe_mode=CadenceProbeMode.FULL_SCAN
-    )
+    probe = probe_local_media(media, cadence_probe_mode=cadence_probe_mode)
     project = Project.create(
         name="Rough cut media",
         sequence_name="Program",
@@ -198,13 +200,14 @@ def _open_workspace(
     monkeypatch: pytest.MonkeyPatch,
     *,
     gateway,
+    cadence_probe_mode: CadenceProbeMode = CadenceProbeMode.FULL_SCAN,
 ):
     from PySide6.QtWidgets import QApplication
 
     application = QApplication.instance()
     if application is None:
         raise AssertionError("tests/ui/conftest.py must own QApplication")
-    source = _project_file(tmp_path)
+    source = _project_file(tmp_path, cadence_probe_mode=cadence_probe_mode)
     window = WorkspaceWindow(_assistant_ai_gateway=gateway)
     window.resize(1_920, 1_080)
     window.show()

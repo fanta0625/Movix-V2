@@ -2003,6 +2003,34 @@ class WorkspaceDriver(QtSemanticDriver):
     def assistant_edit_task_text(self) -> str:
         return "\n".join(self.assistant_edit_task_texts())
 
+    def type_assistant_task_transcript(self, path: str) -> None:
+        """Paste one transcript path into the review's real transcript field."""
+
+        from PySide6.QtWidgets import QLineEdit
+
+        field = self._assistant_ai_widget(
+            "movix-assistant-task-transcript", QLineEdit
+        )
+        self._replace_editor_text(
+            field, path, description="assistant task transcript"
+        )
+
+    def assistant_task_transcript_text(self) -> str:
+        from PySide6.QtWidgets import QLineEdit
+
+        field = self._assistant_ai_widget(
+            "movix-assistant-task-transcript", QLineEdit
+        )
+        return field.text()
+
+    def assistant_task_transcript_note(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self._assistant_ai_widget(
+            "movix-assistant-task-transcript-note", QLabel
+        )
+        return label.text()
+
     def assistant_edit_task_button(self, action: str) -> Any:
         from PySide6.QtWidgets import QPushButton
 
@@ -2105,6 +2133,28 @@ class WorkspaceDriver(QtSemanticDriver):
         self._click_widget(
             box,
             description="edit task frame analysis",
+            position=QPoint(8, box.height() // 2),
+        )
+
+    def assistant_edit_longform_checked(self) -> bool:
+        from PySide6.QtWidgets import QCheckBox
+
+        return self._assistant_ai_widget(
+            "movix-assistant-task-longform", QCheckBox
+        ).isChecked()
+
+    def click_assistant_edit_longform(self) -> None:
+        """Toggle the bounded long-form scan authorization in the review."""
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QCheckBox
+
+        box = self._assistant_ai_widget(
+            "movix-assistant-task-longform", QCheckBox
+        )
+        self._click_widget(
+            box,
+            description="edit task long-form scan",
             position=QPoint(8, box.height() // 2),
         )
 

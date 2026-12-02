@@ -516,7 +516,8 @@ def test_raw_ffmpeg_color_values_preserve_unspecified_target_and_conflict_states
     assert observation.transfer is SourceColorFieldState.TARGET
     assert observation.dynamic_range is SourceColorFieldState.TARGET
     assert observation.matrix is SourceColorFieldState.CONFLICTING
-    assert observation.range is SourceColorFieldState.CONFLICTING
+    assert observation.range is SourceColorFieldState.TARGET
+    assert observation.raw_range == 2
     assert observation.raw_primaries == 2
     assert observation.raw_matrix == 9
     assert observation.raw_range == 2

@@ -108,6 +108,7 @@ from movix.editing import (
     SplitClipEdit,
     UpdateClipKeyframeEdit,
     UpdateTimelineTransitionEdit,
+    build_edit_candidate,
 )
 from movix.editing._edits import (
     DeleteClipEdit,
@@ -128,6 +129,7 @@ from ._ai_candidate_plan import (
     AiCandidateSnapshot,
     validate_candidate_against,
 )
+from ._ai_chat_edit import AiChatEditPlan
 from ._ai_incremental_candidate import AiIncrementalPlan
 from ._transition_admission import (
     TransitionAdmissionIdentity,
@@ -1396,10 +1398,11 @@ class ApplyAiCandidateCommandPayload:
 
 @dataclass(frozen=True, slots=True)
 class ApplyAiIncrementalCandidatePayload:
-    """Commit one reviewed, still-fresh AI incremental Timeline candidate.
+    """Commit one reviewed, still-fresh AI Timeline candidate.
 
-    The payload carries the **frozen plan**, its one expanded batch and the
-    candidate identity together, and the Router requires all three to describe
+    The payload carries the **frozen plan** of either closed edit format (the
+    incremental Timeline candidate or a Chat edit message), its one expanded
+    batch and the candidate identity together, and the Router requires all three to describe
     the same candidate before it executes anything: the plan is re-expanded
     against the current Project, its replay must equal the request's operations,
     and ``request.expected`` must be the plan's own baseline. A stale plan or a
@@ -1410,16 +1413,30 @@ class ApplyAiIncrementalCandidatePayload:
     """
 
     request: ProjectEditRequest
-    plan: AiIncrementalPlan
+    plan: AiIncrementalPlan | AiChatEditPlan
     candidate_id: str
+    transitions: tuple[TransitionAdmissionIdentity, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, ProjectEditRequest):
             raise TypeError("request must be a ProjectEditRequest")
-        if not isinstance(self.plan, AiIncrementalPlan):
-            raise TypeError("plan must be an AiIncrementalPlan")
+        if not isinstance(self.plan, (AiIncrementalPlan, AiChatEditPlan)):
+            raise TypeError(
+                "plan must be an AiIncrementalPlan or an AiChatEditPlan"
+            )
         if not isinstance(self.candidate_id, str) or not self.candidate_id:
             raise TypeError("candidate_id must be a non-empty string")
+        transitions = tuple(self.transitions)
+        if any(
+            not isinstance(item, TransitionAdmissionIdentity)
+            for item in transitions
+        ):
+            raise TypeError(
+                "transitions must contain TransitionAdmissionIdentity values"
+            )
+        if len({item.transition.id for item in transitions}) != len(transitions):
+            raise ValueError("transitions must be unique by identity")
+        object.__setattr__(self, "transitions", transitions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -9958,7 +9975,74 @@ def _incremental_candidate_refusal(
         return "ai_candidate_stale"
     except Exception:  # noqa: BLE001 - a refusal is never a crash
         return "ai_candidate_stale"
-    return None if code is None else code.value
+    if code is not None:
+        return code.value
+    return _chat_transition_admission_refusal(
+        payload,
+        plan=plan,
+        project=project,
+        version=workspace_snapshot.session.editing.version,
+        target=target,
+    )
+
+
+def _chat_transition_admission_refusal(
+    payload: ApplyAiIncrementalCandidatePayload,
+    *,
+    plan: AiIncrementalPlan | AiChatEditPlan,
+    project: Project,
+    version: ProjectEditVersion,
+    target: WorkspaceCommandTarget,
+) -> str | None:
+    """Require the fresh-media + handle proof of every added transition.
+
+    A Chat edit that adds a Timeline transition is only complete once the
+    production admission owners have proved the exact candidate cut against
+    current media and decoded its extreme handle frames. The identities are
+    therefore re-bound here to the very candidate this Apply will publish:
+    a plan that adds a transition without that evidence, one identity that no
+    longer describes this candidate, or any media/revision drift refuses the
+    whole batch with zero transaction. A plan that adds no transition must not
+    carry unused identities.
+    """
+
+    added = tuple(
+        edit.transition
+        for edit in plan.edits
+        if isinstance(edit, AddTimelineTransitionEdit)
+    )
+    identities = payload.transitions
+    if not added:
+        return (
+            None
+            if not identities
+            else "ai_candidate_payload_mismatch"
+        )
+    if not identities:
+        return "transition_admission_required"
+    if tuple(item.transition.id for item in identities) != tuple(
+        item.id for item in added
+    ):
+        return "transition_admission_required"
+    try:
+        candidate = build_edit_candidate(project, plan.edits)
+    except CoreError as error:
+        return error.code.value
+    for identity in identities:
+        if (
+            identity.project_id != project.id
+            or identity.project_revision != version.project_revision
+            or identity.scope.project_id != project.id
+            or identity.scope.session_id != version.session_id
+            or identity.scope.project_revision != version.project_revision
+            or identity.scope.tab_id != target.tab_id
+            or identity.scope.runtime_id != target.runtime_id
+            or identity.scope.runtime_generation != target.runtime_generation
+        ):
+            return "transition_admission_stale"
+        if not transition_admission_is_current(candidate, identity):
+            return "transition_admission_stale"
+    return None
 
 
 def _sequence_cover_edit_request(

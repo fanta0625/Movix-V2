@@ -262,6 +262,134 @@ def test_a_confirmed_task_writes_one_entry_with_one_undo_and_redo(
     assert redone_state.editing.history.entry_count == 1
 
 
+def test_a_media_verification_commit_still_writes_the_confirmed_cut(
+    tmp_path: Path,
+) -> None:
+    """The background evidence commit costs the confirmed cut no transaction.
+
+    The Assets start provisional (quick index, unobserved cadence), the rough
+    cut is generated and confirmed against them, and the tab then publishes its
+    full verification through the same single ``ProjectSession`` transaction
+    the background runtime uses. The answered candidate is still applicable,
+    and the confirmed write is still exactly one more history entry with one
+    Undo and one Redo.
+    """
+
+    from movix.app._ai_candidate_plan import refresh_candidate_plan
+    from movix.app.media_validation import MediaValidationUpdate
+    from movix.core import (
+        Asset,
+        AudioStream,
+        ContainerStreamBinding,
+        FrameRate,
+        MediaValidationRecord,
+        StreamKind,
+        VideoStream,
+    )
+    from tests.core.support import video_baseline_for
+
+    provisional = _empty_project()
+    asset = provisional.get_asset("asset-a")
+    clone = provisional._clone_for_edit()
+    clone._replace_asset(
+        asset_id=asset.id,
+        replacement=Asset(
+            id=asset.id,
+            name=asset.name,
+            semantic_media_target=asset.semantic_media_target,
+            streams=(
+                VideoStream(
+                    "stream-a",
+                    Time.seconds(20),
+                    presentation_offset=Time.seconds(1),
+                    binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+                ),
+                AudioStream("stream-a1", Time.seconds(20), 48_000),
+            ),
+            expected_media_baseline=video_baseline_for(
+                duration=Time.seconds(20),
+                presentation_offset=Time.seconds(1),
+            ),
+            confirmed_stream_ids=asset.confirmed_stream_ids,
+            metadata=asset.metadata,
+            validation=MediaValidationRecord.pending(FrameRate(25)),
+        ),
+    )
+
+    workspace, router, session = _open_via_router(tmp_path, clone)
+    owner, task, _snapshot, plan = _frozen_rough_cut_task(router, session)
+    before = session.observe()
+    assert before.editing.history.entry_count == 0
+
+    # The tab's background verification publishes its evidence in the middle
+    # of the confirmed task (same owner, same transaction, same version gate).
+    verified = MediaValidationUpdate(
+        "asset-a",
+        MediaValidationRecord(),
+        (
+            VideoStream(
+                "stream-a",
+                Time.seconds(20),
+                frame_rate=FrameRate(25),
+                presentation_offset=Time.seconds(1),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream("stream-a1", Time.seconds(20), 48_000),
+        ),
+        video_baseline_for(
+            duration=Time.seconds(20),
+            presentation_offset=Time.seconds(1),
+            frame_rate=FrameRate(25),
+        ),
+        "media-validation-regression",
+    )
+    committed = session.editing.execute(
+        verified.request(session.observe().editing.version)
+    )
+    assert committed.status is ProjectEditStatus.COMMITTED
+    live = _live_snapshot(router, session)
+    assert live.identity.project_revision == (
+        _snapshot.identity.project_revision + 1
+    )
+
+    plan, code = refresh_candidate_plan(plan, snapshot=live)
+    assert code is None
+    assert plan.binding.edit_version == live.identity.edit_version
+    assert plan.warnings == ()
+    request = build_candidate_edit_request(
+        plan, expected=live.identity.edit_version
+    )
+
+    result = _dispatch(
+        router,
+        CommandId.EDIT_APPLY_AI_CANDIDATE,
+        ApplyAiCandidateCommandPayload(request, plan.candidate_id),
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+    assert owner.applied(task.task_id) is True
+    assert owner.phase is AiEditTaskPhase.APPLIED
+
+    after = session.observe()
+    # The verification and the confirmed cut are each one entry: the Apply did
+    # not add a second write for the evidence or for itself.
+    assert after.editing.history.entry_count == 2
+    assert after.editing.history.next_undo.name == "AI rough cut"
+    assert after.state.is_dirty is True
+    assert len(after.project.timeline.clips) == 2
+
+    _dispatch(router, CommandId.EDIT_UNDO)
+    undone = session.observe()
+    assert undone.project.timeline.clips == ()
+    assert (
+        undone.project.get_asset("asset-a").validation.state.value
+        == "full_scan_ready"
+    )
+    _dispatch(router, CommandId.EDIT_REDO)
+    redone = session.observe()
+    assert len(redone.project.timeline.clips) == 2
+    assert redone.editing.history.entry_count == 2
+
+
 def test_a_rejected_apply_leaves_every_fact_untouched(tmp_path: Path) -> None:
     workspace, router, session = _open_via_router(
         tmp_path, _empty_project()

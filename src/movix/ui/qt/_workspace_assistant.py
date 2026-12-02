@@ -128,9 +128,23 @@ from movix.app._ai_candidate_plan import (
     AiCandidateStatus,
     AiCandidateTarget,
     build_candidate_request_context,
+    binding_matches_target,
     parse_candidate_response,
     resolve_candidate_target,
     review_candidate,
+    same_candidate_authorization,
+    validate_candidate_binding_against,
+)
+from movix.app._ai_chat_edit import (
+    AiChatEditContext,
+    AiChatEditLocalContext,
+    AiChatEditOperationKind,
+    AiChatEditOperationSummary,
+    AiChatEditPlan,
+    build_chat_edit_context,
+    parse_chat_edit_response,
+    resolve_chat_edit_target,
+    review_chat_edit_candidate,
 )
 from movix.app._ai_edit_task import (
     AiAssistantMode,
@@ -144,9 +158,12 @@ from movix.app._ai_edit_task import (
     AiEditTaskPhase,
     AiEditTaskRequirements,
     AiEditTaskStep,
+    compose_edit_request_text,
     plan_matches_authorization,
     service_target_from_config,
 )
+from pathlib import Path
+
 from movix.core import CoreError, Time
 from movix.app._ai_incremental_candidate import (
     AiIncrementalContext,
@@ -156,6 +173,26 @@ from movix.app._ai_incremental_candidate import (
     parse_incremental_response,
     resolve_incremental_target,
     review_incremental_candidate,
+)
+from movix.app._ai_voiceover import (
+    AiSpeechEvidence,
+    AiSpeechEvidenceFailure,
+    AiTranscriptSelection,
+    AiVoiceoverAsset,
+    AiVoiceoverError,
+    AiVoiceoverErrorCode,
+    resolve_voiceover_asset,
+)
+from movix.app._ai_longform import (
+    AiLongformBatch,
+    AiLongformBatchKind,
+    AiLongformError,
+    AiLongformPlan,
+    AiLongformRun,
+    build_longform_context,
+    build_longform_plan,
+    parse_longform_response,
+    validate_candidate_against_inspection,
 )
 from movix.app._ai_visual_analysis import (
     AiVisualAnalysis,
@@ -224,6 +261,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self.ai_session.probe_finished.connect(self._on_probe_finished)
         self.ai_session.samples_posted.connect(self._on_samples_posted)
         self.ai_session.scene_probes_posted.connect(self._on_scene_posted)
+        self.ai_session.speech_posted.connect(self._on_speech_posted)
         self._ai_shutdown = False
         self._provider_status: AiProviderStatus | None = None
         self._message_rows: list[_AssistantMessageRow] = []
@@ -241,6 +279,18 @@ class _WorkspaceAssistantPanel(QWidget):
         self._candidate_source: (
             Callable[[], AiCandidateSnapshot] | None
         ) = None
+        # The composition root binds this tab's accepted interaction state so a
+        # Chat edit message can name "the selected Clip" or "the playhead". The
+        # panel never reads the Timeline itself.
+        self._edit_context_source: (
+            Callable[[], AiChatEditLocalContext | None] | None
+        ) = None
+        self._undo_available_source: Callable[[], bool] | None = None
+        # The frozen request context of the running (or last failed) Chat edit
+        # message, and the one Apply it may still produce.
+        self._chat_edit_context: AiChatEditContext | None = None
+        self._chat_apply_pending: str | None = None
+        self._automatic_apply_chat_id: str | None = None
         # The frozen request context of the running (or last failed) rough-cut
         # generation. Retry resends exactly this; Regenerate builds a new one.
         # The incremental entry keeps its own frozen context so Retry can never
@@ -280,7 +330,21 @@ class _WorkspaceAssistantPanel(QWidget):
         # with their existing owners, and the panel is the only thing that
         # drives the sequence.
         self._task_plan: AiVisualSamplingPlan | None = None
+        self._task_longform_plan: AiLongformPlan | None = None
+        # The user's chosen timed transcript and the one take it describes. The
+        # file path is local session state; the resolved take is re-derived from
+        # the current Project every time the review is (re)built.
+        self._task_transcript: AiTranscriptSelection | None = None
+        self._task_voiceover: AiVoiceoverAsset | None = None
+        self._task_speech_note = ""
         self._task_plan_error = ""
+        # One confirmed long-form run: successful batches are kept here and
+        # Retry repeats only the failing batch with the frozen plan and budget.
+        self._longform_run: AiLongformRun | None = None
+        self._longform_batch: AiLongformBatch | None = None
+        self._active_longform_batch: AiLongformBatch | None = None
+        self._longform_context: AiVisualContext | None = None
+        self._longform_request_id: str | None = None
         self._task_reuses_analysis = False
         self._task_owns_analysis = False
         self._task_generation = False
@@ -384,7 +448,10 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         self.mode_select.addItem(self.tr("Chat"), AiAssistantMode.CHAT.value)
         self.mode_select.addItem(self.tr("Edit"), AiAssistantMode.EDIT.value)
-        self.mode_select.setFixedWidth(84)
+        self.mode_select.addItem(
+            self.tr("Direct edit"), AiAssistantMode.COMMAND.value
+        )
+        self.mode_select.setFixedWidth(96)
         self.mode_select.currentIndexChanged.connect(self._on_mode_changed)
         header_layout.addWidget(self.title, 1)
         header_layout.addWidget(self.mode_select)
@@ -877,6 +944,8 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._ai_shutdown = True
         self._task_apply_pending = None
+        self._chat_apply_pending = None
+        self._automatic_apply_chat_id = None
         self._analysis_scene_probing = False
         self._analysis_sampling = False
         self._analysis_sampling_is_local = False
@@ -1236,10 +1305,14 @@ class _WorkspaceAssistantPanel(QWidget):
             if task is None:
                 self._analysis_sampling = False
                 self._analysis_sampling_is_local = False
+                self._longform_batch = None
                 return
             if not self._ensure_task_service(task):
                 # The frames were only decoded locally; nothing leaves the
                 # machine for the destination the user did not confirm.
+                return
+            if self._longform_batch is not None:
+                self._on_longform_samples(task, result)
                 return
         is_local = self._analysis_sampling_is_local
         self._analysis_sampling = False
@@ -1414,6 +1487,172 @@ class _WorkspaceAssistantPanel(QWidget):
             self.ai_session.cancel_scene_probe()
         self._analysis_scene_probing = False
 
+    # -- voice-over (talking-head) fine cut --------------------------------
+
+    def _voiceover_available(self, task: AiEditTask) -> bool:
+        """Whether this review may offer a timed transcript at all.
+
+        A fine cut reads exactly one spoken take, so the control appears only
+        when the authorized scope resolves one A/V Asset that really has a
+        confirmed audio Stream. Everything else keeps the metadata-only review
+        it already had.
+        """
+
+        if task.kind is not AiCandidateKind.ROUGH_CUT:
+            return False
+        if task.longform_plan is not None:
+            return False
+        source = self._candidate_source
+        if source is None:
+            return False
+        try:
+            snapshot = source()
+        except Exception:  # noqa: BLE001 - an unreadable Project is not fatal
+            return False
+        return self._resolve_task_voiceover(snapshot) is not None
+
+    def _resolve_task_voiceover(
+        self,
+        snapshot: AiCandidateSnapshot,
+    ) -> AiVoiceoverAsset | None:
+        """The one take a fine cut may read, or ``None`` when it is ambiguous."""
+
+        selection = self._candidate_selection()
+        project = snapshot.project
+        if self._candidate_scope() is AiAssetContextScope.PROJECT:
+            authorized = tuple(asset.id for asset in project.assets)
+        else:
+            authorized = tuple(
+                asset_id
+                for asset_id in selection
+                if any(
+                    asset.id == asset_id for asset in project.assets
+                )
+            )
+        if len(authorized) != 1:
+            return None
+        try:
+            return resolve_voiceover_asset(project, authorized[0])
+        except (AiVoiceoverError, ValueError, TypeError):
+            return None
+
+    def _transcript_note(self, task: AiEditTask) -> str:
+        """What the review says about the transcript, before anything runs."""
+
+        selection = task.requirements.transcript
+        if self._task_speech_note:
+            return self._task_speech_note
+        if selection is None:
+            return self.tr(
+                "No transcript: this request is generated from metadata "
+                "only. Reading a timed transcript here makes it a fine cut "
+                "that keeps the conclusion and cuts only in measured pauses. "
+                "The file itself is never uploaded."
+            )
+        return self.tr(
+            "Timed transcript {name}: read locally after you confirm. Movix "
+            "measures the take's pauses locally, sends only the transcript "
+            "text and the pause list to the text model, and uploads no audio "
+            "and no media file. Every cut point must land inside a measured "
+            "pause."
+        ).format(name=selection.name)
+
+    def _on_transcript_text_edited(self) -> None:
+        """Keep the panel's selection in step with what the user typed."""
+
+        text = self.edit_view.transcript_text()
+        self._task_speech_note = ""
+        if not text:
+            self._task_transcript = None
+            self._task_voiceover = None
+            self._render_edit_task()
+            return
+        self._task_transcript = AiTranscriptSelection(
+            path=text,
+            name=Path(text).name or text,
+        )
+        self._render_edit_task()
+
+    def _choose_transcript(self) -> None:
+        """Ask for the one local transcript file, never guessing a path."""
+
+        start = ""
+        if self._task_transcript is not None:
+            start = str(Path(self._task_transcript.path).parent)
+        path, _selected = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Choose a timed transcript"),
+            start,
+            self.tr("SubRip subtitles (*.srt);;All files (*)"),
+        )
+        if not path:
+            return
+        self.edit_view.transcript_edit.setText(path)
+        self._on_transcript_text_edited()
+
+    def _begin_task_speech(self, task: AiEditTask) -> None:
+        """Start the local evidence step of the confirmed task."""
+
+        owner = self.ai_session.edit_task
+        voiceover = task.voiceover
+        selection = task.requirements.transcript
+        if voiceover is None or selection is None:  # pragma: no cover - guarded
+            owner.speech_failed(
+                task.task_id,
+                AiVoiceoverErrorCode.NO_AUDIO_STREAM.value,
+                retryable=False,
+            )
+            return
+        if not self._ensure_task_service(task):
+            return
+        self._task_speech_note = ""
+        if not self.ai_session.start_speech(
+            voiceover,
+            selection,
+            task.target.project.sequence.program_settings.edit_rate,
+        ):
+            owner.speech_failed(
+                task.task_id,
+                AiVoiceoverErrorCode.MEDIA_UNREADABLE.value,
+                retryable=True,
+            )
+            return
+
+    def _on_speech_posted(self, result: object) -> None:
+        """Continue the confirmed task from its local evidence, or fail it."""
+
+        if self._ai_shutdown:
+            return
+        owner = self.ai_session.edit_task
+        task = owner.task
+        if task is None or owner.phase is not AiEditTaskPhase.TRANSCRIBING:
+            return
+        if isinstance(result, AiSpeechEvidence):
+            step = owner.speech_succeeded(task.task_id, result)
+            self._task_speech_note = ""
+            if step is AiEditTaskStep.GENERATE:
+                # The owner replaced the frozen task with the evidence it just
+                # accepted; generation must read that value, never the one that
+                # was captured before the step.
+                current = owner.task
+                if current is not None:
+                    self._send_task_generation(current)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        failure = result if isinstance(result, AiSpeechEvidenceFailure) else None
+        code = (
+            AiVoiceoverErrorCode.MEDIA_UNREADABLE.value
+            if failure is None
+            else failure.code
+        )
+        self._task_speech_note = self.tr(
+            "The transcript step did not complete: {code}"
+        ).format(code=code)
+        if owner.speech_failed(task.task_id, code, retryable=True):
+            self._render_edit_task()
+            self._sync_conversation()
+
     def _render_analysis(self) -> None:
         if self._ai_shutdown:
             return
@@ -1486,6 +1725,7 @@ class _WorkspaceAssistantPanel(QWidget):
         view.regenerate_requested.connect(self._regenerate_edit_task)
         view.suggest_requested.connect(self._suggest_incremental_edit)
         view.requirements_changed.connect(self._on_task_requirements_changed)
+        view.transcript_choose_requested.connect(self._choose_transcript)
         self.edit_view = view
         return view
 
@@ -1518,14 +1758,24 @@ class _WorkspaceAssistantPanel(QWidget):
     def _sync_mode_copy(self) -> None:
         """Project the mode into the input copy, never into hidden behaviour."""
 
-        edit = self._mode() is AiAssistantMode.EDIT
+        mode = self._mode()
+        edit = mode is AiAssistantMode.EDIT
+        command = mode is AiAssistantMode.COMMAND
         self.task_bar.setVisible(not edit)
         self.send_button.setText(
-            self.tr("Start edit") if edit else self.tr("Send")
+            self.tr("Start edit")
+            if edit
+            else self.tr("Run edit")
+            if command
+            else self.tr("Send")
         )
         action = (
             self.tr("Review and start one edit task")
             if edit
+            else self.tr(
+                "Send one edit instruction and write the validated result"
+            )
+            if command
             else self.tr("Send the message")
         )
         self.send_button.setAccessibleName(action)
@@ -1538,6 +1788,11 @@ class _WorkspaceAssistantPanel(QWidget):
                 "highlight reel with the original audio."
             )
             if edit
+            else self.tr(
+                "Describe one edit, for example: delete the first 3 seconds "
+                "of the selected clip."
+            )
+            if command
             else self.tr("Describe the edit you want…")
         )
         self.mode_select.setEnabled(
@@ -1558,9 +1813,45 @@ class _WorkspaceAssistantPanel(QWidget):
         requirements = self._task_requirements()
         if requirements is None:
             return
-        plan = self._task_plan if self.edit_view.analysis_checked() else None
+        source = self._candidate_source
         try:
-            owner.update_review(requirements=requirements, visual_plan=plan)
+            snapshot = None if source is None else source()
+        except Exception:  # noqa: BLE001 - an unreadable baseline is stale
+            snapshot = None
+        if snapshot is not None:
+            self._task_voiceover = self._resolve_task_voiceover(snapshot)
+        if self._task_longform_plan is not None:
+            if snapshot is not None:
+                self._task_longform_plan = self._build_longform_review_plan(
+                    snapshot,
+                    task.target,
+                    task.service,
+                    requirements,
+                    task.request_text,
+                )
+        longform = (
+            self.edit_view.longform_check.isVisible()
+            and self.edit_view.longform_checked()
+            and self._task_longform_plan is not None
+        )
+        plan = (
+            None
+            if longform or requirements.transcript is not None
+            else self._task_plan
+            if self.edit_view.analysis_checked()
+            else None
+        )
+        try:
+            owner.update_review(
+                requirements=requirements,
+                visual_plan=plan,
+                longform_plan=self._task_longform_plan if longform else None,
+                voiceover=(
+                    self._task_voiceover
+                    if requirements.transcript is not None
+                    else None
+                ),
+            )
         except (AiEditTaskError, ValueError):  # pragma: no cover - invariant
             return
         self._render_edit_task()
@@ -1587,10 +1878,20 @@ class _WorkspaceAssistantPanel(QWidget):
                     self.tr("The target length must be longer than 0 s.")
                 )
                 return None
+        transcript_text = self.edit_view.transcript_text()
+        self._task_transcript = (
+            None
+            if not transcript_text
+            else AiTranscriptSelection(
+                path=transcript_text,
+                name=Path(transcript_text).name or transcript_text,
+            )
+        )
         try:
             return AiEditTaskRequirements(
                 target_seconds=seconds,
                 audio=self.edit_view.audio_policy(),
+                transcript=self._task_transcript,
             )
         except (AiEditTaskError, TypeError):
             return None
@@ -1681,6 +1982,31 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         return plan, ""
 
+    def _build_longform_review_plan(
+        self,
+        snapshot: AiCandidateSnapshot,
+        target: AiCandidateTarget | AiIncrementalTarget,
+        service: AiEditServiceTarget,
+        requirements: AiEditTaskRequirements,
+        request_text: str,
+    ) -> AiLongformPlan | None:
+        """Freeze the chunk grid together with the exact goal of this review."""
+
+        if not isinstance(target, AiCandidateTarget):
+            return None
+        goal = compose_edit_request_text(request_text, requirements)
+        try:
+            return build_longform_plan(
+                snapshot,
+                scope=self._candidate_scope(),
+                selected_asset_ids=self._candidate_selection(),
+                vision_model=service.vision_model,
+                endpoint=service.endpoint,
+                request_text=goal,
+            )
+        except (AiLongformError, AiVisualError, ValueError):
+            return None
+
     def _reusable_task_analysis(
         self,
         task: AiEditTask,
@@ -1757,6 +2083,11 @@ class _WorkspaceAssistantPanel(QWidget):
             self._analysis_context = None
             self._analysis_sampling = False
             self._analysis_sampling_is_local = False
+            self._longform_run = None
+            self._longform_batch = None
+            self._active_longform_batch = None
+            self._longform_context = None
+            self._longform_request_id = None
             self.ai_session.cancel_sampling()
         self._task_detail = ""
         self._render_edit_task()
@@ -1818,7 +2149,12 @@ class _WorkspaceAssistantPanel(QWidget):
             audio_text = self.tr("silent")
         else:
             audio_text = self.tr("the assistant chooses per segment")
-        if task.visual_plan is None:
+        if task.longform_plan is not None:
+            basis_text = self.tr(
+                "bounded long-form scan of the authorized source time, then "
+                "automatic closer looks at the selected windows"
+            )
+        elif task.visual_plan is None:
             basis_text = self.tr(
                 "metadata only - no pictures and no visual evidence"
             )
@@ -1876,7 +2212,24 @@ class _WorkspaceAssistantPanel(QWidget):
                 model=task.service.model,
             ),
         ]
-        if task.visual_plan is not None:
+        selection = task.requirements.transcript
+        if selection is not None:
+            lines.append(
+                self.tr(
+                    "Transcription basis: the timed transcript {name} is read "
+                    "locally, and Movix measures the take's pauses from its "
+                    "own audio on this machine. No audio, media file or path "
+                    "is uploaded; only the transcript text and the pause list "
+                    "go to the text model."
+                ).format(name=selection.name)
+            )
+            lines.append(
+                self.tr(
+                    "Cut rule: every in/out point must land inside a measured "
+                    "pause, so a sentence is never cut in half."
+                )
+            )
+        if task.visual_plan is not None or task.longform_plan is not None:
             lines.append(
                 self.tr(
                     "Image request to {provider} at {endpoint}, image model "
@@ -1887,10 +2240,20 @@ class _WorkspaceAssistantPanel(QWidget):
                     model=task.service.vision_model,
                 )
             )
+        if task.longform_plan is not None:
+            lines.extend(["", task.longform_plan.review_text()])
         lines.extend(
             [
                 "",
                 self.tr(
+                    "Confirming this task authorizes reading the transcript, "
+                    "measuring the take's pauses, generating the cut and "
+                    "presenting it in an isolated preview. Nothing is written "
+                    "until you press Apply on that preview; the write is one "
+                    "editing transaction and one Undo removes the whole batch."
+                )
+                if task.preview_before_apply
+                else self.tr(
                     "Confirming this task authorizes generating and writing "
                     "the resulting Clips into this Project in one editing "
                     "transaction. If any step fails, the Project, its history "
@@ -1963,17 +2326,25 @@ class _WorkspaceAssistantPanel(QWidget):
                 provider_problem_text(AiFailureCode.NOT_CONFIGURED)
             )
             return
-        plan, problem = self._task_visual_plan(snapshot, target, service)
-        self._task_plan = plan
-        self._task_plan_error = problem
-        self._task_updating = True
-        try:
-            self.edit_view.analysis_check.setChecked(plan is not None)
-        finally:
-            self._task_updating = False
         requirements = self._task_requirements()
         if requirements is None:
             return
+        self._task_voiceover = self._resolve_task_voiceover(snapshot)
+        plan, problem = self._task_visual_plan(snapshot, target, service)
+        self._task_plan = plan
+        self._task_plan_error = problem
+        self._task_longform_plan = self._build_longform_review_plan(
+            snapshot, target, service, requirements, text
+        )
+        self._task_updating = True
+        try:
+            self.edit_view.longform_check.setVisible(
+                self._task_longform_plan is not None
+            )
+            self.edit_view.longform_check.setChecked(False)
+            self.edit_view.analysis_check.setChecked(plan is not None)
+        finally:
+            self._task_updating = False
         try:
             task = owner.begin(
                 kind=kind,
@@ -1983,7 +2354,15 @@ class _WorkspaceAssistantPanel(QWidget):
                 request_text=text,
                 requirements=requirements,
                 service=service,
-                visual_plan=plan,
+                visual_plan=(
+                    None if requirements.transcript is not None else plan
+                ),
+                longform_plan=None,
+                voiceover=(
+                    self._task_voiceover
+                    if requirements.transcript is not None
+                    else None
+                ),
             )
         except (AiEditTaskError, ValueError) as error:
             self.status.setText(
@@ -2016,13 +2395,50 @@ class _WorkspaceAssistantPanel(QWidget):
         requirements = self._task_requirements()
         if requirements is None:
             return
-        if requirements != task.requirements:
+        if (
+            requirements != task.requirements
+            and self._task_longform_plan is not None
+        ):
+            source = self._candidate_source
+            try:
+                snapshot = None if source is None else source()
+            except Exception:  # noqa: BLE001 - an unreadable baseline is stale
+                snapshot = None
+            if snapshot is not None:
+                self._task_longform_plan = self._build_longform_review_plan(
+                    snapshot,
+                    task.target,
+                    task.service,
+                    requirements,
+                    task.request_text,
+                )
+        longform = (
+            self.edit_view.longform_check.isVisible()
+            and self.edit_view.longform_checked()
+            and self._task_longform_plan is not None
+        )
+        visual = (
+            None
+            if longform
+            else (
+                self._task_plan
+                if self.edit_view.analysis_checked()
+                else None
+            )
+        )
+        if requirements != task.requirements or longform != (
+            task.longform_plan is not None
+        ) or visual != task.visual_plan:
             try:
                 task = owner.update_review(
                     requirements=requirements,
-                    visual_plan=self._task_plan
-                    if self.edit_view.analysis_checked()
-                    else None,
+                    visual_plan=visual,
+                    longform_plan=self._task_longform_plan if longform else None,
+                    voiceover=(
+                        self._task_voiceover
+                        if requirements.transcript is not None
+                        else None
+                    ),
                 )
             except (AiEditTaskError, ValueError):  # pragma: no cover
                 return
@@ -2031,6 +2447,16 @@ class _WorkspaceAssistantPanel(QWidget):
         except AiEditTaskError:
             return
         self._task_detail = ""
+        if step is AiEditTaskStep.TRANSCRIBE:
+            self._begin_task_speech(task)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        if step is AiEditTaskStep.SCAN:
+            self._begin_longform_scan(task)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
         if step is AiEditTaskStep.ANALYZE:
             reused = self._reusable_task_analysis(task)
             self._task_reuses_analysis = reused is not None
@@ -2073,6 +2499,259 @@ class _WorkspaceAssistantPanel(QWidget):
                 retryable=True,
             )
 
+    def _begin_longform_scan(self, task: AiEditTask) -> None:
+        """Start the confirmed bounded scan; nothing is decoded before this."""
+
+        plan = task.longform_plan
+        if plan is None:  # pragma: no cover - step implies the plan
+            return
+        if not self._ensure_task_service(task):
+            return
+        self._longform_run = AiLongformRun(plan)
+        self._task_owns_analysis = True
+        self._analysis_plan = None
+        self._analysis_context = None
+        self._analysis_request_id = None
+        self._analysis_failure = None
+        self._analysis_provider_failure = None
+        self._review_active = False
+        self._send_longform_batch(task)
+
+    def _send_longform_batch(self, task: AiEditTask) -> None:
+        """Dispatch exactly one bounded batch, or close the evidence step."""
+
+        run = self._longform_run
+        if run is None:
+            return
+        if not self._ensure_task_service(task):
+            return
+        batch = run.next_batch()
+        if batch is None:
+            if run.has_pending_work():
+                owner = self.ai_session.edit_task
+                owner.budget_exhausted(
+                    task.task_id,
+                    AiLongformErrorCode.BUDGET_EXCEEDED.value,
+                )
+                self._render_edit_task()
+                return
+            self._complete_longform(task)
+            return
+        if not run.can_send(batch):
+            owner = self.ai_session.edit_task
+            owner.budget_exhausted(
+                task.task_id,
+                AiLongformErrorCode.BUDGET_EXCEEDED.value,
+            )
+            self._longform_batch = None
+            self._render_edit_task()
+            return
+        self._longform_batch = batch
+        self._active_longform_batch = batch
+        self._longform_context = None
+        self._longform_request_id = None
+        self._analysis_sampling = True
+        self._analysis_sampling_is_local = False
+        if not self.ai_session.start_sampling(batch.plan):
+            self._analysis_sampling = False
+            self._longform_batch = None
+            self._fail_longform_batch(
+                task,
+                "ai_visual_media_not_ready",
+                retryable=True,
+            )
+
+    def _fail_longform_batch(
+        self,
+        task: AiEditTask,
+        code: str,
+        *,
+        retryable: bool,
+    ) -> None:
+        """Fail the current batch only; successful batches stay reusable."""
+
+        owner = self.ai_session.edit_task
+        batch = self._longform_batch or self._active_longform_batch
+        self._longform_batch = None
+        self._active_longform_batch = None
+        self._analysis_sampling = False
+        self._longform_request_id = None
+        self._longform_context = None
+        run = self._longform_run
+        if run is not None and batch is not None:
+            try:
+                run.fail(batch, AiLongformErrorCode.STALE)
+            except AiLongformError:  # pragma: no cover - closed state
+                pass
+        if owner.phase is AiEditTaskPhase.SCANNING:
+            owner.scan_failed(task.task_id, code, retryable=retryable)
+        elif owner.phase is AiEditTaskPhase.INSPECTING:
+            owner.inspection_failed(task.task_id, code, retryable=retryable)
+        self._task_detail = code
+        self._render_edit_task()
+
+    def _complete_longform(self, task: AiEditTask) -> None:
+        """Reduce accepted batches and continue the confirmed task."""
+
+        owner = self.ai_session.edit_task
+        run = self._longform_run
+        if run is None:
+            return
+        try:
+            analysis = run.summary()
+            self.ai_session.present_analysis(analysis)
+        except AiLongformError as error:
+            self._fail_longform_batch(task, error.code.value, retryable=True)
+            return
+        self.refresh_analysis()
+        if owner.phase is AiEditTaskPhase.SCANNING:
+            step = owner.scan_succeeded(
+                task.task_id, needs_inspection=False
+            )
+        else:
+            step = owner.inspection_succeeded(task.task_id)
+        if step is AiEditTaskStep.GENERATE:
+            self._send_task_generation(task)
+        self._render_edit_task()
+
+    def _on_longform_samples(self, task: AiEditTask, result: object) -> None:
+        """Encode one batch's frozen samples and send only that batch."""
+
+        batch = self._longform_batch
+        if batch is None:  # pragma: no cover - guarded by the caller
+            return
+        self._longform_batch = None
+        self._analysis_sampling = False
+        owner = self.ai_session.edit_task
+        if owner.task is None or owner.task.task_id != task.task_id:
+            return
+        if owner.phase not in {
+            AiEditTaskPhase.SCANNING,
+            AiEditTaskPhase.INSPECTING,
+        }:
+            return
+        if not isinstance(result, AiVisualSamples):
+            code = (
+                result.code.value
+                if isinstance(result, AiVisualError)
+                else AiVisualErrorCode.SAMPLING_FAILED.value
+            )
+            self._fail_longform_batch(task, code, retryable=True)
+            return
+        try:
+            context = build_longform_context(result, batch=batch)
+        except AiLongformError as error:
+            self._fail_longform_batch(task, error.code.value, retryable=True)
+            return
+        run = self._longform_run
+        if run is None:  # pragma: no cover - step implies a run
+            return
+        image_bytes = sum(len(frame.png_bytes) for frame in result.frames)
+        if not run.can_send_with_bytes(batch, image_bytes):
+            self._fail_longform_batch(
+                task,
+                AiLongformErrorCode.BUDGET_EXCEEDED.value,
+                retryable=False,
+            )
+            return
+        try:
+            request_id = self.ai_session.send(
+                context.user_text, asset_context=context
+            )
+        except AiConversationError as error:
+            # The request never started: decoding happened locally but no
+            # picture was uploaded, so no usage is charged.
+            self._task_detail = conversation_error_text(error)
+            self._fail_longform_batch(
+                task, error.code.value, retryable=True
+            )
+            return
+        run.reserve(batch, image_bytes)
+        self._longform_request_id = request_id
+        self._longform_context = context
+        self._last_event = None
+        self._render_edit_task()
+
+    def _finish_longform_request(self, event: AiStreamEvent) -> None:
+        """Accept one whole long-form answer or fail only its batch."""
+
+        request_id = self._longform_request_id
+        if request_id is None or event.request_id != request_id:
+            return
+        self._longform_request_id = None
+        context = self._longform_context
+        self._longform_context = None
+        batch = getattr(context, "plan", None)
+        owner = self.ai_session.edit_task
+        task = owner.task
+        run = self._longform_run
+        if task is None or run is None or context is None:
+            return
+        if owner.phase not in {
+            AiEditTaskPhase.SCANNING,
+            AiEditTaskPhase.INSPECTING,
+        }:
+            return
+        # The plan identity is what proves this is the batch the panel sent.
+        current = self._active_longform_batch
+        if current is None or current.plan is not batch:
+            return
+        if event.kind is not AiStreamEventKind.REQUEST_FINISHED:
+            code = (
+                AiVisualErrorCode.PROVIDER_FAILED.value
+                if event.kind is AiStreamEventKind.REQUEST_FAILED
+                else AiVisualErrorCode.STALE.value
+            )
+            self._task_detail = (
+                failure_text(event.failure)
+                if event.kind is AiStreamEventKind.REQUEST_FAILED
+                else ""
+            )
+            self._fail_longform_batch(
+                task,
+                code,
+                retryable=event.kind is AiStreamEventKind.REQUEST_FAILED,
+            )
+            return
+        message = self._last_assistant_message()
+        if message is None:
+            self._fail_longform_batch(
+                task,
+                AiLongformErrorCode.RESPONSE_MISSING.value,
+                retryable=True,
+            )
+            return
+        try:
+            result = parse_longform_response(
+                getattr(message, "text", ""),
+                batch=current,
+                context=context,
+                project=self._candidate_project_for_parse(),
+                request_id=request_id,
+                image_bytes=context.image_bytes,
+            )
+            run.accept(result)
+        except (AiLongformError, AiVisualError, ValueError) as error:
+            code = getattr(error, "code", None)
+            self._fail_longform_batch(
+                task,
+                code.value if code is not None else "ai_longform_response_unreadable",
+                retryable=True,
+            )
+            return
+        self._active_longform_batch = None
+        if owner.phase is AiEditTaskPhase.SCANNING:
+            step = owner.scan_succeeded(
+                task.task_id,
+                needs_inspection=bool(run.candidate_windows),
+            )
+            if step is AiEditTaskStep.INSPECT:
+                self._send_longform_batch(task)
+                return
+            self._complete_longform(task)
+            return
+        self._send_longform_batch(task)
+
     def _send_task_generation(self, task: AiEditTask) -> None:
         """Send the frozen generation request of this task."""
 
@@ -2101,6 +2780,7 @@ class _WorkspaceAssistantPanel(QWidget):
                     scope=task.scope,
                     selected_asset_ids=task.selected_asset_ids,
                     analysis=analysis,
+                    speech=task.speech,
                 )
         except AiCandidateError as error:
             self._fail_task_generation(task, error.code)
@@ -2147,17 +2827,18 @@ class _WorkspaceAssistantPanel(QWidget):
         return self.ai_session.edit_task.task
 
     def _task_baseline_moved(self) -> bool:
-        """Whether this tab's Project, revision or target moved under a task."""
+        """Whether the facts this task depends on moved under it.
+
+        The judgement is the candidate's own: the frozen authorization and the
+        dependency facts of this tab, never the Project revision. A background
+        media verification completing during a task therefore leaves the task
+        usable, while any fact Apply reads still ends it.
+        """
 
         task = self._edit_task_or_none()
-        source = self._candidate_source
-        if task is None or source is None:
+        if task is None:
             return True
-        try:
-            snapshot = source()
-        except Exception:  # noqa: BLE001 - an unreadable baseline is stale
-            return True
-        return snapshot.identity != task.identity
+        return not self._task_target_current(task, report=False)
 
     def _finish_task_generation(self) -> None:
         """Settle the generation step and start the confirmed Apply.
@@ -2185,6 +2866,7 @@ class _WorkspaceAssistantPanel(QWidget):
             self._sync_conversation()
             return
         self._render_edit_task()
+        self._render_candidate()
         self._sync_conversation()
         if step is AiEditTaskStep.APPLY:
             self._schedule_task_apply(task)
@@ -2262,6 +2944,8 @@ class _WorkspaceAssistantPanel(QWidget):
         available.
         """
 
+        if self._automatic_apply_chat_id is not None:
+            return self._chat_apply_authorized(plan)
         task_id = self._automatic_apply_task_id
         if task_id is None:
             return True
@@ -2295,7 +2979,10 @@ class _WorkspaceAssistantPanel(QWidget):
             if status.blocked is not None:
                 self.mark_candidate_apply_failed(status.blocked)
             return False
-        if getattr(plan, "binding", None) != task.target.binding:
+        plan_binding = getattr(plan, "binding", None)
+        if plan_binding is None or not same_candidate_authorization(
+            plan_binding, task.target.binding
+        ):
             owner.mark_stale(task.task_id)
             self._render_edit_task()
             self._render_candidate()
@@ -2307,19 +2994,32 @@ class _WorkspaceAssistantPanel(QWidget):
             return False
         return True
 
-    def _task_target_current(self, task: AiEditTask) -> bool:
-        """Whether a fresh read still describes what the task froze."""
+    def _task_target_current(
+        self, task: AiEditTask, *, report: bool = True
+    ) -> bool:
+        """Whether a fresh read still describes what the task froze.
+
+        ``report`` marks the task stale and re-renders when the answer is no;
+        the silent form is for callers that decide the user-visible outcome
+        themselves.
+        """
 
         source = self._candidate_source
         try:
             snapshot = None if source is None else source()
         except Exception:  # noqa: BLE001 - an unreadable target is stale
             snapshot = None
-        if getattr(snapshot, "identity", None) == task.identity:
+        if snapshot is not None and (
+            validate_candidate_binding_against(
+                task.target.binding, snapshot=snapshot
+            )
+            is None
+        ):
             return True
-        self.ai_session.edit_task.mark_stale(task.task_id)
-        self._render_edit_task()
-        self._render_candidate()
+        if report:
+            self.ai_session.edit_task.mark_stale(task.task_id)
+            self._render_edit_task()
+            self._render_candidate()
         return False
 
     def _fail_task_generation(
@@ -2391,22 +3091,27 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         failure = owner.failure
         if failure is not None and failure.stage is not AiEditFailureStage.FRAMES:
-            source = self._candidate_source
-            try:
-                current = None if source is None else source()
-            except Exception:  # noqa: BLE001 - stale is the honest answer
-                current = None
-            if current is None or current.identity != task.identity:
-                owner.mark_stale(task.task_id)
-                self._render_edit_task()
+            if not self._task_target_current(task):
                 return
         try:
             step = owner.retry(task.task_id)
         except AiEditTaskError:
             return
         self._task_detail = ""
-        if step is AiEditTaskStep.ANALYZE:
+        if step is AiEditTaskStep.TRANSCRIBE:
+            self._begin_task_speech(task)
+        elif step is AiEditTaskStep.ANALYZE:
             self._begin_task_frames(task)
+        elif step is AiEditTaskStep.SCAN:
+            # Retry repeats the failed batch of the same frozen run; successful
+            # batches are never re-uploaded or discarded.
+            run = self._longform_run
+            if run is None or run.plan is not task.longform_plan:
+                self._begin_longform_scan(task)
+            else:
+                self._send_longform_batch(task)
+        elif step is AiEditTaskStep.INSPECT:
+            self._send_longform_batch(task)
         else:
             self._send_task_generation(task)
         self._render_edit_task()
@@ -2463,6 +3168,12 @@ class _WorkspaceAssistantPanel(QWidget):
             self._review_active = False
         if self._task_generation:
             self._candidate_request_id = None
+        self._longform_run.close() if self._longform_run is not None else None
+        self._longform_run = None
+        self._longform_batch = None
+        self._active_longform_batch = None
+        self._longform_context = None
+        self._longform_request_id = None
         self._task_generation = False
         self._task_apply_pending = None
         owner.cancel(task.task_id)
@@ -2476,10 +3187,18 @@ class _WorkspaceAssistantPanel(QWidget):
 
         owner = self.ai_session.edit_task
         owned_analysis = self._task_owns_analysis
+        self.ai_session.cancel_speech()
+        self._task_speech_note = ""
         owner.clear()
         self._task_applying = False
         self._task_apply_pending = None
         self._task_plan = None
+        self._task_longform_plan = None
+        self._longform_run = None
+        self._longform_batch = None
+        self._active_longform_batch = None
+        self._longform_context = None
+        self._longform_request_id = None
         self._task_plan_error = ""
         self._task_reuses_analysis = False
         self._task_owns_analysis = False
@@ -2501,6 +3220,11 @@ class _WorkspaceAssistantPanel(QWidget):
     def _task_failure_code_text(self, failure: object) -> str:
         if not isinstance(failure, AiEditFailure):  # pragma: no cover
             return ""
+        if failure.stage in {
+            AiEditFailureStage.COARSE,
+            AiEditFailureStage.DETAIL,
+        }:
+            return failure.code
         if failure.stage is AiEditFailureStage.FRAMES:
             try:
                 return analysis_error_text(
@@ -2648,22 +3372,80 @@ class _WorkspaceAssistantPanel(QWidget):
         )
         can_send = self.ai_session.can_send and not self._ai_shutdown
         if phase is AiEditTaskPhase.REVIEW:
+            transcript_available = self._voiceover_available(task)
             self.edit_view.show_review(
                 task,
                 summary=summary,
                 can_start=can_send,
-                analysis_available=self._task_plan is not None,
+                analysis_available=(
+                    self._task_plan is not None
+                    and task.requirements.transcript is None
+                ),
                 note=self._task_plan_error
                 if task.visual_plan is None and self._task_plan_error
                 else "",
+                longform_available=self._task_longform_plan is not None,
+                longform_selected=task.longform_plan is not None,
+                transcript_available=transcript_available,
+                transcript_note=self._transcript_note(task),
             )
             return
         if phase in {
+            AiEditTaskPhase.TRANSCRIBING,
             AiEditTaskPhase.ANALYZING,
+            AiEditTaskPhase.SCANNING,
+            AiEditTaskPhase.INSPECTING,
             AiEditTaskPhase.GENERATING,
+            AiEditTaskPhase.PREVIEW,
             AiEditTaskPhase.APPLYING,
         }:
-            self.edit_view.show_progress(phase, summary=summary)
+            note = ""
+            if phase is AiEditTaskPhase.PREVIEW:
+                note = self.tr(
+                    "The cut is ready above. Preview it on this tab's Program "
+                    "Monitor, then press Apply to write it into the Timeline "
+                    "in one undoable step; nothing has been written yet."
+                )
+            if phase in {
+                AiEditTaskPhase.SCANNING,
+                AiEditTaskPhase.INSPECTING,
+            } and self._longform_batch is not None and self._longform_run is not None:
+                (
+                    stage,
+                    done,
+                    total,
+                    images,
+                    image_budget,
+                    requests,
+                    request_budget,
+                ) = self._longform_run.progress(self._longform_batch)
+                if stage == "coarse":
+                    note = self.tr(
+                        "Coarse scan batch {done}/{total}. Uploaded "
+                        "{images}/{image_budget} picture(s), "
+                        "{requests}/{request_budget} request(s)."
+                    ).format(
+                        done=done,
+                        total=total,
+                        images=images,
+                        image_budget=image_budget,
+                        requests=requests,
+                        request_budget=request_budget,
+                    )
+                else:
+                    note = self.tr(
+                        "Closer look batch {done} (of at most {total}). "
+                        "Uploaded {images}/{image_budget} picture(s), "
+                        "{requests}/{request_budget} request(s)."
+                    ).format(
+                        done=done,
+                        total=total,
+                        images=images,
+                        image_budget=image_budget,
+                        requests=requests,
+                        request_budget=request_budget,
+                    )
+            self.edit_view.show_progress(phase, summary=summary, note=note)
             return
         if phase is AiEditTaskPhase.FAILED:
             self.edit_view.show_failure(
@@ -2786,6 +3568,8 @@ class _WorkspaceAssistantPanel(QWidget):
         self,
         *,
         snapshot: Callable[[], AiCandidateSnapshot],
+        edit_context: Callable[[], AiChatEditLocalContext | None] | None = None,
+        undo_available: Callable[[], bool] | None = None,
     ) -> None:
         """Bind this tab's candidate target resolver.
 
@@ -2794,6 +3578,12 @@ class _WorkspaceAssistantPanel(QWidget):
         mints or guesses any of those facts.
         """
 
+        self._edit_context_source = (
+            edit_context if callable(edit_context) else None
+        )
+        self._undo_available_source = (
+            undo_available if callable(undo_available) else None
+        )
         if not callable(snapshot):
             raise TypeError("snapshot must be a callable")
         self._candidate_source = snapshot
@@ -2818,7 +3608,8 @@ class _WorkspaceAssistantPanel(QWidget):
                 AiCandidateErrorCode.STALE,
                 AiCandidateErrorCode.AUTHORIZATION_MISMATCH,
             }
-            and self.ai_session.edit_task.phase is AiEditTaskPhase.APPLYING
+            and self.ai_session.edit_task.phase
+            in {AiEditTaskPhase.APPLYING, AiEditTaskPhase.PREVIEW}
         ):
             self._task_apply_pending = None
             self.ai_session.edit_task.mark_stale()
@@ -2838,11 +3629,12 @@ class _WorkspaceAssistantPanel(QWidget):
         self._candidate_previewing = False
         self._task_applying = False
         self._task_apply_pending = None
+        self._chat_apply_pending = None
         self.ai_session.mark_candidate_applied(candidate_id)
         plan = self.ai_session.candidate_status.plan
         task = self.ai_session.edit_task.task
         if task is not None and plan is not None:
-            if plan.binding == task.target.binding:
+            if same_candidate_authorization(plan.binding, task.target.binding):
                 self._task_generation = False
                 if self.ai_session.edit_task.applied(task.task_id):
                     self._render_edit_task()
@@ -2853,6 +3645,7 @@ class _WorkspaceAssistantPanel(QWidget):
             raise TypeError("code must be an AiCandidateErrorCode")
         self._task_applying = False
         self._task_apply_pending = None
+        self._chat_apply_pending = None
         self.ai_session.mark_candidate_apply_failed(code)
         task = self.ai_session.edit_task.task
         if task is not None:
@@ -2894,7 +3687,7 @@ class _WorkspaceAssistantPanel(QWidget):
             status.blocked is not None
             and not self._task_applying
             and self.ai_session.edit_task.phase
-            is AiEditTaskPhase.APPLYING
+            in {AiEditTaskPhase.APPLYING, AiEditTaskPhase.PREVIEW}
         ):
             self._task_apply_pending = None
             self.ai_session.edit_task.mark_stale()
@@ -2902,21 +3695,13 @@ class _WorkspaceAssistantPanel(QWidget):
         self._render_candidate()
 
     def _refresh_task_review(self, project: object | None) -> None:
-        """Withdraw an open review whose frozen Project no longer matches."""
+        """Withdraw an open review whose frozen facts no longer match."""
 
         owner = self.ai_session.edit_task
         task = owner.task
         if task is None or owner.phase is not AiEditTaskPhase.REVIEW:
             return
-        source = self._candidate_source
-        try:
-            snapshot = None if source is None else source()
-        except Exception:  # noqa: BLE001 - stale is the honest answer
-            snapshot = None
-        identity = getattr(snapshot, "identity", None)
-        if identity != task.identity:
-            owner.mark_stale(task.task_id)
-            self._render_edit_task()
+        self._task_target_current(task)
 
     def _drop_settled_task(self) -> None:
         """A bare legacy entry replaces a task that already reached a result."""
@@ -3173,7 +3958,17 @@ class _WorkspaceAssistantPanel(QWidget):
         kind = self._candidate_kind
         try:
             project = self._candidate_project_for_parse()
-            if kind is AiCandidateKind.TIMELINE_EDIT:
+            if kind is AiCandidateKind.CHAT_EDIT:
+                chat_context = self._chat_edit_context
+                if chat_context is None:
+                    return
+                plan = parse_chat_edit_response(
+                    text,
+                    context=chat_context,
+                    project=project,
+                    request_id=request_id,
+                )
+            elif kind is AiCandidateKind.TIMELINE_EDIT:
                 context = self._incremental_context
                 if context is None:
                     return
@@ -3220,12 +4015,48 @@ class _WorkspaceAssistantPanel(QWidget):
             self._candidate_retryable = True
             self._render_candidate()
             return
+        task = self._edit_task_or_none()
+        if (
+            task is not None
+            and task.longform_plan is not None
+            and isinstance(plan, AiCandidatePlan)
+        ):
+            try:
+                validate_candidate_against_inspection(
+                    plan,
+                    run=self._longform_run or AiLongformRun(
+                        task.longform_plan
+                    ),
+                )
+            except (AiLongformError, AiVisualError) as error:
+                code = getattr(error, "code", None)
+                self._candidate_failure = AiCandidateError(
+                    AiCandidateErrorCode.RANGE_OUT_OF_BOUNDS,
+                    details=(
+                        "a segment lies outside the inspected windows: "
+                        + (getattr(code, "value", "") or str(error))
+                    ),
+                )
+                self._candidate_retryable = True
+                self.ai_session.invalidate_candidate(
+                    AiCandidateErrorCode.RANGE_OUT_OF_BOUNDS
+                )
+                self._task_detail = self._candidate_failure.details
+                self._fail_task_generation(
+                    task, AiCandidateErrorCode.RANGE_OUT_OF_BOUNDS
+                )
+                return
         self._candidate_failure = None
         self._candidate_retryable = False
         self.ai_session.present_candidate(plan)
         self.refresh_candidate()
         if self._task_generation:
             self._finish_task_generation()
+        elif isinstance(plan, AiChatEditPlan):
+            # A Chat edit message carries its own authorization to write: the
+            # panel validates the answer locally and then commits it through the
+            # one editing transaction in the next event-loop turn.
+            self._schedule_chat_edit_apply(plan)
 
     def _candidate_project_for_parse(self) -> object:
         source = self._candidate_source
@@ -3267,6 +4098,14 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._emit_preview(None)
         kind = self._candidate_kind
+        if kind is AiCandidateKind.CHAT_EDIT:
+            text = self._candidate_request_text
+            if not text and self._chat_edit_context is not None:
+                text = self._chat_edit_context.command
+            if text:
+                self.draft.setPlainText(text)
+                self._start_chat_edit()
+            return
         if kind is None:
             presented = self.ai_session.candidate_status.plan
             kind = (
@@ -3300,12 +4139,32 @@ class _WorkspaceAssistantPanel(QWidget):
         if not self.ai_session.can_send:
             return
         kind = self._candidate_kind
+        if kind is AiCandidateKind.CHAT_EDIT:
+            context = self._chat_edit_context
+            if context is None:
+                return
+            self._candidate_failure = None
+            self._candidate_retryable = False
+            try:
+                request_id = self.ai_session.send(
+                    context.command, asset_context=context
+                )
+            except AiConversationError as error:
+                self.status.setText(conversation_error_text(error))
+                return
+            self._candidate_request_id = request_id
+            self._last_event = None
+            self._render_candidate()
+            self._sync_conversation()
+            return
         if kind is AiCandidateKind.TIMELINE_EDIT:
             context = self._incremental_context
             if context is None:
                 return
             target, _refusal = self._resolve_incremental_target()
-            if target is None or target.binding != context.binding:
+            if target is None or not binding_matches_target(
+                context.binding, target
+            ):
                 self.candidate_state.setText(
                     candidate_error_text(
                         AiCandidateError(AiCandidateErrorCode.STALE)
@@ -3317,7 +4176,9 @@ class _WorkspaceAssistantPanel(QWidget):
             if context is None:
                 return
             target, _refusal = self._resolve_candidate_target()
-            if target is None or target.binding != context.binding:
+            if target is None or not binding_matches_target(
+                context.binding, target
+            ):
                 self.candidate_state.setText(
                     candidate_error_text(
                         AiCandidateError(AiCandidateErrorCode.STALE)
@@ -3354,15 +4215,28 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         if failure is not None or plan is None:
             self.candidate_title.setText(
-                self.tr("Rough cut not generated")
+                self.tr("Chat edit not executed")
+                if self._candidate_kind is AiCandidateKind.CHAT_EDIT
+                else self.tr("Rough cut not generated")
             )
             self.candidate_summary.setText("")
-            self.candidate_state.setText(
-                candidate_error_text(
-                    failure
-                    or AiCandidateError(AiCandidateErrorCode.STALE)
-                )
+            refusal = failure or AiCandidateError(
+                AiCandidateErrorCode.STALE
             )
+            lines = [candidate_error_text(refusal)]
+            if (
+                refusal.details
+                and self._candidate_kind is AiCandidateKind.CHAT_EDIT
+            ):
+                # A Direct edit answer that asked for something Movix cannot do
+                # is refused as a whole; naming the refused items is what makes
+                # the next message recoverable instead of a guess.
+                lines.append(
+                    self.tr("This answer asked for: {items}").format(
+                        items=refusal.details
+                    )
+                )
+            self.candidate_state.setText("\n".join(lines))
             self.candidate_preview_button.setVisible(False)
             self.candidate_apply_button.setVisible(False)
             self.candidate_reject_button.setVisible(False)
@@ -3371,6 +4245,37 @@ class _WorkspaceAssistantPanel(QWidget):
             self.candidate_retry_button.setEnabled(
                 self.ai_session.can_send and self._candidate_retryable
             )
+            self.candidate_regenerate_button.setEnabled(
+                self.ai_session.can_send
+            )
+            return
+        if isinstance(plan, AiChatEditPlan):
+            self.candidate_title.setText(
+                self.tr("Chat edit (written)")
+                if status.applied
+                else self.tr("Chat edit (not written)")
+            )
+            self.candidate_summary.setText(self._chat_edit_summary_text(plan))
+            if status.applied:
+                self.candidate_state.setText(
+                    self.tr(
+                        "The Timeline and Program Monitor show this Project. "
+                        "A Chat edit message has no second Apply."
+                    )
+                )
+            elif status.blocked is not None:
+                self.candidate_state.setText(
+                    candidate_error_text(AiCandidateError(status.blocked))
+                )
+            else:
+                self.candidate_state.setText(
+                    self.tr("Nothing has been written yet.")
+                )
+            self.candidate_preview_button.setVisible(False)
+            self.candidate_apply_button.setVisible(False)
+            self.candidate_reject_button.setVisible(False)
+            self.candidate_retry_button.setVisible(False)
+            self.candidate_regenerate_button.setVisible(True)
             self.candidate_regenerate_button.setEnabled(
                 self.ai_session.can_send
             )
@@ -3402,8 +4307,17 @@ class _WorkspaceAssistantPanel(QWidget):
         # that task's own step: this surface is its detail view, so it never
         # asks for a second Apply. The standalone entries keep their explicit
         # review/preview/apply actions.
-        task_owned = self.ai_session.edit_task.task is not None
-        reviewable = not status.applied and not task_owned
+        edit_task = self.ai_session.edit_task
+        task_owned = edit_task.task is not None
+        # A voice-over task rests on PREVIEW: its candidate is presented for the
+        # user's own preview and explicit Apply, which is the write the
+        # confirmation authorized (Product §12.14).
+        preview_before_apply = (
+            task_owned and edit_task.phase is AiEditTaskPhase.PREVIEW
+        )
+        reviewable = not status.applied and (
+            not task_owned or preview_before_apply
+        )
         self.candidate_preview_button.setVisible(reviewable)
         self.candidate_reject_button.setVisible(reviewable)
         self.candidate_preview_button.setEnabled(
@@ -3439,6 +4353,16 @@ class _WorkspaceAssistantPanel(QWidget):
             )
             if segment.note:
                 lines.append("    " + segment.note)
+            if segment.kept_transcript:
+                lines.append(
+                    self.tr("    Transcript in this range: {lines}").format(
+                        lines=" / ".join(segment.kept_transcript)
+                    )
+                )
+            for adjustment in segment.cut_adjustments:
+                lines.append(
+                    self.tr("    Adjusted: {detail}").format(detail=adjustment)
+                )
         if review.audio_policy is AiCandidateAudioPolicy.ORIGINAL:
             lines.append(
                 self.tr("Audio: each clip keeps its own audio streams.")
@@ -3511,6 +4435,22 @@ class _WorkspaceAssistantPanel(QWidget):
                 lines.extend(
                     "    " + note for note in review.analysis_unsupported
                 )
+        if review.speech_transcript_name is not None:
+            lines.append(
+                self.tr(
+                    "Voice-over evidence: transcript {name}, {cues} cue(s), "
+                    "{pauses} measured pause(s). Cue boundaries moved into a "
+                    "measured pause: {adjusted}. Transcript timing covers "
+                    "{covered} s of the {analyzed} s take."
+                ).format(
+                    name=review.speech_transcript_name,
+                    cues=review.speech_cue_count,
+                    pauses=review.speech_pause_count,
+                    adjusted=review.speech_adjusted_cue_count,
+                    covered=review.speech_coverage_seconds,
+                    analyzed=review.speech_analyzed_seconds,
+                )
+            )
         if review.assumptions:
             lines.append(self.tr("Assumptions:"))
             lines.extend("    " + note for note in review.assumptions)
@@ -3683,6 +4623,12 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         if status.blocked is not None:
             return candidate_error_text(AiCandidateError(status.blocked))
+        if self.ai_session.edit_task.phase is AiEditTaskPhase.PREVIEW:
+            return self.tr(
+                "Preview this cut, then apply it to write it into the "
+                "Timeline in one undoable step. Rejecting or closing leaves "
+                "the Project unchanged."
+            )
         if self.ai_session.edit_task.task is not None:
             return self.tr(
                 "This candidate belongs to the confirmed edit task and is "
@@ -3995,6 +4941,8 @@ class _WorkspaceAssistantPanel(QWidget):
         retry_context: (
             AiAssetContextSnapshot
             | AiCandidateContext
+            | AiIncrementalContext
+            | AiChatEditContext
             | AiVisualContext
             | None
         ),
@@ -4006,6 +4954,33 @@ class _WorkspaceAssistantPanel(QWidget):
             # surface itself: it resends pictures, which this metadata summary
             # must never describe as a metadata-only request.
             return []
+        if isinstance(retry_context, AiChatEditContext):
+            # A Direct edit retry resends the frozen timeline snapshot and the
+            # same command text; it carries no assets at all, so the metadata
+            # summary must not claim any and must not read the current scope.
+            chat_lines = [
+                self.tr(
+                    "Retry resends the previous direct-edit request: the frozen "
+                    "timeline snapshot and the same command, with no media."
+                )
+            ]
+            chat_status = self._provider_status
+            chat_endpoint = (
+                "" if chat_status is None else chat_status.config.endpoint
+            )
+            if chat_endpoint:
+                chat_lines.append(
+                    self.tr("Retry sends to {endpoint}.").format(
+                        endpoint=chat_endpoint
+                    )
+                )
+            chat_lines.append(
+                self.tr(
+                    "Retry reuses that request's authorization; it does not use "
+                    "the current timeline selection or asset scope."
+                )
+            )
+            return chat_lines
         lines: list[str] = []
         if isinstance(retry_context, AiCandidateContext):
             lines.append(
@@ -4198,12 +5173,20 @@ class _WorkspaceAssistantPanel(QWidget):
     def _send_message(self) -> None:
         if self._ai_shutdown:
             return
-        if self._mode() is AiAssistantMode.EDIT:
+        mode = self._mode()
+        if mode is AiAssistantMode.EDIT:
             # Edit mode turns one Send into one reviewed task. Ordinary chat
             # prompts are never parsed into an edit, and an edit never happens
             # without the review: the routing is the visible mode, not a
             # keyword in the text.
             self._start_edit_task()
+            return
+        if mode is AiAssistantMode.COMMAND:
+            # Direct edit turns one Send into one strict edit command that is
+            # validated locally and written through the one editing
+            # transaction. The text is never interpreted as chat, and chat is
+            # never upgraded by a keyword.
+            self._start_chat_edit()
             return
         text = self.draft.toPlainText()
         asset_context: AiAssetContextSnapshot | None = None
@@ -4253,8 +5236,293 @@ class _WorkspaceAssistantPanel(QWidget):
         self.refresh_asset_context(project)
         self._sync_conversation()
 
+    # -- Direct edit: one Chat message, one transaction ---------------------
+
+    def _edit_local_context(self) -> AiChatEditLocalContext:
+        """Read this tab's accepted selection and playhead, or nothing."""
+
+        source = self._edit_context_source
+        if source is None:
+            return AiChatEditLocalContext(
+                selection_clip_ids=(),
+                primary_clip_id=None,
+                playhead=Time.zero(),
+            )
+        try:
+            context = source()
+        except Exception:  # noqa: BLE001 - an unreadable state has no selection
+            context = None
+        if context is None:
+            return AiChatEditLocalContext(
+                selection_clip_ids=(),
+                primary_clip_id=None,
+                playhead=Time.zero(),
+            )
+        return context
+
+    def chat_edit_disclosure_text(self) -> str:
+        """What one Direct edit message reads and may write, before it is sent.
+
+        It is derived from the same sources the request freezes, so the visible
+        disclosure cannot describe a wider read than the one that happens.
+        """
+
+        source = self._candidate_source
+        if source is None:
+            return ""
+        try:
+            project = source().project
+        except Exception:  # noqa: BLE001 - no readable Project, no disclosure
+            return ""
+        track_count = len(project.timeline.tracks)
+        clip_count = sum(
+            len(track.items) for track in project.timeline.tracks
+        )
+        context = self._edit_local_context()
+        selection = (
+            ", ".join(context.selection_clip_ids)
+            if context.selection_clip_ids
+            else self.tr("none")
+        )
+        service = self._task_service_target()
+        service_text = (
+            self._task_service_label(service)
+            if service is not None
+            else self.tr("no validated AI service")
+        )
+        return self.tr(
+            "Direct edit reads this tab only: {tracks} tracks, {clips} clips, "
+            "the selection ({selection}) and the playhead "
+            "{playhead} s. No media, thumbnail, audio or other tab is sent. "
+            "Service: {service}. Movix validates one closed command answer "
+            "locally and may write one undoable editing step; a refused, "
+            "cancelled or failed answer writes nothing."
+        ).format(
+            tracks=track_count,
+            clips=clip_count,
+            selection=selection,
+            playhead=format_exact_seconds(context.playhead),
+            service=service_text,
+        )
+
+    def _start_chat_edit(self) -> None:
+        """Freeze one Chat edit message and send it; nothing is written yet."""
+
+        if self._ai_shutdown or not self.ai_session.can_send:
+            return
+        if self.ai_session.edit_task.in_flight:
+            return
+        text = self.draft.toPlainText().strip()
+        if not text:
+            self.status.setText(
+                self.tr(
+                    "Describe one edit first, for example: delete the first 3 "
+                    "seconds of the selected clip."
+                )
+            )
+            return
+        source = self._candidate_source
+        if source is None:
+            self.status.setText(
+                candidate_error_text(AiCandidateError(AiCandidateErrorCode.STALE))
+            )
+            return
+        try:
+            snapshot = source()
+            target = resolve_chat_edit_target(
+                snapshot, local_context=self._edit_local_context()
+            )
+            context = build_chat_edit_context(target=target, command=text)
+        except AiCandidateError as error:
+            self._candidate_kind = AiCandidateKind.CHAT_EDIT
+            self._candidate_failure = error
+            self._candidate_retryable = False
+            self.refresh_candidate()
+            return
+        except Exception:  # noqa: BLE001 - never crash the panel
+            self._candidate_kind = AiCandidateKind.CHAT_EDIT
+            self._candidate_failure = AiCandidateError(
+                AiCandidateErrorCode.STALE
+            )
+            self._candidate_retryable = False
+            self.refresh_candidate()
+            return
+        # One message owns one frozen context: a later selection or Project
+        # change cannot widen it, and a retry resends exactly this.
+        self._drop_settled_task()
+        self._chat_edit_context = context
+        self._candidate_context = None
+        self._incremental_context = None
+        self._candidate_kind = AiCandidateKind.CHAT_EDIT
+        self._candidate_failure = None
+        self._candidate_retryable = False
+        self._candidate_previewing = False
+        try:
+            request_id = self.ai_session.send(text, asset_context=context)
+        except AiConversationError as error:
+            self.status.setText(conversation_error_text(error))
+            return
+        self._candidate_request_id = request_id
+        self.draft.clear()
+        self._last_event = None
+        self.refresh_asset_context(target.project)
+        self.status.setText(self.chat_edit_disclosure_text())
+        self._sync_conversation()
+
+    def _schedule_chat_edit_apply(self, plan: AiChatEditPlan) -> None:
+        """Queue the one Apply of a validated Chat edit for the next turn.
+
+        Committing inside the stream handler would run the editing transaction
+        re-entrantly. The next turn is not a new authorization: the queued step
+        re-checks the same candidate before it emits, and the composition root
+        proves the same facts again at the commit boundary.
+        """
+
+        self._chat_apply_pending = plan.candidate_id
+        QTimer.singleShot(0, self._apply_chat_edit_candidate)
+
+    def _apply_chat_edit_candidate(self) -> None:
+        """Commit the validated Chat edit of this message, once."""
+
+        candidate_id = self._chat_apply_pending
+        self._chat_apply_pending = None
+        if candidate_id is None or self._ai_shutdown:
+            return
+        status = self.ai_session.candidate_status
+        plan = status.plan
+        if (
+            plan is None
+            or plan.candidate_id != candidate_id
+            or not status.can_apply
+        ):
+            # A cancelled, closed, replaced or stale message keeps its right to
+            # withdraw: a queued Apply of it never writes anything.
+            self._render_candidate()
+            return
+        self._automatic_apply_chat_id = candidate_id
+        try:
+            self.candidate_apply_requested.emit(plan)
+        finally:
+            self._automatic_apply_chat_id = None
+
+    def _chat_apply_authorized(self, plan: object) -> bool:
+        """Whether the queued Chat edit Apply may still write.
+
+        The composition root calls this after the Apply's last event-processing
+        window and before the one editing transaction, so a Stop, a close, a
+        switched tab or a stale candidate delivered in that window cannot be
+        followed by a write.
+        """
+
+        candidate_id = self._automatic_apply_chat_id
+        if self._ai_shutdown or candidate_id is None:
+            return False
+        status = self.ai_session.candidate_status
+        if (
+            status.plan is None
+            or status.plan.candidate_id != candidate_id
+            or getattr(plan, "candidate_id", None) != candidate_id
+            or not status.can_apply
+        ):
+            if status.blocked is not None:
+                self.mark_candidate_apply_failed(status.blocked)
+            return False
+        return True
+
+    def begin_chat_apply_window(self, candidate_id: str) -> None:
+        """Re-enter the automatic Apply window of one admitted Chat edit.
+
+        A Direct edit that adds Timeline transitions finishes its media proof
+        before it writes, so its automatic Apply arrives later than the emit
+        that started it. The composition root re-enters the same window around
+        that one dispatch, and :meth:`_chat_apply_authorized` still proves the
+        same candidate there, so a Stop, a close, a switched tab or a stale
+        candidate inside the proof cannot be followed by a write.
+        """
+
+        self._automatic_apply_chat_id = candidate_id
+
+    def end_chat_apply_window(self) -> None:
+        """Leave the re-entered automatic Apply window of one Chat edit."""
+
+        self._automatic_apply_chat_id = None
+
+    def _chat_edit_summary_text(self, plan: AiChatEditPlan) -> str:
+        """The operation summary, history name and undo state of one message."""
+
+        review = review_chat_edit_candidate(plan)
+        status = self.ai_session.candidate_status
+        lines: list[str] = [
+            self.tr("Instruction: {command}").format(command=plan.command),
+            self.tr("One editing step: {name}").format(
+                name=review.history_name
+            ),
+        ]
+        lines.extend(
+            _chat_edit_operation_text(item) for item in review.operations
+        )
+        lines.append(
+            self.tr("Tracks this message may change: {tracks}").format(
+                tracks=", ".join(review.tracks) or self.tr("none")
+            )
+        )
+        if review.assumptions:
+            lines.append(
+                self.tr("Assumptions: {items}").format(
+                    items="; ".join(review.assumptions)
+                )
+            )
+        if review.unsupported:
+            lines.append(
+                self.tr("Not supported: {items}").format(
+                    items="; ".join(review.unsupported)
+                )
+            )
+        if review.warnings:
+            lines.append(
+                self.tr("Warnings: {items}").format(
+                    items="; ".join(review.warnings)
+                )
+            )
+        if status.applied:
+            undo = self.tr("available")
+            if self._undo_available_source is not None:
+                try:
+                    undo = (
+                        self.tr("available")
+                        if self._undo_available_source()
+                        else self.tr("not available")
+                    )
+                except Exception:  # noqa: BLE001 - unknown is not "available"
+                    undo = self.tr("unknown")
+            lines.append(
+                self.tr(
+                    "Written to this Project as one history entry \"{name}\". "
+                    "Undo is {undo}; one Redo restores the same result."
+                ).format(name=review.history_name, undo=undo)
+            )
+        elif status.rejected:
+            lines.append(
+                self.tr(
+                    "This message was rejected. Nothing was written and the "
+                    "Project is unchanged."
+                )
+            )
+        elif status.blocked is not None:
+            lines.append(
+                candidate_error_text(AiCandidateError(status.blocked))
+            )
+        else:
+            lines.append(
+                self.tr(
+                    "Validated locally; the one editing step is being written."
+                )
+            )
+        return "\n".join(lines)
+
     def _cancel_request(self) -> None:
         if not self._ai_shutdown:
+            self._chat_apply_pending = None
             self.ai_session.cancel()
             if self.ai_session.edit_task.in_flight:
                 self._cancel_edit_task()
@@ -4279,6 +5547,7 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._last_event = None if event.is_terminal else event
         if event.is_terminal:
+            self._finish_longform_request(event)
             self._finish_analysis_request(event)
             self._finish_candidate_request(event)
             self._refresh_provider_state()
@@ -4461,6 +5730,14 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         status = self._provider_status
         if status is not None and status.ready:
+            if self._mode() is AiAssistantMode.COMMAND:
+                # The pre-send disclosure of a Direct edit message stays
+                # visible whenever nothing else is running, so what one Send
+                # reads and may write is readable before it happens.
+                disclosure = self.chat_edit_disclosure_text()
+                if disclosure:
+                    self.status.setText(disclosure)
+                    return
             self.status.setText(
                 self.tr("Ready to talk about this cut.")
             )
@@ -4553,6 +5830,222 @@ def _task_error_text(error: object) -> str:
     if source is None:  # pragma: no cover - closed enum above
         return str(getattr(error, "code", error))
     return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
+
+
+def _chat_edit_operation_text(item: AiChatEditOperationSummary) -> str:
+    """Render one reviewed operation through the one Qt translator.
+
+    The app layer projects facts only, so every user-visible phrase of a
+    Direct-edit summary is produced here with the same catalogue the rest of
+    the Assistant uses. Technical tokens (the operation kind, object IDs),
+    exact values and user- or model-provided names stay verbatim.
+    """
+
+    parts = [f"{item.index}. {item.kind.value}"]
+    if item.clip_ids:
+        parts.append(
+            QCoreApplication.translate(
+                "_WorkspaceAssistantPanel", "Clip {clips}"
+            ).format(clips=", ".join(item.clip_ids))
+        )
+    if (
+        item.kind is AiChatEditOperationKind.MOVE_CLIP
+        and item.source_track_id != item.target_track_id
+        and item.source_track_name is not None
+        and item.target_track_name is not None
+    ):
+        parts.append(
+            QCoreApplication.translate(
+                "_WorkspaceAssistantPanel",
+                "from Track \"{source}\" to Track \"{target}\"",
+            ).format(
+                source=item.source_track_name,
+                target=item.target_track_name,
+            )
+        )
+    elif item.track_name is not None:
+        parts.append(
+            QCoreApplication.translate(
+                "_WorkspaceAssistantPanel", "on Track \"{track}\""
+            ).format(track=item.track_name)
+        )
+    detail = _chat_edit_operation_detail(item)
+    if detail:
+        parts.append(detail)
+    if item.depends_on:
+        parts.append(
+            QCoreApplication.translate(
+                "_WorkspaceAssistantPanel", "after {operations}"
+            ).format(operations=", ".join(item.depends_on))
+        )
+    if item.note:
+        parts.append(item.note)
+    return " - ".join(part for part in parts if part)
+
+
+def _chat_edit_operation_detail(item: AiChatEditOperationSummary) -> str:
+    """The translated one-line description of one reviewed operation."""
+
+    kind = item.kind
+    if kind is AiChatEditOperationKind.CLOSE_GAP:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "close gaps from record time 0"
+        )
+    if kind is AiChatEditOperationKind.RENAME_TRACK:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "rename to \"{name}\""
+        ).format(name=item.new_track_name or "")
+    if kind is AiChatEditOperationKind.SET_TRACK_LOCK:
+        source = "lock the Track" if item.locked else "unlock the Track"
+        return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
+    if kind is AiChatEditOperationKind.SET_TRACK_MUTE:
+        source = "mute the Track" if item.muted else "unmute the Track"
+        return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
+    if kind is AiChatEditOperationKind.SET_TRACK_SOLO:
+        source = "solo the Track" if item.soloed else "clear solo"
+        return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
+    if kind is AiChatEditOperationKind.ADD_TRACK:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel",
+            "add a {kind} Track named \"{name}\"",
+        ).format(
+            kind="" if item.track_kind is None else item.track_kind.value,
+            name=item.new_track_name or "",
+        )
+    if kind is AiChatEditOperationKind.REMOVE_TRACK:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "remove the empty Track"
+        )
+    if kind is AiChatEditOperationKind.REORDER_TRACK:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "move to order {index}"
+        ).format(index=item.to_index)
+    if kind is AiChatEditOperationKind.ADD_CAPTION_CUE:
+        source_range = item.range
+        assert source_range is not None
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel",
+            "caption \"{text}\" from {start} to {end} s",
+        ).format(
+            text=item.text or "",
+            start=format_exact_seconds(source_range.start),
+            end=format_exact_seconds(source_range.end),
+        )
+    if kind is AiChatEditOperationKind.ADD_TRANSITION:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel",
+            "cross dissolve of {frames} frames between {left} and {right}",
+        ).format(
+            frames=item.duration_frames,
+            left=item.clip_ids[0] if item.clip_ids else "",
+            right=item.right_clip_id or "",
+        )
+    if kind is AiChatEditOperationKind.DELETE_CLIP:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "delete the Clip"
+        )
+    if kind is AiChatEditOperationKind.DELETE_RANGE:
+        source_range = item.range
+        assert source_range is not None
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "delete {start}..{end} s"
+        ).format(
+            start=format_exact_seconds(source_range.start),
+            end=format_exact_seconds(source_range.end),
+        )
+    if kind is AiChatEditOperationKind.TRIM_START:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "new record start {time} s"
+        ).format(time=_chat_edit_time_text(item.target_time))
+    if kind is AiChatEditOperationKind.TRIM_END:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "new record end {time} s"
+        ).format(time=_chat_edit_time_text(item.target_time))
+    if kind is AiChatEditOperationKind.SPLIT_CLIP:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "split at {time} s"
+        ).format(time=_chat_edit_time_text(item.target_time))
+    if kind is AiChatEditOperationKind.DUPLICATE_CLIP:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "duplicate immediately after the Clip"
+        )
+    if kind is AiChatEditOperationKind.MOVE_CLIP:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "start at {time} s"
+        ).format(time=_chat_edit_time_text(item.target_time))
+    if kind is AiChatEditOperationKind.SET_AUDIO_LEVEL:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "level {level} dB"
+        ).format(level=item.level_db)
+    if kind is AiChatEditOperationKind.SET_AUDIO_MUTE:
+        source = "mute" if item.muted else "unmute"
+        return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
+    if kind is AiChatEditOperationKind.SET_AUDIO_FADE:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel",
+            "fade in {start} s, fade out {end} s",
+        ).format(
+            start=_chat_edit_time_text(item.fade_in),
+            end=_chat_edit_time_text(item.fade_out),
+        )
+    if kind is AiChatEditOperationKind.SET_OPACITY:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "opacity {value}"
+        ).format(value=item.opacity)
+    if kind is AiChatEditOperationKind.SET_BLEND_MODE:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "blend mode {value}"
+        ).format(value=item.blend_mode)
+    if kind is AiChatEditOperationKind.SET_TRANSFORM:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel",
+            "position ({x}, {y}), scale {scale}, rotation {rotation} deg",
+        ).format(
+            x=item.position_x,
+            y=item.position_y,
+            scale=item.scale,
+            rotation=item.rotation_degrees_cw,
+        )
+    if kind is AiChatEditOperationKind.SET_SPEED:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "speed {value}x"
+        ).format(value=item.speed)
+    if kind is AiChatEditOperationKind.ADD_EFFECT:
+        if item.effect_kind is None:
+            return QCoreApplication.translate(
+                "_WorkspaceAssistantPanel", "add an effect"
+            )
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "add the default {kind} effect"
+        ).format(kind=item.effect_kind)
+    if kind is AiChatEditOperationKind.ADD_KEYFRAMES:
+        if item.parameter is None:
+            return QCoreApplication.translate(
+                "_WorkspaceAssistantPanel", "add keyframes"
+            )
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel",
+            "add {count} {parameter} keyframes",
+        ).format(count=item.keyframe_count, parameter=item.parameter)
+    if kind is AiChatEditOperationKind.SET_COLOR:
+        return QCoreApplication.translate(
+            "_WorkspaceAssistantPanel", "grading {values}"
+        ).format(
+            values=", ".join(
+                f"{name}={value}" for name, value in item.color_overrides
+            )
+        )
+    assert kind is AiChatEditOperationKind.SET_LUT
+    return QCoreApplication.translate(
+        "_WorkspaceAssistantPanel",
+        "apply the library LUT \"{name}\" at intensity {value}",
+    ).format(name=item.lut_name or "", value=item.lut_intensity)
+
+
+def _chat_edit_time_text(value: object) -> str:
+    """Exact seconds of one reviewed record time, or an empty string."""
+
+    return "" if value is None else format_exact_seconds(value)
 
 
 class _WorkspaceAssistantWindow(QWidget):

@@ -49,7 +49,7 @@ Windows candidate provider_id       = ffmpeg.h264_mf
 Windows candidate provider_revision = 1
 ```
 
-`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。V1 只接受全部声明为 BT.709 limited 的源，或由持久用户解释显式 confirm 的缺失字段。V2 在同一确认路径之外，另外把 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 的**唯一默认解释**实现为可审计决定：8-bit、4:2:0、coded 栅格 ≥1280×720（横竖互换）、且只有缺失（无 conflict/unsupported）时，未声明字段作为 `SourceColorDecision.assumed_fields` 被 BT.709 limited 补齐，并在 `ExportReceipt.color_assumptions` 写入 `code=assumed_bt709_limited`、字段列表、Asset/Stream 身份与栅格。除该条件外的缺失字段仍需显式 confirm。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
+`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。V1 只接受完整声明的 BT.709 limited 或 full 源，或由持久用户解释显式 confirm 的缺失字段。V2 在同一确认路径之外，另外把 [Color Contract §4.3](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 的**唯一默认解释**实现为可审计决定：8-bit、4:2:0、coded 栅格 ≥1280×720（横竖互换）、且只有缺失（无 conflict/unsupported）时，未声明字段作为 `SourceColorDecision.assumed_fields` 被 BT.709 limited 补齐，并在 `ExportReceipt.color_assumptions` 写入 `code=assumed_bt709_limited`、字段列表、Asset/Stream 身份与栅格。除该条件外的缺失字段仍需显式 confirm。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
 
 当前Workspace产品构造点唯一显式使用：
 
@@ -93,7 +93,7 @@ chroma subsampling  = 4:2:0
 - `ColorConversionPolicy.EXPLICIT_BT709_LIMITED`：backend 明确转换；
 - `encoder_input_pixel_format`：libx264 为 `yuv420p`，h264_mf 为 `nv12`。
 
-`STANDARD_H264_SDR_V1(profile_revision=1)`执行严格颜色政策：primaries、transfer、matrix、range要么全部明确为BT.709 limited，要么其中缺失的字段全部由该Asset/Stream的持久`VideoColorInterpretation`在该媒体revision上显式confirm。`STANDARD_H264_SDR_V2(profile_revision=2)`在此基础上额外接受 §4.3 默认解释覆盖的缺失字段并把它写进 receipt assumption；该 assumption 不冒充用户确认，`origin=confirmed` 的持久解释优先。冲突、不支持、未知、旧revision或绑定不匹配一律返回`export_source_color_unsupported`。
+`STANDARD_H264_SDR_V1(profile_revision=1)`执行严格颜色政策：primaries、transfer、matrix、range要么完整声明为BT.709 limited 或 full，要么其中缺失的字段全部由该Asset/Stream的持久`VideoColorInterpretation`在该媒体revision上显式confirm。`STANDARD_H264_SDR_V2(profile_revision=2)`在此基础上额外接受 §4.3 默认解释覆盖的缺失字段并把它写进 receipt assumption；该 assumption 不冒充用户确认，`origin=confirmed` 的持久解释优先。冲突、不支持、未知、旧revision或绑定不匹配一律返回`export_source_color_unsupported`。
 
 `SourceColorObservation`以`UNSPECIFIED/TARGET/CONFLICTING`三态保存dynamic-range派生、primaries、transfer、matrix与range，并保留原始FFmpeg整数值；不得再把缺失和明确冲突都压成`None`。缺失字段的确认必须满足：
 
@@ -101,9 +101,9 @@ chroma subsampling  = 4:2:0
 - 解释的Asset/Stream与render source一致，`source_size_bytes`/`source_modified_time_ns`与当前媒体revision一致；否则在render前以typed color失败拒绝；
 - decoded source仍须为8-bit 4:2:0，source PAR在`1/16`–`16`；这些物理envelope条件不可由确认覆盖。
 
-任一明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB或超出`1/16`–`16`的source PAR继续结构化拒绝。source PAR是物理源事实，不覆盖Program Canvas：当前profile仍只接受square-pixel Program Canvas（非1:1 Canvas PAR在plan层以`export_preset_unsupported`拒绝），因此anamorphic parity只覆盖source侧。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
+任一明确BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB或超出`1/16`–`16`的source PAR继续结构化拒绝。source PAR是物理源事实，不覆盖Program Canvas：当前profile仍只接受square-pixel Program Canvas（非1:1 Canvas PAR在plan层以`export_preset_unsupported`拒绝），因此anamorphic parity只覆盖source侧。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
 
-admission成功后不再产生`assumed_bt709_limited`；`ExportReceipt.color_assumptions`恒为空。`receipt.source_color_policy`仍从完整spec公开，但不能作为覆盖用户确认的授权。通过政策检查后，backend仍显式指定input/output BT.709 limited并验证输出metadata。
+通过准入后，backend按 BT.709 和实际或已解释的源范围生成 RGB24，在编码前转为 BT.709 limited 并验证输出 metadata。V2 仅为实际采用默认解释的缺失字段记录 `assumed_bt709_limited`。
 
 ## 4. 固定 provider revision 1
 

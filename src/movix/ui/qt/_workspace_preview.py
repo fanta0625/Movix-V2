@@ -441,6 +441,11 @@ class _WorkspacePreviewRuntime(QObject):
         self._blocked_state: AVPreviewState | None = None
         self._batch_subscription: MediaObservationBatchSubscription | None = None
         self._batch_plan = None
+        self._pending_admission_poll = QTimer(self)
+        self._pending_admission_poll.setInterval(100)
+        self._pending_admission_poll.timeout.connect(
+            self._poll_pending_admission
+        )
         self._request_revision = 0
         self._request_id = "-"
         self._active_admission: _PreviewAdmission | None = None
@@ -1584,11 +1589,6 @@ class _WorkspacePreviewRuntime(QObject):
                 source_context_id=context.source_context_id,
                 source_context_revision=context.source_context_revision,
                 provisional_cadence_mode=CadenceProbeMode.NONE,
-            )
-            plan = planning.plan
-            correlation = _preview_correlation_from_scope(
-                plan.scope,
-                request_id=request_id,
                 # Preview is the ``ON_DEMAND_PTS`` consumer: it decodes the
                 # confirmed binding and resolves every frame from its real
                 # presentation time, so a verified Asset is re-proved from the
@@ -1596,6 +1596,11 @@ class _WorkspacePreviewRuntime(QObject):
                 # verified file end to end again before the first frame is
                 # admitted, which is not evidence this consumer uses.
                 ready_cadence_mode=CadenceProbeMode.NONE,
+            )
+            plan = planning.plan
+            correlation = _preview_correlation_from_scope(
+                plan.scope,
+                request_id=request_id,
                 request_revision=request_revision,
             )
             if not self._is_current_admission(admission):
@@ -1684,6 +1689,38 @@ class _WorkspacePreviewRuntime(QObject):
             self._observation_owner.cancel_batch(subscription)
             return
         self._batch_subscription = subscription
+        self._pending_admission_poll.start()
+
+    def _poll_pending_admission(self) -> None:
+        """Reconcile a terminal delivery if its queued callback was missed.
+
+        Observation delivery is normally pushed through ``_signals.completed``.
+        Project refreshes around AI Apply can retire that callback while the
+        owner has already published a terminal batch. Reading the immutable
+        owner snapshot here is a recovery path for that handoff only; normal
+        delivery and all admission validation remain unchanged.
+        """
+
+        admission = self._active_admission
+        subscription = self._batch_subscription
+        if (
+            self._closed
+            or admission is None
+            or admission.plan is None
+            or subscription is None
+        ):
+            self._pending_admission_poll.stop()
+            return
+        try:
+            delivery = self._observation_owner.observe_batch(subscription)
+        except (RuntimeError, ValueError):
+            return
+        if delivery.lifecycle in (
+            MediaObservationLifecycle.READY,
+            MediaObservationLifecycle.FAILED,
+        ):
+            self._pending_admission_poll.stop()
+            self._observed_batch(delivery)
 
     def _observe_preview_admission(
         self,
@@ -2185,6 +2222,7 @@ class _WorkspacePreviewRuntime(QObject):
         return not self._closed and self._active_admission is admission
 
     def _finish_admission(self, admission: _PreviewAdmission) -> None:
+        self._pending_admission_poll.stop()
         if self._active_admission is admission:
             self._active_admission = None
             self._batch_plan = None
@@ -2236,6 +2274,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._forward_observation()
 
     def _invalidate_batch(self, *, stale: bool) -> None:
+        self._pending_admission_poll.stop()
         subscription = self._batch_subscription
         self._retire_active_admission()
         self._batch_subscription = None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import struct
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,75 @@ pytestmark = pytest.mark.skipif(
     reason='PyAV is not installed; run python -m pip install -e ".[media]"',
 )
 MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+@pytest.mark.parametrize("gap", [0, 1024])
+def test_aac_packet_continuation_preserves_pcm_and_rejects_gaps(
+    tmp_path: Path, gap: int,
+) -> None:
+    import av
+
+    source = tmp_path / "aac.m4a"
+    bundled = tmp_path / "bundled.m4a"
+    clock = Fraction(1, 48_000)
+    with av.open(str(source), "w") as output:
+        stream = output.add_stream("aac", rate=48_000)
+        for index in range(12):
+            frame = av.AudioFrame(format="fltp", layout="stereo", samples=1024)
+            frame.sample_rate = 48_000
+            frame.time_base = clock
+            frame.pts = index * 1024
+            for plane in frame.planes:
+                plane.update(struct.pack("<f", 0.125) * 1024)
+            output.mux(stream.encode(frame))
+        output.mux(stream.encode(None))
+
+    with av.open(str(source)) as original, av.open(str(bundled), "w") as output:
+        stream = output.add_stream_from_template(original.streams.audio[0])
+        packets = [packet for packet in original.demux(audio=0) if packet.size]
+        for index, packet in enumerate(packets):
+            if index == 4:
+                continue
+            payload = bytes(packet)
+            if index == 3:
+                payload += bytes(packets[4])
+            merged = av.Packet(payload)
+            merged.pts = merged.dts = packet.pts
+            if gap and index >= 5:
+                merged.pts = merged.dts = packet.pts + gap
+            merged.duration = packet.duration * (2 if index == 3 else 1)
+            merged.time_base = clock
+            merged.stream = stream
+            output.mux(merged)
+
+    with av.open(str(bundled)) as container:
+        multiple = [
+            frames for packet in container.demux(audio=0)
+            if len(frames := packet.decode()) > 1
+        ]
+        assert len(multiple) == 1
+        assert multiple[0][0].pts is not None
+        assert multiple[0][1].pts is None
+
+    request = _replace_request(
+        _multistream_request(
+            audio_index=0,
+            audio_format_id=1,
+            source_rate=48_000,
+            timeline_start=Time.zero(),
+            source_start=Time.zero(),
+            duration=Time(1, 6),
+        ),
+        media_path=bundled,
+    )
+    if gap:
+        with pytest.raises(MediaError) as error:
+            decode_audio_with_pyav(request)
+        assert error.value.code == "media_audio_pts_discontinuity"
+        return
+    expected = decode_audio_with_pyav(_replace_request(request, media_path=source))
+    actual = decode_audio_with_pyav(request)
+    assert actual.blocks == expected.blocks
 
 
 def test_real_decode_uses_absolute_grid_and_bounded_contiguous_blocks() -> None:

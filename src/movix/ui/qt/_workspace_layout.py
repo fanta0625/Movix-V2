@@ -1417,14 +1417,23 @@ class _WorkspaceLayout(QObject):
         self,
         *,
         snapshot: Callable[[], object],
+        edit_context: Callable[[], object] | None = None,
+        undo_available: Callable[[], bool] | None = None,
     ) -> None:
-        """Bind this tab's candidate target resolver to the assistant.
+        """Bind this tab's candidate target and interaction sources.
 
         The resolver decides tab/Project/Sequence/revision identity and whether
-        a rough cut is allowed; the assistant panel never mints those facts.
+        a cut is allowed; ``edit_context`` supplies the accepted selection and
+        playhead a Chat edit message is resolved against; ``undo_available``
+        only reports whether one Undo could still revert the last history
+        entry. The assistant panel never mints or guesses any of those facts.
         """
 
-        self.assistant.panel.bind_candidate_source(snapshot=snapshot)
+        self.assistant.panel.bind_candidate_source(
+            snapshot=snapshot,
+            edit_context=edit_context,
+            undo_available=undo_available,
+        )
 
     def refresh_assistant_candidate(self, project: object | None = None) -> None:
         """Re-check the assistant's candidate against the current Project."""
@@ -1459,6 +1468,16 @@ class _WorkspaceLayout(QObject):
 
     def mark_assistant_candidate_applied(self, candidate_id: str) -> None:
         self.assistant.panel.mark_candidate_applied(candidate_id)
+
+    def begin_assistant_chat_apply(self, candidate_id: str) -> None:
+        """Re-enter the automatic Apply window of one admitted Chat edit."""
+
+        self.assistant.panel.begin_chat_apply_window(candidate_id)
+
+    def end_assistant_chat_apply(self) -> None:
+        """Leave the re-entered automatic Apply window of one Chat edit."""
+
+        self.assistant.panel.end_chat_apply_window()
 
     def mark_assistant_candidate_apply_failed(self, code: object) -> None:
         self.assistant.panel.mark_candidate_apply_failed(code)

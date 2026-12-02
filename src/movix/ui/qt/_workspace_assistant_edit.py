@@ -55,7 +55,10 @@ _AUDIO_LABELS: tuple[tuple[AiEditAudioPolicy, str], ...] = (
 )
 
 _STAGE_TEXT: dict[AiEditFailureStage, str] = {
+    AiEditFailureStage.SPEECH: "reading the transcript and measuring pauses",
     AiEditFailureStage.FRAMES: "frame analysis",
+    AiEditFailureStage.COARSE: "coarse scan",
+    AiEditFailureStage.DETAIL: "closer look",
     AiEditFailureStage.GENERATION: "candidate generation",
     AiEditFailureStage.APPLY: "applying the candidate",
 }
@@ -63,12 +66,23 @@ _STAGE_TEXT: dict[AiEditFailureStage, str] = {
 _PHASE_TEXT: dict[AiEditTaskPhase, str] = {
     AiEditTaskPhase.IDLE: "No edit task",
     AiEditTaskPhase.REVIEW: "Review the task before it starts",
+    AiEditTaskPhase.TRANSCRIBING: (
+        "Reading the transcript and measuring the take's pauses…"
+    ),
     AiEditTaskPhase.ANALYZING: (
         "Analyzing the authorized representative frames…"
     ),
+    AiEditTaskPhase.SCANNING: "Scanning authorized time chunks…",
+    AiEditTaskPhase.INSPECTING: "Looking closer at the chosen windows…",
     AiEditTaskPhase.GENERATING: "Generating the cut plan…",
+    AiEditTaskPhase.PREVIEW: (
+        "Cut ready - preview it, then Apply writes it into the Timeline"
+    ),
     AiEditTaskPhase.APPLYING: "Writing the Clips into the Timeline…",
     AiEditTaskPhase.APPLIED: "Written to the timeline in one undoable step",
+    AiEditTaskPhase.BUDGET_EXHAUSTED: (
+        "The confirmed image budget was reached; coverage is partial"
+    ),
     AiEditTaskPhase.FAILED: "The task did not complete",
     AiEditTaskPhase.CANCELLED: "The task was cancelled",
     AiEditTaskPhase.STALE: "This task no longer matches the current Project",
@@ -101,6 +115,7 @@ class _AssistantEditTaskView(QWidget):
     regenerate_requested = Signal()
     suggest_requested = Signal()
     requirements_changed = Signal()
+    transcript_choose_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -148,6 +163,55 @@ class _AssistantEditTaskView(QWidget):
         self.audio_combo.setAccessibleName(self.tr("Audio requirement"))
         for policy, source in _AUDIO_LABELS:
             self.audio_combo.addItem(_tr(source), policy.value)
+        self.longform_check = QCheckBox(
+            self.tr("Scan long videos in bounded chunks"), self.controls
+        )
+        self.longform_check.setObjectName("movix-assistant-task-longform")
+        self.longform_check.setToolTip(
+            self.tr(
+                "Coarse-scan the authorized source time in bounded chunks, "
+                "then automatically inspect a bounded number of promising "
+                "windows before generating the cut. The confirmed budget is "
+                "shown in the summary."
+            )
+        )
+        self.transcript_label = QLabel(
+            self.tr("Transcript (SRT)"), self.controls
+        )
+        self.transcript_label.setObjectName(
+            "movix-assistant-task-transcript-label"
+        )
+        self.transcript_edit = QLineEdit(self.controls)
+        self.transcript_edit.setObjectName("movix-assistant-task-transcript")
+        self.transcript_edit.setAccessibleName(
+            self.tr("Timed transcript file of the take")
+        )
+        self.transcript_edit.setPlaceholderText(
+            self.tr("Optional: paste the path of a timed .srt transcript")
+        )
+        self.transcript_edit.setToolTip(
+            self.tr(
+                "A fine cut of one spoken take needs a timed transcript. "
+                "Movix reads this one local file; it is never uploaded, and "
+                "no speech recognition runs. The text and the pauses Movix "
+                "measures locally are what the request carries."
+            )
+        )
+        self.transcript_browse = QPushButton(self.tr("Browse…"), self.controls)
+        self.transcript_browse.setObjectName(
+            "movix-assistant-task-transcript-browse"
+        )
+        self.transcript_browse.setToolTip(
+            self.tr("Choose the timed transcript file to read")
+        )
+        self.transcript_browse.clicked.connect(
+            self.transcript_choose_requested.emit
+        )
+        self.transcript_note = QLabel("", self.controls)
+        self.transcript_note.setObjectName(
+            "movix-assistant-task-transcript-note"
+        )
+        self.transcript_note.setWordWrap(True)
         self.analysis_check = QCheckBox(
             self.tr("Analyze representative frames first"), self.controls
         )
@@ -163,7 +227,16 @@ class _AssistantEditTaskView(QWidget):
         grid.addWidget(self.duration_edit, 0, 1)
         grid.addWidget(self.audio_label, 1, 0)
         grid.addWidget(self.audio_combo, 1, 1)
-        grid.addWidget(self.analysis_check, 2, 0, 1, 2)
+        grid.addWidget(self.longform_check, 2, 0, 1, 2)
+        grid.addWidget(self.transcript_label, 3, 0)
+        transcript_row = QHBoxLayout()
+        transcript_row.setContentsMargins(0, 0, 0, 0)
+        transcript_row.setSpacing(4)
+        transcript_row.addWidget(self.transcript_edit, 1)
+        transcript_row.addWidget(self.transcript_browse, 0)
+        grid.addLayout(transcript_row, 3, 1)
+        grid.addWidget(self.transcript_note, 4, 0, 1, 2)
+        grid.addWidget(self.analysis_check, 5, 0, 1, 2)
         self.state = QLabel("", self)
         self.state.setObjectName("movix-assistant-task-status")
         self.state.setWordWrap(True)
@@ -211,11 +284,13 @@ class _AssistantEditTaskView(QWidget):
         layout.addWidget(self.controls)
         layout.addWidget(self.state)
         layout.addLayout(buttons)
+        self.longform_check.toggled.connect(self._on_requirement_changed)
         self.duration_edit.textEdited.connect(self._on_requirement_changed)
         self.audio_combo.currentIndexChanged.connect(
             self._on_requirement_changed
         )
         self.analysis_check.toggled.connect(self._on_requirement_changed)
+        self.transcript_edit.textEdited.connect(self._on_requirement_changed)
         self.setVisible(False)
 
     # -- values --------------------------------------------------------------
@@ -232,6 +307,12 @@ class _AssistantEditTaskView(QWidget):
 
     def analysis_checked(self) -> bool:
         return self.analysis_check.isChecked()
+
+    def longform_checked(self) -> bool:
+        return self.longform_check.isChecked()
+
+    def transcript_text(self) -> str:
+        return self.transcript_edit.text().strip()
 
     def set_duration_text(self, text: str) -> None:
         if self.duration_edit.text() == text:
@@ -250,14 +331,27 @@ class _AssistantEditTaskView(QWidget):
         can_start: bool,
         analysis_available: bool,
         note: str = "",
+        longform_available: bool = False,
+        longform_selected: bool = False,
+        transcript_available: bool = False,
+        transcript_note: str = "",
     ) -> None:
         """Show exactly what starting the task would send."""
 
         self.setVisible(True)
+        self.transcript_label.setVisible(transcript_available)
+        self.transcript_edit.setVisible(transcript_available)
+        self.transcript_browse.setVisible(transcript_available)
+        self.transcript_note.setVisible(
+            transcript_available or bool(transcript_note)
+        )
+        self.transcript_note.setText(transcript_note)
         self.title.setText(self.tr("Edit task (not started)"))
         self.summary.setText(summary)
         self.controls.setVisible(True)
         self._set_controls_enabled(True)
+        self.longform_check.setVisible(longform_available)
+        self.longform_check.setEnabled(longform_available)
         self.analysis_check.setText(
             self.tr("Analyze representative frames first")
             if analysis_available
@@ -267,6 +361,13 @@ class _AssistantEditTaskView(QWidget):
             )
         )
         self.analysis_check.setEnabled(analysis_available)
+        if longform_available and self.longform_check.isChecked():
+            # One authorization strategy: a long-form scan owns its frames.
+            self._updating = True
+            try:
+                self.analysis_check.setChecked(False)
+            finally:
+                self._updating = False
         if not analysis_available and self.analysis_check.isChecked():
             self._updating = True
             try:
@@ -280,6 +381,16 @@ class _AssistantEditTaskView(QWidget):
                     note,
                     edit_task_phase_text(AiEditTaskPhase.REVIEW),
                     self.tr(
+                        "Nothing has been sent yet and the Project is "
+                        "unchanged. This request uploads low-resolution "
+                        "pictures in bounded batches. One confirmation "
+                        "authorizes the scan, the closer look, generating "
+                        "the cut and writing the resulting Clips into this "
+                        "Project. You can stop it; this does not guarantee "
+                        "that a provider stops or stops billing."
+                    )
+                    if longform_selected
+                    else self.tr(
                         "Nothing has been sent yet and the Project is "
                         "unchanged. One confirmation authorizes generating "
                         "the cut, writing the resulting Clips into this "
@@ -379,6 +490,16 @@ class _AssistantEditTaskView(QWidget):
                     "analysis never continues into generation."
                 )
             )
+        elif failure is not None and failure.stage in {
+            AiEditFailureStage.COARSE,
+            AiEditFailureStage.DETAIL,
+        }:
+            lines.append(
+                self.tr(
+                    "Successful batches are kept. Retry repeats only the "
+                    "failed batch with the same frozen inputs and budget."
+                )
+            )
         elif (
             failure is not None
             and failure.stage is AiEditFailureStage.GENERATION
@@ -444,6 +565,15 @@ class _AssistantEditTaskView(QWidget):
                     "to try again."
                 )
             )
+        elif phase is AiEditTaskPhase.BUDGET_EXHAUSTED:
+            lines.append(
+                self.tr(
+                    "No further pictures will be uploaded and no unchecked "
+                    "interval is presented as watched. The reported coverage "
+                    "is the real coverage; start a new task with a larger "
+                    "confirmed budget to continue."
+                )
+            )
         elif phase is AiEditTaskPhase.TARGET_CHANGED:
             lines.append(
                 self.tr(
@@ -463,6 +593,7 @@ class _AssistantEditTaskView(QWidget):
                 AiEditTaskPhase.CANCELLED,
                 AiEditTaskPhase.STALE,
                 AiEditTaskPhase.TARGET_CHANGED,
+                AiEditTaskPhase.BUDGET_EXHAUSTED,
             }
         )
         self.regenerate_button.setEnabled(can_regenerate)
@@ -492,8 +623,21 @@ class _AssistantEditTaskView(QWidget):
         self.duration_edit.setEnabled(enabled)
         self.audio_combo.setEnabled(enabled)
         self.analysis_check.setEnabled(enabled)
+        self.longform_check.setEnabled(
+            enabled and self.longform_check.isVisible()
+        )
 
     def _on_requirement_changed(self, *_args: object) -> None:
         if self._updating:
             return
+        if (
+            self.sender() is self.longform_check
+            and self.longform_check.isChecked()
+            and self.analysis_check.isChecked()
+        ):
+            self._updating = True
+            try:
+                self.analysis_check.setChecked(False)
+            finally:
+                self._updating = False
         self.requirements_changed.emit()

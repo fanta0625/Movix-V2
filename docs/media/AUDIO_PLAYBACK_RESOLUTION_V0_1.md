@@ -513,7 +513,9 @@ Contract 固定时间、ownership、count 与相位，但以下属性仍依赖 p
 
 当前证据缺口（未覆盖，需 crafted/corrupt media 或 FFmpeg rational 溢出，暂不作为本批向量）：
 
-- `media_audio_pts_discontinuity`：需要解码帧 PTS 非严格递增/非 sample-contiguous 的媒体。
+- `media_audio_pts_discontinuity`：需要的解码帧 PTS 无法确定、非严格递增或非 sample-contiguous。
+  当 AAC 包的首个解码帧 PTS 与包 PTS 相符，且包有正时长时，包内缺 PTS 的续帧可从上一帧的样本结束时刻接续。
+  续帧必须完整落在该包的时长内，后续已有 PTS 的帧仍须通过原有连续性校验。
 - `media_audio_sample_unavailable`、`media_resample_failed`、`media_decode_failed`：需要 seek/解码失败或空内容的可控注入口。
 - `media_resample_phase_unrepresentable`：需要 lcm 分母超过 `2_147_483_647` 的时间基组合。
 

@@ -1183,7 +1183,10 @@ GOP cache 用例）。
 - **唯一链路**：解码 worker → `PcmSupply`（线程安全、按字节有界、校验 generation/`device_epoch`、绝对帧
   连续、幂等重复提交）→ `_PcmWriterThread`（唯一设备写入者）→ `QAudioSink` ring。GUI 不执行任何设备
   I/O；`AudioDevicePort.accepts_worker_pcm` 只告诉 coordinator“这一窗口已由 worker 供给”，其记账路径
-  只校验不写。确定性 fake device 返回 `False`，仍由调用方写入，保持既有单写入者语义。
+  只校验不写。coordinator 生成的静音也进入 `PcmSupply`，覆盖时间线空隙和静音区间。
+  确定性 fake device 返回 `False`，由调用方提交解码结果。
+- **暂停与入队失败**：暂停保留当前 epoch 和 worker 已在途的窗口，允许其完成记账，恢复前停止发起
+  新窗口。seek/reset 仍淘汰旧 epoch。有效 epoch 内的入队异常通过播放错误交付，worker 继续可用。
 - **主时钟与缓冲语义不变**：master clock 仍是设备 `processedUSecs`；绝对网格、preroll/high/low/hard cap、
   BUFFERING/`audio_output_underrun`/epoch 重建规则不变。新增
   `AudioDevicePort.supplied_frames(device_epoch=...)`：worker 先行入队后，设备可能已消费 GUI 尚未记账的

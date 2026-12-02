@@ -814,15 +814,13 @@ class AVPreviewCoordinator:
             return self._state
 
         if status in (PlaybackStatus.BUFFERING, PlaybackStatus.SEEKING):
-            if self._pending_audio_request is not None and self._audio_decoder is not None:
-                self._audio_decoder.cancel(generation=self._generation)
-                self._pending_audio_request = None
+            self._pause_audio_fill()
             self._state = replace(
                 self._state,
                 requested_playing=False,
                 playback_status=PlaybackStatus.PAUSED,
-                audio_request=None,
-                pending_audio_work=False,
+                audio_request=self._pending_audio_request,
+                pending_audio_work=self._pending_audio_request is not None,
             )
             return self._state
 
@@ -845,15 +843,13 @@ class AVPreviewCoordinator:
                     return self._set_caught_error(error, "port")
             else:
                 device_state = self._state.device_state
-            if self._pending_audio_request is not None and self._audio_decoder is not None:
-                self._audio_decoder.cancel(generation=self._generation)
-                self._pending_audio_request = None
+            self._pause_audio_fill()
             self._state = replace(
                 self._state,
                 requested_playing=False,
                 playback_status=PlaybackStatus.PAUSED,
-                audio_request=None,
-                pending_audio_work=False,
+                audio_request=self._pending_audio_request,
+                pending_audio_work=self._pending_audio_request is not None,
                 device_state=device_state,
             )
             return self._state
@@ -1399,6 +1395,15 @@ class AVPreviewCoordinator:
         except Exception:  # pragma: no cover - defensive boundary
             return
 
+    def _pause_audio_fill(self) -> None:
+        # A worker-owned queue may already contain the pending PCM. Keep
+        # its completion eligible while pause preserves the device epoch.
+        if getattr(self._audio_device, "accepts_worker_pcm", False):
+            return
+        if self._pending_audio_request is not None and self._audio_decoder is not None:
+            self._audio_decoder.cancel(generation=self._generation)
+            self._pending_audio_request = None
+
     def accept_pcm_buffered(self, result: PCMBuffered) -> AVPreviewState:
         if not isinstance(result, PCMBuffered):
             raise TypeError("result must be a PCMBuffered")
@@ -1440,7 +1445,10 @@ class AVPreviewCoordinator:
                 "playback_buffer_discontinuity",
                 "Completed audio result does not end at the requested output index",
             )
-        if not self._write_pcm_blocks(blocks):
+        if not self._write_pcm_blocks(
+            blocks,
+            already_supplied=getattr(self._audio_device, "accepts_worker_pcm", False),
+        ):
             return self._state
 
         self._meter_blocks.extend(blocks)
@@ -1456,8 +1464,9 @@ class AVPreviewCoordinator:
             buffered_until=self._buffer_cursor,
             submitted_until=self._buffer_cursor,
         )
-        self._ensure_audio_fill()
-        self._maybe_start_audio()
+        if self._state.requested_playing:
+            self._ensure_audio_fill()
+            self._maybe_start_audio()
         return self._state
 
     def accept_audio_device_observation(
@@ -3217,7 +3226,9 @@ class AVPreviewCoordinator:
             start = end
         return tuple(blocks)
 
-    def _write_pcm_blocks(self, blocks: tuple[PCMBlock, ...]) -> bool:
+    def _write_pcm_blocks(
+        self, blocks: tuple[PCMBlock, ...], *, already_supplied: bool = False
+    ) -> bool:
         if self._audio_device is None:
             self._set_error(
                 PlaybackErrorKind.AUDIO_DEVICE,
@@ -3261,7 +3272,7 @@ class AVPreviewCoordinator:
                 return False
             expected = block.output_end_frame
 
-        if getattr(self._audio_device, "accepts_worker_pcm", False):
+        if already_supplied:
             # The decode worker already appended this window from its own
             # thread; this path is accounting only.  Re-writing here would be
             # an idempotent no-op at best and a second producer at worst, so

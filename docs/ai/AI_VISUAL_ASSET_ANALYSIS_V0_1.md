@@ -76,7 +76,7 @@ policy                 movix.ai.visual-sampling.v1
 
 - 硬边界：探测结果**不是**场景语义结论，不得描述人物/动作/地点/对白/声音；面板必须把“可能变化”显示为本地像素提示，并说明 Movix 未识别变化内容。提示文本也不进入 provider 载荷（模型只看到帧与角色），以免提示被当作已确认事实。
 - 自适应抽样：只有最强的 `possible_scene_change` 区间会追加帧——即该区间两侧的探测时刻，每素材 ≤2 张，且与基础帧时刻去重。没有变化候选时**不**追加帧（`needs_more_samples` 只作为提示，建议用户对区间发起局部二次分析）。预算超限（每素材 >6 或每请求 >20）即整批拒绝（`ai_visual_budget_exceeded`），不静默裁剪，也不丢弃任何已授权素材。
-- 失效：提示集绑定各自的策略/实现版本与 Stream 事实（baseline、presentation offset、duration、frame_rate）；任一不匹配即 `ai_visual_stale`，不重新解释旧摘要。
+- 失效：提示集绑定各自的策略/实现版本与 Stream 事实（baseline、presentation offset、duration、frame_rate）；真实媒体事实变化即 `ai_visual_stale`，但 FULL_SCAN 对同一 baseline 的 cadence 补全不使分析失效，不重新解释旧摘要。
 - 码率、PNG 字节与视觉 token 不是同一概念：本契约不承诺任何固定 token 节省比例；provider 未返回 usage 时不伪造计费。
 
 ## 5. 请求载荷
@@ -149,7 +149,7 @@ AiVisualContext
 `AiVisualAnalysisOwner`（每标签一个，session-only）只有 `present`/`add_supplement`/`refresh`/`invalidate`/`clear`/`close`：
 
 - 绑定：`AiCandidateIdentity`（tab/session/runtime/generation/edit version）+ project/sequence/graph 身份 + 每个 Stream 的 `ExpectedMediaBaseline`、`presentation_offset`、`stream_duration`、`frame_rate`、`display_transform` + 抽样策略 revision + 冻结的图像模型与 endpoint。
-- `refresh(snapshot)` 复核：标签/会话/运行时身份一致；project/sequence/graph 一致；Sequence `edit_rate` 一致；每个 Stream 仍在工程内、仍是唯一的已确认视频流、baseline 与几何/时基逐值相同。**工程 revision 变化本身不使分析失效**（分析只依赖素材事实），但素材/基线/流变化一定失效（`ai_visual_stale`）。
+- `refresh(snapshot)` 复核：标签/会话/运行时身份一致；project/sequence/graph 一致；Sequence `edit_rate` 一致；每个 Stream 仍在工程内、仍是唯一的已确认视频流、baseline 与几何/时基逐值相同。**工程 revision 变化本身不使分析失效**（分析只依赖素材事实）；FULL_SCAN 只补同一物理 baseline 的 cadence/evidence 时保持可用，已观测 duration/presentation offset/display transform/frame rate 或 baseline 身份变化仍失效（`ai_visual_stale`）。
 - 取消、关闭标签立即撤销接受权：迟到响应不复活分析结果；`close()` 后 `present` 抛 `ai_visual_closed`。
 - 输入变化（范围、素材选择、素材替换、媒体重验）导致相关分析不可用；用户只能显式“重新分析”（读取当前选择），不静默重发旧图。
 - Retry 与“重新分析”是两个动作：Retry 复用冻结的 `AiVisualContext`（含已编码图像与模型），不读当前选择/工程；重新分析才读取当前状态。
@@ -193,3 +193,22 @@ AiVisualContext
 - 已确认并已修复的问题（均为 prompt/上下文不足，非 schema 缺陷）：自由文本 699 字符超出 600 上限 → 整份被拒；`start_seconds` 输出 JSON 数字 → 类型拒绝；区间 `end=2.0` 超出可用末端 `1.96`；多场景素材省略 `frames` 改为按场景分组 → 缺字段拒绝。修复方式仅为在固定指令中写明规则与回复骨架；本地校验与拒绝词表未放宽。
 - 本节保留的模型/采样限制（不是缺陷）：4 张稀疏静帧无法证明镜头运动、对白、声音或转场位置；单帧场景只能得到一帧长度级的建议；场景起点/终点始终是推断而非证据；`detail=low` 下小字、远景人物与品牌不可识别。
 - 2026-11-21 的本地场景预分析与局部二次分析**未追加真实模型请求**：两条路径的 payload 结构（`request.kind`/`range_seconds`、局部指令与局部区间校验）由自动测试与 Fake provider 覆盖，真实服务商对“局部区间请求”的内容质量仍属 `DEFERRED`，不得用 offscreen 或 Fake 结果冒充。
+
+## 12. 长视频分块粗筛与候选窗口细看（2026-11-25 交付；supersede §1/§8 的“长视频密集检索非目标”）
+
+本节是对 §1 非目标中“长视频密集检索” explicit supersede：用户已明确要求最小闭环，且实现仍只使用本契约的授权/解码/请求/校验边界，不建立第二解码器、provider 或候选格式。`movix.app._ai_longform`（私有、`__all__ = ()`）只拥有分块计划、批次身份、覆盖账本和批次状态；实际解码仍由 `RepresentativeThumbnailOwner` 完成，请求仍由 `AiConversationOwner` 发送，成功批次汇总为一个 `AiVisualAnalysis` 交给未改动的候选生成器。
+
+- **冻结**：`build_longform_plan` 从同一 `AiCandidateSnapshot` 与 `build_visual_sampling_plan` 派生，继承授权 Asset/Stream、baseline、presentation offset、frame rate、edit rate、endpoint 与图像模型。预算、块表、服务目标与 task identity 一起冻结；当前选择或素材变化不会扩大已确认批次。
+- **两阶段策略 `movix.ai.longform.v1`**：块长由时长与粗筛图片上限推导，夹在 2 s..300 s；每块至少一个精确源时间样本，首/尾块分别覆盖起点和最后一帧，块边界按 Stream 自己的帧网格且相邻块共享同一边界。224 px 粗筛框用于定向、448 px 细看框用于已选窗口；每窗口至多 4 帧并跳过已经发送过的精确时刻。像素差异只选择去哪里细看，不表示场景、击杀、团战、声音或精彩程度。
+- **预算**：默认 48 张图片、8 个请求、16 MiB 实际编码 PNG 字节、32 张粗筛图片（每批 ≤20 帧）、6 个窗口、2 轮。图片/请求/字节为真实硬限制，在计划与 sampler 实际字节两处检查；token/金额只能按实际载荷与 provider 公示费率估算，审阅必须标为估算而不是硬上限。
+- **闭合响应**：粗筛 `movix.ai.longform-coarse.v1`、细看 `movix.ai.longform-detail.v1`，各有唯一 json 围栏、字段闭合、逐帧覆盖、应用铸造身份、窗口帧对齐/边界/授权检查；未授权 Stream、未知帧、越界、未对齐或遗漏都整批拒绝。窗口的 `relevance`/`uncertainty` 是文本说明而非概率。
+- **覆盖与恢复**：`AiLongformRun` 记录 `(kind, batch_index)` 成功批次；Retry 只重发失败批次，成功批次不重新上传。覆盖账本逐 Stream 给出已检查/未检查/失败区间和实际图片/请求/字节数，不用百分比伪装完整观看。取消、关标签、切标签、任务替换、依赖事实或服务目标变化都撤销接受权；迟到答案不能推进后续阶段或写入。候选/任务的失效判据只由 [AI Candidate Edit Plan §7](AI_CANDIDATE_EDIT_PLAN_V0_1.md) 拥有（依赖事实相等；纯证据等级提交不失效），本节不重复其矩阵。预算不足投影 `BUDGET_EXHAUSTED`，不发新请求、不填充未检查区间。
+- **汇总**：`summary()` 把已接受批次的真实帧、可见描述、窗口和覆盖文本合并成一个 `AiVisualAnalysis`；`part = "longform"`。候选仍由既有 `build_candidate_request_context`/`movix.ai.rough-cut.v1` 生成，审阅逐段显示帧证据和覆盖限制；证据不足时由既有候选规则显示“没有画面依据”，不为凑时长补未检查区间。
+
+- **预算账本与成功缓存分离**（2026-11-25 返修）：`AiLongformUsage` 只在图片已编码且 `AiConversationOwner.send` 真正返回请求身份后记录一次图片/请求/编码字节；provider 失败、非法响应和 Retry 都消耗同一冻结预算，发送前的抽帧失败不消耗、也不虚报上传。成功批次缓存只保留通过严格校验的响应；Retry 只重发失败批次，成功批次不重传、不丢弃，某批次失败后成功会从“失败区间”改为“已检查”。去重只针对**已接受**帧，因此重发同一冻结批次必然会再次上传并再次计费，这是显式语义而不是漏记账。
+- **请求事实与窗口语义**（返修）：粗筛与细看的冻结清单都携带用户原话+确认要求组成的 `user_goal`；细看清单另带应用铸造的 `inspection_windows`，逐项给出 asset/stream/精确起止时间，和本地闸门读取的是同一份 `batch.windows`。去重身份是 `(asset_id, stream_id, source_time)`，不会因不同素材的同一秒而误删。
+- **已检查 ≠ 被支持**（返修）：`AiLongformRun` 把“请求实际采样过的窗口”与“细看回答真正支持的窗口”分开。模型返回无亮点或更小窗口不会重复检查、不会报告预算耗尽，也不会把粗筛亮点恢复成候选依据；只有被支持的窗口进入汇总与最终候选闸门。
+- **硬块长与未覆盖**（返修）：块长绝不超过确认的最大块长；预算买不起 `ceil(duration / max_chunk)` 个块时只扫描精确前缀，并把剩余区间写明为未检查。授权 Stream 数超过粗筛图片预算时 typed `ai_longform_budget_exceeded`，不静默丢弃素材。
+- **最终候选闸门**（返修）：`validate_candidate_against_inspection` 在本地证明每个最终片段完整落在已支持的细看窗口内；越界响应在进入候选 owner、预览或自动 Apply 之前整条拒绝，工程/history/redo 不变。
+
+验证入口：`tests/app/test_ai_longform.py`（帧对齐/连续时间覆盖、尾部、多素材、去重、预算、严格响应、Retry/关闭与汇总）、`tests/app/test_ai_edit_task_longform.py`（扫描→细看→生成→写入阶段、失败重试、预算停止与迟到 id）、`tests/ui/test_qt_workspace_assistant_longform_semantic.py`（真实 `preview_25fps.mp4` 解码，Fake provider；粗筛只取尾部帧，细看确实覆盖 0–0.4 s 窗口，一次写入一次 Undo/Redo，Stop 后迟到答案零写入）。真实付费调用、真实模型识别质量与物理窗口仍 `DEFERRED`。

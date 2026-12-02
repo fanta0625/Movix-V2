@@ -56,7 +56,7 @@
 
 - 每个 (asset_id, stream_id) 至多一个；目标必须是当前 Project 中存在的 video Stream。
 - derived 解释必须没有 confirmed_fields；confirmed 解释必须至少列出用户确认的缺失字段。
-- range 的 closed token 空间含 limited 与 full，但第一代支持集合只有 limited；full 事实被分类为 UNSUPPORTED，UI 不提供创建 full 解释的入口。持久模型保留该 token 只为如实表达观测与拒绝，不代表已支持。
+- 输入范围支持 limited 与 full，持久解释保留已观测到的范围。
 - 解释随其 Stream 一起失效：媒体 revision 指纹或观测 token 不再匹配时状态为 stale，不能继续作为可靠结果。
 - 解释属于 Sequence：换标签/换 Project 不共享；Save/Reopen 恢复；任何修改是统一 history 的一个事务。
 
@@ -86,10 +86,10 @@ movix.media 通过 PyAV 读取绑定 video Stream 的 codec/container 值与首�
 - COMPLETE_SUPPORTED：四个字段均 TARGET，且全部在支持集合内；
 - MISSING：没有冲突/不支持，但至少一个字段 UNSPECIFIED；
 - CONFLICTING：任一字段 CONFLICTING；
-- UNSUPPORTED：任一已声明字段超出第一代支持集合（含 bit depth > 8 与非 BT.709 primaries/transfer/matrix，以及 full range）；
+- UNSUPPORTED：任一已声明字段超出第一代支持集合（含 bit depth > 8 与非 BT.709 primaries/transfer/matrix）；
 - UNKNOWN：无法形成可用分类（当前实现把无法打开/解码的 observation 作为 typed MediaError，而不是伪造 UNKNOWN）。
 
-第一代支持集合：8-bit、4:2:0 或 4:4:4 等可解码 8-bit YUV、primaries=bt709、transfer=bt709、matrix=bt709、range=limited。full range 与任何 HDR/广色域信号明确为 UNSUPPORTED。
+第一代支持集合：8-bit、4:2:0 或 4:4:4 等可解码 8-bit YUV、primaries=bt709、transfer=bt709、matrix=bt709、range=limited 或 full。HDR/广色域信号明确为 UNSUPPORTED。
 
 ### 4.2 readiness
 
@@ -117,7 +117,7 @@ limited”提升为**显式、可追溯的默认解释**，而不是隐式 fallb
   `bit_depth == 8`；coded 栅格在任一方向上满足 ≥1280×720（横竖互换均可）。条件与 Export
   `STANDARD_H264_SDR_V2` 的 `assume_unspecified_hd_bt709_limited` 政策逐条相同。
 - 不适用时保持原语义：`CONFIRMATION_REQUIRED`，用户仍可显式确认；SD 素材、10-bit/广色域/HDR、
-  full range、observed conflict 一律不被静默当作普通 SDR。
+  observed conflict 一律不被静默当作普通 SDR。
 - 事实与解释分离：`AssetObservedMedia.video_color[].facts` 仍如实报告 `MISSING`，默认解释只体现
   在 `ColorReadiness`（`assumed_fields`、`uses_default_assumption`、`matrix=BT709`、
   `range=LIMITED`）与 Export 的结构化 assumption 中。默认解释不写入 Project：
@@ -127,8 +127,7 @@ limited”提升为**显式、可追溯的默认解释**，而不是隐式 fallb
   解释（字段列表）”；Export 把同一决定写入 `ExportReceipt.color_assumptions`
   （`code=assumed_bt709_limited`、`assumed_fields`、Asset/Stream 身份与栅格）。两条消费者读同一
   `movix.media` 政策，不得各自定义默认值。
-- 归一化不变：§6 的 BT.709 limited 归一化本来就是 Preview/Export 唯一实现，本节只是把该事实
-  变成可报告、可审计的决定。
+- §6 按源范围归一化。默认解释只填补缺失字段，保留素材已声明的范围。
 
 正式 Program Preview 与 Export 共用同一 admission：消费单次 `MediaObservationOwner` batch 的 fresh color facts，逐 Video source 匹配 exact Asset/Stream、container binding（index/format id）和媒体 revision，再调用上面的 readiness。任何 `CONFIRMATION_REQUIRED`、`CONFLICT_BLOCKED`、`UNSUPPORTED_BLOCKED`、`UNKNOWN_BLOCKED`、`STALE` 或 binding mismatch 都以 typed blocked 结果拒绝，不产生 fresh Program 帧或 scopes；Export 不启动 job。profile 的 `source_color_policy`、receipt assumption 或 native/swscale 默认值都不能绕过该门；唯一例外是 §4.3 定义的唯一默认解释，它由 `movix.media` 政策产生并被两个消费者共同读取。
 
@@ -141,7 +140,7 @@ Source Monitor 若继续显示受限源，必须持续显示“restricted view /
 对每个视频层（bottom-to-top）：
 
     decode
-      -> source color normalization（BT.709 limited -> full-range RGB24）
+      -> source color normalization（BT.709 limited/full -> full-range RGB24）
       -> Clip basic grade
       -> effect stack（crop/blur/sharpen + mask）
       -> Clip Transform
@@ -155,7 +154,7 @@ Source Monitor 若继续显示受限源，必须持续显示“restricted view /
 
 ## 6. 解码归一化
 
-- Preview：native 解码 session 对 swscale 显式设置 BT.709 系数与 limited source range，输出 tight RGB24（full-range 0..255）。不依赖 swscale 的分辨率启发式。
+- Preview：native 解码 session 对 swscale 显式设置 BT.709 系数与实际 source range（limited 或 full），输出 tight RGB24（full-range 0..255）。不依赖 swscale 的分辨率启发式。
 - Export：PyAV 解码后用显式 colorspace 配置（iall=bt709、irange=tv）转换到 RGB24；随后调用同一 compositor。
 - 两条路径都以“同一语义”为目标；由于编码/色彩转换实现不同，允许有界的、逐通道的差异，但不得一端静默 bypass 或使用不同 matrix/range。
 - 缺失事实不产生新的隐式 matrix：使用 §4.2 的已确认解释或 §4.3 的唯一默认解释；两者都不适用时 Program/Export 阻塞。

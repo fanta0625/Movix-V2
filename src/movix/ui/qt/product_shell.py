@@ -64,10 +64,20 @@ from movix.app._ai_candidate_plan import (
     AiCandidateSnapshot,
     build_candidate_edit_request,
     candidate_preview_project,
+    refresh_candidate_plan,
     resolve_candidate_snapshot,
     validate_candidate_against,
 )
+from movix.app._ai_chat_edit import AiChatEditLocalContext, AiChatEditPlan
 from movix.app._ai_incremental_candidate import AiIncrementalPlan
+from movix.app._transition_admission import (
+    TransitionMediaAdmissionDelivery,
+    TransitionMediaAdmissionLifecycle,
+    TransitionMediaAdmissionRunner,
+    begin_transition_media_admission,
+    prepare_transition_media_admission,
+)
+from movix.editing import AddTimelineTransitionEdit
 from movix.app import (
     ApplyAiCandidateCommandPayload,
     ApplyAiIncrementalCandidatePayload,
@@ -326,6 +336,17 @@ _RETRY_OVERWRITE_DECLINED = object()
 #: reported: the panel already shows the phase the user chose, and the candidate
 #: itself stays available for an explicit Apply.
 _AI_APPLY_WITHDRAWN = object()
+
+
+def _chat_edit_transitions(plan: object) -> tuple[object, ...]:
+    """The Timeline transitions one Direct edit adds, in batch order."""
+
+    edits = getattr(plan, "edits", ())
+    return tuple(
+        edit.transition
+        for edit in edits
+        if isinstance(edit, AddTimelineTransitionEdit)
+    )
 
 #: Bounded coalescing window for the session-only monitor draft echo. A change
 #: opens the window; later changes only replace the pending value, and the newest
@@ -1356,6 +1377,9 @@ class WorkspaceWindow(QMainWindow):
     # One queued delivery channel for paste admissions: the app admission owner
     # delivers on a worker thread, the window consumes on the GUI thread.
     _clip_paste_admission_delivery = Signal(object)
+    # Same channel shape for a Direct edit that adds Timeline transitions: the
+    # one app admission owner delivers, the window consumes on the GUI thread.
+    _chat_edit_admission_delivery = Signal(object)
 
     def __init__(
         self,
@@ -1514,6 +1538,16 @@ class WorkspaceWindow(QMainWindow):
         self._last_synced_tab_id: str | None = None
         # In-flight paste admission per tab (session-only; never Project state).
         self._pending_paste_admissions: dict[str, ClipPasteAdmissionRunner] = {}
+        # In-flight Direct-edit transition admission per tab, with the frozen
+        # plan and request it belongs to (session-only; never Project state).
+        self._pending_chat_edit_admissions: dict[
+            str,
+            tuple[
+                TransitionMediaAdmissionRunner,
+                AiChatEditPlan,
+                object,
+            ],
+        ] = {}
         # Queued on purpose: the app admission owner can deliver a terminal
         # result synchronously from inside begin_clip_paste_admission (a failed
         # native cancel token does), which is still before the runner is
@@ -1522,6 +1556,10 @@ class WorkspaceWindow(QMainWindow):
         # discarded as unknown/late. Same rule as the transition inspector.
         self._clip_paste_admission_delivery.connect(
             self._on_clip_paste_admission_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._chat_edit_admission_delivery.connect(
+            self._on_chat_edit_admission_delivery,
             Qt.ConnectionType.QueuedConnection,
         )
         # Session-only monitor comparison state: at most one (clip, effect)
@@ -4419,6 +4457,7 @@ class WorkspaceWindow(QMainWindow):
                     self._keyframe_selection_by_tab.pop(tab_id, None)
                     self._keyframe_navigation_pending.pop(tab_id, None)
                     self._cancel_clip_paste_admission(tab_id)
+                    self._cancel_chat_edit_transition_admission(tab_id)
                     # A closed tab can never accept a late AI answer.
                     runtime.workspace_layout.shutdown_assistant()
                     self._pending_append_tokens.pop(tab_id, None)
@@ -5086,7 +5125,16 @@ class WorkspaceWindow(QMainWindow):
         workspace_layout.bind_assistant_candidate(
             snapshot=lambda owned=runtime: self._assistant_candidate_snapshot(
                 owned
-            )
+            ),
+            # The accepted selection/playhead of this tab, read by the panel so
+            # one Chat edit message can name "the selected clip" or "the
+            # playhead" without the provider guessing what those mean.
+            edit_context=lambda owned=runtime: self._assistant_edit_context(
+                owned
+            ),
+            undo_available=lambda owned=runtime: self._assistant_can_undo(
+                owned
+            ),
         )
         # The one media representative-frame owner of this application decodes
         # the authorized analysis frames; the assistant never decodes media.
@@ -10397,6 +10445,51 @@ class WorkspaceWindow(QMainWindow):
             edit_version=session.editing.version,
         )
 
+    def _assistant_edit_context(
+        self, runtime: _TabRuntime
+    ) -> AiChatEditLocalContext | None:
+        """The accepted selection and playhead one Chat edit message freezes.
+
+        Both come from the tab's own command projection, so "the selected clip"
+        and "the playhead" mean exactly what the user sees. An unreadable
+        projection is reported as no context instead of being guessed.
+        """
+
+        tab = self._tab_for_runtime(runtime)
+        if tab is None:
+            return None
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(
+                target
+            )
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None:
+            return None
+        selection = projection.interaction.selection
+        return AiChatEditLocalContext(
+            selection_clip_ids=(
+                () if selection is None else tuple(selection.selected_clip_ids)
+            ),
+            primary_clip_id=(
+                None if selection is None else selection.primary_clip_id
+            ),
+            playhead=projection.playhead,
+        )
+
+    def _assistant_can_undo(self, runtime: _TabRuntime) -> bool:
+        """Whether one Undo could revert the last committed history entry."""
+
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            ).observe()
+        except (RuntimeError, ValueError):
+            return False
+        return session.editing.history.can_undo
+
     def _end_assistant_candidate_preview(
         self,
         runtime: _TabRuntime,
@@ -10437,7 +10530,9 @@ class WorkspaceWindow(QMainWindow):
         if plan is None:
             self._end_assistant_candidate_preview(runtime)
             return
-        if not isinstance(plan, (AiCandidatePlan, AiIncrementalPlan)):
+        if not isinstance(
+            plan, (AiCandidatePlan, AiIncrementalPlan, AiChatEditPlan)
+        ):
             return
         preview = runtime.preview_runtime
         if preview is None:
@@ -10472,8 +10567,13 @@ class WorkspaceWindow(QMainWindow):
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
-        if not isinstance(plan, (AiCandidatePlan, AiIncrementalPlan)):
+        if not isinstance(
+            plan, (AiCandidatePlan, AiIncrementalPlan, AiChatEditPlan)
+        ):
             return
+        # A new or repeated Apply supersedes whatever proof the previous one
+        # started; its delivery can never write after this point.
+        self._cancel_chat_edit_transition_admission(runtime.tab_id)
         refusal = runtime.workspace_layout.begin_assistant_candidate_apply(
             plan.candidate_id
         )
@@ -10487,7 +10587,11 @@ class WorkspaceWindow(QMainWindow):
                 error.code
             )
             return
-        code = validate_candidate_against(plan, snapshot=snapshot)
+        # Re-check the candidate against the current Project and advance only
+        # its baseline bookkeeping: the facts Apply reads are unchanged, so the
+        # one request below is built against the current revision while the
+        # reviewed segments, Clips and ranges stay the frozen values.
+        plan, code = refresh_candidate_plan(plan, snapshot=snapshot)
         if code is not None:
             runtime.workspace_layout.mark_assistant_candidate_apply_failed(
                 code
@@ -10502,6 +10606,16 @@ class WorkspaceWindow(QMainWindow):
             runtime.workspace_layout.mark_assistant_candidate_apply_failed(
                 AiCandidateErrorCode.STALE
             )
+            return
+        transitions = _chat_edit_transitions(plan)
+        if transitions:
+            # A Direct edit that adds a Timeline transition must prove
+            # the exact candidate cut against current media and its extreme
+            # handle frames before anything is written. The one app
+            # admission owner does that proof asynchronously, so the write is
+            # deferred to its one terminal delivery and re-proved at the
+            # commit boundary.
+            self._begin_chat_edit_transition_admission(runtime, plan, request)
             return
         result = self._dispatch_ai_candidate_apply(runtime, request, plan)
         if result is _AI_APPLY_WITHDRAWN:
@@ -10519,7 +10633,8 @@ class WorkspaceWindow(QMainWindow):
         self,
         runtime: _TabRuntime,
         request: object,
-        plan: AiCandidatePlan | AiIncrementalPlan,
+        plan: AiCandidatePlan | AiIncrementalPlan | AiChatEditPlan,
+        transitions: tuple[object, ...] = (),
     ) -> WorkspaceCommandResult | None | object:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
@@ -10565,9 +10680,9 @@ class WorkspaceWindow(QMainWindow):
                 target=target,
                 payload=(
                     ApplyAiIncrementalCandidatePayload(
-                        request, plan, plan.candidate_id
+                        request, plan, plan.candidate_id, transitions
                     )
-                    if isinstance(plan, AiIncrementalPlan)
+                    if isinstance(plan, (AiIncrementalPlan, AiChatEditPlan))
                     else ApplyAiCandidateCommandPayload(
                         request, plan.candidate_id
                     )
@@ -10576,6 +10691,199 @@ class WorkspaceWindow(QMainWindow):
         )
         self._accept_command_result(result)
         return result
+
+    def _begin_chat_edit_transition_admission(
+        self,
+        runtime: _TabRuntime,
+        plan: AiChatEditPlan,
+        request: object,
+    ) -> None:
+        """Start the media + handle proof of a Direct edit's transitions.
+
+        The window only sequences the two existing app owners and presents the
+        outcome; the frozen candidate, the observation scope and every
+        admission identity stay app values, and the Router rechecks them
+        immediately before the single transaction.
+        """
+
+        self._cancel_chat_edit_transition_admission(runtime.tab_id)
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                AiCandidateErrorCode.STALE
+            )
+            return
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+            )
+            observation = session.observe()
+        except Exception:  # noqa: BLE001 - a closed tab never writes
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                AiCandidateErrorCode.STALE
+            )
+            return
+        project = observation.project
+        version = observation.editing.version
+        scope = clip_paste_observation_scope(
+            session,
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+        )
+        if (
+            project is None
+            or scope is None
+            or getattr(request, "expected", None) != version
+        ):
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                AiCandidateErrorCode.STALE
+            )
+            return
+        try:
+            candidate = candidate_preview_project(plan, project=project)
+            proof = prepare_transition_media_admission(
+                candidate,
+                _chat_edit_transitions(plan),
+                scope=scope,
+                expected=version,
+            )
+            runner = begin_transition_media_admission(
+                observation_owner=self._workspace.media_observation_owner,
+                handle_owner=self._workspace.transition_handle_owner,
+                request=proof,
+                continuation=self._chat_edit_admission_delivery.emit,
+            )
+        except (CoreError, RuntimeError, TypeError, ValueError):
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                AiCandidateErrorCode.TRANSITION_UNVERIFIED
+            )
+            return
+        self._pending_chat_edit_admissions[tab.tab_id] = (
+            runner,
+            plan,
+            request,
+        )
+        self.statusBar().showMessage(
+            self.tr("Verifying transition media and exact handle frames…"),
+            5_000,
+        )
+
+    def _cancel_chat_edit_transition_admission(self, tab_id: str) -> None:
+        pending = self._pending_chat_edit_admissions.pop(tab_id, None)
+        if pending is None:
+            return
+        try:
+            pending[0].cancel()
+        except (RuntimeError, ValueError):
+            pass
+
+    def _on_chat_edit_admission_delivery(self, delivery: object) -> None:
+        """Consume one Direct-edit transition admission on the GUI thread."""
+
+        if not isinstance(delivery, TransitionMediaAdmissionDelivery):
+            return
+        tab_id = delivery.request.scope.tab_id
+        pending = self._pending_chat_edit_admissions.get(tab_id)
+        if (
+            pending is None
+            or pending[0].subscription_id != delivery.subscription_id
+        ):
+            # Cancelled, superseded or late: the outcome is discarded.
+            return
+        _runner, plan, request = self._pending_chat_edit_admissions.pop(
+            tab_id, pending
+        )
+        runtime = self._tabs_by_id.get(tab_id)
+        if runtime is None:
+            return
+        if delivery.lifecycle is not TransitionMediaAdmissionLifecycle.READY:
+            # A cancelled or stale proof keeps the "nothing was written" state;
+            # only a real decode/media failure is reported as unverified.
+            code = (
+                AiCandidateErrorCode.TRANSITION_UNVERIFIED
+                if delivery.lifecycle
+                is TransitionMediaAdmissionLifecycle.FAILED
+                else AiCandidateErrorCode.STALE
+            )
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                code
+            )
+            return
+        admission = delivery.admission
+        if admission is None:  # pragma: no cover - DTO invariant
+            return
+        self._commit_admitted_chat_edit(
+            runtime,
+            plan,
+            request,
+            admission.transitions,
+        )
+
+    def _commit_admitted_chat_edit(
+        self,
+        runtime: _TabRuntime,
+        plan: AiChatEditPlan,
+        request: object,
+        transitions: tuple[object, ...],
+    ) -> None:
+        """Write one admitted Direct edit after its media proof.
+
+        The proof ran against a frozen Project revision. The current revision
+        is re-read here and must still be that one, the panel re-proves its
+        own apply authorization inside the dispatch, and the Router rechecks
+        every admission identity against the candidate graph before its single
+        transaction. A changed revision, tab, candidate or media state
+        therefore leaves the Project, history and dirty flag untouched.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        try:
+            snapshot = self._assistant_candidate_snapshot(runtime)
+        except AiCandidateError as error:
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                error.code
+            )
+            return
+        if snapshot.identity.edit_version != getattr(
+            request, "expected", None
+        ):
+            runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+                AiCandidateErrorCode.STALE
+            )
+            return
+        runtime.workspace_layout.begin_assistant_chat_apply(
+            plan.candidate_id
+        )
+        try:
+            result = self._dispatch_ai_candidate_apply(
+                runtime, request, plan, transitions
+            )
+        finally:
+            runtime.workspace_layout.end_assistant_chat_apply()
+        if result is _AI_APPLY_WITHDRAWN:
+            return
+        if (
+            result is not None
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            runtime.workspace_layout.mark_assistant_candidate_applied(
+                plan.candidate_id
+            )
+            return
+        runtime.workspace_layout.mark_assistant_candidate_apply_failed(
+            AiCandidateErrorCode.STALE
+        )
 
     def _open_caption_import(self, runtime: _TabRuntime) -> None:
         panel = runtime.caption_panel
@@ -17386,6 +17694,8 @@ class WorkspaceWindow(QMainWindow):
         self._cancel_all_runtime_drags()
         for pending_tab_id in tuple(self._pending_paste_admissions):
             self._cancel_clip_paste_admission(pending_tab_id)
+        for pending_tab_id in tuple(self._pending_chat_edit_admissions):
+            self._cancel_chat_edit_transition_admission(pending_tab_id)
         for drag_runtime in tuple(self._tabs_by_id.values()):
             if drag_runtime.timeline.media_drag_active:
                 # ``TE-REQ-052A``: switching tabs cancels an armed Media drag
