@@ -8137,6 +8137,122 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The assistant kept asking for more evidence after the confirmed {rounds} round(s). The task ended with the evidence it has; nothing was written.</source>
         <translation>助手在已确认的 {rounds} 轮之后仍继续请求更多证据。任务以已有证据结束；未写入任何内容。</translation>
     </message>
+    <message>
+        <source>The optional on-device speech dependency is not installed in this build.</source>
+        <translation>此构建未安装可选的本地语音依赖。</translation>
+    </message>
+    <message>
+        <source>The speech model is not installed on this machine.</source>
+        <translation>本机尚未安装语音模型。</translation>
+    </message>
+    <message>
+        <source>The installed speech model could not be loaded; install it again.</source>
+        <translation>已安装的语音模型无法加载；请重新安装。</translation>
+    </message>
+    <message>
+        <source>No usable speech was recognized in this take.</source>
+        <translation>这段素材里没有识别出可用的语音。</translation>
+    </message>
+    <message>
+        <source>This take is longer than the bounded local transcription range.</source>
+        <translation>这段素材超出了本地转写的时长上限。</translation>
+    </message>
+    <message>
+        <source>The recognized transcript has more lines than the cut can carry.</source>
+        <translation>识别出的转写行数超过剪辑能承载的上限。</translation>
+    </message>
+    <message>
+        <source>The recognizer failed on this take.</source>
+        <translation>识别器处理这段素材时失败。</translation>
+    </message>
+    <message>
+        <source>The model download did not complete.</source>
+        <translation>模型下载没有完成。</translation>
+    </message>
+    <message>
+        <source>The downloaded model did not match its pinned checksum.</source>
+        <translation>下载的模型与固定校验和不一致。</translation>
+    </message>
+    <message>
+        <source>No local application data directory is available for models.</source>
+        <translation>没有可用的本地应用数据目录存放模型。</translation>
+    </message>
+    <message>
+        <source>The model could not be written to this device.</source>
+        <translation>无法把模型写入本机。</translation>
+    </message>
+    <message>
+        <source>Decoding the take's own audio on this machine…</source>
+        <translation>正在本机解码这段素材自身的音频……</translation>
+    </message>
+    <message>
+        <source>Loading the installed speech model…</source>
+        <translation>正在加载已安装的语音模型……</translation>
+    </message>
+    <message>
+        <source>Recognizing the speech on this machine…</source>
+        <translation>正在本机识别语音……</translation>
+    </message>
+    <message>
+        <source>Transcribe on this machine with {name}: after you confirm, Movix decodes the take's own audio, recognizes the speech locally, measures the pauses locally, and sends only the recognized text, its source time ranges and the pause list to the text model. No audio, no media file, no file name and no path leaves this device. A recognized word can be wrong even when its time range is right.</source>
+        <translation>用 {name} 在本机自动转写：你确认后，Movix 解码这段素材自身的音频，在本机识别语音并在本机测量停顿，只把识别出的文本、它的源时间区间和停顿列表发送给文本模型。音频、媒体文件、文件名和路径都不会离开本机。识别出的词即使时间区间正确，也可能听错。</translation>
+    </message>
+    <message>
+        <source>{name} is not available in this build: the optional speech dependency is not installed, so Movix cannot transcribe on this machine. Import a timed SRT file instead.</source>
+        <translation>{name} 在此构建中不可用：未安装可选的语音依赖，因此 Movix 无法在本机转写。请改为导入带时间的 SRT 文件。</translation>
+    </message>
+    <message>
+        <source>{name} · {size} · {licence}</source>
+        <translation>{name} · {size} · {licence}</translation>
+    </message>
+    <message>
+        <source>{identity} — downloading and verifying; it is published to this device only when every file matches its pinned checksum.</source>
+        <translation>{identity} —— 正在下载并校验；只有每个文件都与固定校验和一致时，才会发布到本机。</translation>
+    </message>
+    <message>
+        <source>Downloading…</source>
+        <translation>正在下载……</translation>
+    </message>
+    <message>
+        <source>{identity} — installed on this device. Transcription runs locally and works offline; no audio or file name leaves it.</source>
+        <translation>{identity} —— 已安装在本机。转写在本机运行并可离线使用；音频和文件名都不会离开本机。</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>已安装</translation>
+    </message>
+    <message>
+        <source>{identity} — not installed yet. Downloading is your action: the files are written to this application's data directory and kept out of the Project.</source>
+        <translation>{identity} —— 尚未安装。下载由你发起：文件写入本应用的数据目录，不会进入工程。</translation>
+    </message>
+    <message>
+        <source>Re-download model</source>
+        <translation>重新下载模型</translation>
+    </message>
+    <message>
+        <source>Download model</source>
+        <translation>下载模型</translation>
+    </message>
+    <message>
+        <source>The optional speech dependency is not installed, so no model can be used.</source>
+        <translation>未安装可选的语音依赖，因此无法使用任何模型。</translation>
+    </message>
+    <message>
+        <source>The model could not be installed: {code}</source>
+        <translation>模型安装失败：{code}</translation>
+    </message>
+    <message>
+        <source>Install the model (or import a timed SRT file) and confirm the task again; nothing was sent and the Project is unchanged.</source>
+        <translation>安装模型（或导入带时间的 SRT 文件）后重新确认任务；此时尚未发送任何内容，工程也没有改变。</translation>
+    </message>
+    <message>
+        <source>Install the pinned model first: downloading is your action, and without it no speech can be recognized on this machine.</source>
+        <translation>请先安装固定的语音模型：下载由你发起，没有它就无法在本机识别语音。</translation>
+    </message>
+    <message>
+        <source>The transcript step failed. Correcting it or choosing the other transcript source here returns to the review; nothing has been sent and the Project is unchanged.</source>
+        <translation>转写步骤失败。在此修正它或改选另一种转写来源会回到审阅；尚未发送任何内容，工程也没有改变。</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -9067,6 +9183,34 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>A revision re-generates the candidate from the same authorized evidence and shows it again; it never writes the Project. Apply is still the only write.</source>
         <translation>修订会用同一批已授权证据重新生成候选并再次呈现；它从不写入工程，Apply 仍是唯一的写入动作。</translation>
+    </message>
+    <message>
+        <source>Transcript</source>
+        <translation>转写</translation>
+    </message>
+    <message>
+        <source>Where the timed transcript comes from</source>
+        <translation>带时间转写的来源</translation>
+    </message>
+    <message>
+        <source>Import SRT</source>
+        <translation>导入 SRT</translation>
+    </message>
+    <message>
+        <source>Transcribe on this machine</source>
+        <translation>本机自动转写</translation>
+    </message>
+    <message>
+        <source>A fine cut of one spoken take needs timed text. Import a SubRip file you already have, or transcribe the take on this machine. The two sources produce the same evidence; only the wording's origin differs.</source>
+        <translation>一段口播的精剪需要带时间的文本。可以导入已有的 SubRip 文件，也可以在本机转写这段素材。两种来源产出同一份证据，只是文字的出处不同。</translation>
+    </message>
+    <message>
+        <source>Download model</source>
+        <translation>下载模型</translation>
+    </message>
+    <message>
+        <source>Download the pinned model once, verify every file and keep it on this device. After that, transcription runs offline.</source>
+        <translation>一次性下载固定的模型，逐文件校验后保存在本机；此后转写可以离线运行。</translation>
     </message>
 </context>
 </TS>

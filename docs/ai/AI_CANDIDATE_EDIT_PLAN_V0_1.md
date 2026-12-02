@@ -652,3 +652,50 @@ AI 自动 Apply 或自动导出、通用 Agent 循环与任意工具注册表、
 - `tests/app/test_ai_edit_task_evidence.py`：`EVIDENCE` 阶段与步骤、预算耗尽/失败阶段与 Retry、取消与 stale 不推进、跨任务证据不可注入、预览修订上限与既有 Apply 不受影响。
 - `tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py`：真实 `preview_25fps.mp4` 上的一轮两个帧补查——两个请求分别经各自的本地范围抽样计划解码与分析、两次 delivery 都进入下一次生成请求且不含图片；第二个分析失败时保留第一个 delivery 与第二个 typed refusal；第二个请求执行期间的真实工程提交或 Stop 使任务 stale/cancelled、零写入且第一个结果仍记录为事实。
 - `tests/ui/test_qt_workspace_assistant_evidence_semantic.py`：真实生成 A/V 素材 + 真实 SRT 的正式 Workspace 语义闭环——候选前补查一轮转写窗口与停顿细节、第二次请求只含该证据且不含图像/文件名/路径、Apply 一次事务与一次 Undo/Redo；帧请求触发新类别审阅、拒绝后不发图像且以 recorded refusal 继续、Stop 零写入；审阅期间的一次真实工程提交使任务 stale，不再读取证据且零写入；候选修订的结构化请求、播放头与工程不变、第二次允许、第三次 typed 上限。
+
+## 16. 本机自动转写作为转写来源（2026-12-03 交付）
+
+本节把 §14 的转写输入扩展为**两种来源**：用户提供的 SRT 与本机自动转写。它不新增任务类型、候选格式、证据 schema、预览或 writer：两种来源都在 `movix.app._ai_voiceover` 汇成同一个 `AiTranscriptInput`，其后的一切（停顿测量、证据载荷、切点规则、审阅、隔离预览、`EDIT_APPLY_AI_CANDIDATE`、stale）逐字不变。模型目录、下载/校验/发布、离线语义与失败词汇由 [本机自动转写 Contract](../media/LOCAL_SPEECH_TRANSCRIPTION_V0_1.md) 拥有；用户可观察行为由 [AI Editing Requirements §12.16](../product/AI_EDITING_REQUIREMENTS_V0_1.md#1216-p1-已实现本机自动转写作为口播精剪的转写来源2026-12-03) 拥有。
+
+### 16.1 owner 与数据流
+
+- `AiTranscriptSelection` 变成判别式选择：`source = srt_file` 时携带 `path`/`name`（文件名与路径只留在本机），`source = local_asr` 时只携带 `model_id`——本机转写**没有文件**，因此路径与非空文件名在该分支被结构性拒绝，后续步骤不可能读到审阅没有披露的文件；
+- `AiTranscriptInput`（冻结值）持有 `source`/`label`/`cues`/`digest` 与本机转写时的 `language`/`language_probability`/`model_id`。`label` 只用于本机审阅与任务摘要（SRT 的文件名或模型的 catalogue 名），永不进入 provider 载荷；
+- `build_speech_evidence(asset, transcript=…, edit_rate, cancelled)` 不再自己读文件：SRT 由 `read_transcript_input`（既有 `caption_import` 解析器 + 文件读取），本机转写由 `movix.app._ai_local_asr.transcription_input` 产出；两条路径的 cue 都在进入测量前再过一次「在素材内、有序、不重叠」校验；
+- `AiSpeechEvidence.transcript` 保留来源信息，`transcript_name`/`transcript_digest` 成为只读投影，因此既有消费者（审阅、补查、载荷）不需要分支。
+
+### 16.2 请求载荷
+
+`movix.ai.voiceover-evidence.v1` 的字段集合不变，`transcript_source` 从一句话变成一个闭合块：
+
+```text
+srt_file  → {kind: "srt_file", writing: "human-written timed transcript"}
+local_asr → {kind: "local_asr", writing: "recognized on the user's machine",
+             model: <catalogue model_id>, detected_language: <str|null>,
+             detected_language_probability_rounded: <float|null>}
+```
+
+`coverage_limits` 与补查的 `transcript_window` 说明按来源措辞：SRT 说明「措辞未经校验」，本机转写说明「在本机识别，词可能听错，即使时间区间正确；专名与数字须按不确定处理」。载荷仍不含音频、媒体、文件名、路径、模型目录与候选身份；字节预算仍由 `MAX_EVIDENCE_CHARACTERS` 拥有。
+
+### 16.3 步骤、阶段与失败
+
+- 任务步骤链不变：`confirm` 仍先返回 `TRANSCRIBE`（`TRANSCRIBING` 阶段）。本机转写的三个阶段（解码素材音频 → 加载模型 → 识别语音）作为 `AiSpeechTranscriptionStage` 走与终态相同的 `emit` 通道，由面板显示；它不是新任务阶段，也不改变 Stop/Retry/Router 语义。
+- 两个 job 分担取证：`AiSpeechEvidenceJob`（SRT 文件）与 `AiSpeechTranscriptionJob`（本机模型）。两者产出同一对终态类型（`AiSpeechEvidence` / `AiSpeechEvidenceFailure`），`AiSession.start_speech` 只按 `selection.source` 选择 job。
+- `AiSpeechEvidenceFailure` 新增 `retryable`：安装类失败（依赖缺失、模型缺失/不可加载、下载/校验/写盘失败）为 `False`，转写类失败（无语音、识别失败、解码失败）为 `True`。`AiEditTaskOwner.speech_failed(..., retryable=…)` 保持既有语义：不可重试的失败不提供「Retry 一定能成功」的承诺。
+- 取证失败后仍可修正：`AiEditTaskOwner.update_review` 接受「`FAILED` 且失败阶段为 `SPEECH`」的相位，并把任务送回 `REVIEW`。这正是「改选另一种转写来源」的落点——没有读到、发送或写入任何东西，因此不需要新任务；其他任何失败仍保留自己的恢复面。
+
+### 16.4 预览、Apply 与失效
+
+`preview_before_apply` 仍只由「口播任务」冻结，因此本机转写与 SRT 一样停在 `PREVIEW` 等待显式 Apply；`EDIT_APPLY_AI_CANDIDATE` 仍是唯一写入，一次事务、一次 Undo/Redo。证据与转写仍是 session-only：取消、关闭助手、切换标签、工程或授权变化一律丢弃迟到结果，不写 Project/history/dirty/revision。
+
+### 16.5 非目标
+
+工程内转写管理与持久化、多素材/批量转写、词级时间戳/按词剪辑、说话人分离、音频事件分类、GPU/自动设备、CLI/MCP 转写入口、模型热切换、把识别结果写回 Caption 轨。
+
+### 16.6 验证入口
+
+- `tests/media/test_speech_models.py`：catalogue 固定性、三态判定、下载/校验/发布/中断/取消/网络失败、未完成目录修复、无数据目录。
+- `tests/media/test_speech_recognizer.py`：解码复用（16 kHz 单声道 float32）、源区间偏移映射、20 ms 量化与夹取、重叠/空行/越界处理、无语音、缺模型、超长素材、取消、阶段顺序、依赖缺失、目录不可加载、中文简体提示。
+- `tests/app/test_ai_local_asr.py`：Review 投影与依赖门、job 阶段与证据、载荷 `local_asr` 与非路径约束、安装类/转写类失败可重试性、取消零上报、安装 job 进度与失败、`AiTranscriptInput` 摘要只覆盖 cue。
+- `tests/ui/test_qt_workspace_assistant_transcribe_semantic.py`：真实 A/V 素材 + 真实 Workspace 语义 Driver——两种来源与模型行（名称/大小/许可）、安装前阻断与显式下载后解锁、请求只含本机转写证据且无文件名/路径/图像、候选预览前后 Project/history 不变、Apply 一次事务与一次 Undo/Redo、失败后 SRT 入口仍在并可 Retry 成功。
+- `tests/ui/test_qt_workspace_assistant_voiceover_semantic.py`：SRT 来源的既有闭环不回归（同一载荷结构、同一预览与 Apply）。

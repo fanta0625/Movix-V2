@@ -700,6 +700,8 @@ def _speech_evidence():
     from movix.app._ai_voiceover import (
         AiSpeechEvidence,
         AiTranscriptCue,
+        AiTranscriptInput,
+        AiTranscriptSource,
         AiVoiceoverAsset,
     )
     from movix.media._speech_evidence import SpeechEvidenceAnalysis
@@ -745,8 +747,18 @@ def _speech_evidence():
             ),
         ),
         analysis=analysis,
-        transcript_name="take.srt",
-        transcript_digest="digest",
+        transcript=AiTranscriptInput(
+            source=AiTranscriptSource.SRT_FILE,
+            label="take.srt",
+            cues=(
+                (TimeRange(Time.zero(), Time.seconds("1")), "first line"),
+                (
+                    TimeRange(Time.seconds("1"), Time.seconds("1")),
+                    "second line",
+                ),
+            ),
+            digest="digest",
+        ),
     )
 
 

@@ -38,6 +38,7 @@ from movix.app._ai_edit_task import (
     AiEditTaskOwner,
 )
 from movix.app._ai_voiceover import (
+    srt_transcript_selection,
     AiSpeechEvidence,
     AiTranscriptSelection,
     AiVoiceoverError,
@@ -76,7 +77,7 @@ _SERVICE = AiEditServiceTarget(
 
 
 def _selection() -> AiTranscriptSelection:
-    return AiTranscriptSelection(path="take.srt", name="take.srt")
+    return srt_transcript_selection("take.srt")
 
 
 def _requirements() -> AiEditTaskRequirements:
@@ -173,8 +174,7 @@ def test_evidence_of_another_take_is_ignored(take: Path) -> None:
         ),
         cues=evidence.cues,
         analysis=evidence.analysis,
-        transcript_name=evidence.transcript_name,
-        transcript_digest=evidence.transcript_digest,
+        transcript=evidence.transcript,
     )
 
     assert owner.speech_succeeded(task.task_id, foreign) is AiEditTaskStep.NONE

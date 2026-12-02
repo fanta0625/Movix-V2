@@ -100,7 +100,7 @@ movix.core     不依赖compiler/editing/program/preflight/media/export/app/ui
 movix.compiler 只依赖core和标准库
 movix.editing  只依赖core和标准库
 movix.program  只依赖core和标准库；不依赖preflight/media/app/export/Qt/PyAV/backend
-movix.media    可依赖core和optional PyAV；不依赖program/preflight/Qt/app/editing
+movix.media    可依赖core和optional PyAV/faster-whisper（本机语音识别，惰性导入）；不依赖program/preflight/Qt/app/editing
 movix.preflight 只依赖core/program/media公共纯值和标准库；不依赖app/export/Qt/PyAV/backend
 movix.export   可依赖core/program/media公共API/preflight公共纯API；纯plan/profile/capability不依赖PyAV，只在backend边界使用optional PyAV；不依赖app/editing/Qt
 movix.ui及viewmodel 可依赖core；保持纯Python且不依赖PySide6

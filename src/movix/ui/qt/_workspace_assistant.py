@@ -35,6 +35,7 @@ from enum import Enum
 from typing import Callable
 
 from PySide6.QtCore import (
+    QT_TRANSLATE_NOOP,
     QCoreApplication,
     QEvent,
     QPoint,
@@ -106,6 +107,7 @@ from ._workspace_assistant_analysis import (
 )
 from ._workspace_assistant_edit import _AssistantEditTaskView
 from ._workspace_assistant_ai import (
+    AssistantSpeechBackend,
     _AssistantAiSession,
     _AssistantMessageRow,
     _AssistantSettingsView,
@@ -175,16 +177,31 @@ from movix.app._ai_incremental_candidate import (
     resolve_incremental_target,
     review_incremental_candidate,
 )
+from movix.app._ai_local_asr import (
+    AiLocalAsrProjection,
+    AiSpeechModelFailure,
+    AiSpeechModelReady,
+    AiSpeechTranscriptionStage,
+    is_install_failure,
+    local_asr_projection,
+)
 from movix.app._ai_voiceover import (
     AiSpeechEvidence,
     AiSpeechEvidenceFailure,
     AiTranscriptSelection,
+    AiTranscriptSource,
     AiVoiceoverAsset,
     AiVoiceoverError,
     AiVoiceoverErrorCode,
+    local_asr_selection,
     pause_detail_payload,
     resolve_voiceover_asset,
+    srt_transcript_selection,
     transcript_window_payload,
+)
+from movix.media._speech_models import (
+    DEFAULT_SPEECH_MODEL_ID,
+    SpeechModelDownloadProgress,
 )
 from movix.app._ai_evidence_followup import (
     AiEvidenceCategory,
@@ -237,6 +254,138 @@ from movix.app._ai_visual_analysis import (
 )
 
 
+def _tr(source: str) -> str:
+    """Translate one catalogue source in this module's panel context."""
+
+    return QCoreApplication.translate("_WorkspaceAssistantPanel", source)
+
+
+def _format_download_size(size_bytes: int) -> str:
+    """One download size a review can state, never a rounded zero."""
+
+    if size_bytes >= 1_000_000:
+        return f"{round(size_bytes / 1_000_000, 1):g} MB"
+    if size_bytes >= 1_000:
+        return f"{round(size_bytes / 1_000, 1):g} kB"
+    return f"{size_bytes} bytes"
+
+
+#: Readable reasons of the closed local evidence failures. The token is the
+#: stable code the runtime reports; the sentence is what the user reads.
+_SPEECH_FAILURE_TEXT: tuple[tuple[str, str], ...] = (
+    (
+        "speech_transcription_dependency_missing",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The optional on-device speech dependency is not installed in this "
+        "build.",
+        ),
+    ),
+    (
+        "speech_transcription_model_missing",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The speech model is not installed on this machine.",
+        ),
+    ),
+    (
+        "speech_transcription_model_unreadable",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The installed speech model could not be loaded; install it again.",
+        ),
+    ),
+    (
+        "speech_transcription_no_speech",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "No usable speech was recognized in this take.",
+        ),
+    ),
+    (
+        "speech_transcription_source_too_long",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "This take is longer than the bounded local transcription range.",
+        ),
+    ),
+    (
+        "speech_transcription_too_many_cues",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The recognized transcript has more lines than the cut can carry.",
+        ),
+    ),
+    (
+        "speech_transcription_failed",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The recognizer failed on this take.",
+        ),
+    ),
+    (
+        "speech_model_download_failed",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The model download did not complete.",
+        ),
+    ),
+    (
+        "speech_model_verify_failed",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The downloaded model did not match its pinned checksum.",
+        ),
+    ),
+    (
+        "speech_model_store_unavailable",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "No local application data directory is available for models.",
+        ),
+    ),
+    (
+        "speech_model_write_failed",
+        QT_TRANSLATE_NOOP(
+            "_WorkspaceAssistantPanel",
+            "The model could not be written to this device.",
+        ),
+    ),
+)
+
+
+def speech_failure_text(code: str) -> str:
+    """One readable sentence per closed local evidence failure code."""
+
+    for token, source in _SPEECH_FAILURE_TEXT:
+        if token == code:
+            return _tr(source)
+    return code
+
+
+def speech_stage_text(stage: str) -> str:
+    """One readable line per stage of a running local transcription."""
+
+    return _tr(_SPEECH_STAGE_TEXT.get(stage, ""))
+
+
+#: The three stages of a running transcription, as the user reads them.
+_SPEECH_STAGE_TEXT: dict[str, str] = {
+    "decoding_audio": QT_TRANSLATE_NOOP(
+        "_WorkspaceAssistantPanel",
+        "Decoding the take's own audio on this machine…",
+    ),
+    "loading_model": QT_TRANSLATE_NOOP(
+        "_WorkspaceAssistantPanel",
+        "Loading the installed speech model…",
+    ),
+    "recognizing_speech": QT_TRANSLATE_NOOP(
+        "_WorkspaceAssistantPanel",
+        "Recognizing the speech on this machine…",
+    ),
+}
+
+
 class _AssistantPresentation(Enum):
     """Where the one assistant panel is currently projected."""
 
@@ -269,6 +418,8 @@ class _WorkspaceAssistantPanel(QWidget):
         self,
         ai_gateway: AiProviderGateway,
         parent: QWidget | None = None,
+        *,
+        speech_backend: AssistantSpeechBackend | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("movix-assistant-panel")
@@ -276,12 +427,17 @@ class _WorkspaceAssistantPanel(QWidget):
         self._presentation = _AssistantPresentation.SIDEBAR
         # One conversation session per tab. It is closed when this tab's
         # assistant is shut down, so a late provider event owns nothing.
-        self.ai_session = _AssistantAiSession(ai_gateway, self)
+        self.ai_session = _AssistantAiSession(
+            ai_gateway, self, speech_backend=speech_backend
+        )
         self.ai_session.event_posted.connect(self._on_ai_event)
         self.ai_session.probe_finished.connect(self._on_probe_finished)
         self.ai_session.samples_posted.connect(self._on_samples_posted)
         self.ai_session.scene_probes_posted.connect(self._on_scene_posted)
         self.ai_session.speech_posted.connect(self._on_speech_posted)
+        self.ai_session.speech_model_posted.connect(
+            self._on_speech_model_posted
+        )
         self._ai_shutdown = False
         self._provider_status: AiProviderStatus | None = None
         self._message_rows: list[_AssistantMessageRow] = []
@@ -357,6 +513,16 @@ class _WorkspaceAssistantPanel(QWidget):
         self._task_transcript: AiTranscriptSelection | None = None
         self._task_voiceover: AiVoiceoverAsset | None = None
         self._task_speech_note = ""
+        # On-device transcription state of this tab: which pinned model the
+        # review would run, what its install state is, the stage a running
+        # transcription reached, and the last typed install/read failure. All of
+        # it is session state; the model files on disk are derived data.
+        self._task_transcript_source = AiTranscriptSource.SRT_FILE
+        self._transcript_model_id = (
+            self.ai_session.speech_default_model_id
+        )
+        self._transcript_model_failure = ""
+        self._task_speech_stage = ""
         self._task_plan_error = ""
         # One confirmed long-form run: successful batches are kept here and
         # Retry repeats only the failing batch with the frozen plan and budget.
@@ -1625,6 +1791,10 @@ class _WorkspaceAssistantPanel(QWidget):
         selection = task.requirements.transcript
         if self._task_speech_note:
             return self._task_speech_note
+        if self._task_speech_stage:
+            stage = speech_stage_text(self._task_speech_stage)
+            if stage:
+                return stage
         if selection is None:
             return self.tr(
                 "No transcript: this request is generated from metadata "
@@ -1632,6 +1802,17 @@ class _WorkspaceAssistantPanel(QWidget):
                 "that keeps the conclusion and cuts only in measured pauses. "
                 "The file itself is never uploaded."
             )
+        if selection.source is AiTranscriptSource.LOCAL_ASR:
+            projection = self._transcript_model_projection()
+            return self.tr(
+                "Transcribe on this machine with {name}: after you confirm, "
+                "Movix decodes the take's own audio, recognizes the speech "
+                "locally, measures the pauses locally, and sends only the "
+                "recognized text, its source time ranges and the pause list "
+                "to the text model. No audio, no media file, no file name "
+                "and no path leaves this device. A recognized word can be "
+                "wrong even when its time range is right."
+            ).format(name=projection.model.display_name)
         return self.tr(
             "Timed transcript {name}: read locally after you confirm. Movix "
             "measures the take's pauses locally, sends only the transcript "
@@ -1641,19 +1822,132 @@ class _WorkspaceAssistantPanel(QWidget):
         ).format(name=selection.name)
 
     def _on_transcript_text_edited(self) -> None:
-        """Keep the panel's selection in step with what the user typed."""
+        """Keep the panel's selection in step with what the review shows."""
 
-        text = self.edit_view.transcript_text()
+        self._task_transcript_source = AiTranscriptSource(
+            self.edit_view.transcript_source()
+        )
         self._task_speech_note = ""
+        self._task_speech_stage = ""
+        if self._task_transcript_source is AiTranscriptSource.LOCAL_ASR:
+            # On-device transcription reads no file at all: the selection names
+            # the pinned model and nothing else.
+            self._task_transcript = local_asr_selection(self._transcript_model_id)
+            self._refresh_transcript_review()
+            return
+        text = self.edit_view.transcript_text()
         if not text:
             self._task_transcript = None
             self._task_voiceover = None
+            self._refresh_transcript_review()
+            return
+        self._task_transcript = srt_transcript_selection(text)
+        self._refresh_transcript_review()
+
+    def _refresh_transcript_review(self) -> None:
+        """Re-freeze an open review, or simply redraw a settled surface."""
+
+        owner = self.ai_session.edit_task
+        if owner.review_open or (
+            owner.task is not None
+            and owner.phase is AiEditTaskPhase.FAILED
+        ):
+            # Changing the transcript source of a failed evidence step returns
+            # the task to its review: nothing was read, sent or written.
+            self._on_task_requirements_changed()
+            return
+        self._render_edit_task()
+
+    def _transcript_model_projection(self) -> AiLocalAsrProjection:
+        """The install state the review may state, never assumed from disk."""
+
+        try:
+            return self.ai_session.speech_model_for(self._transcript_model_id)
+        except (ValueError, TypeError, OSError):
+            return self.ai_session.speech_model_for(
+                self.ai_session.speech_default_model_id
+            )
+
+    def _transcript_model_review(
+        self,
+    ) -> tuple[str, str, str, bool]:
+        """What the review says about the model, and the one action it offers."""
+
+        projection = self._transcript_model_projection()
+        model = projection.model
+        size_text = _format_download_size(model.download_size_bytes)
+        if not projection.dependency_available:
+            text = self.tr(
+                "{name} is not available in this build: the optional speech "
+                "dependency is not installed, so Movix cannot transcribe on "
+                "this machine. Import a timed SRT file instead."
+            ).format(name=model.display_name)
+            return text, "", "", False
+        identity = self.tr("{name} · {size} · {licence}").format(
+            name=model.display_name,
+            size=size_text,
+            licence=model.licence,
+        )
+        if self.ai_session.speech_model_downloading:
+            text = self.tr(
+                "{identity} — downloading and verifying; it is published to "
+                "this device only when every file matches its pinned checksum."
+            ).format(identity=identity)
+            return text, self.tr("Downloading…"), "", False
+        if projection.ready:
+            text = self.tr(
+                "{identity} — installed on this device. Transcription runs "
+                "locally and works offline; no audio or file name leaves it."
+            ).format(identity=identity)
+            return text, self.tr("Installed"), "", False
+        text = self.tr(
+            "{identity} — not installed yet. Downloading is your action: the "
+            "files are written to this application's data directory and kept "
+            "out of the Project."
+        ).format(identity=identity)
+        action = (
+            self.tr("Re-download model")
+            if projection.state.value == "incomplete"
+            else self.tr("Download model")
+        )
+        if self._transcript_model_failure:
+            text = chr(10).join((text, self._transcript_model_failure))
+        return text, action, model.model_id, True
+
+    def _on_transcript_model_requested(self, model_id: str) -> None:
+        """Install one pinned model because the user explicitly asked."""
+
+        if not model_id:
+            return
+        self._transcript_model_id = model_id
+        self._transcript_model_failure = ""
+        if self._task_transcript_source is AiTranscriptSource.LOCAL_ASR:
+            self._task_transcript = local_asr_selection(model_id)
+        if not self.ai_session.start_speech_model_download(model_id):
+            projection = self._transcript_model_projection()
+            if not projection.dependency_available:
+                self._transcript_model_failure = self.tr(
+                    "The optional speech dependency is not installed, so no "
+                    "model can be used."
+                )
+            self._refresh_transcript_review()
+            return
+        self._refresh_transcript_review()
+
+    def _on_speech_model_posted(self, result: object) -> None:
+        """Continue after one install report; a late report owns nothing."""
+
+        if self._ai_shutdown:
+            return
+        if isinstance(result, SpeechModelDownloadProgress):
             self._render_edit_task()
             return
-        self._task_transcript = AiTranscriptSelection(
-            path=text,
-            name=Path(text).name or text,
-        )
+        if isinstance(result, AiSpeechModelReady):
+            self._transcript_model_failure = ""
+        elif isinstance(result, AiSpeechModelFailure):
+            self._transcript_model_failure = self.tr(
+                "The model could not be installed: {code}"
+            ).format(code=result.code)
         self._render_edit_task()
 
     def _choose_transcript(self) -> None:
@@ -1702,7 +1996,13 @@ class _WorkspaceAssistantPanel(QWidget):
             return
 
     def _on_speech_posted(self, result: object) -> None:
-        """Continue the confirmed task from its local evidence, or fail it."""
+        """Continue the confirmed task from its local evidence, or fail it.
+
+        The same channel carries the stages of an on-device transcription. A
+        stage is shown, never acted on; the terminal value of the step is what
+        advances or fails the task, and a late one after Stop, close or a tab
+        change is dropped by the phase check below.
+        """
 
         if self._ai_shutdown:
             return
@@ -1710,9 +2010,14 @@ class _WorkspaceAssistantPanel(QWidget):
         task = owner.task
         if task is None or owner.phase is not AiEditTaskPhase.TRANSCRIBING:
             return
+        if isinstance(result, AiSpeechTranscriptionStage):
+            self._task_speech_stage = result.stage.value
+            self._render_edit_task()
+            return
         if isinstance(result, AiSpeechEvidence):
             step = owner.speech_succeeded(task.task_id, result)
             self._task_speech_note = ""
+            self._task_speech_stage = ""
             if step is AiEditTaskStep.GENERATE:
                 # The owner replaced the frozen task with the evidence it just
                 # accepted; generation must read that value, never the one that
@@ -1733,12 +2038,33 @@ class _WorkspaceAssistantPanel(QWidget):
             if failure is None
             else failure.code
         )
+        self._task_speech_stage = ""
         self._task_speech_note = self.tr(
             "The transcript step did not complete: {code}"
-        ).format(code=code)
-        if owner.speech_failed(task.task_id, code, retryable=True):
+        ).format(code=self._speech_failure_text(code))
+        retryable = True if failure is None else failure.retryable
+        if not retryable and is_install_failure(code):
+            # A missing dependency or an uninstalled/unverified model is not a
+            # defect of this take: the review says what must happen instead,
+            # and the user's own SRT file stays available.
+            self._task_speech_note = chr(10).join(
+                (
+                    self._task_speech_note,
+                    self.tr(
+                        "Install the model (or import a timed SRT file) and "
+                        "confirm the task again; nothing was sent and the "
+                        "Project is unchanged."
+                    ),
+                )
+            )
+        if owner.speech_failed(task.task_id, code, retryable=retryable):
             self._render_edit_task()
             self._sync_conversation()
+
+    def _speech_failure_text(self, code: str) -> str:
+        """One readable reason for the closed local evidence failures."""
+
+        return speech_failure_text(code)
 
     def _render_analysis(self) -> None:
         if self._ai_shutdown:
@@ -1813,6 +2139,9 @@ class _WorkspaceAssistantPanel(QWidget):
         view.suggest_requested.connect(self._suggest_incremental_edit)
         view.requirements_changed.connect(self._on_task_requirements_changed)
         view.transcript_choose_requested.connect(self._choose_transcript)
+        view.transcript_model_requested.connect(
+            self._on_transcript_model_requested
+        )
         view.evidence_allow_requested.connect(self._allow_followup_category)
         view.evidence_refuse_requested.connect(self._refuse_followup_category)
         view.revision_requested.connect(self._revise_candidate)
@@ -1889,6 +2218,22 @@ class _WorkspaceAssistantPanel(QWidget):
             not self.ai_session.edit_task.in_flight
         )
 
+    def _review_correctable(self, task: AiEditTask) -> bool:
+        """Whether a failed local evidence step may still be corrected here.
+
+        Only a failure of the *local* transcript step qualifies: nothing was
+        read, sent or written, so choosing another transcript source returns to
+        the same review. Every other failure keeps its own Retry surface.
+        """
+
+        owner = self.ai_session.edit_task
+        failure = owner.failure
+        return (
+            failure is not None
+            and failure.stage is AiEditFailureStage.SPEECH
+            and task.requirements.transcript is not None
+        )
+
     def _on_task_requirements_changed(self) -> None:
         """Re-freeze the open review when the user changes its requirements."""
 
@@ -1896,7 +2241,9 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         owner = self.ai_session.edit_task
         task = owner.task
-        if task is None or not owner.review_open:
+        if task is None:
+            return
+        if not owner.review_open and not self._review_correctable(task):
             return
         if not self._ensure_task_service(task):
             return
@@ -1968,15 +2315,18 @@ class _WorkspaceAssistantPanel(QWidget):
                     self.tr("The target length must be longer than 0 s.")
                 )
                 return None
-        transcript_text = self.edit_view.transcript_text()
-        self._task_transcript = (
-            None
-            if not transcript_text
-            else AiTranscriptSelection(
-                path=transcript_text,
-                name=Path(transcript_text).name or transcript_text,
-            )
+        self._task_transcript_source = AiTranscriptSource(
+            self.edit_view.transcript_source()
         )
+        transcript_text = self.edit_view.transcript_text()
+        if self._task_transcript_source is AiTranscriptSource.LOCAL_ASR:
+            self._task_transcript = local_asr_selection(self._transcript_model_id)
+        else:
+            self._task_transcript = (
+                None
+                if not transcript_text
+                else srt_transcript_selection(transcript_text)
+            )
         try:
             return AiEditTaskRequirements(
                 target_seconds=seconds,
@@ -4284,10 +4634,33 @@ class _WorkspaceAssistantPanel(QWidget):
                         ),
                     )
                 )
+            source_is_local = (
+                task.requirements.transcript is not None
+                and task.requirements.transcript.source
+                is AiTranscriptSource.LOCAL_ASR
+            )
+            model_text = ""
+            model_action = ""
+            model_id = ""
+            model_enabled = False
+            if source_is_local or (
+                transcript_available
+                and self._task_transcript_source is AiTranscriptSource.LOCAL_ASR
+            ):
+                (
+                    model_text,
+                    model_action,
+                    model_id,
+                    model_enabled,
+                ) = self._transcript_model_review()
+            transcript_ready = (
+                not source_is_local
+                or self._transcript_model_projection().ready
+            )
             self.edit_view.show_review(
                 task,
                 summary=summary,
-                can_start=can_send,
+                can_start=can_send and transcript_ready,
                 analysis_available=(
                     self._task_plan is not None
                     and task.requirements.transcript is None
@@ -4299,7 +4672,23 @@ class _WorkspaceAssistantPanel(QWidget):
                 longform_selected=task.longform_plan is not None,
                 transcript_available=transcript_available,
                 transcript_note=self._transcript_note(task),
+                transcript_model_text=model_text,
+                transcript_model_action=model_action,
+                transcript_model_id=model_id,
+                transcript_model_enabled=model_enabled,
             )
+            if source_is_local and not transcript_ready:
+                self.edit_view.start_button.setToolTip(
+                    self.tr(
+                        "Install the pinned model first: downloading is your "
+                        "action, and without it no speech can be recognized "
+                        "on this machine."
+                    )
+                )
+            else:
+                # The blocked reason must not outlive the state that produced
+                # it: a start that can run carries no stale tooltip.
+                self.edit_view.start_button.setToolTip("")
             return
         if phase is AiEditTaskPhase.EVIDENCE:
             round_value = self._followup_round
@@ -4391,6 +4780,23 @@ class _WorkspaceAssistantPanel(QWidget):
             self.edit_view.show_progress(phase, summary=summary, note=note)
             return
         if phase is AiEditTaskPhase.FAILED:
+            speech_failed = (
+                owner.failure is not None
+                and owner.failure.stage is AiEditFailureStage.SPEECH
+            )
+            model_text = ""
+            model_action = ""
+            model_id = ""
+            model_enabled = False
+            if speech_failed and (
+                self._task_transcript_source is AiTranscriptSource.LOCAL_ASR
+            ):
+                (
+                    model_text,
+                    model_action,
+                    model_id,
+                    model_enabled,
+                ) = self._transcript_model_review()
             self.edit_view.show_failure(
                 phase,
                 owner.failure,
@@ -4399,6 +4805,21 @@ class _WorkspaceAssistantPanel(QWidget):
                 detail=self._task_detail,
                 retry_available=owner.retry_available,
                 can_retry=can_send,
+                transcript_available=speech_failed,
+                transcript_note=(
+                    self.tr(
+                        "The transcript step failed. Correcting it or choosing "
+                        "the other transcript source here returns to the "
+                        "review; nothing has been sent and the Project is "
+                        "unchanged."
+                    )
+                    if speech_failed
+                    else ""
+                ),
+                transcript_model_text=model_text,
+                transcript_model_action=model_action,
+                transcript_model_id=model_id,
+                transcript_model_enabled=model_enabled,
             )
             return
         self.edit_view.show_result(
@@ -7502,6 +7923,8 @@ class _WorkspaceAssistantHost(QWidget):
         self,
         page: QWidget,
         ai_gateway: AiProviderGateway,
+        *,
+        speech_backend: AssistantSpeechBackend | None = None,
     ) -> None:
         super().__init__(page)
         self.setObjectName("movix-assistant-sidebar")
@@ -7511,7 +7934,9 @@ class _WorkspaceAssistantHost(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.panel = _WorkspaceAssistantPanel(ai_gateway, self)
+        self.panel = _WorkspaceAssistantPanel(
+            ai_gateway, self, speech_backend=speech_backend
+        )
         layout.addWidget(self.panel)
         self.floating_window = _WorkspaceAssistantWindow(page)
         self.panel.sidebar_requested.connect(self.sidebar_requested.emit)

@@ -207,6 +207,7 @@ class _WorkspaceLayout(QObject):
         timeline_fit_sequence_action: QAction,
         timeline_fit_selection_action: QAction,
         assistant_ai_gateway: AiProviderGateway,
+        assistant_speech_backend: object = None,
     ) -> None:
         super().__init__(page)
         self._page = page
@@ -325,7 +326,9 @@ class _WorkspaceLayout(QObject):
         # The assistant column is the leftmost workspace column and spans the
         # whole editing height, left of the asset/library lane. It stays hidden
         # whenever the assistant is collapsed or floating.
-        self.assistant = _WorkspaceAssistantHost(page, assistant_ai_gateway)
+        self.assistant = _WorkspaceAssistantHost(
+            page, assistant_ai_gateway, speech_backend=assistant_speech_backend
+        )
         self.assistant.setVisible(False)
         self.assistant.sidebar_requested.connect(
             self._on_assistant_sidebar_requested

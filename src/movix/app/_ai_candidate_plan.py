@@ -2702,6 +2702,10 @@ class AiCandidateReview:
     analysis_frame_count: int = 0
     analysis_unsupported: tuple[str, ...] = ()
     speech_transcript_name: str | None = None
+    #: ``srt_file`` or ``local_asr``: the wording's provenance, so the review
+    #: can say whether a human wrote the transcript or a model recognized it.
+    speech_transcript_source: str | None = None
+    speech_transcript_language: str | None = None
     speech_cue_count: int = 0
     speech_pause_count: int = 0
     speech_adjusted_cue_count: int = 0
@@ -2865,6 +2869,14 @@ def review_candidate(
         ),
         speech_transcript_name=(
             None if plan.speech is None else plan.speech.transcript_name
+        ),
+        speech_transcript_source=(
+            None
+            if plan.speech is None
+            else plan.speech.transcript_source.value
+        ),
+        speech_transcript_language=(
+            None if plan.speech is None else plan.speech.transcript.language
         ),
         speech_cue_count=0 if plan.speech is None else plan.speech.cue_count,
         speech_pause_count=(

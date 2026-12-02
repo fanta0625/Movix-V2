@@ -17,9 +17,14 @@ from pathlib import Path
 
 import pytest
 
+from hashlib import sha256
+
 from movix.app._ai_voiceover import (
     CUT_SNAP_TOLERANCE,
+    AiSpeechEvidence,
     AiTranscriptCue,
+    AiTranscriptInput,
+    AiTranscriptSource,
     AiVoiceoverError,
     AiVoiceoverErrorCode,
     _align_boundary,
@@ -189,13 +194,36 @@ def take(tmp_path: Path) -> Path:
     return path
 
 
+def _transcript_input(text: str, duration: Time) -> AiTranscriptInput:
+    """One user-supplied SRT, as the shared transcript input of a fine cut."""
+
+    return AiTranscriptInput(
+        source=AiTranscriptSource.SRT_FILE,
+        label="take.srt",
+        cues=read_transcript_cues(text, media_duration=duration),
+        digest=sha256(text.encode("utf-8")).hexdigest(),
+    )
+
+
+def _srt_input_for_test() -> AiTranscriptInput:
+    """One frozen SRT input for evidence values built without audio."""
+
+    return AiTranscriptInput(
+        source=AiTranscriptSource.SRT_FILE,
+        label="take.srt",
+        cues=(
+            (TimeRange.from_start_end(Time.zero(), Time(1, 1)), "line"),
+        ),
+        digest="digest",
+    )
+
+
 def _evidence(path: Path, text: str = TRANSCRIPT):
     project = _project(path)
     asset = resolve_voiceover_asset(project, "asset-take")
     return asset, build_speech_evidence(
         asset,
-        transcript_name="take.srt",
-        transcript_text=text,
+        transcript=_transcript_input(text, asset.duration),
         edit_rate=EDIT_RATE,
     )
 
@@ -400,7 +428,10 @@ def test_evidence_payload_is_closed_local_data(take: Path) -> None:
 
     assert payload["asset_id"] == "asset-take"
     assert payload["cue_count"] == 4
-    assert payload["transcript_source"].startswith("user-supplied")
+    source = payload["transcript_source"]
+    assert isinstance(source, dict)
+    assert source["kind"] == "srt_file"
+    assert "human" in source["writing"]
     # The transcript file name and every path stay on this machine: they are
     # review facts only (AIE-REQ-253/§14.2), never provider payload.
     assert "transcript_name" not in payload
@@ -450,9 +481,9 @@ def test_a_silent_take_reports_no_speech(tmp_path: Path) -> None:
     with pytest.raises(AiVoiceoverError) as error:
         build_speech_evidence(
             asset,
-            transcript_name="take.srt",
-            transcript_text=_srt_cue(
-                "00:00:00,200", "00:00:01,000", "only a line"
+            transcript=_transcript_input(
+                _srt_cue("00:00:00,200", "00:00:01,000", "only a line"),
+                asset.duration,
             ),
             edit_rate=EDIT_RATE,
         )
@@ -467,8 +498,7 @@ def test_an_unreadable_media_file_is_a_typed_refusal(take: Path) -> None:
     with pytest.raises(AiVoiceoverError) as error:
         build_speech_evidence(
             asset,
-            transcript_name="take.srt",
-            transcript_text=TRANSCRIPT,
+            transcript=_transcript_input(TRANSCRIPT, asset.duration),
             edit_rate=EDIT_RATE,
         )
     assert error.value.code is AiVoiceoverErrorCode.MEDIA_UNREADABLE
@@ -573,8 +603,7 @@ def _scripted_evidence(
             ),
         ),
         analysis=analysis,
-        transcript_name="take.srt",
-        transcript_digest="digest",
+        transcript=_srt_input_for_test(),
     )
 
 

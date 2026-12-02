@@ -35,8 +35,10 @@ from movix.app._ai_evidence_followup import (
 from movix.app._ai_voiceover import (
     AiSpeechEvidence,
     AiTranscriptCue,
-    AiTranscriptSelection,
+    AiTranscriptInput,
+    AiTranscriptSource,
     AiVoiceoverAsset,
+    srt_transcript_selection,
 )
 from movix.core import (
     ContainerStreamBinding,
@@ -162,9 +164,7 @@ def _voiceover_task() -> tuple[AiEditTaskOwner, str]:
         requirements=AiEditTaskRequirements(
             target_seconds=Time.seconds("4.2"),
             audio=AiEditAudioPolicy.ORIGINAL,
-            transcript=AiTranscriptSelection(
-                path="take.srt", name="take.srt"
-            ),
+            transcript=srt_transcript_selection("take.srt"),
         ),
         service=_service(vision_model=""),
         visual_plan=None,
@@ -218,8 +218,14 @@ def _speech_evidence() -> AiSpeechEvidence:
             threshold_dbfs=-42.0,
             noise_floor_dbfs=-70.0,
         ),
-        transcript_name="take.srt",
-        transcript_digest="digest",
+        transcript=AiTranscriptInput(
+            source=AiTranscriptSource.SRT_FILE,
+            label="take.srt",
+            cues=(
+                (TimeRange.from_start_end(Time.zero(), Time(1, 1)), "line"),
+            ),
+            digest="digest",
+        ),
     )
 
 

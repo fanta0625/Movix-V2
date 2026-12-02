@@ -2034,6 +2034,92 @@ class WorkspaceDriver(QtSemanticDriver):
         )
         return label.text()
 
+    def assistant_task_transcript_sources(self) -> list[tuple[str, str]]:
+        """The two transcript sources the review offers, as (label, value)."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-task-transcript-source", QComboBox
+        )
+        return [
+            (combo.itemText(index), combo.itemData(index))
+            for index in range(combo.count())
+        ]
+
+    def select_assistant_task_transcript_source(self, value: str) -> None:
+        """Choose one transcript source through the review's real combo.
+
+        A popup cannot be driven reliably offscreen, so the combo is opened with
+        a real click and then moved to the closed value; the resulting change
+        signal is the same one a user's selection emits.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-task-transcript-source", QComboBox
+        )
+        index = combo.findData(value)
+        if index < 0:
+            raise AssertionError(f"unknown transcript source {value!r}")
+        QTest.mouseClick(
+            combo,
+            Qt.MouseButton.LeftButton,
+            pos=combo.rect().center(),
+        )
+        self.process_events()
+        combo.setCurrentIndex(index)
+        self.process_events()
+
+    def assistant_task_transcript_model_text(self) -> str:
+        """The model row of the on-device transcription source."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self._assistant_ai_widget(
+            "movix-assistant-task-transcript-model", QLabel
+        )
+        return label.text()
+
+    def assistant_task_transcript_model_button(self) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self._assistant_ai_widget(
+            "movix-assistant-task-transcript-model-download", QPushButton
+        )
+
+    def assistant_task_transcript_model_button_state(
+        self,
+    ) -> tuple[bool, bool, str]:
+        """(visible, enabled, label) of the model install action."""
+
+        button = self.assistant_task_transcript_model_button()
+        return (button.isVisible(), button.isEnabled(), button.text())
+
+    def click_assistant_task_transcript_model(self) -> None:
+        """Install the pinned model because the user pressed the action."""
+
+        self._click_widget(
+            self.assistant_task_transcript_model_button(),
+            description="assistant task transcript model install",
+        )
+
+    def assistant_task_transcript_rows(self) -> tuple[bool, bool]:
+        """(SRT path row visible, model row visible)."""
+
+        from PySide6.QtWidgets import QWidget
+
+        path_row = self._assistant_ai_widget(
+            "movix-assistant-task-transcript-row", QWidget
+        )
+        model_row = self._assistant_ai_widget(
+            "movix-assistant-task-transcript-model-row", QWidget
+        )
+        return (path_row.isVisible(), model_row.isVisible())
+
     def assistant_edit_task_button(self, action: str) -> Any:
         from PySide6.QtWidgets import QPushButton
 

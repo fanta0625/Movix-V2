@@ -15,6 +15,10 @@ before it can change a label.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
 from PySide6.QtCore import (
     QT_TRANSLATE_NOOP,
     QCoreApplication,
@@ -73,11 +77,24 @@ from movix.app._ai_visual_analysis import (
     AiSceneProbeSampler,
 )
 from movix.app._ai_scene_probe import AiSceneProbePlan
+from movix.app._ai_local_asr import (
+    AiLocalAsrProjection,
+    AiSpeechModelDownloadJob,
+    AiSpeechTranscriptionJob,
+    local_asr_projection,
+)
 from movix.app._ai_voiceover import (
-    AiSpeechEvidence,
     AiSpeechEvidenceJob,
     AiTranscriptSelection,
+    AiTranscriptSource,
     AiVoiceoverAsset,
+)
+from movix.media._speech_models import (
+    DEFAULT_SPEECH_MODEL_ID,
+    SPEECH_MODELS,
+    SpeechModel,
+    SpeechModelDownloadProgress,
+    default_speech_model_root,
 )
 from movix.app._ai_provider import (
     AiAuthMode,
@@ -96,6 +113,25 @@ from movix.app._ai_provider import (
 _PASSWORD_ECHO = QLineEdit.EchoMode.Password
 
 
+@dataclass(frozen=True, slots=True)
+class AssistantSpeechBackend:
+    """Composition seam of on-device transcription for one application.
+
+    Production leaves every field empty and the real backend is resolved from
+    the environment (the installed model directory under the application data
+    directory, and the optional ``faster-whisper`` package). A test binds a
+    deterministic recogniser and a temporary model directory here, so the
+    product code path - selection, stages, evidence assembly, preview and Apply
+    - is the same one a user runs.
+    """
+
+    recognizer: object = None
+    model_root: Callable[[], Path | None] | None = None
+    dependency_available: Callable[[], bool] | None = None
+    catalogue: tuple[SpeechModel, ...] | None = None
+    default_model_id: str | None = None
+
+
 class _AssistantAiSession(QObject):
     """One tab's bridge between the GUI and the private AI runtime."""
 
@@ -109,13 +145,20 @@ class _AssistantAiSession(QObject):
     scene_probes_posted = Signal(object)
     # One terminal result of the local voice-over evidence step:
     # ``AiSpeechEvidence`` or ``AiSpeechEvidenceFailure``. The transcript file
-    # and the decoded audio never leave the device.
+    # and the decoded audio never leave the device. The same channel carries the
+    # intermediate ``AiSpeechTranscriptionStage`` of an on-device transcription,
+    # so the panel can show which stage is running without a second workflow.
     speech_posted = Signal(object)
+    # One result of the on-device model install: ``SpeechModelDownloadProgress``
+    # while it runs, then ``AiSpeechModelReady`` or ``AiSpeechModelFailure``.
+    speech_model_posted = Signal(object)
 
     def __init__(
         self,
         gateway: AiProviderGateway,
         parent: QObject | None = None,
+        *,
+        speech_backend: AssistantSpeechBackend | None = None,
     ) -> None:
         super().__init__(parent)
         self.gateway = gateway
@@ -136,10 +179,50 @@ class _AssistantAiSession(QObject):
         self.analyses = AiVisualAnalysisOwner()
         self._sampler: AiVisualFrameSampler | None = None
         self._scene_sampler: AiSceneProbeSampler | None = None
-        # One local voice-over evidence job per tab: it reads the transcript the
-        # user chose and measures the take's pauses. It is not a request runner
-        # and holds no Project reference.
+        # One local voice-over evidence job per tab per transcript source: the
+        # SRT job reads the file the user chose, the transcription job runs the
+        # installed model on the take's own audio. Both measure the same pauses
+        # and report through one channel; neither is a request runner and
+        # neither holds a Project reference.
+        backend = speech_backend or AssistantSpeechBackend()
+        root = backend.model_root
         self._speech_job = AiSpeechEvidenceJob(emit=self._post_speech)
+        self._transcription_job = AiSpeechTranscriptionJob(
+            emit=self._post_speech,
+            root=root,
+            recognizer=backend.recognizer,
+            dependency_available=backend.dependency_available,
+            catalogue=(
+                SPEECH_MODELS
+                if backend.catalogue is None
+                else backend.catalogue
+            ),
+            default_model_id=(
+                DEFAULT_SPEECH_MODEL_ID
+                if backend.default_model_id is None
+                else backend.default_model_id
+            ),
+        )
+        self._speech_catalogue = (
+            SPEECH_MODELS if backend.catalogue is None else backend.catalogue
+        )
+        self._speech_default_model_id = (
+            DEFAULT_SPEECH_MODEL_ID
+            if backend.default_model_id is None
+            else backend.default_model_id
+        )
+        # One install job per tab: it only starts because the user pressed the
+        # install action the review showed, with the size and licence in front.
+        self._model_job = AiSpeechModelDownloadJob(
+            emit=self._post_speech_model,
+            root=root,
+        )
+        self._speech_model_id = self._speech_default_model_id
+        self._speech_model_projection: AiLocalAsrProjection | None = None
+        self._speech_model_fraction = 0.0
+        self._speech_model_failure: str | None = None
+        self._speech_model_root = root
+        self._speech_dependency_available = backend.dependency_available
         self._probe = AiConnectionTestOwner(
             tester=gateway.test_connection,
             emit=self._post_probe_result,
@@ -312,7 +395,78 @@ class _AssistantAiSession(QObject):
 
     @property
     def speech_running(self) -> bool:
-        return not self._closed and self._speech_job.running
+        return not self._closed and (
+            self._speech_job.running or self._transcription_job.running
+        )
+
+    @property
+    def speech_model_downloading(self) -> bool:
+        return not self._closed and self._model_job.running
+
+    def _model_root(self) -> Path | None:
+        """The model directory this tab reads, resolved now (never assumed)."""
+
+        if self._speech_model_root is None:
+            return default_speech_model_root()
+        return self._speech_model_root()
+
+    @property
+    def speech_model_id(self) -> str:
+        return self._speech_model_id
+
+    @property
+    def speech_default_model_id(self) -> str:
+        return self._speech_default_model_id
+
+    @property
+    def speech_catalogue(self) -> tuple[SpeechModel, ...]:
+        return self._speech_catalogue
+
+    def select_speech_model(self, model_id: str) -> AiLocalAsrProjection:
+        """Choose which pinned model the next transcription would run."""
+
+        self._speech_model_id = model_id
+        self._speech_model_failure = None
+        return self.speech_model()
+
+    def speech_model(self) -> AiLocalAsrProjection:
+        """The current install state of the selected model, for the review."""
+
+        projection = self.speech_model_for(self._speech_model_id)
+        self._speech_model_projection = projection
+        return projection
+
+    def speech_model_for(self, model_id: str) -> AiLocalAsrProjection:
+        """One model's install state in *this* tab's model directory.
+
+        The review must never ask the environment a second time: the directory,
+        the catalogue and the dependency answer are the ones this session runs
+        with, so a review can only promise what a confirmed task could do.
+        """
+
+        projection = local_asr_projection(
+            model_id,
+            root=self._model_root(),
+            dependency_available=self._speech_dependency_available,
+            catalogue=self._speech_catalogue,
+        )
+        return projection
+
+    def start_speech_model_download(self, model_id: str) -> bool:
+        """Install one model because the user explicitly asked for it."""
+
+        projection = self.select_speech_model(model_id)
+        if not projection.dependency_available:
+            self._speech_model_failure = "dependency"
+            return False
+        if projection.ready:
+            return False
+        self._speech_model_fraction = 0.0
+        self._speech_model_failure = None
+        return self._model_job.start(projection.model)
+
+    def cancel_speech_model_download(self) -> None:
+        self._model_job.cancel()
 
     def start_speech(
         self,
@@ -320,10 +474,21 @@ class _AssistantAiSession(QObject):
         selection: AiTranscriptSelection,
         edit_rate: object,
     ) -> bool:
-        """Start the local evidence step of one confirmed voice-over task."""
+        """Start the local evidence step of one confirmed voice-over task.
+
+        The transcript source decides the job: a user's SRT file is read by the
+        evidence job, a local transcription runs the installed model first. The
+        result type and the pause measurement are the same either way.
+        """
 
         if self._closed:
             return False
+        if selection.source is AiTranscriptSource.LOCAL_ASR:
+            return self._transcription_job.start(
+                asset=asset,
+                selection=selection,
+                edit_rate=edit_rate,
+            )
         return self._speech_job.start(
             asset=asset,
             selection=selection,
@@ -332,6 +497,20 @@ class _AssistantAiSession(QObject):
 
     def cancel_speech(self) -> None:
         self._speech_job.cancel()
+        self._transcription_job.cancel()
+
+    def _post_speech_model(self, result: object) -> None:
+        """Marshal one install report; a retired tab publishes nothing."""
+
+        if self._closed:
+            return
+        if isinstance(result, SpeechModelDownloadProgress):
+            self._speech_model_fraction = result.fraction
+        try:
+            self.speech_model_posted.emit(result)
+        except RuntimeError:
+            self._closed = True
+            self._model_job.close()
 
     def _post_speech(self, result: object) -> None:
         """Marshal one local evidence result; a retired tab publishes nothing."""
@@ -395,6 +574,8 @@ class _AssistantAiSession(QObject):
         if self._scene_sampler is not None:
             self._scene_sampler.close()
         self._speech_job.close()
+        self._transcription_job.close()
+        self._model_job.close()
 
     def _on_destroyed(self) -> None:
         # A destroyed tab also ends its conversation: the worker must not raise

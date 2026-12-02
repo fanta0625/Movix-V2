@@ -103,6 +103,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | probe/import、cadence、display、binding与Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | sample grid、PTS、resampler phase与§13 source-independent decoder |
 | [AUDIO_MIX_CONTROLS_V0_1.md](media/AUDIO_MIX_CONTROLS_V0_1.md) | Audio Element 电平/声道、Track 总电平、Clip 头尾淡入淡出、共享 DSP、消费进度 meter 与正式编辑入口 |
+| [LOCAL_SPEECH_TRANSCRIPTION_V0_1.md](media/LOCAL_SPEECH_TRANSCRIPTION_V0_1.md) | 本机语音转写：固定 revision 的模型 catalogue、按需下载/逐文件校验/原子发布、离线语义、共享解码与源时间映射、cue 时间戳规则、失败词汇、数据边界、实测与默认模型依据 |
 | [VOICEOVER_RECORDING_V0_1.md](media/VOICEOVER_RECORDING_V0_1.md) | 麦克风旁白录音：设备适配、候选 WAV 的 owner/位置/发布与清理、Media admission、显式时间线放置与失败语义 |
 | [MEDIA_FAVORITES_V0_1.md](media/MEDIA_FAVORITES_V0_1.md) | 用户级收藏身份/持久格式/失败边界、Media Panel 星标与过滤；§6 记录未交付的卡片试听边界 |
 | [MEDIA_BINS_AND_ASSET_METADATA_V0_1.md](media/MEDIA_BINS_AND_ASSET_METADATA_V0_1.md) | 受控层级素材箱的 owner/层级/顺序/命名、Asset 单一归属、浏览范围语义、删除提升政策、display name/notes/tags 覆盖、导入归属、命令与验收 |

@@ -16,6 +16,9 @@ movix = "movix.application_entry:main"
 media = [
     "av>=16.0,<18.0",
 ]
+asr = [
+    "faster-whisper>=1.2,<2.0",
+]
 desktop-preview = [
     "PySide6>=6.8,<7.0",
     "av>=16.0,<18.0",

@@ -1399,6 +1399,7 @@ class WorkspaceWindow(QMainWindow):
         _timeline_filmstrip_cache_directory: Path | None = None,
         _media_observation_cache_directory: Path | None = None,
         _assistant_ai_gateway: AiProviderGateway | None = None,
+        _assistant_ai_speech_backend: object = None,
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -1498,6 +1499,7 @@ class WorkspaceWindow(QMainWindow):
         # The Assistant AI gateway is application-level: one non-secret
         # provider configuration document and one secure credential store are
         # shared by every tab, while each tab owns its own conversation.
+        self._assistant_ai_speech_backend = _assistant_ai_speech_backend
         self._assistant_ai_gateway = (
             AiProviderGateway.default()
             if _assistant_ai_gateway is None
@@ -5063,6 +5065,7 @@ class WorkspaceWindow(QMainWindow):
                 "timeline_fit_selection"
             ],
             assistant_ai_gateway=self._assistant_ai_gateway,
+            assistant_speech_backend=self._assistant_ai_speech_backend,
         )
         # The Assistant can attach a read-only, user-authorized Asset context.
         # The sources are this tab's own Project and the Media Panel selection

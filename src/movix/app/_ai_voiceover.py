@@ -120,24 +120,151 @@ class AiVoiceoverError(Exception):
         self.details = details
 
 
-@dataclass(frozen=True, slots=True)
-class AiTranscriptSelection:
-    """One transcript file the user explicitly chose for this task.
+class AiTranscriptSource(str, Enum):
+    """Where the timed transcript lines the cut reasons about came from.
 
-    Only the display name and the local path are stored here; the file itself is
-    read after the user confirms, so changing it on disk between the review and
-    the confirmed step cannot silently swap the transcript that was disclosed.
-    The path never leaves the device.
+    Both sources end in the same evidence assembly, the same pause measurement
+    and the same cut validation; only the origin of the wording differs. The
+    distinction exists because the review, the provider payload and the frozen
+    evidence must all say honestly whether the text was written by a human or
+    recognized on this machine.
     """
 
-    path: str
-    name: str
+    SRT_FILE = "srt_file"
+    LOCAL_ASR = "local_asr"
+
+
+@dataclass(frozen=True, slots=True)
+class AiTranscriptSelection:
+    """One transcript the user explicitly chose for this task.
+
+    For :attr:`AiTranscriptSource.SRT_FILE` only the display name and the local
+    path are stored here; the file itself is read after the user confirms, so
+    changing it on disk between the review and the confirmed step cannot
+    silently swap the transcript that was disclosed. The path never leaves the
+    device.
+
+    For :attr:`AiTranscriptSource.LOCAL_ASR` there is no file at all: the
+    selection names the pinned model that will run on this machine, and any
+    ``path``/``name`` is rejected so a later step cannot read a file the review
+    never disclosed.
+    """
+
+    source: AiTranscriptSource
+    path: str = ""
+    name: str = ""
+    model_id: str = ""
 
     def __post_init__(self) -> None:
-        for name in ("path", "name"):
+        if not isinstance(self.source, AiTranscriptSource):
+            raise TypeError("source must be an AiTranscriptSource")
+        for field in ("path", "name", "model_id"):
+            value = getattr(self, field)
+            if not isinstance(value, str):
+                raise TypeError(f"{field} must be a string")
+        if self.source is AiTranscriptSource.SRT_FILE:
+            if not self.path or not self.name:
+                raise TypeError(
+                    "an SRT selection needs a path and a display name"
+                )
+            if self.model_id:
+                raise ValueError("an SRT selection runs no model")
+            return
+        if not self.model_id:
+            raise TypeError("a local transcription selection needs a model_id")
+        if self.path or self.name:
+            raise ValueError(
+                "a local transcription selection has no file or file name"
+            )
+
+
+def srt_transcript_selection(path: str) -> AiTranscriptSelection:
+    """Build the SRT selection of one local file, with its display name."""
+
+    if not isinstance(path, str) or not path:
+        raise TypeError("path must be a non-empty string")
+    return AiTranscriptSelection(
+        source=AiTranscriptSource.SRT_FILE,
+        path=path,
+        name=Path(path).name or path,
+    )
+
+
+def local_asr_selection(model_id: str) -> AiTranscriptSelection:
+    """Build the on-device transcription selection of one pinned model."""
+
+    if not isinstance(model_id, str) or not model_id:
+        raise TypeError("model_id must be a non-empty string")
+    return AiTranscriptSelection(
+        source=AiTranscriptSource.LOCAL_ASR,
+        model_id=model_id,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AiTranscriptInput:
+    """Read transcript lines plus the honest provenance of their wording.
+
+    ``label`` is a display-only value: the SRT file's own name, or the model's
+    catalogue name for local transcription. It is shown in the local review and
+    in the task summary, and it is never part of what the provider receives.
+    """
+
+    source: AiTranscriptSource
+    label: str
+    cues: tuple[tuple[TimeRange, str], ...]
+    digest: str
+    language: str | None = None
+    language_probability: float | None = None
+    model_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source, AiTranscriptSource):
+            raise TypeError("source must be an AiTranscriptSource")
+        for name in ("label", "digest"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value:
                 raise TypeError(f"{name} must be a non-empty string")
+        if not isinstance(self.cues, tuple) or not self.cues:
+            raise ValueError("a transcript input always has timed lines")
+        if len(self.cues) > MAX_TRANSCRIPT_CUES:
+            raise ValueError("a transcript input carries too many lines")
+        for cue in self.cues:
+            if not isinstance(cue, tuple) or len(cue) != 2:
+                raise TypeError("each cue must be a (TimeRange, str) pair")
+            source_range, text = cue
+            if not isinstance(source_range, TimeRange):
+                raise TypeError("cue ranges must be TimeRange values")
+            if not isinstance(text, str) or not text:
+                raise TypeError("cue text must be a non-empty string")
+        if self.source is AiTranscriptSource.LOCAL_ASR:
+            if not self.model_id:
+                raise ValueError(
+                    "a local transcription input names the model it came from"
+                )
+        elif self.model_id is not None or self.language is not None:
+            raise ValueError(
+                "a user-supplied transcript has no model or detected language"
+            )
+        if self.language is not None and (
+            not isinstance(self.language, str) or not self.language
+        ):
+            raise TypeError("language must be a non-empty string or None")
+        probability = self.language_probability
+        if probability is not None:
+            if isinstance(probability, bool) or not isinstance(
+                probability, (int, float)
+            ):
+                raise TypeError("language_probability must be a number or None")
+            if not 0.0 <= float(probability) <= 1.0:
+                raise ValueError(
+                    "language_probability must be within [0, 1]"
+                )
+
+    @property
+    def is_local_transcription(self) -> bool:
+        return self.source is AiTranscriptSource.LOCAL_ASR
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,8 +336,7 @@ class AiSpeechEvidence:
     asset: AiVoiceoverAsset
     cues: tuple[AiTranscriptCue, ...]
     analysis: SpeechEvidenceAnalysis
-    transcript_name: str
-    transcript_digest: str
+    transcript: AiTranscriptInput
     schema: str = VOICEOVER_EVIDENCE_SCHEMA
     revision: int = VOICEOVER_EVIDENCE_REVISION
 
@@ -223,12 +349,25 @@ class AiSpeechEvidence:
             raise TypeError("cues must be AiTranscriptCue values")
         if not isinstance(self.analysis, SpeechEvidenceAnalysis):
             raise TypeError("analysis must be a SpeechEvidenceAnalysis")
+        if not isinstance(self.transcript, AiTranscriptInput):
+            raise TypeError("transcript must be an AiTranscriptInput")
         if not self.analysis.has_speech:
             raise ValueError("voice-over evidence needs measured speech")
-        for name in ("transcript_name", "transcript_digest"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value:
-                raise TypeError(f"{name} must be a non-empty string")
+
+    @property
+    def transcript_name(self) -> str:
+        """Display-only label of the transcript: a file name or a model name."""
+
+        return self.transcript.label
+
+    @property
+    def transcript_digest(self) -> str:
+        return self.transcript.digest
+
+    @property
+    def transcript_source(self) -> AiTranscriptSource:
+        return self.transcript.source
+
 
     @property
     def cue_count(self) -> int:
@@ -408,11 +547,38 @@ def read_transcript_cues(
     return tuple(cues)
 
 
+def read_transcript_input(
+    selection: AiTranscriptSelection,
+    *,
+    media_duration: Time,
+) -> AiTranscriptInput:
+    """Read one user-chosen SRT file into the shared transcript input.
+
+    Only a local file selection is accepted here: an on-device transcription has
+    no file to read, and passing its selection must not quietly fall back to a
+    path. The digest is over the exact bytes decoded as text, so re-reading the
+    same file yields the same provenance.
+    """
+
+    if not isinstance(selection, AiTranscriptSelection):
+        raise TypeError("selection must be an AiTranscriptSelection")
+    if selection.source is not AiTranscriptSource.SRT_FILE:
+        raise ValueError("only an SRT selection can be read from a file")
+    if not isinstance(media_duration, Time):
+        raise TypeError("media_duration must be a Time")
+    name, text = transcript_file_text(Path(selection.path))
+    return AiTranscriptInput(
+        source=AiTranscriptSource.SRT_FILE,
+        label=name,
+        cues=read_transcript_cues(text, media_duration=media_duration),
+        digest=sha256(text.encode("utf-8")).hexdigest(),
+    )
+
+
 def build_speech_evidence(
     asset: AiVoiceoverAsset,
     *,
-    transcript_name: str,
-    transcript_text: str,
+    transcript: AiTranscriptInput,
     edit_rate: FrameRate,
     cancelled: object = None,
 ) -> AiSpeechEvidence:
@@ -422,16 +588,19 @@ def build_speech_evidence(
     only explains what the take says and where a sentence starts. A cue boundary
     is reported with the basis it really has, so a transcript whose times drift
     from the audio is visible instead of silently trusted.
+
+    Both transcript sources (a user's SRT file and an on-device transcription)
+    arrive here as the same :class:`AiTranscriptInput`, so there is exactly one
+    pause measurement, one alignment rule and one evidence budget.
     """
 
     if not isinstance(asset, AiVoiceoverAsset):
         raise TypeError("asset must be an AiVoiceoverAsset")
+    if not isinstance(transcript, AiTranscriptInput):
+        raise TypeError("transcript must be an AiTranscriptInput")
     if not isinstance(edit_rate, FrameRate):
         raise TypeError("edit_rate must be a FrameRate")
-    cues = read_transcript_cues(
-        transcript_text,
-        media_duration=asset.duration,
-    )
+    cues = _bounded_input_cues(transcript.cues, asset.duration)
     try:
         analysis = analyze_speech_evidence(
             asset.analysis_request,
@@ -452,11 +621,37 @@ def build_speech_evidence(
         asset=asset,
         cues=aligned,
         analysis=analysis,
-        transcript_name=transcript_name,
-        transcript_digest=sha256(
-            transcript_text.encode("utf-8")
-        ).hexdigest(),
+        transcript=transcript,
     )
+
+
+def _bounded_input_cues(
+    cues: tuple[tuple[TimeRange, str], ...],
+    media_duration: Time,
+) -> tuple[tuple[TimeRange, str], ...]:
+    """Re-check every transcript line against the take it describes.
+
+    A locally recognized transcript already went through the recogniser's own
+    clamping, but the take it was recognized from is a committed media fact and
+    a loaded value could still disagree with it. The same ordered, in-media,
+    non-overlapping rules the SRT reader applies therefore run once more here,
+    so neither source can produce a cue the cut evidence does not accept.
+    """
+
+    if any(
+        source_range.end > media_duration for source_range, _text in cues
+    ):
+        raise AiVoiceoverError(AiVoiceoverErrorCode.TRANSCRIPT_OUT_OF_MEDIA)
+    previous_end: Time | None = None
+    for source_range, _text in cues:
+        if source_range.duration <= Time.zero():
+            raise AiVoiceoverError(
+                AiVoiceoverErrorCode.TRANSCRIPT_CUE_INVALID,
+            )
+        if previous_end is not None and source_range.start < previous_end:
+            raise AiVoiceoverError(AiVoiceoverErrorCode.TRANSCRIPT_OVERLAP)
+        previous_end = source_range.end
+    return cues
 
 
 def _align_cue(
@@ -796,10 +991,12 @@ def evidence_payload(evidence: AiSpeechEvidence) -> dict[str, object]:
             "start": seconds_text(analysis.analyzed_range.start),
             "end": seconds_text(analysis.analyzed_range.end),
         },
-        "transcript_source": "user-supplied timed transcript (SRT)",
-        # The file name and its path stay on this machine: they are shown in
-        # the local review, never sent. Only the timed text and the measured
-        # pauses describe what the request needs.
+        # Where the wording came from is disclosed, because a recognized
+        # transcript can mis-hear a proper noun or a digit while a user-supplied
+        # one cannot. The file name, the local path and the model directory stay
+        # on this machine: only the timed text and the measured pauses describe
+        # what the request needs.
+        "transcript_source": _transcript_source_payload(evidence.transcript),
         "cue_count": evidence.cue_count,
         "transcript_coverage_seconds": seconds_text(
             evidence.covered_duration
@@ -829,15 +1026,53 @@ def evidence_payload(evidence: AiSpeechEvidence) -> dict[str, object]:
             }
             for cue in evidence.cues
         ],
-        "coverage_limits": (
-            "The transcript is user-supplied text; its wording is not verified "
-            "against the audio. The pauses are measured by an energy gate, so "
-            "a pause proves relative quiet, not a sentence boundary. Nothing "
-            "outside the analyzed range was measured and no summary of the "
-            "whole take is claimed."
-        ),
+        "coverage_limits": _transcript_coverage_limits(evidence.transcript),
     }
     return payload
+
+
+def _transcript_source_payload(transcript: AiTranscriptInput) -> dict[str, object]:
+    """The closed provenance block of the wording the request carries."""
+
+    if transcript.source is AiTranscriptSource.SRT_FILE:
+        return {
+            "kind": AiTranscriptSource.SRT_FILE.value,
+            "writing": "human-written timed transcript",
+        }
+    return {
+        "kind": AiTranscriptSource.LOCAL_ASR.value,
+        "writing": "recognized on the user's machine",
+        "model": transcript.model_id,
+        "detected_language": transcript.language,
+        "detected_language_probability_rounded": (
+            None
+            if transcript.language_probability is None
+            else round(float(transcript.language_probability), 2)
+        ),
+    }
+
+
+def _transcript_coverage_limits(transcript: AiTranscriptInput) -> str:
+    """One honest sentence about what the wording and the pauses can prove."""
+
+    if transcript.source is AiTranscriptSource.LOCAL_ASR:
+        wording = (
+            "The transcript was recognized from the take's own audio on the "
+            "user's machine; a recognized word can be wrong even when its time "
+            "range is right, so proper nouns and numbers must be treated as "
+            "uncertain."
+        )
+    else:
+        wording = (
+            "The transcript is user-supplied text; its wording is not verified "
+            "against the audio."
+        )
+    return (
+        f"{wording} The pauses are measured by an energy gate, so a pause "
+        "proves relative quiet, not a sentence boundary. Nothing outside the "
+        "analyzed range was measured and no summary of the whole take is "
+        "claimed."
+    )
 
 
 def evidence_payload_text(evidence: AiSpeechEvidence) -> str:
@@ -941,8 +1176,13 @@ def transcript_window_payload(
         ],
         "coverage_limits": [
             "Only transcript lines that overlap this window are shown.",
-            "The transcript is user-supplied text and was not verified "
-            "against the audio by any speech recognizer.",
+            (
+                "The wording was recognized on the user's machine from this "
+                "take; it can be wrong even when the time range is right."
+                if evidence.transcript.is_local_transcription
+                else "The transcript is user-supplied text and its wording "
+                "was not verified against the audio."
+            ),
         ],
     }
 
@@ -1002,26 +1242,39 @@ def pause_detail_payload(
 
 @dataclass(frozen=True, slots=True)
 class AiSpeechEvidenceFailure:
-    """One typed end of a local evidence job; nothing was measured."""
+    """One typed end of a local evidence job; nothing was measured.
+
+    ``retryable`` separates "try this take again" (an undecodable read, a
+    recogniser that failed once) from "the user must act first" (a missing
+    optional dependency, a model that is not installed or failed to verify).
+    """
 
     code: str
     details: str = ""
+    retryable: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.code, str) or not self.code:
             raise TypeError("code must be a non-empty string")
         if not isinstance(self.details, str):
             raise TypeError("details must be a string")
+        if not isinstance(self.retryable, bool):
+            raise TypeError("retryable must be a bool")
 
 
 class AiSpeechEvidenceJob:
-    """One local voice-over evidence step on a private thread.
+    """One local voice-over evidence step of a user-supplied SRT on a thread.
 
     The job owns exactly one attempt: it reads the user's chosen transcript,
     measures the take and reports one terminal result to the caller's marshal
     function. It never sends anything, never touches a widget and never writes
     the Project. A cancel, a newer attempt or a closed owner drops the late
     result instead of resurrecting it.
+
+    On-device transcription is a different job
+    (:class:`movix.app._ai_local_asr.AiSpeechTranscriptionJob`) because it has
+    its own install state and stages; both report through the same terminal
+    values, so the task owner sees one evidence step either way.
     """
 
     def __init__(self, *, emit: Callable[[object], None]) -> None:
@@ -1052,6 +1305,8 @@ class AiSpeechEvidenceJob:
             raise TypeError("asset must be an AiVoiceoverAsset")
         if not isinstance(selection, AiTranscriptSelection):
             raise TypeError("selection must be an AiTranscriptSelection")
+        if selection.source is not AiTranscriptSource.SRT_FILE:
+            raise ValueError("this job reads a file; it does not transcribe")
         if not isinstance(edit_rate, FrameRate):
             raise TypeError("edit_rate must be a FrameRate")
         with self._lock:
@@ -1095,19 +1350,21 @@ class AiSpeechEvidenceJob:
     ) -> None:
         result: object | None
         try:
-            name, text = transcript_file_text(Path(selection.path))
-            evidence = build_speech_evidence(
+            transcript = read_transcript_input(
+                selection,
+                media_duration=asset.duration,
+            )
+            result = build_speech_evidence(
                 asset,
-                transcript_name=name,
-                transcript_text=text,
+                transcript=transcript,
                 edit_rate=edit_rate,
                 cancelled=lambda: self._is_cancelled(job_id),
             )
-            result = evidence
         except AiVoiceoverError as error:
             result = AiSpeechEvidenceFailure(
                 error.code.value,
                 error.details or "",
+                retryable=True,
             )
         except AudioDecodeCancelled:
             result = None

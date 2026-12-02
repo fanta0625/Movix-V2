@@ -41,6 +41,7 @@ from movix.app._ai_edit_task import (
     AiEditTaskPhase,
 )
 from movix.app._ai_evidence_followup import AiRevisionReason
+from movix.app._ai_voiceover import AiTranscriptSource
 
 __all__ = ()
 
@@ -129,6 +130,8 @@ class _AssistantEditTaskView(QWidget):
     suggest_requested = Signal()
     requirements_changed = Signal()
     transcript_choose_requested = Signal()
+    #: The user asked to install the pinned speech model the review named.
+    transcript_model_requested = Signal(str)
     evidence_allow_requested = Signal()
     evidence_refuse_requested = Signal()
     revision_requested = Signal()
@@ -192,10 +195,58 @@ class _AssistantEditTaskView(QWidget):
             )
         )
         self.transcript_label = QLabel(
-            self.tr("Transcript (SRT)"), self.controls
+            self.tr("Transcript"), self.controls
         )
         self.transcript_label.setObjectName(
             "movix-assistant-task-transcript-label"
+        )
+        # The two transcript sources of a fine cut. The path row belongs to a
+        # user-supplied SRT file; the model row belongs to on-device
+        # transcription, which has no file at all.
+        self.transcript_source_combo = QComboBox(self.controls)
+        self.transcript_source_combo.setObjectName(
+            "movix-assistant-task-transcript-source"
+        )
+        self.transcript_source_combo.setAccessibleName(
+            self.tr("Where the timed transcript comes from")
+        )
+        self.transcript_source_combo.addItem(
+            self.tr("Import SRT"), AiTranscriptSource.SRT_FILE.value
+        )
+        self.transcript_source_combo.addItem(
+            self.tr("Transcribe on this machine"),
+            AiTranscriptSource.LOCAL_ASR.value,
+        )
+        self.transcript_source_combo.setToolTip(
+            self.tr(
+                "A fine cut of one spoken take needs timed text. Import a "
+                "SubRip file you already have, or transcribe the take on this "
+                "machine. The two sources produce the same evidence; only the "
+                "wording's origin differs."
+            )
+        )
+        self.transcript_model_label = QLabel("", self.controls)
+        self.transcript_model_label.setObjectName(
+            "movix-assistant-task-transcript-model"
+        )
+        self.transcript_model_label.setWordWrap(True)
+        self.transcript_model_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.transcript_model_button = QPushButton(
+            self.tr("Download model"), self.controls
+        )
+        self.transcript_model_button.setObjectName(
+            "movix-assistant-task-transcript-model-download"
+        )
+        self.transcript_model_button.setToolTip(
+            self.tr(
+                "Download the pinned model once, verify every file and keep it "
+                "on this device. After that, transcription runs offline."
+            )
+        )
+        self.transcript_model_button.clicked.connect(
+            self._on_transcript_model_requested
         )
         self.transcript_edit = QLineEdit(self.controls)
         self.transcript_edit.setObjectName("movix-assistant-task-transcript")
@@ -245,14 +296,29 @@ class _AssistantEditTaskView(QWidget):
         grid.addWidget(self.audio_combo, 1, 1)
         grid.addWidget(self.longform_check, 2, 0, 1, 2)
         grid.addWidget(self.transcript_label, 3, 0)
+        grid.addWidget(self.transcript_source_combo, 3, 1)
         transcript_row = QHBoxLayout()
         transcript_row.setContentsMargins(0, 0, 0, 0)
         transcript_row.setSpacing(4)
         transcript_row.addWidget(self.transcript_edit, 1)
         transcript_row.addWidget(self.transcript_browse, 0)
-        grid.addLayout(transcript_row, 3, 1)
-        grid.addWidget(self.transcript_note, 4, 0, 1, 2)
-        grid.addWidget(self.analysis_check, 5, 0, 1, 2)
+        self.transcript_row = QWidget(self.controls)
+        self.transcript_row.setObjectName("movix-assistant-task-transcript-row")
+        self.transcript_row.setLayout(transcript_row)
+        grid.addWidget(self.transcript_row, 4, 1)
+        model_row = QHBoxLayout()
+        model_row.setContentsMargins(0, 0, 0, 0)
+        model_row.setSpacing(4)
+        model_row.addWidget(self.transcript_model_label, 1)
+        model_row.addWidget(self.transcript_model_button, 0)
+        self.transcript_model_row = QWidget(self.controls)
+        self.transcript_model_row.setObjectName(
+            "movix-assistant-task-transcript-model-row"
+        )
+        self.transcript_model_row.setLayout(model_row)
+        grid.addWidget(self.transcript_model_row, 4, 1)
+        grid.addWidget(self.transcript_note, 5, 0, 1, 2)
+        grid.addWidget(self.analysis_check, 6, 0, 1, 2)
         # One bounded evidence follow-up round: the exact category, range and
         # destination are shown, and a new data category needs this user action.
         self.evidence_box = QWidget(self)
@@ -394,6 +460,9 @@ class _AssistantEditTaskView(QWidget):
         )
         self.analysis_check.toggled.connect(self._on_requirement_changed)
         self.transcript_edit.textEdited.connect(self._on_requirement_changed)
+        self.transcript_source_combo.currentIndexChanged.connect(
+            self._on_requirement_changed
+        )
         self.setVisible(False)
 
     # -- values --------------------------------------------------------------
@@ -417,6 +486,49 @@ class _AssistantEditTaskView(QWidget):
     def transcript_text(self) -> str:
         return self.transcript_edit.text().strip()
 
+    def transcript_source(self) -> str:
+        """The transcript source the review would use, as a closed token."""
+
+        value = self.transcript_source_combo.currentData()
+        return value if isinstance(value, str) else "srt_file"
+
+    def set_transcript_source(self, source: str) -> None:
+        index = self.transcript_source_combo.findData(source)
+        if index < 0 or index == self.transcript_source_combo.currentIndex():
+            return
+        self._updating = True
+        try:
+            self.transcript_source_combo.setCurrentIndex(index)
+        finally:
+            self._updating = False
+
+    def show_transcript_source(self, source: str) -> None:
+        """Switch the review between the SRT row and the model row."""
+
+        self._show_transcript_rows(
+            available=self.transcript_label.isVisible(),
+            local=source == "local_asr",
+        )
+
+    def _on_transcript_model_requested(self) -> None:
+        model_id = self.transcript_model_button.property("movixModelId")
+        self.transcript_model_requested.emit(
+            model_id if isinstance(model_id, str) else ""
+        )
+
+    def _show_transcript_rows(
+        self,
+        *,
+        available: bool,
+        local: bool,
+    ) -> None:
+        """Show one transcript source's own row, and only that one."""
+
+        self.transcript_label.setVisible(available)
+        self.transcript_source_combo.setVisible(available)
+        self.transcript_row.setVisible(available and not local)
+        self.transcript_model_row.setVisible(available and local)
+
     def set_duration_text(self, text: str) -> None:
         if self.duration_edit.text() == text:
             return
@@ -438,17 +550,32 @@ class _AssistantEditTaskView(QWidget):
         longform_selected: bool = False,
         transcript_available: bool = False,
         transcript_note: str = "",
+        transcript_model_text: str = "",
+        transcript_model_action: str = "",
+        transcript_model_id: str = "",
+        transcript_model_enabled: bool = False,
     ) -> None:
         """Show exactly what starting the task would send."""
 
         self.setVisible(True)
-        self.transcript_label.setVisible(transcript_available)
-        self.transcript_edit.setVisible(transcript_available)
-        self.transcript_browse.setVisible(transcript_available)
+        self._show_transcript_rows(
+            available=transcript_available,
+            local=self.transcript_source() == "local_asr",
+        )
         self.transcript_note.setVisible(
             transcript_available or bool(transcript_note)
         )
         self.transcript_note.setText(transcript_note)
+        self.transcript_model_label.setText(transcript_model_text)
+        self.transcript_model_button.setText(transcript_model_action)
+        self.transcript_model_button.setProperty(
+            "movixModelId", transcript_model_id
+        )
+        self.transcript_model_button.setEnabled(
+            transcript_available
+            and transcript_model_enabled
+            and bool(transcript_model_action)
+        )
         self.title.setText(self.tr("Edit task (not started)"))
         self.summary.setText(summary)
         self.controls.setVisible(True)
@@ -557,6 +684,7 @@ class _AssistantEditTaskView(QWidget):
         self.summary.setText(summary)
         self.controls.setVisible(True)
         self._set_controls_enabled(False)
+        self._show_transcript_rows(available=False, local=False)
         self.revision_box.setVisible(False)
         self.evidence_box.setVisible(True)
         self.evidence_text.setText(
@@ -606,6 +734,7 @@ class _AssistantEditTaskView(QWidget):
         self.summary.setText(summary)
         self.controls.setVisible(True)
         self._set_controls_enabled(False)
+        self._show_transcript_rows(available=False, local=False)
         self.evidence_box.setVisible(False)
         self.revision_box.setVisible(True)
         self.revision_button.setEnabled(can_revise)
@@ -644,6 +773,7 @@ class _AssistantEditTaskView(QWidget):
         self.summary.setText(summary)
         self.controls.setVisible(True)
         self._set_controls_enabled(False)
+        self._show_transcript_rows(available=False, local=False)
         self.state.setText(
             "\n".join(
                 part
@@ -673,12 +803,19 @@ class _AssistantEditTaskView(QWidget):
         detail: str = "",
         retry_available: bool,
         can_retry: bool,
+        transcript_available: bool = False,
+        transcript_note: str = "",
+        transcript_model_text: str = "",
+        transcript_model_action: str = "",
+        transcript_model_id: str = "",
+        transcript_model_enabled: bool = False,
     ) -> None:
         self.setVisible(True)
         self.title.setText(self.tr("Edit task not completed"))
         self.summary.setText(summary)
         self.controls.setVisible(True)
         self._set_controls_enabled(False)
+        self._show_transcript_rows(available=False, local=False)
         lines = [edit_task_phase_text(phase)]
         if failure is not None:
             lines.append(
@@ -717,6 +854,24 @@ class _AssistantEditTaskView(QWidget):
                     "Retry repeats only the generation request."
                 )
             )
+        if transcript_available:
+            # A failed evidence step keeps the two transcript sources on
+            # screen: a take whose transcript cannot be read or recognized must
+            # still offer the user's own SRT as the way forward.
+            self._show_transcript_rows(
+                available=True,
+                local=self.transcript_source() == "local_asr",
+            )
+            self.transcript_note.setVisible(True)
+            self.transcript_note.setText(transcript_note)
+            self.transcript_model_label.setText(transcript_model_text)
+            self.transcript_model_button.setText(transcript_model_action)
+            self.transcript_model_button.setProperty(
+                "movixModelId", transcript_model_id
+            )
+            self.transcript_model_button.setEnabled(
+                transcript_model_enabled and bool(transcript_model_action)
+            )
         self.state.setText("\n".join(lines))
         self.evidence_box.setVisible(False)
         self.revision_box.setVisible(False)
@@ -749,6 +904,7 @@ class _AssistantEditTaskView(QWidget):
         self.summary.setText(summary)
         self.controls.setVisible(True)
         self._set_controls_enabled(False)
+        self._show_transcript_rows(available=False, local=False)
         lines = [part for part in (note, edit_task_phase_text(phase)) if part]
         if phase is AiEditTaskPhase.APPLIED:
             if applied_summary:

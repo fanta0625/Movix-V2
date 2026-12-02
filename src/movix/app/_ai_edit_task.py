@@ -718,7 +718,9 @@ class AiEditTaskOwner:
         with self._lock:
             if self._closed:
                 raise AiEditTaskError(AiEditTaskErrorCode.CLOSED)
-            task = self._require_phase(AiEditTaskPhase.REVIEW)
+            self._require_review_or_failed_speech()
+            task = self._task
+            assert task is not None
             if visual_plan is not None and (
                 visual_plan.endpoint != task.service.endpoint
                 or visual_plan.vision_model != task.service.vision_model
@@ -743,7 +745,27 @@ class AiEditTaskOwner:
                 # cut waits for the user's own Apply.
                 preview_before_apply=voiceover is not None,
             )
+            # A failed local evidence step is the one failure a review may
+            # correct: nothing was read or sent, so choosing another transcript
+            # source (or fixing the file) returns to the same review instead of
+            # forcing a new task. Every other failure keeps its own recovery.
+            self._phase = AiEditTaskPhase.REVIEW
+            self._failure = None
             return self._task
+
+    def _require_review_or_failed_speech(self) -> None:
+        """Allow editing the review, or correcting a failed evidence step."""
+
+        if self._phase is AiEditTaskPhase.REVIEW:
+            return
+        failure = self._failure
+        if (
+            self._phase is AiEditTaskPhase.FAILED
+            and failure is not None
+            and failure.stage is AiEditFailureStage.SPEECH
+        ):
+            return
+        raise AiEditTaskError(AiEditTaskErrorCode.PHASE)
 
     def confirm(self, task_id: str) -> AiEditTaskStep:
         """Close the review and name the first step to run."""
