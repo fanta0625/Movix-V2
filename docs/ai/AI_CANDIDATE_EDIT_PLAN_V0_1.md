@@ -581,6 +581,8 @@ AI 自动 Apply 或自动导出、通用 Agent 循环与任意工具注册表、
 - **写入前预览**：`generation_succeeded` 对 `AiEditTask.preview_before_apply` 为真的任务（由 `voiceover` 冻结，也只能由它冻结）返回 `NONE` 并把阶段置为 `PREVIEW`，不安排自动 Apply；候选在既有隔离预览中呈现（`candidate_preview_project` + `validate_candidate_against`），`Preview`/`Apply`/`Reject` 走与独立粗剪完全相同的既有入口。`PREVIEW` 属于任务的在飞阶段：它阻塞新请求与模式切换，可被 Stop、stale 或显式 Apply 结束；`applied()`/`apply_failed()` 接受 `PREVIEW`，因为对该预览的显式 Apply 就是这次确认所授权的写入。候选一旦失效（真实工程提交、授权或目标变化），任务转 `STALE` 且 Apply 不可达。
 - 写入仍是一次事务、一个 history entry（`AI rough cut`）、一次 Undo/Redo；口播精剪不改变 Apply、stale、保存重开语义，也不新增持久字段。
 
+- 口播任务的证据补查（§15）只从本节的冻结证据裁剪：`transcript_window_payload` 返回窗口内已有 cue，`pause_detail_payload` 返回窗口内已测得的语音/停顿区间——两者都不重读 SRT、不重新解码音频、不改变本节的切点规则；写入前的 `PREVIEW` 与显式 Apply 语义不变。
+
 ### 14.5 非目标
 
 语音识别（ASR）、说话人分离、音频事件分类、词级时间戳（karaoke）、音频/代理上传、多素材讲述合并、整段重排生成、Partial Accept 与多候选。转写来源目前只有用户提供的 SRT；本地 ASR 需要单独的依赖、模型下载与首启体验决定。
@@ -591,3 +593,62 @@ AI 自动 Apply 或自动导出、通用 Agent 循环与任意工具注册表、
 - `tests/app/test_ai_voiceover.py`：共享 SRT 读取、cue 对齐与 basis token、帧栅格窗口、切点吸附/拒绝、转写读取拒绝矩阵（空/无时间码/越界/重叠/非 UTF-8/缺失/超限）、证据载荷不含路径与文件名、覆盖限制、静音素材与不可读媒体的 typed 拒绝。
 - `tests/app/test_ai_edit_task_voiceover.py`：`confirm` 先取证、取证成功才生成、别条素材的证据被忽略、失败 Retry 复用同一选择、取消后不能推进、请求载荷包含转写与停顿且不含本地路径、pause 对齐候选原样接受、句中切点拒绝、`0.3 s` 内吸附并入审阅、未授权素材的证据拒绝。
 - `tests/ui/test_qt_workspace_assistant_voiceover_semantic.py`：真实生成 A/V 素材 + 真实 SRT 的正式 Workspace 语义 Driver 闭环——审阅不发不写、确认后本地测量、请求不含图像、**完整请求中不含 SRT 文件名/路径/媒体名**、候选停在可预览态且预览前后 Project/history/dirty/播放头不变、显式 Apply 后一个 `AI rough cut` entry、一次 Undo/Redo、Save 后重开剪辑保留且落盘字节不含证据/文件名/候选身份；句中切点 typed 拒绝且零写入；预览期 Stop 零写入；生成后真实工程提交使候选失效、Apply 不可达且零写入；转写不可读时步骤失败、Retry 只重跑取证。
+
+## 15. 受限证据补查与候选修订（2026-12-02 交付）
+
+本节 supersede §10.5/§11.5 中"通用 Agent 循环与任意工具注册表"的非目标表述的**范围**说明：被禁止的是开放式循环、任意工具注册表、模型直接调用工程 API 与自动重试循环。本节的补查是闭合枚举的三种本地只读动作、有硬预算、只由已确认任务驱动，仍属同一受控范围，不构成第二执行路径。用户可观察行为由 [AI Editing Requirements §12.15](../product/AI_EDITING_REQUIREMENTS_V0_1.md#1215-p1-已实现受限证据补查-agent2026-12-02) 拥有。
+
+### 15.1 owner 与用户结果
+
+- 协议与预算 owner 是私有 `movix.app._ai_evidence_followup`（`__all__ = ()`）：三种动作的闭合枚举、严格信封解析、确定性校验、轮/请求/帧/文本/范围预算、账本、typed refusal/incomplete/stale 与修订请求。它不发送请求、不抽帧、不读转写文件、不持有线程/计时器、不写工程。
+- 顺序仍是 `movix.app._ai_edit_task`：新增阶段 `EVIDENCE` 与步骤 `EVIDENCE`，以及 `evidence_requested`/`evidence_succeeded`/`evidence_failed`/`evidence_incomplete`（失败阶段 `EVIDENCE`，Retry 重发同一冻结生成请求）与 `revision_requested`/`revision_refused`。
+- 本地证据仍属于既有 owner：转写窗口与停顿细节来自 `movix.app._ai_voiceover` 已读取/已测量的冻结证据（新增 `transcript_window_payload`/`pause_detail_payload`，**不重读 SRT、不重新测量音频**）；代表帧沿用 `AiVisualAnalysisOwner` 与 `build_local_visual_sampling_plan` 的本地范围抽样，不新增解码器或第二抽样路径。
+- 候选格式、严格解析、`build_edit_candidate`、隔离预览、`EDIT_APPLY_AI_CANDIDATE` 唯一事务、history/Undo/Redo 与 stale 规则完全不变；模型永远只能返回"证据请求"或"候选"。
+
+### 15.2 闭合请求格式（`movix.ai.evidence-followup.v1`）
+
+- 模型回答仍是"恰好一个 ```json 围栏块"。只有 `schema` 等于本协议名的文档由本协议解析；其他文档（包括候选、纯文本、多个围栏块）完全交给既有候选解析器，因此本协议永远不会重新解释候选。
+- 信封字段闭合为 `schema`、`requests`；每个请求字段闭合为 `kind`、`asset_id`、`stream_id`、`start_seconds`、`end_seconds`、`reason`。`kind` 只能是 `frames` / `transcript_window` / `pause_detail`；时间边界必须是精确秒文本字符串。未知字段、未知 kind、缺字段、类型错误、空轮次一律整条拒绝，不猜修、不截断。
+- 请求进入 generation 上下文的**只**是一份只读证据块（`evidence_followup`，含已用轮次、逐请求的类别/范围/原因/结果或拒绝、总覆盖限制）与固定规则文本；修订进入的是 `candidate_revision` 闭合块。两者都不含路径、文件名、凭据、诊断或媒体字节。
+
+### 15.3 预算、授权与拒绝矩阵
+
+```text
+轮数            每任务 3（MAX_EVIDENCE_ROUNDS）
+每轮请求        2（MAX_EVIDENCE_REQUESTS_PER_ROUND）
+代表帧          全程 6（MAX_EVIDENCE_FRAMES），单个帧请求至多 4 张（本地范围抽样器为准）
+单请求范围      30 s（MAX_EVIDENCE_SPAN），且必须位于已授权媒体区间内
+文本证据        12,000 字符（MAX_EVIDENCE_TEXT_CHARACTERS，按实际载荷计量）
+候选修订        2 次（MAX_CANDIDATE_REVISIONS）
+```
+
+| 情况 | 行为 |
+| --- | --- |
+| 素材 / Stream 不在冻结授权内 | `ai_evidence_asset_not_authorized` / `ai_evidence_stream_not_authorized`，整条拒绝 |
+| 范围越界、空范围或帧请求未对齐编辑帧 | `ai_evidence_range_out_of_bounds` / `ai_evidence_range_not_aligned` |
+| 单请求超范围预算 | `ai_evidence_range_limit` |
+| 一轮无法至少为每个帧请求读 1 帧（如剩余帧预算不足） | `ai_evidence_frame_limit`，整轮拒绝，不静默丢弃某个请求 |
+| 某个帧请求实际解码帧数使全程超过 6 帧 | 该请求 `ai_evidence_frame_limit` typed refusal，本轮其他已完成结果保留 |
+| 类别不在任务策略内（如无转写的素材要 cue、口播任务要图像但未授权） | `ai_evidence_category_not_authorized`；新类别在读取前显示审阅，用户拒绝后记录 typed refusal 且不发送 |
+| 重复请求 | `ai_evidence_duplicate_request` |
+| 轮数/请求数/文本超限 | `ai_evidence_round_limit` / `ai_evidence_request_limit` / `ai_evidence_text_limit`（预算耗尽按 typed incomplete 结束，不重试） |
+| 发送目标改变 | `ai_evidence_service_target_changed`，任务结束，旧证据不发往新目标 |
+| Stop / 关闭助手 / 切标签 / 工程或 media revision 变化 | 会话 invalidate/close；迟到交付零副作用，不复活任务（后台 `FULL_SCAN` 只提升证据等级不改变 media token）；同一轮中已完成的请求保留为本轮事实，未读的请求记录 typed refusal |
+| 同一轮包含两个帧请求 | 逐条串行读取：每个请求各自经 `build_local_visual_sampling_plan`、同一授权/发送目标/stale/取消边界，各自得到 delivery 或 typed refusal；全部完成后才 `evidence_succeeded` 并重发生成请求 |
+| 修订达到上限 | `ai_candidate_revision_limit`，保留当前可 Apply 的候选并显示证据缺口 |
+
+### 15.4 修订语义
+
+- 修订只从"已呈现候选 + `PREVIEW` 阶段"开始，原因取自闭合枚举（`cut_mid_sentence`/`pause_too_short`/`missing_sentence_context`/`duration_off_target`/`user_keep_or_remove`），并携带当前候选身份与其精确源区间；模型只能重发同一闭合候选格式。
+- 修订不写入 Project、不推进正式播放头；预览仍由既有候选预览提供，写入仍须用户显式 Apply 并经最终提交边界复核。达到上限是 typed 失败而不是自动重试。
+
+### 15.5 非目标
+
+任意工具/函数注册表、开放式 Agent 循环、MCP/Skill 平台、脚本或 Shell 执行、Project/Timeline API 调用、路径或文件身份读取、整段视频/音频上传、ASR、跨任务记忆、非 ROUGH_CUT 任务的补查（增量与 Chat 编辑本批不含证据补查）、候选持久化与多候选。
+
+### 15.6 验证入口
+
+- `tests/app/test_ai_evidence_followup.py`：三类合法动作、未知动作/任意参数/路径/脚本/工程操作拒绝、范围与素材/Stream 越权、类别扩张需新授权、轮/请求/帧/文本/范围预算、类别拒绝、发送目标改变、轮次上限与 typed incomplete、迟到/关闭/stale 丢弃、修订结构与上限、本地窗口载荷不含文件名或路径、生成上下文携带冻结证据块（epoch 变化）；同一轮两个帧请求各自记账（不同 request_id/范围/帧数）、其中一个被拒绝时另一个结果保留、6 帧上限按真实交付精确生效、帧预算不足时整轮前置拒绝、第一条交付后 stale 的第二个结果被丢弃。
+- `tests/app/test_ai_edit_task_evidence.py`：`EVIDENCE` 阶段与步骤、预算耗尽/失败阶段与 Retry、取消与 stale 不推进、跨任务证据不可注入、预览修订上限与既有 Apply 不受影响。
+- `tests/ui/test_qt_workspace_assistant_edit_task_media_semantic.py`：真实 `preview_25fps.mp4` 上的一轮两个帧补查——两个请求分别经各自的本地范围抽样计划解码与分析、两次 delivery 都进入下一次生成请求且不含图片；第二个分析失败时保留第一个 delivery 与第二个 typed refusal；第二个请求执行期间的真实工程提交或 Stop 使任务 stale/cancelled、零写入且第一个结果仍记录为事实。
+- `tests/ui/test_qt_workspace_assistant_evidence_semantic.py`：真实生成 A/V 素材 + 真实 SRT 的正式 Workspace 语义闭环——候选前补查一轮转写窗口与停顿细节、第二次请求只含该证据且不含图像/文件名/路径、Apply 一次事务与一次 Undo/Redo；帧请求触发新类别审阅、拒绝后不发图像且以 recorded refusal 继续、Stop 零写入；审阅期间的一次真实工程提交使任务 stale，不再读取证据且零写入；候选修订的结构化请求、播放头与工程不变、第二次允许、第三次 typed 上限。

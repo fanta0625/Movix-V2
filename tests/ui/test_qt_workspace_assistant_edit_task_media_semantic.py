@@ -565,3 +565,389 @@ def test_a_background_full_verification_never_stales_the_confirmed_task(
         assert redone.project.timeline.duration == Time.seconds(1)
     finally:
         _dispose_window(window, app)
+
+
+# -- bounded evidence follow-up: two frames requests in one round --------------
+
+_EVIDENCE_SCHEMA = "movix.ai.evidence-followup.v1"
+_FOLLOWUP_RANGES = (("0.4", "0.48"), ("1", "1.08"))
+
+
+def _frames_followup() -> str:
+    return _fence(
+        {
+            "schema": _EVIDENCE_SCHEMA,
+            "requests": [
+                {
+                    "kind": "frames",
+                    "asset_id": _ASSET_ID,
+                    "stream_id": _STREAM_ID,
+                    "start_seconds": start,
+                    "end_seconds": end,
+                    "reason": (
+                        "the cut needs the picture between "
+                        f"{start} and {end}"
+                    ),
+                }
+                for start, end in _FOLLOWUP_RANGES
+            ],
+        }
+    )
+
+
+_MANIFEST_MARKER = "AUTHORIZED REPRESENTATIVE FRAMES (JSON, "
+
+
+def _analysis_for_request(system: str) -> str:
+    """Answer one analysis request with exactly the frames it sent.
+
+    Only the manifest section is read: the fixed instructions carry a response
+    skeleton whose example identifiers were never sent.
+    """
+
+    import re
+
+    manifest = system.rsplit(_MANIFEST_MARKER, 1)[-1]
+    frame_ids = re.findall(r'"frame_id": "([^"]+)"', manifest)
+    assert frame_ids, "the analysis request carries no frame id"
+    return _fence(
+        {
+            "schema": "movix.ai.visual-analysis.v1",
+            "assets": [
+                {
+                    "asset_id": _ASSET_ID,
+                    "stream_id": _STREAM_ID,
+                    "frames": [
+                        {
+                            "frame_id": frame_id,
+                            "visible": f"colour ramp {frame_id}",
+                        }
+                        for frame_id in frame_ids
+                    ],
+                    "description": "A synthetic colour ramp.",
+                    "tags": ["abstract"],
+                    "suggested_ranges": [],
+                    "limits": ["static frames only"],
+                }
+            ],
+            "unsupported": [],
+        }
+    )
+
+
+class _FollowupProviders:
+    """Script one follow-up round: two frame requests, then the candidate.
+
+    ``fail_second_local`` answers the second bounded frame analysis with prose
+    only, so that request keeps a typed refusal while the first stays a real
+    delivery of the same round.
+    """
+
+    def __init__(self, *, fail_second_local: bool = False) -> None:
+        self.fail_second_local = fail_second_local
+        #: When set, the second bounded frame analysis is held open so a test
+        #: can cancel or commit a Project edit exactly inside that request.
+        self.hold_second_local = False
+        self.second_local_entered = threading.Event()
+        self.second_local_gate = threading.Event()
+        self.local_analyses = 0
+        self.providers: list["_FollowupProvider"] = []
+
+    def factory(self, config, api_key) -> "_FollowupProvider":
+        provider = _FollowupProvider(self)
+        self.providers.append(provider)
+        return provider
+
+    @property
+    def requests(self) -> list[AiChatRequest]:
+        return [
+            request
+            for provider in self.providers
+            for request in provider.requests
+        ]
+
+
+class _FollowupProvider:
+    def __init__(self, owner: _FollowupProviders) -> None:
+        self.owner = owner
+        self.requests: list[AiChatRequest] = []
+
+    def stream(
+        self,
+        request: AiChatRequest,
+        *,
+        emit: Callable[[AiStreamEvent], None],
+        is_cancelled: Callable[[], bool],
+    ) -> None:
+        self.requests.append(request)
+        system = _system_text(request)
+        if "movix.ai.visual-analysis.v1" in system:
+            if '"kind": "local_range"' in system:
+                self.owner.local_analyses += 1
+                if self.owner.hold_second_local and self.owner.local_analyses >= 2:
+                    self.owner.second_local_entered.set()
+                    assert self.owner.second_local_gate.wait(120)
+                if (
+                    self.owner.fail_second_local
+                    and self.owner.local_analyses >= 2
+                ):
+                    # Prose only: no closed analysis answer for this request.
+                    text = "I cannot read those frames."
+                else:
+                    text = _analysis_for_request(system)
+            else:
+                text = _analysis_for_request(system)
+        elif '"rounds_used": 0' in system:
+            text = _frames_followup()
+        else:
+            text = _plan_text()
+        emit(
+            AiStreamEvent(
+                AiStreamEventKind.TEXT_DELTA,
+                request.request_id,
+                text=text,
+            )
+        )
+        emit(
+            AiStreamEvent(
+                AiStreamEventKind.REQUEST_FINISHED,
+                request.request_id,
+                status="finished",
+            )
+        )
+
+    def probe(self, *, timeout_seconds: float) -> None:
+        raise AssertionError("the edit flow never probes")
+
+
+def _followup_gateway(tmp_path: Path, providers: _FollowupProviders):
+    from tests.ui.support.assistant_ai_fakes import make_assistant_gateway
+
+    gateway, _owner, _keys = make_assistant_gateway(
+        tmp_path, providers=providers, vision_model="vision-test"
+    )
+    return gateway
+
+
+def test_one_followup_round_reads_both_frame_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.app._ai_visual_analysis import format_exact_seconds
+    from movix.core import Time as CoreTime
+
+    providers = _FollowupProviders()
+    app, window, source, driver, _preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=_followup_gateway(tmp_path, providers)
+    )
+    session = window.workspace.get_project_session(
+        tab_id=window._current_runtime().tab_id,
+        session_id=window._current_runtime().session_id,
+    )
+    try:
+        _open_assistant(driver)
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="the written cut after the follow-up round",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, driver.assistant_panel())
+        requests = providers.requests
+        assert len(requests) == 5, [
+            _system_text(item)[:60] for item in requests
+        ]
+        base_analysis, generation, first_local, second_local, final = requests
+        assert "movix.ai.visual-analysis.v1" in _system_text(base_analysis)
+        assert '"kind": "local_range"' not in _system_text(base_analysis)
+        assert _images(generation) == []
+        # Each requested range is read through its own bounded local plan.
+        for request, (start, end) in zip(
+            (first_local, second_local), _FOLLOWUP_RANGES
+        ):
+            system = _system_text(request)
+            assert '"kind": "local_range"' in system
+            assert '"start": "' + format_exact_seconds(
+                CoreTime.seconds(start)
+            ) + '"' in system
+            assert '"end": "' + format_exact_seconds(
+                CoreTime.seconds(end)
+            ) + '"' in system
+            assert len(_images(request)) >= 1
+        # Both results reach the next generation request, each with its own
+        # window and frame ids, and no picture at all.
+        system = _system_text(final)
+        assert _EVIDENCE_SCHEMA in system
+        assert '"rounds_used": 1' in system
+        assert system.count('"kind": "frames"') == 2
+        assert system.count("movix.ai.frame-detail.v1") == 2
+        assert '"refused"' not in system
+        assert _images(final) == []
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.editing.history.next_undo.name == "AI rough cut"
+        assert state.project.timeline.duration == CoreTime.seconds(1)
+        window._actions["undo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor == 0,
+            description="the whole cut to undo",
+            timeout_ms=_WAIT_MS,
+        )
+        assert session.observe().project.timeline.clips == ()
+        window._actions["redo"].trigger()
+        driver.wait_for(
+            lambda: session.observe().editing.history.cursor == 1,
+            description="the same cut to redo",
+            timeout_ms=_WAIT_MS,
+        )
+    finally:
+        _dispose_window(window, app)
+
+
+def test_a_failed_second_frame_request_keeps_the_first_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    providers = _FollowupProviders(fail_second_local=True)
+    app, window, source, driver, _preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=_followup_gateway(tmp_path, providers)
+    )
+    session = window.workspace.get_project_session(
+        tab_id=window._current_runtime().tab_id,
+        session_id=window._current_runtime().session_id,
+    )
+    try:
+        _open_assistant(driver)
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        driver.click_assistant_edit_task("start")
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="the written cut after the refused second request",
+            timeout_ms=_WAIT_MS,
+        )
+        _wait_apply_settled(driver, driver.assistant_panel())
+        assert len(providers.requests) == 5
+        system = _system_text(providers.requests[-1])
+        # Exactly one real delivery and one typed refusal of the same round.
+        assert system.count("movix.ai.frame-detail.v1") == 1
+        assert system.count('"kind": "frames"') == 2
+        assert system.count('"refused"') == 1
+        assert '"refused": "ai_visual_response' in system
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.project.timeline.duration == Time.seconds(1)
+        # The single candidate was written exactly as the model returned it.
+        track = state.project.timeline.get_track(
+            state.project.sequence.main_media_track_id
+        )
+        assert len(track.items) == 1
+    finally:
+        _dispose_window(window, app)
+
+
+def _panel_followup(panel: object):
+    return panel._followup  # noqa: SLF001 - the session owner is the oracle
+
+
+def _wait_gate_entered(driver, providers: _FollowupProviders) -> None:
+    driver.wait_for(
+        lambda: providers.second_local_entered.is_set(),
+        description="the second bounded frame request",
+        timeout_ms=_WAIT_MS,
+    )
+
+
+def _assert_first_delivery_kept(panel: object) -> None:
+    entries = [
+        entry
+        for entry in _panel_followup(panel).ledger
+        if entry.request.kind.value == "frames"
+    ]
+    assert entries, "the round recorded no frame fact"
+    assert entries[0].delivery is not None
+    assert entries[0].delivery.frames >= 1
+
+
+def test_a_project_change_during_the_second_frame_request_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    providers = _FollowupProviders()
+    providers.hold_second_local = True
+    app, window, source, driver, _preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=_followup_gateway(tmp_path, providers)
+    )
+    session = window.workspace.get_project_session(
+        tab_id=window._current_runtime().tab_id,
+        session_id=window._current_runtime().session_id,
+    )
+    try:
+        _open_assistant(driver)
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        driver.click_assistant_edit_task("start")
+        _wait_gate_entered(driver, providers)
+        panel = driver.assistant_panel()
+        # The first request of the round is already a real delivery.
+        _assert_first_delivery_kept(panel)
+        assert window._dispatch_track_add() is not None
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="the Project edit",
+            timeout_ms=_WAIT_MS,
+        )
+        providers.second_local_gate.set()
+        driver.wait_for(
+            lambda: "no longer matches" in driver.assistant_edit_task_text(),
+            description="the stale task",
+            timeout_ms=_WAIT_MS,
+        )
+        assert driver.assistant_candidate_button_state("apply")[0] is False
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.editing.history.next_undo.name != "AI rough cut"
+        assert state.project.timeline.clips == ()
+        # The already-read evidence stays a fact of the round, but nothing was
+        # generated or written against the moved Project.
+        _assert_first_delivery_kept(panel)
+    finally:
+        providers.second_local_gate.set()
+        _dispose_window(window, app)
+
+
+def test_stop_during_the_second_frame_request_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    providers = _FollowupProviders()
+    providers.hold_second_local = True
+    app, window, source, driver, _preview = _open_workspace(
+        tmp_path, monkeypatch, gateway=_followup_gateway(tmp_path, providers)
+    )
+    session = window.workspace.get_project_session(
+        tab_id=window._current_runtime().tab_id,
+        session_id=window._current_runtime().session_id,
+    )
+    try:
+        _open_assistant(driver)
+        _start_edit_task(driver, "Cut the analyzed opening.")
+        driver.click_assistant_edit_task("start")
+        _wait_gate_entered(driver, providers)
+        panel = driver.assistant_panel()
+        _assert_first_delivery_kept(panel)
+        driver.click_assistant_cancel()
+        driver.wait_for(
+            lambda: "cancelled"
+            in driver.assistant_edit_task_texts()[2].lower(),
+            description="the cancelled task",
+            timeout_ms=_WAIT_MS,
+        )
+        # The late second analysis is dropped and cannot revive the task.
+        providers.second_local_gate.set()
+        for _ in range(40):
+            driver.process_events()
+        state = session.observe()
+        assert state.editing.history.entry_count == 0
+        assert state.state.is_dirty is False
+        assert state.project.timeline.clips == ()
+        assert "cancelled" in driver.assistant_edit_task_texts()[2].lower()
+        _assert_first_delivery_kept(panel)
+    finally:
+        providers.second_local_gate.set()
+        _dispose_window(window, app)

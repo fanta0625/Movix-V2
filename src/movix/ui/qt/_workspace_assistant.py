@@ -30,6 +30,7 @@ the panel between them.
 
 from __future__ import annotations
 
+import json
 from enum import Enum
 from typing import Callable
 
@@ -181,7 +182,26 @@ from movix.app._ai_voiceover import (
     AiVoiceoverAsset,
     AiVoiceoverError,
     AiVoiceoverErrorCode,
+    pause_detail_payload,
     resolve_voiceover_asset,
+    transcript_window_payload,
+)
+from movix.app._ai_evidence_followup import (
+    AiEvidenceCategory,
+    AiEvidenceDelivery,
+    AiEvidenceFollowupError,
+    AiEvidenceFollowupErrorCode,
+    AiEvidenceFollowupOwner,
+    AiEvidenceIncompleteCode,
+    AiEvidenceRequest,
+    AiEvidenceRequestKind,
+    AiEvidenceRound,
+    AiEvidenceService,
+    AiRevisionReason,
+    evidence_binding,
+    evidence_supplement,
+    parse_followup_answer,
+    revision_supplement,
 )
 from movix.app._ai_longform import (
     AiLongformBatch,
@@ -366,6 +386,18 @@ class _WorkspaceAssistantPanel(QWidget):
         # tell an automatic write apart from a user's own Apply and prove that
         # the same task still holds the right to write.
         self._automatic_apply_task_id: str | None = None
+        # The bounded, enumerated read-only evidence follow-up of this tab's
+        # one confirmed task. It holds the round/request/frame/text budget and
+        # the ledger; it never reads, sends or writes anything by itself.
+        self._followup = AiEvidenceFollowupOwner()
+        self._followup_round: AiEvidenceRound | None = None
+        self._followup_frame_request: AiEvidenceRequest | None = None
+        #: The frames requests of the open round that were not read yet. A round
+        #: may legitimately carry two of them, so they are read one at a time and
+        #: each one gets its own delivery or typed refusal.
+        self._followup_frame_queue: list[AiEvidenceRequest] = []
+        self._followup_round_note = ""
+        self._followup_disclosure = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -953,6 +985,10 @@ class _WorkspaceAssistantPanel(QWidget):
         self._task_owns_analysis = False
         self._task_generation = False
         self._task_refusal = None
+        self._followup.close()
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
         self.ai_session.shutdown()
 
     # -- Asset read scope ----------------------------------------------------
@@ -1310,9 +1346,32 @@ class _WorkspaceAssistantPanel(QWidget):
             if not self._ensure_task_service(task):
                 # The frames were only decoded locally; nothing leaves the
                 # machine for the destination the user did not confirm.
+                if self._followup_frame_request is not None:
+                    self._followup_frame_queue.clear()
+                    self._followup_frame_request = None
+                    self._stop_task_target_changed()
                 return
             if self._longform_batch is not None:
                 self._on_longform_samples(task, result)
+                return
+        if self._followup_frame_request is not None:
+            # A follow-up round asked for this bounded range: a failed decode is
+            # a typed refusal of that one request; the rest of the round is
+            # still read.
+            if not isinstance(result, AiVisualSamples):
+                task = self._edit_task_or_none()
+                request = self._followup_frame_request
+                self._analysis_sampling = False
+                self._analysis_sampling_is_local = False
+                if task is not None and request is not None:
+                    self._refuse_followup_frame(
+                        task,
+                        request,
+                        str(
+                            getattr(getattr(result, "code", None), "value", "")
+                            or "ai_visual_sampling_failed"
+                        ),
+                    )
                 return
         is_local = self._analysis_sampling_is_local
         self._analysis_sampling = False
@@ -1385,6 +1444,11 @@ class _WorkspaceAssistantPanel(QWidget):
             message = self._last_assistant_message()
             context = self._analysis_context
             if message is None or context is None:
+                if self._followup_frame_analysis_running():
+                    self._refuse_followup_analysis(
+                        AiVisualErrorCode.RESPONSE_MISSING.value
+                    )
+                    return
                 self._analysis_failure = AiVisualError(
                     AiVisualErrorCode.RESPONSE_MISSING
                 )
@@ -1399,6 +1463,9 @@ class _WorkspaceAssistantPanel(QWidget):
                     request_id=request_id,
                 )
             except AiVisualError as error:
+                if self._followup_frame_analysis_running():
+                    self._refuse_followup_analysis(error.code.value)
+                    return
                 self._analysis_failure = error
                 self._analysis_retryable = True
                 self._analysis_provider_failure = None
@@ -1408,6 +1475,11 @@ class _WorkspaceAssistantPanel(QWidget):
                 self._render_analysis()
                 return
             except Exception:  # noqa: BLE001 - never crash the panel
+                if self._followup_frame_analysis_running():
+                    self._refuse_followup_analysis(
+                        AiVisualErrorCode.RESPONSE_UNREADABLE.value
+                    )
+                    return
                 self._analysis_failure = AiVisualError(
                     AiVisualErrorCode.RESPONSE_UNREADABLE
                 )
@@ -1423,6 +1495,9 @@ class _WorkspaceAssistantPanel(QWidget):
             self._analysis_retryable = False
             self._analysis_plan = None
             self._review_active = False
+            if self._followup_frame_request is not None:
+                self._record_followup_frames(analysis)
+                return
             if is_local:
                 try:
                     supplement = build_supplement(analysis)
@@ -1445,6 +1520,9 @@ class _WorkspaceAssistantPanel(QWidget):
                 return
             return
         if event.kind is AiStreamEventKind.REQUEST_FAILED:
+            if self._followup_frame_analysis_running():
+                self._refuse_followup_analysis("ai_visual_provider_failed")
+                return
             # The provider failed, not the frames: the frozen request (with its
             # encoded frames) is what Retry resends, and the surface must say
             # that instead of reporting a local decoding failure.
@@ -1457,6 +1535,11 @@ class _WorkspaceAssistantPanel(QWidget):
                 AiVisualErrorCode.PROVIDER_FAILED.value, retryable=True
             )
             self._render_analysis()
+            return
+        if self._followup_frame_analysis_running():
+            # The cancelled answer has no acceptance right; its request keeps a
+            # typed refusal and the rest of the round stays as it is.
+            self._refuse_followup_analysis(AiVisualErrorCode.STALE.value)
             return
         # Cancelled: the answer has no acceptance right, so no analysis and no
         # retry surface is created from it.
@@ -1636,6 +1719,10 @@ class _WorkspaceAssistantPanel(QWidget):
                 # was captured before the step.
                 current = owner.task
                 if current is not None:
+                    # The follow-up authorization depends on the evidence
+                    # strategy, and the measured speech is what makes this task
+                    # a transcript task; freeze it now that it exists.
+                    self._begin_followup_session(current)
                     self._send_task_generation(current)
             self._render_edit_task()
             self._sync_conversation()
@@ -1726,6 +1813,9 @@ class _WorkspaceAssistantPanel(QWidget):
         view.suggest_requested.connect(self._suggest_incremental_edit)
         view.requirements_changed.connect(self._on_task_requirements_changed)
         view.transcript_choose_requested.connect(self._choose_transcript)
+        view.evidence_allow_requested.connect(self._allow_followup_category)
+        view.evidence_refuse_requested.connect(self._refuse_followup_category)
+        view.revision_requested.connect(self._revise_candidate)
         self.edit_view = view
         return view
 
@@ -2089,6 +2179,10 @@ class _WorkspaceAssistantPanel(QWidget):
             self._longform_context = None
             self._longform_request_id = None
             self.ai_session.cancel_sampling()
+        self._followup.close()
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
         self._task_detail = ""
         self._render_edit_task()
         self._render_analysis()
@@ -2446,6 +2540,7 @@ class _WorkspaceAssistantPanel(QWidget):
             step = owner.confirm(task.task_id)
         except AiEditTaskError:
             return
+        self._begin_followup_session(task)
         self._task_detail = ""
         if step is AiEditTaskStep.TRANSCRIBE:
             self._begin_task_speech(task)
@@ -2781,6 +2876,7 @@ class _WorkspaceAssistantPanel(QWidget):
                     selected_asset_ids=task.selected_asset_ids,
                     analysis=analysis,
                     speech=task.speech,
+                    evidence=self._task_evidence_supplement(task),
                 )
         except AiCandidateError as error:
             self._fail_task_generation(task, error.code)
@@ -2825,6 +2921,777 @@ class _WorkspaceAssistantPanel(QWidget):
 
     def _edit_task_or_none(self) -> AiEditTask | None:
         return self.ai_session.edit_task.task
+
+    # -- bounded read-only evidence follow-up --------------------------------
+
+    def _begin_followup_session(self, task: AiEditTask) -> None:
+        """Freeze the follow-up authorization of the task just confirmed.
+
+        The budget, the readable intervals and the media revision tokens come
+        from the task the review already froze. A task whose authorized Assets
+        cannot be read at all simply has no follow-up: the metadata-only task
+        keeps working exactly as before.
+        """
+
+        self._followup.clear()
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
+        self._followup_round_note = ""
+        self._followup_disclosure = ""
+        service = self._evidence_service_target(task)
+        if service is None:
+            return
+        categories: set[AiEvidenceCategory] = set()
+        grantable: set[AiEvidenceCategory] = set()
+        if task.speech is not None:
+            # A transcript task is the voice-over evidence strategy: its
+            # authorized follow-up reads the transcript window and the measured
+            # pauses. Pictures are a *separate* category that needs a new user
+            # authorization, so this task never sends one silently.
+            categories.update(
+                {AiEvidenceCategory.TRANSCRIPT, AiEvidenceCategory.PAUSE}
+            )
+            grantable.add(AiEvidenceCategory.IMAGE)
+        elif task.visual_plan is not None:
+            categories.add(AiEvidenceCategory.IMAGE)
+        else:
+            return
+        try:
+            project = task.target.project
+            binding = evidence_binding(
+                task_id=task.task_id,
+                identity=task.identity,
+                project=project,
+                asset_ids=task.authorized_asset_ids,
+                edit_rate=project.sequence.program_settings.edit_rate,
+                service=service,
+                categories=frozenset(categories),
+                grantable=frozenset(grantable),
+            )
+            self._followup.begin(binding, service=service)
+        except AiEvidenceFollowupError:
+            # No readable interval means no follow-up; the confirmed task keeps
+            # its normal steps instead of failing on an optional capability.
+            self._followup.clear()
+
+    def _evidence_service_target(self, task: AiEditTask) -> AiEvidenceService | None:
+        try:
+            return AiEvidenceService(
+                provider=task.service.provider,
+                endpoint=task.service.endpoint,
+                model=task.service.model,
+                vision_model=task.service.vision_model,
+            )
+        except (TypeError, ValueError):  # pragma: no cover - closed config
+            return None
+
+    def _task_evidence_supplement(self, task: AiEditTask) -> object:
+        """The frozen evidence block the next generation request carries.
+
+        The first request of an eligible task carries the empty follow-up ledger
+        plus its fixed rules, so the model knows the only two legal answer
+        shapes and their small limits. Later requests carry the accumulated,
+        already-validated evidence; a revision carries the revision block.
+        """
+
+        if task.revision is not None:
+            return revision_supplement(
+                task_id=task.task_id, revision=task.revision
+            )
+        if task.evidence is not None:
+            return task.evidence
+        if (
+            self._followup.binding is not None
+            and self._followup.task_id == task.task_id
+        ):
+            try:
+                return evidence_supplement(self._followup)
+            except AiEvidenceFollowupError:
+                return None
+        return None
+
+    def _followup_binding_current(self, task: AiEditTask) -> bool:
+        """Re-prove the frozen media revision the round is allowed to read."""
+
+        binding = self._followup.binding
+        source = self._candidate_source
+        if binding is None or binding.task_id != task.task_id or source is None:
+            return False
+        try:
+            project = source().project
+            current = {
+                item.asset_id: item.media_token
+                for item in evidence_binding(
+                    task_id=binding.task_id,
+                    identity=binding.identity,
+                    project=project,
+                    asset_ids=tuple(
+                        item.asset_id for item in binding.streams
+                    ),
+                    edit_rate=binding.edit_rate,
+                    service=binding.service,
+                    categories=binding.categories,
+                    grantable=binding.grantable,
+                    limits=binding.limits,
+                ).streams
+            }
+        except Exception:  # noqa: BLE001 - an unreadable baseline is stale
+            return False
+        return self._followup.watch_media(current, task_id=task.task_id) is False
+
+    def _handle_followup_answer(self, text: str, task: AiEditTask) -> bool:
+        """Consume one answer as a bounded evidence request, or hand it on.
+
+        Returns ``True`` when this answer was an evidence request (or a broken
+        one): the candidate parser must not see it. ``False`` means the answer
+        is the final candidate and keeps the existing, single parsing path.
+        """
+
+        try:
+            answer = parse_followup_answer(text)
+        except AiEvidenceFollowupError as error:
+            self._task_generation = False
+            self.ai_session.edit_task.evidence_failed(
+                task.task_id, error.code.value, retryable=True
+            )
+            self._task_detail = error.details
+            self._render_edit_task()
+            self._sync_conversation()
+            return True
+        if not answer.is_followup:
+            return False
+        self._task_generation = False
+        owner = self.ai_session.edit_task
+        if owner.evidence_requested(task.task_id) is AiEditTaskStep.NONE:
+            # A cancelled, stale, replaced or already settled task may not read
+            # anything; the late answer changes nothing.
+            self._render_edit_task()
+            self._sync_conversation()
+            return True
+        if not self._followup_binding_current(task):
+            self._fail_task_evidence(task, "ai_evidence_stale")
+            return True
+        try:
+            round_value = self._followup.submit(answer)
+        except AiEvidenceFollowupError as error:
+            if error.code is AiEvidenceFollowupErrorCode.ROUND_LIMIT:
+                # Asking again after the confirmed rounds are used is a typed
+                # incomplete result, not a transport failure to retry.
+                self._followup_incomplete(
+                    task,
+                    AiEvidenceIncompleteCode.BUDGET_EXHAUSTED,
+                    self.tr(
+                        "The assistant kept asking for more evidence after the "
+                        "confirmed {rounds} round(s). The task ended with the "
+                        "evidence it has; nothing was written."
+                    ).format(rounds=self._followup.limits.rounds),
+                )
+                return True
+            retryable = error.code not in {
+                AiEvidenceFollowupErrorCode.SERVICE_TARGET_CHANGED,
+                AiEvidenceFollowupErrorCode.CLOSED,
+                AiEvidenceFollowupErrorCode.STALE,
+                AiEvidenceFollowupErrorCode.ROUND_LIMIT,
+            }
+            self._fail_task_evidence(
+                task, error.code.value, retryable=retryable
+            )
+            return True
+        if round_value is None:  # pragma: no cover - parsed above
+            return False
+        self._followup_round = round_value
+        self._followup_disclosure = self._followup_disclosure_text(round_value)
+        if round_value.requires_authorization:
+            # A new data category needs its own user action: nothing is read
+            # and nothing is sent until the user allows it.
+            self._followup_round_note = self.tr(
+                "The assistant asked for one more kind of local evidence. "
+                "Allowing it is a new authorization; declining it keeps the "
+                "current evidence and never sends a silent guess."
+            )
+            self._render_edit_task()
+            self._sync_conversation()
+            return True
+        self._run_followup_round(task, round_value)
+        return True
+
+    def _fail_task_evidence(
+        self,
+        task: AiEditTask,
+        code: str,
+        *,
+        retryable: bool = False,
+    ) -> None:
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
+        self.ai_session.edit_task.evidence_failed(
+            task.task_id, code, retryable=retryable
+        )
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _followup_kind_text(self, request: AiEvidenceRequest) -> str:
+        if request.kind is AiEvidenceRequestKind.FRAMES:
+            return self.tr("Low-resolution representative frames")
+        if request.kind is AiEvidenceRequestKind.TRANSCRIPT_WINDOW:
+            return self.tr("A short transcript window")
+        return self.tr("The measured pause detail")
+
+    def _followup_disclosure_text(self, round_value: AiEvidenceRound) -> str:
+        """Exactly what this round would read, send and why."""
+
+        parts: list[str] = []
+        for request in round_value.requests:
+            parts.append(
+                self.tr("{kind} of {asset}: {start}s-{end}s - {reason}").format(
+                    kind=self._followup_kind_text(request),
+                    asset=self._followup_asset_name_for(request.asset_id),
+                    start=format_exact_seconds(request.source_range.start),
+                    end=format_exact_seconds(
+                        request.source_range.start
+                        + request.source_range.duration
+                    ),
+                    reason=request.reason,
+                )
+            )
+        service = round_value.service
+        # A frame request is bounded by the visual sampler, so the disclosed
+        # number is bounded by what the task's own budget can still read.
+        remaining_frames = max(
+            0,
+            self._followup.limits.frames - self._followup.usage.frames,
+        )
+        parts.append(
+            self.tr(
+                "Round {round} of {rounds}: {requests} request(s), up to "
+                "{frames} picture(s) within the remaining budget. Destination: "
+                "{provider} {endpoint} ({model})."
+            ).format(
+                round=round_value.round_index,
+                rounds=self._followup.limits.rounds,
+                requests=len(round_value.requests),
+                frames=min(round_value.frame_count, remaining_frames),
+                provider=service.provider,
+                endpoint=service.endpoint,
+                model=service.model,
+            )
+        )
+        if round_value.pending_categories:
+            parts.append(
+                self.tr("New data category: {categories}.").format(
+                    categories=", ".join(
+                        item.value for item in round_value.pending_categories
+                    )
+                )
+            )
+        return chr(10).join(parts)
+
+    def _followup_asset_name_for(self, asset_id: str) -> str:
+        task = self._edit_task_or_none()
+        if task is not None:
+            for asset in task.target.project.assets:
+                if asset.id == asset_id:
+                    return asset.user_metadata.display_name_for(asset.name)
+        return asset_id
+
+    def _run_followup_round(
+        self, task: AiEditTask, round_value: AiEvidenceRound
+    ) -> None:
+        """Read exactly the authorized requests, then generate again.
+
+        The screenshot of this round (category, range, reason, frame count and
+        destination) is rendered before the first read, so an already-authorized
+        round is still disclosed instead of happening silently.
+        """
+
+        if self._task_baseline_moved():
+            # The Project facts this task was frozen against moved before the
+            # round could read anything: nothing is read, sent or written.
+            self._followup.close()
+            self._followup_round = None
+            self._followup_round_note = ""
+            self.ai_session.edit_task.mark_stale(task.task_id)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        self._followup_round_note = self._followup_disclosure
+        for request in round_value.requests:
+            if request.kind is AiEvidenceRequestKind.FRAMES:
+                continue
+            self._deliver_speech_evidence(task, request)
+        self._followup_frame_request = None
+        self._followup_frame_queue = [
+            request
+            for request in round_value.requests
+            if request.kind is AiEvidenceRequestKind.FRAMES
+        ]
+        if not self._followup_frame_queue:
+            self._finish_followup_round(task)
+            return
+        self._render_edit_task()
+        self._start_next_followup_frame(task)
+
+    def _start_next_followup_frame(self, task: AiEditTask | None) -> None:
+        """Read the next frames request of this round, or close the round.
+
+        Every request of the round is read through the same authorization,
+        service-target, stale and sampling boundary; a request that cannot be
+        read keeps its own typed refusal instead of being dropped or failing the
+        requests that already succeeded.
+        """
+
+        if task is None or self._ai_shutdown:
+            self._followup_frame_queue.clear()
+            return
+        if not self._followup.accepts(task.task_id):
+            # Closed, cancelled or stale: nothing else is read.
+            self._followup_frame_queue.clear()
+            return
+        if self._task_baseline_moved():
+            self._abandon_followup_frames(task, "ai_evidence_stale")
+            return
+        if not self._followup_frame_queue:
+            self._followup_frame_request = None
+            self._analysis_sampling = False
+            self._analysis_sampling_is_local = False
+            self._finish_followup_round(task)
+            return
+        request = self._followup_frame_queue.pop(0)
+        self._begin_followup_frames(task, request)
+
+    def _refuse_followup_frame(
+        self,
+        task: AiEditTask,
+        request: AiEvidenceRequest,
+        code: str,
+    ) -> None:
+        """One unreadable frames request keeps its typed refusal; keep going."""
+
+        self._followup_frame_request = None
+        self._analysis_sampling = False
+        self._analysis_sampling_is_local = False
+        self._followup.refuse_request(request.request_id, code=code)
+        self._start_next_followup_frame(task)
+
+    def _abandon_followup_frames(self, task: AiEditTask, code: str) -> None:
+        """No further frames may be read: refuse the rest, keep what is read."""
+
+        request = self._followup_frame_request
+        self._followup_frame_request = None
+        self._analysis_sampling = False
+        self._analysis_sampling_is_local = False
+        if request is not None:
+            self._followup.refuse_request(request.request_id, code=code)
+        queued = list(self._followup_frame_queue)
+        self._followup_frame_queue.clear()
+        for pending in queued:
+            self._followup.refuse_request(pending.request_id, code=code)
+        self._finish_followup_round(task)
+
+    def _deliver_speech_evidence(
+        self, task: AiEditTask, request: AiEvidenceRequest
+    ) -> None:
+        evidence = task.speech
+        if evidence is None:  # pragma: no cover - guarded by the binding
+            self._followup.refuse_request(
+                request.request_id, code="ai_evidence_unavailable"
+            )
+            return
+        try:
+            if request.kind is AiEvidenceRequestKind.TRANSCRIPT_WINDOW:
+                payload = transcript_window_payload(
+                    evidence, request.source_range
+                )
+                delivery = AiEvidenceDelivery(
+                    request_id=request.request_id,
+                    kind=request.kind,
+                    covered_range=request.source_range,
+                    summary=self.tr(
+                        "Transcript lines of the requested window"
+                    ),
+                    payload_json=json.dumps(payload, ensure_ascii=False),
+                    cues=int(payload.get("cue_count") or 0),
+                    pauses=0,
+                    coverage_limits=tuple(
+                        str(item) for item in payload["coverage_limits"]
+                    ),
+                )
+            else:
+                payload = pause_detail_payload(
+                    evidence, request.source_range
+                )
+                delivery = AiEvidenceDelivery(
+                    request_id=request.request_id,
+                    kind=request.kind,
+                    covered_range=request.source_range,
+                    summary=self.tr(
+                        "Measured pauses of the requested window"
+                    ),
+                    payload_json=json.dumps(payload, ensure_ascii=False),
+                    pauses=len(payload["pauses_seconds"]),
+                    coverage_limits=tuple(
+                        str(item) for item in payload["coverage_limits"]
+                    ),
+                )
+        except (AiVoiceoverError, AiEvidenceFollowupError) as error:
+            self._followup.refuse_request(
+                request.request_id,
+                code=str(
+                    getattr(getattr(error, "code", None), "value", "")
+                    or "ai_evidence_unavailable"
+                ),
+            )
+            return
+        try:
+            self._followup.record_delivery(delivery)
+        except AiEvidenceFollowupError as error:
+            self._followup.refuse_request(
+                request.request_id, code=error.code.value
+            )
+
+    def _begin_followup_frames(
+        self, task: AiEditTask, request: AiEvidenceRequest
+    ) -> None:
+        """Decode only the requested local range through the media owner.
+
+        Frames are a *separate* category: they may only be read after the user
+        authorized pictures for this task, and the request is bounded to one
+        already-authorized source interval.
+        """
+
+        self._followup_frame_request = request
+        if not self._followup.allows(AiEvidenceRequestKind.FRAMES):
+            # Defense in depth: a request that was not authorized reads nothing.
+            self._refuse_followup_frame(
+                task, request, "ai_evidence_category_not_authorized"
+            )
+            return
+        if not self._ensure_task_service(task):
+            self._followup_frame_queue.clear()
+            self._followup_frame_request = None
+            self._stop_task_target_changed()
+            return
+        source = self._candidate_source
+        if source is None:
+            self._abandon_followup_frames(task, "ai_evidence_stale")
+            return
+        try:
+            snapshot = source()
+            parent, _problem = self._task_visual_plan(
+                snapshot, task.target, task.service
+            )
+            if parent is None:
+                self._refuse_followup_frame(
+                    task, request, "ai_visual_media_not_ready"
+                )
+                return
+            plan = build_local_visual_sampling_plan(
+                parent=parent,
+                snapshot=snapshot,
+                choice=AiVisualRangeChoice(
+                    asset_id=request.asset_id,
+                    asset_name=self._followup_asset_name_for(request.asset_id),
+                    stream_id=request.stream_id,
+                    source_range=request.source_range,
+                    reason=request.reason,
+                ),
+            )
+        except (AiVisualError, AiEditTaskError, AiEvidenceFollowupError) as error:
+            self._refuse_followup_frame(
+                task,
+                request,
+                str(
+                    getattr(getattr(error, "code", None), "value", "")
+                    or "ai_visual_media_not_ready"
+                ),
+            )
+            return
+        except Exception:  # noqa: BLE001 - typed refusals only
+            self._refuse_followup_frame(
+                task, request, "ai_visual_media_not_ready"
+            )
+            return
+        self._task_owns_analysis = True
+        self._analysis_plan = plan
+        self._analysis_context = None
+        self._analysis_request_id = None
+        self._analysis_failure = None
+        self._analysis_provider_failure = None
+        self._analysis_retryable = False
+        self._analysis_sampling = True
+        self._analysis_sampling_is_local = True
+        self._followup_round_note = chr(10).join(
+            (
+                self._followup_disclosure,
+                self.tr(
+                    "Decoding only the requested source range for this round..."
+                ),
+            )
+        )
+        self._render_edit_task()
+        if not self.ai_session.start_sampling(plan):
+            self._refuse_followup_frame(
+                task, request, "ai_visual_media_not_ready"
+            )
+
+    def _finish_followup_round(self, task: AiEditTask) -> None:
+        """Freeze the round's evidence and ask for the candidate again."""
+
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
+        # The bounded frame reads of this round are over; no analysis context of
+        # it may leak into the next generation or a later user analysis.
+        self._analysis_sampling = False
+        self._analysis_sampling_is_local = False
+        self._analysis_request_id = None
+        self._analysis_request_is_local = False
+        self._analysis_context = None
+        self._analysis_plan = None
+        if self._task_baseline_moved():
+            # The Project facts this task was frozen against moved while the
+            # evidence was read: the answer is not generated against the new
+            # baseline and nothing is written.
+            self._followup.close()
+            self._followup_round = None
+            self.ai_session.edit_task.mark_stale(task.task_id)
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        open_round = self._followup.open_round
+        if not self._followup.round_complete and open_round is not None:
+            # A request that produced nothing is a typed refusal of that
+            # request, not a silent empty result.
+            for request in open_round.requests:
+                self._followup.refuse_request(
+                    request.request_id, code="ai_evidence_unavailable"
+                )
+        try:
+            self._followup.advance()
+        except AiEvidenceFollowupError:
+            self._followup_incomplete(
+                task,
+                AiEvidenceIncompleteCode.BUDGET_EXHAUSTED,
+                self.tr(
+                    "The confirmed follow-up budget ended before the assistant "
+                    "could produce a candidate. No Project content was "
+                    "written."
+                ),
+            )
+            return
+        try:
+            supplement = evidence_supplement(self._followup)
+        except AiEvidenceFollowupError as error:
+            self._followup_incomplete(
+                task,
+                AiEvidenceIncompleteCode.EVIDENCE_UNAVAILABLE,
+                error.code.value,
+            )
+            return
+        self._followup_round = None
+        step = self.ai_session.edit_task.evidence_succeeded(
+            task.task_id, supplement
+        )
+        self._followup_disclosure = ""
+        if step is not AiEditTaskStep.GENERATE:
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        current = self._edit_task_or_none()
+        if current is not None:
+            self._send_task_generation(current)
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _followup_frame_analysis_running(self) -> bool:
+        return self._followup_frame_request is not None
+
+    def _refuse_followup_analysis(self, code: str) -> None:
+        """One frames request produced no usable analysis; keep the rest."""
+
+        request = self._followup_frame_request
+        task = self._edit_task_or_none()
+        self._followup_frame_request = None
+        self._analysis_sampling = False
+        self._analysis_sampling_is_local = False
+        if task is not None and request is not None:
+            self._refuse_followup_frame(task, request, code)
+
+    def _record_followup_frames(self, analysis: AiVisualAnalysis) -> None:
+        """Keep one bounded frame result, then read the next request."""
+
+        request = self._followup_frame_request
+        task = self._edit_task_or_none()
+        self._followup_frame_request = None
+        if request is None or task is None:
+            return
+        asset = next(
+            (item for item in analysis.assets if item.asset_id == request.asset_id),
+            None,
+        )
+        if asset is None:
+            self._refuse_followup_frame(
+                task, request, "ai_visual_no_new_frames"
+            )
+            return
+        payload = {
+            "schema": "movix.ai.frame-detail.v1",
+            "read_only": True,
+            "asset_id": asset.asset_id,
+            "stream_id": asset.stream_id,
+            "window_seconds": {
+                "start": format_exact_seconds(request.source_range.start),
+                "end": format_exact_seconds(
+                    request.source_range.start + request.source_range.duration
+                ),
+            },
+            "frame_count": len(asset.evidence),
+            "frames": [
+                {
+                    "frame_id": frame.frame_id,
+                    "source_seconds": format_exact_seconds(frame.source_time),
+                    "role": frame.role,
+                    "visible": frame.visible,
+                    "tags": list(frame.tags),
+                }
+                for frame in asset.evidence
+            ],
+            "description": asset.description,
+            "coverage_limits": list(asset.limits),
+        }
+        try:
+            self._followup.record_delivery(
+                AiEvidenceDelivery(
+                    request_id=request.request_id,
+                    kind=request.kind,
+                    covered_range=request.source_range,
+                    summary=self.tr("Representative frames of the requested range"),
+                    payload_json=json.dumps(payload, ensure_ascii=False),
+                    frames=len(asset.evidence),
+                    coverage_limits=tuple(asset.limits),
+                )
+            )
+        except AiEvidenceFollowupError as error:
+            # The budget is a real limit: the request keeps the typed refusal
+            # and the frames it would have added are not claimed.
+            self._followup.refuse_request(
+                request.request_id, code=error.code.value
+            )
+        self._start_next_followup_frame(task)
+
+    def _followup_incomplete(
+        self,
+        task: AiEditTask,
+        code: AiEvidenceIncompleteCode,
+        detail: str,
+    ) -> None:
+        incomplete = self._followup.mark_incomplete(code, detail=detail)
+        # The concrete gap is what the user can act on, so it is shown instead
+        # of a generic "budget" sentence.
+        self._task_detail = chr(10).join(
+            (incomplete.detail,) + incomplete.missing
+        )
+        self.ai_session.edit_task.evidence_incomplete(
+            task.task_id, code.value
+        )
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _allow_followup_category(self) -> None:
+        """The user authorized the new category this round asked for."""
+
+        round_value = self._followup_round
+        task = self._edit_task_or_none()
+        if round_value is None or task is None or self._ai_shutdown:
+            return
+        if not any(
+            self._followup.grant(category)
+            for category in round_value.pending_categories
+        ):
+            return
+        self._run_followup_round(task, round_value)
+        self._render_edit_task()
+        self._sync_conversation()
+
+    def _refuse_followup_category(self) -> None:
+        """The user declined the new category: nothing new is read or sent."""
+
+        round_value = self._followup_round
+        task = self._edit_task_or_none()
+        if round_value is None or task is None or self._ai_shutdown:
+            return
+        self._followup.decline_round(
+            code=AiEvidenceFollowupErrorCode.CATEGORY_NOT_AUTHORIZED.value,
+            detail="the user declined the new data category",
+        )
+        self._followup_round_note = self.tr(
+            "The new data category was declined. Movix will not read or send "
+            "it; the assistant continues with the evidence it already has."
+        )
+        self._finish_followup_round(task)
+
+    def _revise_candidate(self) -> None:
+        """Start one capped revision of the candidate the user is previewing."""
+
+        if self._ai_shutdown or not self.ai_session.can_send:
+            return
+        owner = self.ai_session.edit_task
+        task = owner.task
+        status = self.ai_session.candidate_status
+        if task is None or status.plan is None or not status.presented:
+            return
+        if owner.phase is not AiEditTaskPhase.PREVIEW:
+            return
+        reasons = self.edit_view.revision_reasons()
+        if not reasons:
+            return
+        segments = tuple(
+            (
+                segment.asset_id,
+                format_exact_seconds(segment.source_range.start),
+                format_exact_seconds(
+                    segment.source_range.start
+                    + segment.source_range.duration
+                ),
+            )
+            for segment in status.plan.segments
+        )
+        try:
+            revision = self._followup.begin_revision(
+                candidate_id=status.plan.candidate_id,
+                segments=segments,
+                reasons=reasons,
+                note=self.edit_view.revision_note_text(),
+            )
+        except AiEvidenceFollowupError as error:
+            self.ai_session.edit_task.revision_refused(
+                task.task_id, error.code.value
+            )
+            self._task_detail = self.tr(
+                "The candidate can no longer be revised; the current "
+                "candidate is still available to Apply."
+            )
+            self._render_edit_task()
+            self._sync_conversation()
+            return
+        except ValueError:
+            return
+        try:
+            step = owner.revision_requested(task.task_id, revision)
+        except AiEditTaskError:
+            return
+        if step is not AiEditTaskStep.GENERATE:
+            return
+        current = owner.task
+        if current is not None:
+            self._task_generation = False
+            self._send_task_generation(current)
+        self._render_edit_task()
+        self._sync_conversation()
 
     def _task_baseline_moved(self) -> bool:
         """Whether the facts this task depends on moved under it.
@@ -3176,6 +4043,10 @@ class _WorkspaceAssistantPanel(QWidget):
         self._longform_request_id = None
         self._task_generation = False
         self._task_apply_pending = None
+        self._followup.close()
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
         owner.cancel(task.task_id)
         self._render_edit_task()
         self._render_analysis()
@@ -3203,6 +4074,12 @@ class _WorkspaceAssistantPanel(QWidget):
         self._task_reuses_analysis = False
         self._task_owns_analysis = False
         self._task_generation = False
+        self._followup.clear()
+        self._followup_round = None
+        self._followup_frame_request = None
+        self._followup_frame_queue.clear()
+        self._followup_round_note = ""
+        self._followup_disclosure = ""
         self._task_detail = ""
         self._task_refusal = None
         if owned_analysis:
@@ -3370,9 +4247,43 @@ class _WorkspaceAssistantPanel(QWidget):
         summary = self._task_summary(
             task, reuses_analysis=self._task_reuses_analysis
         )
+        if self._followup.rounds_used and self._followup.binding is not None:
+            summary = chr(10).join(
+                (
+                    summary,
+                    self.tr(
+                        "Evidence follow-up rounds used: {used} of {total}."
+                    ).format(
+                        used=self._followup.rounds_used,
+                        total=self._followup.limits.rounds,
+                    ),
+                )
+            )
         can_send = self.ai_session.can_send and not self._ai_shutdown
         if phase is AiEditTaskPhase.REVIEW:
             transcript_available = self._voiceover_available(task)
+            if self._followup.binding is not None:
+                summary = chr(10).join(
+                    (
+                        summary,
+                        self.tr(
+                            "If one specific gap blocks a legal answer, the "
+                            "assistant may ask for a little more of this "
+                            "task's own evidence: at most {rounds} rounds of "
+                            "{requests} request(s), {frames} picture(s) in "
+                            "total and {span}s per request. A new data "
+                            "category always needs your explicit approval; "
+                            "declining it never sends a silent guess."
+                        ).format(
+                            rounds=self._followup.limits.rounds,
+                            requests=self._followup.limits.requests_per_round,
+                            frames=self._followup.limits.frames,
+                            span=format_exact_seconds(
+                                self._followup.limits.span
+                            ),
+                        ),
+                    )
+                )
             self.edit_view.show_review(
                 task,
                 summary=summary,
@@ -3388,6 +4299,22 @@ class _WorkspaceAssistantPanel(QWidget):
                 longform_selected=task.longform_plan is not None,
                 transcript_available=transcript_available,
                 transcript_note=self._transcript_note(task),
+            )
+            return
+        if phase is AiEditTaskPhase.EVIDENCE:
+            round_value = self._followup_round
+            if round_value is not None and round_value.requires_authorization:
+                self.edit_view.show_evidence(
+                    summary=summary,
+                    disclosure=self._followup_disclosure,
+                    note=self._followup_round_note,
+                    can_act=can_send,
+                )
+                return
+            self.edit_view.show_progress(
+                phase,
+                summary=summary,
+                note=self._followup_round_note,
             )
             return
         if phase in {
@@ -3406,6 +4333,22 @@ class _WorkspaceAssistantPanel(QWidget):
                     "Monitor, then press Apply to write it into the Timeline "
                     "in one undoable step; nothing has been written yet."
                 )
+                if (
+                    self._followup.binding is not None
+                    and task.kind is AiCandidateKind.ROUGH_CUT
+                ):
+                    # A revision is only offered where the candidate can be
+                    # revised from the same frozen evidence, and only while the
+                    # app owner still has revision budget.
+                    self.edit_view.show_revision_actions(
+                        summary=summary,
+                        note=note,
+                        can_revise=(
+                            can_send
+                            and self.ai_session.candidate_status.can_apply
+                        ),
+                    )
+                    return
             if phase in {
                 AiEditTaskPhase.SCANNING,
                 AiEditTaskPhase.INSPECTING,
@@ -3954,6 +4897,14 @@ class _WorkspaceAssistantPanel(QWidget):
                 self.ai_session.edit_task.mark_stale(task.task_id)
             self._render_edit_task()
             self._sync_conversation()
+            return
+        task = self._edit_task_or_none()
+        if (
+            self._task_generation
+            and task is not None
+            and task.kind is AiCandidateKind.ROUGH_CUT
+            and self._handle_followup_answer(text, task)
+        ):
             return
         kind = self._candidate_kind
         try:

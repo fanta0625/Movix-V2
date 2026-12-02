@@ -196,6 +196,8 @@ AiVisualContext
 
 ## 12. 长视频分块粗筛与候选窗口细看（2026-11-25 交付；supersede §1/§8 的“长视频密集检索非目标”）
 
+受限证据补查（[AI Candidate Edit Plan §15](AI_CANDIDATE_EDIT_PLAN_V0_1.md#15-受限证据补查与候选修订2026-12-02-交付)）请求代表帧时，**复用**本契约的本地范围抽样（`build_local_visual_sampling_plan` + `AiVisualRangeChoice`）：只解码一个已授权 Stream 的一个已授权区间、只发送该区间内尚未发送的帧，不新增解码器、抽样策略或授权类别；图片类别仍须用户在补查审阅中单独授权，没有新帧时以 `ai_visual_no_new_frames` typed 拒绝而不是空请求。
+
 本节是对 §1 非目标中“长视频密集检索” explicit supersede：用户已明确要求最小闭环，且实现仍只使用本契约的授权/解码/请求/校验边界，不建立第二解码器、provider 或候选格式。`movix.app._ai_longform`（私有、`__all__ = ()`）只拥有分块计划、批次身份、覆盖账本和批次状态；实际解码仍由 `RepresentativeThumbnailOwner` 完成，请求仍由 `AiConversationOwner` 发送，成功批次汇总为一个 `AiVisualAnalysis` 交给未改动的候选生成器。
 
 - **冻结**：`build_longform_plan` 从同一 `AiCandidateSnapshot` 与 `build_visual_sampling_plan` 派生，继承授权 Asset/Stream、baseline、presentation offset、frame rate、edit rate、endpoint 与图像模型。预算、块表、服务目标与 task identity 一起冻结；当前选择或素材变化不会扩大已确认批次。

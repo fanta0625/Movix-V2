@@ -651,6 +651,70 @@ class AiCandidatePlan:
 
 
 @dataclass(frozen=True, slots=True)
+class AiEvidenceSupplement:
+    """The frozen follow-up evidence one generation request carries.
+
+    It is produced by :class:`movix.app._ai_evidence_followup.
+    AiEvidenceFollowupOwner` and holds only already-bounded, already-validated
+    text: the ledger of the rounds this task asked for, the refusal/unavailable
+    facts, and (for a revision) the structured revision request. It is evidence
+    and instructions only: it can never carry a path, a tool, an operation or
+    another authorization.
+    """
+
+    task_id: str
+    round_index: int
+    payload_json: str
+    instructions: str
+    revision_json: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("task_id", "payload_json", "instructions"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise TypeError(f"{name} must be a non-empty string")
+        if isinstance(self.round_index, bool) or not isinstance(
+            self.round_index, int
+        ):
+            raise TypeError("round_index must be an int")
+        if not isinstance(self.revision_json, str):
+            raise TypeError("revision_json must be a string")
+        try:
+            document = json.loads(self.payload_json)
+        except (ValueError, TypeError) as error:  # pragma: no cover - local bug
+            raise ValueError("payload_json must be JSON text") from error
+        if not isinstance(document, dict):
+            raise ValueError("payload_json must be a JSON object")
+        if self.revision_json:
+            try:
+                revision = json.loads(self.revision_json)
+            except (ValueError, TypeError) as error:  # pragma: no cover
+                raise ValueError("revision_json must be JSON text") from error
+            if not isinstance(revision, dict):
+                raise ValueError("revision_json must be a JSON object")
+
+    @property
+    def payload(self) -> dict[str, object]:
+        document = json.loads(self.payload_json)
+        assert isinstance(document, dict)
+        return document
+
+    @property
+    def revision(self) -> dict[str, object] | None:
+        if not self.revision_json:
+            return None
+        document = json.loads(self.revision_json)
+        assert isinstance(document, dict)
+        return document
+
+
+def _evidence_supplement_type() -> type:
+    """The supplement value type, imported late for the same reason."""
+
+    return AiEvidenceSupplement
+
+
+@dataclass(frozen=True, slots=True)
 class AiCandidateContext:
     """One frozen generation request context.
 
@@ -671,6 +735,7 @@ class AiCandidateContext:
     epoch: str
     analysis: "AiVisualAnalysis | None" = None
     speech: "AiSpeechEvidence | None" = None
+    evidence: "AiEvidenceSupplement | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.binding, AiCandidateBinding):
@@ -713,6 +778,11 @@ class AiCandidateContext:
             ):
                 raise ValueError(
                     "the speech evidence describes an unauthorized Asset"
+                )
+        if self.evidence is not None:
+            if not isinstance(self.evidence, _evidence_supplement_type()):
+                raise TypeError(
+                    "evidence must be an AiEvidenceSupplement or None"
                 )
 
     @property
@@ -905,6 +975,7 @@ def build_candidate_request_context(
     selected_asset_ids: tuple[str, ...] = (),
     analysis: "AiVisualAnalysis | None" = None,
     speech: "AiSpeechEvidence | None" = None,
+    evidence: "AiEvidenceSupplement | None" = None,
 ) -> AiCandidateContext:
     """Freeze the one generation request context of this Send.
 
@@ -958,6 +1029,11 @@ def build_candidate_request_context(
                 AiCandidateErrorCode.UNAUTHORIZED_ASSET,
                 details="the voice-over evidence describes another Asset",
             )
+    if evidence is not None and not isinstance(
+        evidence, _evidence_supplement_type()
+    ):
+        raise TypeError("evidence must be an AiEvidenceSupplement or None")
+
     facts = tuple(_asset_facts(asset) for asset in authorized)
     if not any(_fact_has_video(fact) for fact in facts):
         raise AiCandidateError(
@@ -965,6 +1041,10 @@ def build_candidate_request_context(
             details="no authorized asset has a confirmed video stream",
         )
     payload = _candidate_payload(binding, project, facts, analysis, speech)
+    if evidence is not None:
+        payload["evidence_followup"] = evidence.payload
+        if evidence.revision is not None:
+            payload["candidate_revision"] = evidence.revision
     context_json = json.dumps(
         payload, ensure_ascii=False, indent=2, sort_keys=True
     )
@@ -973,8 +1053,14 @@ def build_candidate_request_context(
             asset_count=len(facts),
             size=len(context_json),
         )
+    instructions = _candidate_instructions(
+        analysis is not None,
+        speech is not None,
+    )
+    if evidence is not None:
+        instructions = f"{instructions}{evidence.instructions}"
     prompt = (
-        f"{_candidate_instructions(analysis is not None, speech is not None)}"
+        f"{instructions}"
         f"\n\n"
         f"AUTHORIZED PROJECT AND ASSET CONTEXT (JSON, {CANDIDATE_SCHEMA}):\n"
         f"{context_json}"
@@ -994,6 +1080,7 @@ def build_candidate_request_context(
         epoch=epoch,
         analysis=analysis,
         speech=speech,
+        evidence=evidence,
     )
 
 

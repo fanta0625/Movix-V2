@@ -8069,6 +8069,74 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Confirming this task authorizes reading the transcript, measuring the take's pauses, generating the cut and presenting it in an isolated preview. Nothing is written until you press Apply on that preview; the write is one editing transaction and one Undo removes the whole batch.</source>
         <translation>确认本任务即授权读取转写、测量素材停顿、生成剪辑并在隔离预览中呈现。在你对该预览按下 Apply 之前不会写入任何内容；写入是一次数据库事务级的编辑提交，一次 Undo 撤销整批。</translation>
     </message>
+    <message>
+        <source>If one specific gap blocks a legal answer, the assistant may ask for a little more of this task's own evidence: at most {rounds} rounds of {requests} request(s), {frames} picture(s) in total and {span}s per request. A new data category always needs your explicit approval; declining it never sends a silent guess.</source>
+        <translation>如果某个具体缺口使合法答案无法完成，助手可以请求补充本任务自身的少量证据：最多 {rounds} 轮、每轮 {requests} 个请求，全程最多 {frames} 张画面，单个请求最多 {span} 秒。新的数据类别始终需要你明确批准；拒绝时绝不会静默猜测。</translation>
+    </message>
+    <message>
+        <source>Evidence follow-up rounds used: {used} of {total}.</source>
+        <translation>已使用的证据补查轮数：{used}/{total}。</translation>
+    </message>
+    <message>
+        <source>The assistant asked for one more kind of local evidence. Allowing it is a new authorization; declining it keeps the current evidence and never sends a silent guess.</source>
+        <translation>助手请求了另一种本地证据。允许它属于一次新的授权；拒绝则保留当前证据，绝不静默猜测。</translation>
+    </message>
+    <message>
+        <source>Low-resolution representative frames</source>
+        <translation>低分辨率代表帧</translation>
+    </message>
+    <message>
+        <source>A short transcript window</source>
+        <translation>一小段转写窗口</translation>
+    </message>
+    <message>
+        <source>The measured pause detail</source>
+        <translation>测得的停顿细节</translation>
+    </message>
+    <message>
+        <source>{kind} of {asset}: {start}s-{end}s - {reason}</source>
+        <translation>{asset} 的 {kind}：{start} 秒至 {end} 秒 - {reason}</translation>
+    </message>
+    <message>
+        <source>Round {round} of {rounds}: {requests} request(s), up to {frames} picture(s) within the remaining budget. Destination: {provider} {endpoint} ({model}).</source>
+        <translation>第 {round}/{rounds} 轮：{requests} 个请求，在剩余预算内最多 {frames} 张画面。接收方：{provider} {endpoint}（{model}）。</translation>
+    </message>
+    <message>
+        <source>New data category: {categories}.</source>
+        <translation>新增数据类别：{categories}。</translation>
+    </message>
+    <message>
+        <source>Transcript lines of the requested window</source>
+        <translation>所请求窗口的转写文本</translation>
+    </message>
+    <message>
+        <source>Measured pauses of the requested window</source>
+        <translation>所请求窗口的测得停顿</translation>
+    </message>
+    <message>
+        <source>Decoding only the requested source range for this round...</source>
+        <translation>本轮只解码所请求的源时间范围……</translation>
+    </message>
+    <message>
+        <source>The confirmed follow-up budget ended before the assistant could produce a candidate. No Project content was written.</source>
+        <translation>在助手给出候选项之前，已确认的补查预算就用完了。未写入任何工程内容。</translation>
+    </message>
+    <message>
+        <source>The new data category was declined. Movix will not read or send it; the assistant continues with the evidence it already has.</source>
+        <translation>已拒绝新的数据类别。Movix 不会读取或发送它；助手会使用已有证据继续。</translation>
+    </message>
+    <message>
+        <source>The candidate can no longer be revised; the current candidate is still available to Apply.</source>
+        <translation>该候选已无法继续修订；当前候选仍可用于 Apply。</translation>
+    </message>
+    <message>
+        <source>Representative frames of the requested range</source>
+        <translation>所请求范围的代表帧</translation>
+    </message>
+    <message>
+        <source>The assistant kept asking for more evidence after the confirmed {rounds} round(s). The task ended with the evidence it has; nothing was written.</source>
+        <translation>助手在已确认的 {rounds} 轮之后仍继续请求更多证据。任务以已有证据结束；未写入任何内容。</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
@@ -8923,6 +8991,82 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Cut ready - preview it, then Apply writes it into the Timeline</source>
         <translation>剪辑已就绪——先预览，按 Apply 才写入时间线</translation>
+    </message>
+    <message>
+        <source>A cut lands inside a sentence</source>
+        <translation>切点落在句子中间</translation>
+    </message>
+    <message>
+        <source>The pause at a cut is too short</source>
+        <translation>切点处的停顿太短</translation>
+    </message>
+    <message>
+        <source>A cut misses needed context</source>
+        <translation>切点缺少必要的上下文</translation>
+    </message>
+    <message>
+        <source>The length is off the target</source>
+        <translation>时长偏离目标</translation>
+    </message>
+    <message>
+        <source>Keep or remove a named span</source>
+        <translation>保留或删除指定的区间</translation>
+    </message>
+    <message>
+        <source>Allow this data and continue</source>
+        <translation>允许读取该数据并继续</translation>
+    </message>
+    <message>
+        <source>Continue without the new data</source>
+        <translation>不使用新数据继续</translation>
+    </message>
+    <message>
+        <source>Revise this candidate for</source>
+        <translation>修订此候选的原因</translation>
+    </message>
+    <message>
+        <source>Reason for revising the candidate</source>
+        <translation>修订候选的原因</translation>
+    </message>
+    <message>
+        <source>What to keep or remove</source>
+        <translation>需要保留或删除的内容</translation>
+    </message>
+    <message>
+        <source>Optional: the span to keep or remove</source>
+        <translation>可选：需要保留或删除的区间</translation>
+    </message>
+    <message>
+        <source>Revise candidate</source>
+        <translation>修订候选</translation>
+    </message>
+    <message>
+        <source>Edit task (needs one more authorization)</source>
+        <translation>剪辑任务（需要一次新的授权）</translation>
+    </message>
+    <message>
+        <source>Edit task (candidate ready)</source>
+        <translation>剪辑任务（候选已就绪）</translation>
+    </message>
+    <message>
+        <source>The assistant asked for a bounded piece of local evidence</source>
+        <translation>助手请求了一段有界的本地证据</translation>
+    </message>
+    <message>
+        <source>the bounded evidence follow-up</source>
+        <translation>有界证据补查</translation>
+    </message>
+    <message>
+        <source>The confirmed evidence budget ended; coverage is partial</source>
+        <translation>已确认的证据预算已用完，覆盖范围不完整</translation>
+    </message>
+    <message>
+        <source>Nothing has been read or sent for this round yet and the Project is unchanged. Declining the new data category does not fail the task: the assistant continues with the evidence it already has and must report the gap.</source>
+        <translation>本轮尚未读取或发送任何内容，工程也未改变。拒绝新的数据类别不会使任务失败：助手会使用已有证据继续，并必须说明证据缺口。</translation>
+    </message>
+    <message>
+        <source>A revision re-generates the candidate from the same authorized evidence and shows it again; it never writes the Project. Apply is still the only write.</source>
+        <translation>修订会用同一批已授权证据重新生成候选并再次呈现；它从不写入工程，Apply 仍是唯一的写入动作。</translation>
     </message>
 </context>
 </TS>

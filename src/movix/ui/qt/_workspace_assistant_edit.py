@@ -40,6 +40,7 @@ from movix.app._ai_edit_task import (
     AiEditFailure,
     AiEditTaskPhase,
 )
+from movix.app._ai_evidence_followup import AiRevisionReason
 
 __all__ = ()
 
@@ -54,11 +55,20 @@ _AUDIO_LABELS: tuple[tuple[AiEditAudioPolicy, str], ...] = (
     (AiEditAudioPolicy.ASSISTANT, "Let the assistant choose"),
 )
 
+_REVISION_REASONS: tuple[tuple[AiRevisionReason, str], ...] = (
+    (AiRevisionReason.CUT_MID_SENTENCE, "A cut lands inside a sentence"),
+    (AiRevisionReason.PAUSE_TOO_SHORT, "The pause at a cut is too short"),
+    (AiRevisionReason.MISSING_CONTEXT, "A cut misses needed context"),
+    (AiRevisionReason.DURATION_OFF_TARGET, "The length is off the target"),
+    (AiRevisionReason.USER_KEEP_OR_REMOVE, "Keep or remove a named span"),
+)
+
 _STAGE_TEXT: dict[AiEditFailureStage, str] = {
     AiEditFailureStage.SPEECH: "reading the transcript and measuring pauses",
     AiEditFailureStage.FRAMES: "frame analysis",
     AiEditFailureStage.COARSE: "coarse scan",
     AiEditFailureStage.DETAIL: "closer look",
+    AiEditFailureStage.EVIDENCE: "the bounded evidence follow-up",
     AiEditFailureStage.GENERATION: "candidate generation",
     AiEditFailureStage.APPLY: "applying the candidate",
 }
@@ -74,6 +84,9 @@ _PHASE_TEXT: dict[AiEditTaskPhase, str] = {
     ),
     AiEditTaskPhase.SCANNING: "Scanning authorized time chunks…",
     AiEditTaskPhase.INSPECTING: "Looking closer at the chosen windows…",
+    AiEditTaskPhase.EVIDENCE: (
+        "The assistant asked for a bounded piece of local evidence"
+    ),
     AiEditTaskPhase.GENERATING: "Generating the cut plan…",
     AiEditTaskPhase.PREVIEW: (
         "Cut ready - preview it, then Apply writes it into the Timeline"
@@ -81,7 +94,7 @@ _PHASE_TEXT: dict[AiEditTaskPhase, str] = {
     AiEditTaskPhase.APPLYING: "Writing the Clips into the Timeline…",
     AiEditTaskPhase.APPLIED: "Written to the timeline in one undoable step",
     AiEditTaskPhase.BUDGET_EXHAUSTED: (
-        "The confirmed image budget was reached; coverage is partial"
+        "The confirmed evidence budget ended; coverage is partial"
     ),
     AiEditTaskPhase.FAILED: "The task did not complete",
     AiEditTaskPhase.CANCELLED: "The task was cancelled",
@@ -116,6 +129,9 @@ class _AssistantEditTaskView(QWidget):
     suggest_requested = Signal()
     requirements_changed = Signal()
     transcript_choose_requested = Signal()
+    evidence_allow_requested = Signal()
+    evidence_refuse_requested = Signal()
+    revision_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -237,6 +253,91 @@ class _AssistantEditTaskView(QWidget):
         grid.addLayout(transcript_row, 3, 1)
         grid.addWidget(self.transcript_note, 4, 0, 1, 2)
         grid.addWidget(self.analysis_check, 5, 0, 1, 2)
+        # One bounded evidence follow-up round: the exact category, range and
+        # destination are shown, and a new data category needs this user action.
+        self.evidence_box = QWidget(self)
+        self.evidence_box.setObjectName("movix-assistant-task-evidence")
+        evidence_layout = QVBoxLayout(self.evidence_box)
+        evidence_layout.setContentsMargins(0, 0, 0, 0)
+        evidence_layout.setSpacing(4)
+        self.evidence_text = QLabel("", self.evidence_box)
+        self.evidence_text.setObjectName("movix-assistant-task-evidence-text")
+        self.evidence_text.setWordWrap(True)
+        self.evidence_text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        evidence_buttons = QHBoxLayout()
+        evidence_buttons.setContentsMargins(0, 0, 0, 0)
+        evidence_buttons.setSpacing(6)
+        self.evidence_allow_button = QPushButton(
+            self.tr("Allow this data and continue"), self.evidence_box
+        )
+        self.evidence_allow_button.setObjectName(
+            "movix-assistant-task-evidence-allow"
+        )
+        self.evidence_allow_button.clicked.connect(
+            self.evidence_allow_requested.emit
+        )
+        self.evidence_refuse_button = QPushButton(
+            self.tr("Continue without the new data"), self.evidence_box
+        )
+        self.evidence_refuse_button.setObjectName(
+            "movix-assistant-task-evidence-refuse"
+        )
+        self.evidence_refuse_button.clicked.connect(
+            self.evidence_refuse_requested.emit
+        )
+        for widget in (
+            self.evidence_allow_button,
+            self.evidence_refuse_button,
+        ):
+            widget.setMinimumHeight(26)
+            evidence_buttons.addWidget(widget)
+        evidence_buttons.addStretch(1)
+        evidence_layout.addWidget(self.evidence_text)
+        evidence_layout.addLayout(evidence_buttons)
+        self.evidence_box.setVisible(False)
+        # One capped revision of the candidate the user is previewing. Only the
+        # closed reasons below exist; the number of revisions is bounded by the
+        # app owner, not by this surface.
+        self.revision_box = QWidget(self)
+        self.revision_box.setObjectName("movix-assistant-task-revision")
+        revision_layout = QGridLayout(self.revision_box)
+        revision_layout.setContentsMargins(0, 0, 0, 0)
+        revision_layout.setHorizontalSpacing(8)
+        revision_layout.setVerticalSpacing(4)
+        self.revision_label = QLabel(
+            self.tr("Revise this candidate for"), self.revision_box
+        )
+        self.revision_label.setObjectName(
+            "movix-assistant-task-revision-label"
+        )
+        self.revision_combo = QComboBox(self.revision_box)
+        self.revision_combo.setObjectName("movix-assistant-task-revision-reason")
+        self.revision_combo.setAccessibleName(
+            self.tr("Reason for revising the candidate")
+        )
+        for reason, source in _REVISION_REASONS:
+            self.revision_combo.addItem(_tr(source), reason.value)
+        self.revision_note = QLineEdit(self.revision_box)
+        self.revision_note.setObjectName("movix-assistant-task-revision-note")
+        self.revision_note.setAccessibleName(
+            self.tr("What to keep or remove")
+        )
+        self.revision_note.setPlaceholderText(
+            self.tr("Optional: the span to keep or remove")
+        )
+        self.revision_button = QPushButton(
+            self.tr("Revise candidate"), self.revision_box
+        )
+        self.revision_button.setObjectName("movix-assistant-task-revise")
+        self.revision_button.setMinimumHeight(26)
+        self.revision_button.clicked.connect(self.revision_requested.emit)
+        revision_layout.addWidget(self.revision_label, 0, 0)
+        revision_layout.addWidget(self.revision_combo, 0, 1)
+        revision_layout.addWidget(self.revision_note, 1, 0, 1, 2)
+        revision_layout.addWidget(self.revision_button, 1, 2)
+        self.revision_box.setVisible(False)
         self.state = QLabel("", self)
         self.state.setObjectName("movix-assistant-task-status")
         self.state.setWordWrap(True)
@@ -283,6 +384,8 @@ class _AssistantEditTaskView(QWidget):
         layout.addWidget(self.summary)
         layout.addWidget(self.controls)
         layout.addWidget(self.state)
+        layout.addWidget(self.evidence_box)
+        layout.addWidget(self.revision_box)
         layout.addLayout(buttons)
         self.longform_check.toggled.connect(self._on_requirement_changed)
         self.duration_edit.textEdited.connect(self._on_requirement_changed)
@@ -349,6 +452,8 @@ class _AssistantEditTaskView(QWidget):
         self.title.setText(self.tr("Edit task (not started)"))
         self.summary.setText(summary)
         self.controls.setVisible(True)
+        self.evidence_box.setVisible(False)
+        self.revision_box.setVisible(False)
         self._set_controls_enabled(True)
         self.longform_check.setVisible(longform_available)
         self.longform_check.setEnabled(longform_available)
@@ -427,6 +532,106 @@ class _AssistantEditTaskView(QWidget):
         self.regenerate_button.setVisible(False)
         self.suggest_button.setVisible(False)
 
+    def revision_reasons(self) -> tuple[AiRevisionReason, ...]:
+        value = self.revision_combo.currentData()
+        try:
+            return (AiRevisionReason(value),)
+        except ValueError:  # pragma: no cover - closed combo above
+            return ()
+
+    def revision_note_text(self) -> str:
+        return self.revision_note.text().strip()
+
+    def show_evidence(
+        self,
+        *,
+        summary: str,
+        disclosure: str,
+        note: str,
+        can_act: bool,
+    ) -> None:
+        """Show exactly the extra local evidence a round would read and send."""
+
+        self.setVisible(True)
+        self.title.setText(self.tr("Edit task (needs one more authorization)"))
+        self.summary.setText(summary)
+        self.controls.setVisible(True)
+        self._set_controls_enabled(False)
+        self.revision_box.setVisible(False)
+        self.evidence_box.setVisible(True)
+        self.evidence_text.setText(
+            chr(10).join(
+                part for part in (disclosure, note) if part
+            )
+        )
+        self.evidence_allow_button.setVisible(True)
+        self.evidence_allow_button.setEnabled(can_act)
+        self.evidence_refuse_button.setVisible(True)
+        self.evidence_refuse_button.setEnabled(can_act)
+        self.state.setText(
+            chr(10).join(
+                part
+                for part in (
+                    edit_task_phase_text(AiEditTaskPhase.EVIDENCE),
+                    self.tr(
+                        "Nothing has been read or sent for this round yet and "
+                        "the Project is unchanged. Declining the new data "
+                        "category does not fail the task: the assistant "
+                        "continues with the evidence it already has and must "
+                        "report the gap."
+                    ),
+                )
+                if part
+            )
+        )
+        self.start_button.setVisible(False)
+        self.cancel_button.setText(self.tr("Stop"))
+        self.cancel_button.setVisible(True)
+        self.cancel_button.setEnabled(True)
+        self.retry_button.setVisible(False)
+        self.regenerate_button.setVisible(False)
+        self.suggest_button.setVisible(False)
+
+    def show_revision_actions(
+        self,
+        *,
+        summary: str,
+        note: str,
+        can_revise: bool,
+    ) -> None:
+        """Offer the closed, capped revision of the previewed candidate."""
+
+        self.setVisible(True)
+        self.title.setText(self.tr("Edit task (candidate ready)"))
+        self.summary.setText(summary)
+        self.controls.setVisible(True)
+        self._set_controls_enabled(False)
+        self.evidence_box.setVisible(False)
+        self.revision_box.setVisible(True)
+        self.revision_button.setEnabled(can_revise)
+        self.state.setText(
+            chr(10).join(
+                part
+                for part in (
+                    edit_task_phase_text(AiEditTaskPhase.PREVIEW),
+                    note,
+                    self.tr(
+                        "A revision re-generates the candidate from the same "
+                        "authorized evidence and shows it again; it never "
+                        "writes the Project. Apply is still the only write."
+                    ),
+                )
+                if part
+            )
+        )
+        self.start_button.setVisible(False)
+        self.cancel_button.setText(self.tr("Stop"))
+        self.cancel_button.setVisible(True)
+        self.cancel_button.setEnabled(True)
+        self.retry_button.setVisible(False)
+        self.regenerate_button.setVisible(False)
+        self.suggest_button.setVisible(False)
+
     def show_progress(
         self,
         phase: AiEditTaskPhase,
@@ -446,6 +651,8 @@ class _AssistantEditTaskView(QWidget):
                 if part
             )
         )
+        self.evidence_box.setVisible(False)
+        self.revision_box.setVisible(False)
         self.start_button.setVisible(False)
         # The one withdrawal stays reachable while a step runs: a user must be
         # able to stop before the Clips are written.
@@ -511,6 +718,8 @@ class _AssistantEditTaskView(QWidget):
                 )
             )
         self.state.setText("\n".join(lines))
+        self.evidence_box.setVisible(False)
+        self.revision_box.setVisible(False)
         self.start_button.setVisible(False)
         self.cancel_button.setVisible(False)
         self.retry_button.setVisible(retry_available)
@@ -583,6 +792,8 @@ class _AssistantEditTaskView(QWidget):
                 )
             )
         self.state.setText("\n".join(lines))
+        self.evidence_box.setVisible(False)
+        self.revision_box.setVisible(False)
         self.start_button.setVisible(False)
         self.cancel_button.setVisible(False)
         self.retry_button.setVisible(False)
@@ -607,6 +818,8 @@ class _AssistantEditTaskView(QWidget):
         self.summary.setText("")
         self.controls.setVisible(False)
         self.state.setText(state)
+        self.evidence_box.setVisible(False)
+        self.revision_box.setVisible(False)
         self.start_button.setVisible(False)
         self.cancel_button.setVisible(False)
         self.retry_button.setVisible(False)

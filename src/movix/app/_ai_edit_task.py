@@ -57,8 +57,10 @@ from ._ai_candidate_plan import (
     AiCandidateIdentity,
     AiCandidateKind,
     AiCandidateTarget,
+    AiEvidenceSupplement,
     binding_matches_target,
 )
+from ._ai_evidence_followup import AiCandidateRevision
 from ._ai_incremental_candidate import AiIncrementalTarget
 from ._ai_longform import AiLongformPlan
 from ._ai_provider import AiProviderConfig
@@ -108,6 +110,9 @@ class AiEditTaskPhase(str, Enum):
     ANALYZING = "analyzing"
     SCANNING = "scanning"
     INSPECTING = "inspecting"
+    #: A bounded read-only evidence follow-up round the confirmed task asked
+    #: for: its category/range/necessity are shown before anything is read.
+    EVIDENCE = "evidence"
     GENERATING = "generating"
     #: A voice-over candidate is presented in the isolated preview and waits for
     #: the user's explicit Apply. It is still this task's candidate, so it is a
@@ -129,6 +134,7 @@ class AiEditFailureStage(str, Enum):
     FRAMES = "frames"
     COARSE = "coarse"
     DETAIL = "detail"
+    EVIDENCE = "evidence"
     GENERATION = "generation"
     APPLY = "apply"
 
@@ -141,6 +147,7 @@ class AiEditTaskStep(str, Enum):
     ANALYZE = "analyze"
     SCAN = "scan"
     INSPECT = "inspect"
+    EVIDENCE = "evidence"
     GENERATE = "generate"
     APPLY = "apply"
 
@@ -155,6 +162,7 @@ class AiEditTaskErrorCode(str, Enum):
     ILLEGAL_DURATION = "ai_edit_task_illegal_duration"
     AUTHORIZATION_MISMATCH = "ai_edit_task_authorization_mismatch"
     SERVICE_TARGET_CHANGED = "ai_edit_task_service_target_changed"
+    REVISION_LIMIT = "ai_candidate_revision_limit"
 
 
 class AiEditTaskError(Exception):
@@ -304,6 +312,13 @@ class AiEditTask:
     #: explicit Apply (Product §12.14). Every other task keeps the confirmed
     #: generate-and-apply loop of ``AIE-REQ-237``/``238``.
     preview_before_apply: bool = False
+    #: The frozen bounded follow-up evidence of the *next* generation request. It
+    #: is minted by ``AiEvidenceFollowupOwner`` from already-validated text, so
+    #: this task never holds a provider-owned value, path or tool.
+    evidence: AiEvidenceSupplement | None = None
+    #: The frozen revision request when the running generation is a revision of
+    #: the candidate the user was looking at.
+    revision: AiCandidateRevision | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.task_id, str) or not self.task_id:
@@ -365,6 +380,18 @@ class AiEditTask:
                 raise ValueError("a task has one evidence strategy")
         if not isinstance(self.preview_before_apply, bool):
             raise TypeError("preview_before_apply must be a bool")
+        if self.evidence is not None and not isinstance(
+            self.evidence, AiEvidenceSupplement
+        ):
+            raise TypeError("evidence must be an AiEvidenceSupplement or None")
+        if self.revision is not None and not isinstance(
+            self.revision, AiCandidateRevision
+        ):
+            raise TypeError("revision must be an AiCandidateRevision or None")
+        if self.evidence is not None and self.revision is not None:
+            raise ValueError("one request carries follow-up evidence or a revision")
+        if self.revision is not None and not self.preview_before_apply:
+            raise ValueError("only a previewed candidate may be revised")
         if self.preview_before_apply and self.voiceover is None:
             raise ValueError(
                 "only a voice-over task previews its candidate before writing"
@@ -556,10 +583,11 @@ class AiEditTaskOwner:
     def in_flight(self) -> bool:
         """Whether this task still occupies the panel and its acceptance right.
 
-        That is a running step (the transcript, frames, scan, generation or the
-        one Apply) or a presented voice-over candidate waiting for the user's
-        explicit Apply. While it holds, no new request and no mode change may
-        replace it, and a late result of it still belongs to it.
+        That is a running step (the transcript, frames, scan, an evidence
+        follow-up round, generation or the one Apply) or a presented voice-over
+        candidate waiting for the user's explicit Apply. While it holds, no new
+        request and no mode change may replace it, and a late result of it still
+        belongs to it.
         """
 
         with self._lock:
@@ -568,6 +596,7 @@ class AiEditTaskOwner:
                 AiEditTaskPhase.ANALYZING,
                 AiEditTaskPhase.SCANNING,
                 AiEditTaskPhase.INSPECTING,
+                AiEditTaskPhase.EVIDENCE,
                 AiEditTaskPhase.GENERATING,
                 AiEditTaskPhase.PREVIEW,
                 AiEditTaskPhase.APPLYING,
@@ -938,11 +967,129 @@ class AiEditTaskOwner:
             if self._phase is not AiEditTaskPhase.GENERATING:
                 return AiEditTaskStep.NONE
             self._failure = None
+            # A candidate ends the evidence loop of this task; its frozen
+            # revision/supplement belonged to the request that produced it.
+            self._task = replace(task, evidence=None, revision=None)
             if task.preview_before_apply:
                 self._phase = AiEditTaskPhase.PREVIEW
                 return AiEditTaskStep.NONE
             self._phase = AiEditTaskPhase.APPLYING
             return AiEditTaskStep.APPLY
+
+    # -- bounded read-only evidence follow-up -------------------------
+
+    def evidence_requested(self, task_id: str) -> AiEditTaskStep:
+        """The answer asked for more local evidence: open one bounded round.
+
+        Only a running generation may open a round; a cancelled, stale or
+        replaced task has no right to read anything and is refused here.
+        """
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.GENERATING:
+                return AiEditTaskStep.NONE
+            self._phase = AiEditTaskPhase.EVIDENCE
+            self._failure = None
+            return AiEditTaskStep.EVIDENCE
+
+    def evidence_succeeded(
+        self, task_id: str, supplement: AiEvidenceSupplement
+    ) -> AiEditTaskStep:
+        """The round's bounded evidence is frozen: generate again."""
+
+        if not isinstance(supplement, AiEvidenceSupplement):
+            raise TypeError(
+                "supplement must be an AiEvidenceSupplement"
+            )
+        with self._lock:
+            task = self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.EVIDENCE:
+                return AiEditTaskStep.NONE
+            self._task = replace(task, evidence=supplement, revision=None)
+            self._phase = AiEditTaskPhase.GENERATING
+            return AiEditTaskStep.GENERATE
+
+    def evidence_failed(
+        self,
+        task_id: str,
+        code: str,
+        *,
+        retryable: bool = True,
+    ) -> bool:
+        """The follow-up could not be read safely: nothing is generated."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase is not AiEditTaskPhase.EVIDENCE:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.EVIDENCE,
+                code=code,
+                retryable=retryable,
+            )
+            return True
+
+    def evidence_incomplete(self, task_id: str, code: str) -> bool:
+        """The confirmed budget ended the evidence loop with no candidate."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase not in {
+                AiEditTaskPhase.EVIDENCE,
+                AiEditTaskPhase.GENERATING,
+            }:
+                return False
+            self._phase = AiEditTaskPhase.BUDGET_EXHAUSTED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.EVIDENCE,
+                code=code,
+                retryable=False,
+            )
+            return True
+
+    def revision_requested(
+        self, task_id: str, revision: AiCandidateRevision
+    ) -> AiEditTaskStep:
+        """Start one bounded revision of the candidate the user is previewing.
+
+        Only a presented candidate may be revised, and only a strictly capped
+        number of times; the limit is a typed refusal that leaves the preview
+        intact instead of starting an open-ended loop.
+        """
+
+        if not isinstance(revision, AiCandidateRevision):
+            raise TypeError("revision must be an AiCandidateRevision")
+        with self._lock:
+            self._require_task(task_id)
+            self._require_phase(AiEditTaskPhase.PREVIEW)
+            self._task = replace(
+                self._task,
+                revision=revision,
+                evidence=None,
+            )
+            self._phase = AiEditTaskPhase.GENERATING
+            self._failure = None
+            return AiEditTaskStep.GENERATE
+
+    def revision_refused(self, task_id: str, code: str) -> bool:
+        """A revision could not be started or produced no legal candidate."""
+
+        with self._lock:
+            self._require_task(task_id)
+            if self._phase not in {
+                AiEditTaskPhase.PREVIEW,
+                AiEditTaskPhase.GENERATING,
+            }:
+                return False
+            self._phase = AiEditTaskPhase.FAILED
+            self._failure = AiEditFailure(
+                stage=AiEditFailureStage.GENERATION,
+                code=code,
+                retryable=False,
+            )
+            return True
 
     def generation_failed(
         self,
@@ -996,6 +1143,12 @@ class AiEditTaskOwner:
                 self._phase = AiEditTaskPhase.INSPECTING
                 self._failure = None
                 return AiEditTaskStep.INSPECT
+            if failure.stage is AiEditFailureStage.EVIDENCE:
+                # Retry repeats the generation request whose answer asked for
+                # evidence; nothing new is read and no category is widened.
+                self._phase = AiEditTaskPhase.GENERATING
+                self._failure = None
+                return AiEditTaskStep.GENERATE
             self._phase = AiEditTaskPhase.GENERATING
             self._failure = None
             return AiEditTaskStep.GENERATE

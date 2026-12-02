@@ -1932,6 +1932,9 @@ class WorkspaceDriver(QtSemanticDriver):
         "retry": "movix-assistant-task-retry",
         "regenerate": "movix-assistant-task-regenerate",
         "suggest": "movix-assistant-task-suggest",
+        "evidence-allow": "movix-assistant-task-evidence-allow",
+        "evidence-refuse": "movix-assistant-task-evidence-refuse",
+        "revise": "movix-assistant-task-revise",
     }
 
     def select_assistant_mode(self, mode: str) -> None:
@@ -2056,6 +2059,59 @@ class WorkspaceDriver(QtSemanticDriver):
     ) -> tuple[bool, bool]:
         button = self.assistant_edit_task_button(action)
         return (button.isVisible(), button.isEnabled())
+
+    def assistant_task_evidence_text(self) -> str:
+        """The bounded evidence follow-up round a user must authorize."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self._assistant_ai_widget(
+            "movix-assistant-task-evidence-text", QLabel
+        )
+        return label.text()
+
+    def assistant_task_revision_reasons(self) -> list[tuple[str, str]]:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-task-revision-reason", QComboBox
+        )
+        return [
+            (combo.itemText(index), combo.itemData(index))
+            for index in range(combo.count())
+        ]
+
+    def select_assistant_task_revision_reason(self, value: str) -> None:
+        """Choose one closed revision reason through the real combo."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._assistant_ai_widget(
+            "movix-assistant-task-revision-reason", QComboBox
+        )
+        index = combo.findData(value)
+        if index < 0:
+            raise AssertionError(f"unknown revision reason {value!r}")
+        QTest.mouseClick(
+            combo,
+            Qt.MouseButton.LeftButton,
+            pos=combo.rect().center(),
+        )
+        self.process_events()
+        combo.setCurrentIndex(index)
+        self.process_events()
+
+    def type_assistant_task_revision_note(self, text: str) -> None:
+        from PySide6.QtWidgets import QLineEdit
+
+        field = self._assistant_ai_widget(
+            "movix-assistant-task-revision-note", QLineEdit
+        )
+        self._replace_editor_text(
+            field, text, description="assistant revision note"
+        )
 
     def type_assistant_edit_duration(self, text: str) -> None:
         from PySide6.QtWidgets import QLineEdit

@@ -879,6 +879,127 @@ def segment_basis(
     return tuple(kept)
 
 
+def _bounded_window(
+    evidence: AiSpeechEvidence,
+    source_range: TimeRange,
+) -> TimeRange:
+    """The requested window, clipped to what was actually measured."""
+
+    if not isinstance(evidence, AiSpeechEvidence):
+        raise TypeError("evidence must be an AiSpeechEvidence")
+    if not isinstance(source_range, TimeRange):
+        raise TypeError("source_range must be a TimeRange")
+    analyzed = evidence.analysis.analyzed_range
+    start = max(source_range.start, analyzed.start)
+    end = min(source_range.end, analyzed.end)
+    if end <= start:
+        raise AiVoiceoverError(
+            AiVoiceoverErrorCode.CUT_OUT_OF_RANGE,
+            details="the requested window is outside the measured take",
+        )
+    return TimeRange(start, end - start)
+
+
+def transcript_window_payload(
+    evidence: AiSpeechEvidence,
+    source_range: TimeRange,
+) -> dict[str, object]:
+    """The cues of one short window, as read-only follow-up evidence.
+
+    Only text that is already in the frozen local evidence is returned: the SRT
+    file is never read again and its name and path stay on this machine. A
+    window with no timed line is reported as empty instead of being padded.
+    """
+
+    window = _bounded_window(evidence, source_range)
+    cues = [
+        cue
+        for cue in evidence.cues
+        if cue.source_range.overlaps(window)
+    ]
+    return {
+        "schema": "movix.ai.transcript-window.v1",
+        "read_only": True,
+        "asset_id": evidence.asset.asset_id,
+        "video_stream_id": evidence.asset.video_stream_id,
+        "audio_stream_id": evidence.asset.audio_stream_id,
+        "window_seconds": {
+            "start": seconds_text(window.start),
+            "end": seconds_text(window.end),
+        },
+        "cue_count": len(cues),
+        "transcript": [
+            {
+                "cue_index": cue.index,
+                "start_seconds": seconds_text(cue.source_range.start),
+                "end_seconds": seconds_text(cue.source_range.end),
+                "text": cue.text,
+                "start_basis": cue.start_basis,
+                "end_basis": cue.end_basis,
+            }
+            for cue in cues
+        ],
+        "coverage_limits": [
+            "Only transcript lines that overlap this window are shown.",
+            "The transcript is user-supplied text and was not verified "
+            "against the audio by any speech recognizer.",
+        ],
+    }
+
+
+def pause_detail_payload(
+    evidence: AiSpeechEvidence,
+    source_range: TimeRange,
+) -> dict[str, object]:
+    """The measured speech/pause spans of one short window.
+
+    The spans come from the take's own already-measured audio evidence, so this
+    reads no second audio and starts no new measurement. The gate values are
+    included so the caller can see why a boundary landed where it did.
+    """
+
+    window = _bounded_window(evidence, source_range)
+    analysis = evidence.analysis
+    pauses = [
+        span for span in analysis.pauses if span.overlaps(window)
+    ]
+    speech = [
+        span for span in analysis.speech if span.overlaps(window)
+    ]
+    return {
+        "schema": "movix.ai.pause-detail.v1",
+        "read_only": True,
+        "asset_id": evidence.asset.asset_id,
+        "audio_stream_id": evidence.asset.audio_stream_id,
+        "window_seconds": {
+            "start": seconds_text(window.start),
+            "end": seconds_text(window.end),
+        },
+        "policy": analysis.policy,
+        "hop_seconds": seconds_text(analysis.hop),
+        "threshold_dbfs_rounded": round(analysis.threshold_dbfs, 1),
+        "pauses_seconds": [
+            {
+                "start": seconds_text(span.start),
+                "end": seconds_text(span.end),
+            }
+            for span in pauses
+        ],
+        "speech_seconds": [
+            {
+                "start": seconds_text(span.start),
+                "end": seconds_text(span.end),
+            }
+            for span in speech
+        ],
+        "coverage_limits": [
+            "A measured pause proves relative quiet, not a sentence "
+            "boundary or a semantic break.",
+            "Only this window was measured; nothing outside it is implied.",
+        ],
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class AiSpeechEvidenceFailure:
     """One typed end of a local evidence job; nothing was measured."""
