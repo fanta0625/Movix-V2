@@ -187,6 +187,7 @@ def _editing_observation(owner_observation: object) -> ProjectEditObservation:
             next_redo=(
                 None if next_redo_entry is None else _metadata(next_redo_entry)
             ),
+            entries=tuple(_metadata(entry) for entry in entries),
         ),
     )
 

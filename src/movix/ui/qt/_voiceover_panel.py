@@ -70,7 +70,6 @@ class _VoiceoverPanel(QGroupBox):
             raise TypeError("recorder must be a VoiceoverRecorder")
         if not isinstance(owner, VoiceoverOwner):
             raise TypeError("owner must be a VoiceoverOwner")
-        self.setTitle(self.tr("Voiceover"))
         self.setObjectName("movix-voiceover-panel")
         self._recorder = recorder
         self._owner = owner
@@ -138,6 +137,7 @@ class _VoiceoverPanel(QGroupBox):
         actions.addWidget(self.discard_button)
 
         self.add_button = QPushButton(self.tr("Add to timeline"), self)
+        self.add_button.setProperty("movixAction", "primary")
         self.add_button.setObjectName("movix-voiceover-add")
         self.add_button.setAccessibleName(
             self.tr("Add the recording to the timeline")

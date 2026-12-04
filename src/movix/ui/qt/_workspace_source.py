@@ -2074,6 +2074,20 @@ class _WorkspaceSourceRuntime(QObject):
         ):
             self._dispatch_decode_request(self._coordinator.state.position)
 
+    def mark_current_source_in(self) -> SourceMonitorProjection | None:
+        """I: the same In mark the Source Monitor button sets."""
+
+        if self._closed:
+            return None
+        return self._adapter.mark_in()
+
+    def mark_current_source_out(self) -> SourceMonitorProjection | None:
+        """O: the same Out mark the Source Monitor button sets."""
+
+        if self._closed:
+            return None
+        return self._adapter.mark_out()
+
     def _on_projection_changed(self, projection: SourceMonitorProjection) -> None:
         if (
             projection.is_playing

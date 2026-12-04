@@ -640,6 +640,150 @@ Enter / Escape、长正文滚动和真实覆盖确认；主轨流程见
 不通过直接调用业务 handler 代替按钮 intent。正式 `movix` 的圆角、标题拖动和
 DPI 复验仍按 §4.4 的人工验收边界执行，offscreen 回归不替代正式 GUI 验收。
 
+### 5.4.2 结构化组件基础：唯一父组件与「布局即说明」（2026-12-04）
+
+所有 Qt 面板、Inspector 页与对话框共用同一套结构组件，位于私有的
+[`_ui_foundation.py`](../../src/movix/ui/qt/_ui_foundation.py)：
+
+| 组件 | 职责 | 不拥有 |
+| --- | --- | --- |
+| `_UiMetrics` / `UI_METRICS` | 唯一 spacing、radius、控件高度、dialog 宽度标尺 | 主题颜色（仍由 token/QSS 拥有） |
+| `_UiSurface` | 父组件：`role`（`panel`/`dock`/`inspector`/`dialog`/`page`）+ 可选 header + body + footer 三段结构 | Project、session、命令、可见文案 |
+| `_UiSection` | 同一表面内的对齐分组；`title=None` 时只用间距表达层级 | 业务分组语义 |
+| `_UiField` | 标签与控制同排对齐；`label_visible=False` 时标签只成为 accessible name 与 tooltip | 校验与提交边界 |
+| `_UiEmptyState` | 无内容时的一句名词短语 + 至多一个解决动作 | 具体错误原因与恢复流程 |
+| `_UiActionRow` | 唯一的 footer：次级动作在前，主动作最后 | 动作身份与启用条件 |
+| `_UiDialog` | 唯一对话框框体：窗口标题承担标题、body 可滚动、`finish()` 生成共享 footer | accept/reject 的业务含义 |
+
+固定规则：
+
+1. **布局承担解释。** 组件不得自带说明句、引导段落或与窗口标题重复的标题；
+   用户需要知道的事实以对齐的表单行、状态行或可见动作表达。
+2. **不重复表述。** 同一文本不在标题栏、正文标题和辅助行中重复三次；
+   可见标签是结构对齐元素，不是文案容器。
+3. **动作用于表达下一步。** 缺少前置条件时给出禁用状态与具体原因，
+   不用解释段落代替可点击的下一步。
+4. 瞬时手势提示（拖放候选、拒绝原因）与错误/失败原因仍保留，因为它们
+   描述当前真实状态，不属于装饰性说明。
+5. 新组件接入本模块；不得为单个面板另建并行卡片/表单/对话框路线，
+   也不得新建第二套间距常量。QSS 只提供 `[movixSurface=...]`、
+   `[movixAction=...]` 与 `#movix-ui-*` 的视觉，不拥有结构。
+
+助手面板的显式化设计（2026-12-04）：模式从下拉改为常显的三段选择（Chat / Edit /
+Direct）并放在输入框正上方，输入框 placeholder、主动作文案、`Send:` 摘要第二行与
+就绪状态都随模式变化；Analyze frames / Rough cut / Suggest edits 三个直接入口在
+所有模式下常显（不可用时禁用并保留各自原因），不再按模式隐身；运行中的编辑任务
+用 `Analyze › Generate › Apply` 三步条显示当前步骤，而不是用文字替换上一次状态；
+审阅阶段的安全披露压到两条短句；候选面标题按真实状态取值（`not applied` /
+`previewing` / `blocked` / `applied`），`Apply to timeline` 是唯一主操作，左侧是
+Preview，右侧是 Reject/Regenerate/Retry；分析面的 `Confirm and analyze` 与设置面的
+保存同样取主动作；双击语义（2026-12-04）：双击一律表示「把这个对象打开来编辑」。Timeline 卡片正文双击
+选择该片段并把键盘焦点送进 Inspector（与媒体卡双击打开 Source 一致）；转场覆盖条上的
+双击仍打开时长编辑器，因为那是更具体的子对象；两者都不产生事务。
+
+Welcome 最近工程（2026-12-04）：原本的单列文字列表改为**图片瀑布流**。每个瓦片是
+`_RecentProjectCard`（图片区 + 名称 + 省略路径），由 `_WelcomeRecentSection` 按列高
+最短优先做真实 masonry 排布（列宽 200–320，列数随面板宽度 2–6）。图片取自工程自身的
+持久封面帧（`Project.sequence.cover_frame` + `CoverFrameStore` 内容寻址 PNG，
+`_recent_thumbnails._RecentThumbnailSource` 按文件 stat 身份缓存、失败即无图），
+没有封面的工程显示中性占位区而不是另一条文字。选择支持单击/`Ctrl` 增减/`Shift` 区间、
+`Select all` 全选、`Remove selected (N)` 一次移除全部所选（一次投影刷新）；右击瓦片给出
+`Open` / `Show in folder` / `Remove from list`，右击未选中的瓦片先把选择指向该瓦片。
+瓦片与移除都只是 application-private 偏好状态，不打开会话、不改工程。
+
+历史记录面（2026-12-04）：`_workspace_history` 只读呈现当前标签的编辑历史。
+`movix.editing` 的 `ProjectHistoryObservation` 新增 `entries`（按提交顺序的
+`ProjectHistoryItemMetadata` 元组，与既有 `next_undo`/`next_redo` 同一份不可变元数据，
+不携带工程内容），F1 之外的唯一构造点 `project_session._editing_observation` 填充它。
+窗口动作 `History…`（Ctrl+Shift+H，Edit 菜单）打开只读列表：最新在前、每行标注
+`Applied`/`Redoable`、摘要显示「已应用 N 步 · 可重做 M 步」。面板不跳转、不写工程，
+因为跳转会是 session 自身 undo/redo 之外的第二条写路径；它也不导入 editing facade，
+保持 UI 依赖边。
+
+键盘与右键通道（2026-12-04）：作用域由**接收该按键的控件**决定而不是
+`focusWidget()`，并在焦点簿记落后一个事件时仍然成立——否则刚获得焦点的搜索框会把
+`o` 丢给"标记出点"。Space 例外：焦点在 `QAbstractButton`/`QAbstractItemView` 上时
+保留其自身的激活语义，传输只接管没有别的含义的 Space。媒体面板的密度按**实测标签宽度**
+决定：标签放不下就整行转图标+tooltip，绝不显示省略号；bins 工具条是次级行，任何宽度下
+都只显示一个图标（`view_list`/`bin_add`/`rename`/`remove`/`bin_move`/`info`/`proxy`），
+标签只出现在 tooltip 与可访问名里。
+
+键盘与右键通道（2026-12-04）：`_workspace_shortcuts` 是窗口级键位的唯一表，
+同时驱动处理器和 F1 参考，避免「显示的键」与「实际实现的键」漂移。绑定为
+Space 播放/暂停（走既有 `PLAYBACK_TOGGLE` 分派）、Left/Right 逐帧、Home/End
+序列首尾、M 静音当前片段（触发窗口自身的 mute 动作，保留命令门控）、C 刀片 / V
+选择（调用适配器自身的模式设置）。箭头与工具字母只在 Timeline/Program 监视器拥有焦点时生效，
+文本输入框始终保留自己的按键；Space 与 M 在没有文本框持焦点时也可用。
+Timeline 卡片右击改为**完整剪辑上下文菜单**（Split / Copy / Paste / Duplicate /
+按 Element 的 Detach 子项 / Mute（仅有音频时）/ Delete），条目复用窗口自身的
+`QAction`，右击同时把落点片段设为当前选择；菜单本身零事务。同一表还绑定
+`Ctrl+1..4` 把键盘焦点送到素材面板 / 时间线 / 属性面板 / 助手输入框（助手隐藏时先呈现），
+`Ctrl+0` 把监视器缩放复位到 1:1；这些用 Ctrl 是因为它不会与文本输入冲突，因此在输入框里也生效。
+媒体卡片右击打开该卡片的动作菜单（Add / Relink / Replace / Reselect / Recheck / Remove），
+条目状态与工具栏同源；节目监视器画布上的 Ctrl+滚轮按 1.1 倍步进缩放，普通滚轮不缩放，
+缩放值仍由 Inspector 的 `Monitor zoom` 字段投影。打点键按业界惯例分工：`I`/`O` 设置
+Source Monitor 的素材入/出点（走适配器自身的 mark_in/mark_out），`Shift+I`/`Shift+O`
+设置节目序列的记录入/出点（发预览面板自身的 record_*_requested）；四者都在“除文本输入框外”
+生效。F1 行按每个绑定的作用域显示 `Anywhere` / `Anywhere except a text field` /
+`Timeline or Program monitor focus`，不再统一写一句。
+
+图标语法（2026-12-04）：`_workspace_icons` 仍是唯一字形 owner，全部 58 个字形共用
+18 逻辑像素网格、1.7 描边与圆头圆角；传输类用实心三角，其余一律描边，同一语义
+不得混用两种画法。本轮重画 undo/redo（U 形回转）、settings（六齿齿轮，齿止于环）、
+snap（两边缘对齐到一条参考线，与 magnet 区分）、新增 transition（两块片段夹一条接缝，
+功能库转场入口不再复用 replace）、color（色轮盘）、reselect（两块卡片交换）、
+monitor_source/program（监视器内单片段 vs 三段连续片段）、media_library、assistant
+（气泡三点）、retry、warning、duplicate；窗口标题栏改用同套窗口字形
+（`window_minimize` / `window_maximize` / `window_restore` / `window_close`），
+助手标题栏收起入口也换成同一 X 字形，避免字体符号与线性图标混排。
+
+光学尺寸规则（2026-12-04）：描边字形填满 2..16 的 14 单位光学框（含 1.7 描边后墨迹约
+15.7），实心字形按 0.75 比例收到约 11 单位，因为实心比描边更重；状态圆全部使用同一个
+14 单位圆。`tests/.tmp` 中的一次性审计脚本按字形墨迹包围盒算出宽高与中心，本轮据此把
+undo/redo、blade、play、clear_in/out、warning、import、copy/duplicate 的中心对齐到 9±0.5，
+并把 relink/link_broken 的双胶囊加高到 6.8，使其与圆形家族同重。第二轮把方形家族
+（import / replace / remove / mark_in / mark_out / media_audio / settings）从 12.5–12.9
+抬到 13.9–14.5，check 的勾加长到 14.1、mute/solo/magnet 加高到 12–14，最终墨迹分布为：
+方形描边家族 13.8–15.8、实心传输 11–12.5、窗口字形 10.8–12.3、形状本身偏窄的
+pause 6.5 与 track_menu 3.8 保持原样；除 window_minimize 按系统习惯压在下沿外，
+全部中心落在 9 ± 0.5。
+
+转场页（2026-12-04）：`Length` 一行同时承载粗调滑杆、精确帧框与秒数读数
+（滑杆占宽、帧框限宽 88）；`Check actual media` / `Cancel check` 并入动作区，
+动作按单列全宽排布，最窄 Inspector 也不会裁切按钮标签。
+
+Scopes 页（2026-12-04）：删除与 rail 重复的 `Scopes` 标题，状态读数与 scope
+类型选择器合并为一行。
+
+节目监视器（2026-12-04）：传输行顺序改为上一帧 / 播放暂停 / 下一帧 / 重试；
+录制标记（In/Out/Clear）、范围带与精确范围读数合并为一行，不再分两条常驻横条。
+
+节目设置（2026-12-04）：`Pixel aspect` 与 `Edit rate` 以 `分子 / 分母` 单行呈现，
+6 行表单缩为 4 行，`Apply` 为唯一主操作；比例行使用透明背景，避免 QWidget 默认底色
+把分隔符画成黑块。
+
+导出面板（2026-12-04）：Purpose / Preset / Range / Captions / Target 使用唯一标签列与
+值列对齐，组间以细规则线分隔；队列与最近交付改为可折叠区，标题带条数
+（`Current session queue (2)`），有内容且用户未手动切换时自动展开；动作按钮
+按面板宽度在 3 / 2 / 1 列之间重排（620/500 逻辑像素阈值），最窄 dock 下不出现
+被裁切的按钮。
+
+健康状态下不占高度的能力阻断行（任务运行中、缺少原生媒体模块）
+只在实际受阻时出现，禁用按钮不再是无解释的死路；每条助手回答下方有折叠的
+「这条请求读了什么」（读取范围、模型、目标主机、是否上传媒体），按 request id
+在 UI 侧有界保留 24 条，默认收起，不占常态高度，也不进入 Project/history。
+
+Inspector 页面的标题语法：页级 `QGroupBox` 不再重复 rail 已经说过的类目名，
+子分组标题降为 11px 次级小标题；窄 Inspector 与 1.25 字体放大下仍须满足
+`test_qt_context_inspector` 的无横向溢出约束。
+
+已接入的对话路径：Media bin 命名/删除、Media 素材移除、Relink、Replace、
+Stream Reselect；New Project、Diagnostics、Recovery、Exit 与 Welcome 已删除
+重复标题与引导段落，改为窗口标题 + 表单/表格 + 动作行。回归入口：
+`tests/ui/test_qt_media_bins_semantic.py`、`tests/ui/test_qt_media_panel_removal_semantic.py`、
+`tests/ui/test_qt_media_relink.py`、`tests/ui/test_qt_media_replace.py`、
+`tests/ui/test_qt_media_reselect.py`、`tests/ui/test_qt_ui_text_consistency.py`。
+
 ### 5.5 Typography、CJK 与字体边界
 
 - 不复制 Adobe Clean；使用系统可解析的 Qt logical family，优先系统 UI sans，中文使用可用的 CJK fallback，不能把仓库外绝对字体路径写入资源。

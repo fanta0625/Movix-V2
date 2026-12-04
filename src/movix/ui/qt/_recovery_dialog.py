@@ -162,23 +162,8 @@ class _RecoveryDialog(QDialog):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 22, 24, 20)
+        root.setContentsMargins(24, 20, 24, 18)
         root.setSpacing(12)
-
-        heading = QLabel(self.tr("Recover unsaved work"), self)
-        heading.setObjectName("movix-recovery-heading")
-        root.addWidget(heading)
-
-        explanation = QLabel(
-            self.tr(
-                "These copies hold changes that were not saved before Movix exited unexpectedly. Recovering opens a new unsaved tab, never overwrites "
-                "the original project, and the first save asks for Save As."
-            ),
-            self,
-        )
-        explanation.setObjectName("movix-recovery-explanation")
-        explanation.setWordWrap(True)
-        root.addWidget(explanation)
 
         self._tree = QTreeWidget(self)
         self._tree.setObjectName("movix-recovery-candidates")

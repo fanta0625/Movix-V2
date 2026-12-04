@@ -258,13 +258,11 @@ def test_chat_stays_read_only_and_edit_mode_reviews_before_sending(
         assert driver.assistant_edit_analysis_enabled() is False
         assert driver.assistant_edit_analysis_checked() is False
         assert "Make a five second highlight reel." in summary
-        assert "Nothing has been sent yet and the Project is unchanged." in (
-            state
-        )
+        assert "Nothing sent yet." in state
         # The one confirmation discloses the write, its atomicity and Undo.
-        assert "writing the resulting Clips into this Project" in state
-        assert "If any step fails, nothing is written" in state
-        assert "one Undo removes the whole batch" in state
+        assert "writes the Clips" in state
+        assert "Failure writes nothing" in state
+        assert "success is one Undo away" in state
         assert driver.assistant_edit_task_button("start").text() == (
             "Generate and apply"
         )

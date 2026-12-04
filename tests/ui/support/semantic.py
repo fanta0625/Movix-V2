@@ -1938,39 +1938,41 @@ class WorkspaceDriver(QtSemanticDriver):
     }
 
     def select_assistant_mode(self, mode: str) -> None:
-        """Choose Chat or Edit through the real mode combo."""
+        """Choose one assistant mode through its visible segmented entry."""
 
-        from PySide6.QtCore import Qt
-        from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QComboBox
+        from PySide6.QtWidgets import QToolButton
 
-        combo = self._assistant_ai_widget("movix-assistant-mode", QComboBox)
-        target = combo.findData(mode)
-        if target < 0:
+        button = self.assistant_panel().findChild(
+            QToolButton, f"movix-assistant-mode-{mode}"
+        )
+        if button is None:
             raise AssertionError(f"unknown assistant mode: {mode}")
-        self._click_widget(combo, description="assistant mode")
-        QTest.keyClick(combo, Qt.Key.Key_Home)
-        for _ in range(target):
-            QTest.keyClick(combo, Qt.Key.Key_Down)
-        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self._click_widget(button, description=f"assistant mode {mode}")
         self.wait_for(
-            lambda: combo.currentData() == mode,
+            lambda: button.isChecked(),
             description=f"the assistant mode {mode}",
         )
 
     def assistant_mode(self) -> str:
-        from PySide6.QtWidgets import QComboBox
+        from PySide6.QtWidgets import QToolButton
 
-        return self._assistant_ai_widget(
-            "movix-assistant-mode", QComboBox
-        ).currentData()
+        for mode in ("chat", "edit", "command"):
+            button = self.assistant_panel().findChild(
+                QToolButton, f"movix-assistant-mode-{mode}"
+            )
+            if button is not None and button.isChecked():
+                return mode
+        return ""
 
     def assistant_mode_enabled(self) -> bool:
-        from PySide6.QtWidgets import QComboBox
+        from PySide6.QtWidgets import QWidget
 
-        return self._assistant_ai_widget(
-            "movix-assistant-mode", QComboBox
-        ).isEnabled()
+        container = self.assistant_panel().findChild(
+            QWidget, "movix-assistant-mode"
+        )
+        if container is None:
+            raise AssertionError("missing assistant mode control")
+        return container.isEnabled()
 
     def assistant_send_text(self) -> str:
         return self.assistant_send_button().text()
@@ -5512,17 +5514,29 @@ class TimelineDriver(QtSemanticDriver):
 
         menu = self._control_root.findChild(
             QMenu,
-            "timelineClipDetachMenu",
+            "timelineClipContextMenu",
         )
         if menu is None:
-            raise AssertionError("Timeline has no clip Detach menu")
+            raise AssertionError("Timeline has no clip context menu")
         return menu
 
-    def clip_detach_action_names(self) -> tuple[str, ...]:
+    def clip_context_action_names(self) -> tuple[str, ...]:
+        """Every non-separator entry of the one Clip context menu."""
+
         return tuple(
             action.objectName()
             for action in self.clip_detach_menu().actions()
             if not action.isSeparator()
+        )
+
+    def clip_detach_action_names(self) -> tuple[str, ...]:
+        """The Detach entries of the one Clip context menu."""
+
+        return tuple(
+            action.objectName()
+            for action in self.clip_detach_menu().actions()
+            if not action.isSeparator()
+            and action.objectName().startswith("timelineDetach")
         )
 
     def click_clip_detach_action(self, object_name: str) -> None:
@@ -6062,6 +6076,29 @@ class TimelineDriver(QtSemanticDriver):
 
         point = self.card_body_point(clip_id, fraction)
         QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def double_click_clip_frame(
+        self, clip_id: str, fraction: float = 0.5
+    ) -> None:
+        """Double-click one card body with real pointer input."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.card_body_point(clip_id, fraction)
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        QTest.mouseDClick(
             self.quick_view,
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,

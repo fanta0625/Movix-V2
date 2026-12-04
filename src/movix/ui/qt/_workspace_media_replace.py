@@ -8,14 +8,11 @@ from uuid import uuid4
 try:
     from PySide6.QtCore import QObject, Qt, Signal
     from PySide6.QtWidgets import (
-        QDialog,
+        QDialogButtonBox,
         QFileDialog,
-        QFormLayout,
-        QHBoxLayout,
         QLabel,
         QPushButton,
         QSizePolicy,
-        QVBoxLayout,
     )
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -51,11 +48,14 @@ from movix.media import (
 )
 
 
+from ._ui_foundation import _UiDialog
+
+
 class _ReplaceSignals(QObject):
     delivery = Signal(object)
 
 
-class MediaReplaceReviewDialog(QDialog):
+class MediaReplaceReviewDialog(_UiDialog):
     """Choose, inspect, and explicitly confirm one strict Replace candidate."""
 
     def __init__(
@@ -68,7 +68,14 @@ class MediaReplaceReviewDialog(QDialog):
         observation_owner: MediaObservationOwner,
         parent=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title=self.tr("Replace Media"),
+            object_name="movix-media-replace-review",
+            width=600,
+            minimum_size=(600, 380),
+            scroll=False,
+        )
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
         if not isinstance(asset, Asset):
@@ -102,10 +109,6 @@ class MediaReplaceReviewDialog(QDialog):
         self._confirmation: MediaReplaceConfirmation | None = None
         self._confirm_after_check = False
 
-        self.setObjectName("movix-media-replace-review")
-        self.setModal(True)
-        self.setWindowTitle(self.tr("Replace Media"))
-        self.setMinimumSize(600, 380)
         self.resize(760, 500)
         self._build_ui()
 
@@ -118,21 +121,10 @@ class MediaReplaceReviewDialog(QDialog):
         return self._candidate_target
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        self._heading = QLabel(
-            self.tr(
-                "This is a content replacement for the selected Asset. "
-                "The Project is unchanged until the second confirmation."
-            ),
-            self,
-        )
-        self._configure_wrapped_label(self._heading)
-        layout.addWidget(self._heading)
-
-        form = QFormLayout()
+        form = self.add_form()
         self._old_location = QLabel(
             self._asset.semantic_media_target.normalized_absolute_path,
-            self,
+            self.surface,
         )
         self._configure_wrapped_label(self._old_location)
         self._old_location.setTextInteractionFlags(
@@ -141,42 +133,39 @@ class MediaReplaceReviewDialog(QDialog):
         form.addRow(self.tr("Original content"), self._old_location)
         self._candidate_location = QLabel(
             self.tr("No candidate selected"),
-            self,
+            self.surface,
         )
         self._configure_wrapped_label(self._candidate_location)
         self._candidate_location.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         form.addRow(self.tr("Replacement candidate"), self._candidate_location)
-        self._compatibility = QLabel(
-            self.tr("Select a candidate to begin the strict check."),
-            self,
-        )
+        self._compatibility = QLabel("", self.surface)
         self._configure_wrapped_label(self._compatibility)
         form.addRow(self.tr("Compatibility"), self._compatibility)
-        self._impact = QLabel(self.tr("No candidate evidence yet."), self)
+        self._impact = QLabel("", self.surface)
         self._configure_wrapped_label(self._impact)
         form.addRow(self.tr("Replacement impact"), self._impact)
-        layout.addLayout(form)
-        layout.addStretch(1)
+        self.add_stretch()
 
-        buttons = QHBoxLayout()
-        self._choose = QPushButton(self.tr("Choose Candidate…"), self)
+        box = self.finish(
+            self.tr("Confirm Replace"),
+            secondary_text=self.tr("Cancel"),
+            primary_object_name="movix-media-replace-confirm",
+            secondary_object_name="movix-media-replace-cancel",
+            auto_accept=False,
+        )
+        self._choose = QPushButton(self.tr("Choose Candidate…"), self.surface)
         self._choose.setObjectName("movix-media-replace-choose")
         self._choose.clicked.connect(self._choose_candidate)
-        buttons.addWidget(self._choose)
-        buttons.addStretch(1)
-        self._cancel = QPushButton(self.tr("Cancel"), self)
-        self._cancel.setObjectName("movix-media-replace-cancel")
-        self._cancel.clicked.connect(self.reject)
-        buttons.addWidget(self._cancel)
-        self._confirm = QPushButton(self.tr("Confirm Replace"), self)
-        self._confirm.setObjectName("movix-media-replace-confirm")
+        box.addButton(self._choose, QDialogButtonBox.ButtonRole.ActionRole)
+        self._cancel = self.secondary_button
+        self._confirm = self.primary_button
+        assert self._confirm is not None and self._cancel is not None
         self._confirm.setDefault(True)
         self._confirm.setEnabled(False)
         self._confirm.clicked.connect(self._confirm_candidate)
-        buttons.addWidget(self._confirm)
-        layout.addLayout(buttons)
+        box.rejected.connect(self.reject)
 
     @staticmethod
     def _configure_wrapped_label(label: QLabel) -> None:

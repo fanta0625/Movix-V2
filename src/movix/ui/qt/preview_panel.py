@@ -466,6 +466,9 @@ class _PreviewCanvasLabel(QLabel):
     # One context-menu request at a global position; the Workspace owns the menu
     # because it owns the QActions and their command-state projection.
     context_menu_requested = Signal(object)
+    # Ctrl+wheel on the canvas asks for one monitor zoom step. The panel owns
+    # the value so the Inspector's own field stays the single projection.
+    monitor_zoom_requested = Signal(float)
 
     _HANDLE_RADIUS = 7
     # Snap guides reach a little past the canvas so the alignment is readable
@@ -1165,6 +1168,20 @@ class _PreviewCanvasLabel(QLabel):
         if _point_in_polygon(x, y, points):
             return "body", None
         return None
+
+    def wheelEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        """Ctrl+wheel zooms the monitor; a plain wheel keeps scrolling."""
+
+        if not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            super().wheelEvent(event)
+            return
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta == 0:
+            event.ignore()
+            return
+        step = 1.1 if delta > 0 else 1 / 1.1
+        self.monitor_zoom_requested.emit(step)
+        event.accept()
 
     def contextMenuEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         """Route the mouse and Menu-key context request to the Workspace."""
@@ -4074,8 +4091,6 @@ class _ClipEffectsPanel(QWidget):
         layout.setSpacing(4)
         layout.setSizeConstraint(QGridLayout.SizeConstraint.SetMinimumSize)
 
-        caption = QLabel(self.tr("Effects"), self)
-        layout.addWidget(caption, 0, 0, 1, 4)
         add_row = QGridLayout()
         self._add_buttons: dict[ClipEffectKind, QPushButton] = {}
         for kind, label, name in (
@@ -4103,7 +4118,8 @@ class _ClipEffectsPanel(QWidget):
                     self.effect_add_requested.emit(value)
                 )
             )
-            add_row.addWidget(button, len(self._add_buttons), 0)
+            index = len(self._add_buttons)
+            add_row.addWidget(button, index // 2, index % 2)
             self._add_buttons[kind] = button
         layout.addLayout(add_row, 1, 0, 1, 4)
 
@@ -5889,8 +5905,8 @@ class ReferencePreviewPanel(QWidget):
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(_PREVIEW_TRANSPORT_GAP)
         controls.addWidget(self._prev_frame_button, 0, 0)
-        controls.addWidget(self._next_frame_button, 0, 1)
-        controls.addWidget(self._play_pause_button, 0, 2)
+        controls.addWidget(self._play_pause_button, 0, 1)
+        controls.addWidget(self._next_frame_button, 0, 2)
         controls.addWidget(self._retry_slot, 0, 3)
         controls.addWidget(self._playhead_slider, 0, 4)
         controls.addWidget(self._timecode_field, 0, 6)
@@ -5947,13 +5963,9 @@ class ReferencePreviewPanel(QWidget):
         )
         self._record_bar = _RecordRangeBar(self)
 
-        self._record_bar_row = QWidget(self)
-        self._record_bar_row.setObjectName("movix-preview-record-bar-row")
-        bar_layout = QHBoxLayout(self._record_bar_row)
-        bar_layout.setContentsMargins(0, 0, 0, 0)
-        bar_layout.setSpacing(0)
-        bar_layout.addWidget(self._record_bar, 1)
-
+        # Marks, their span bar and the exact range readout share one row: the
+        # range is a single object, so it is laid out as one line instead of
+        # two stacked strips that had to be read together.
         self._record_controls = QWidget(self)
         self._record_controls.setObjectName("movix-preview-record-controls")
         self._record_controls.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT)
@@ -5963,7 +5975,8 @@ class ReferencePreviewPanel(QWidget):
         record_layout.addWidget(self._record_in_button)
         record_layout.addWidget(self._record_out_button)
         record_layout.addWidget(self._clear_record_button)
-        record_layout.addWidget(self._record_range_label, 1)
+        record_layout.addWidget(self._record_bar, 1)
+        record_layout.addWidget(self._record_range_label, 0)
 
         tools_layout = QHBoxLayout(self._monitor_tools)
         tools_layout.setContentsMargins(0, 0, 0, 0)
@@ -5983,7 +5996,6 @@ class ReferencePreviewPanel(QWidget):
         layout.addWidget(self._caption_warning_label, 0)
         layout.addWidget(self._transport, 0)
         layout.addWidget(self._timecode_feedback, 0)
-        layout.addWidget(self._record_bar_row, 0)
         layout.addWidget(self._record_controls, 0)
         self._compositing_panel = _ClipCompositingPanel(self)
         layout.addWidget(self._compositing_panel, 0)
@@ -6182,6 +6194,9 @@ class ReferencePreviewPanel(QWidget):
         )
         self._compositing_panel.monitor_zoom_changed.connect(
             self._on_monitor_zoom_changed
+        )
+        self._preview_label.monitor_zoom_requested.connect(
+            self.apply_monitor_zoom_step
         )
         # A slider gesture previews through the same presentation-only overlay
         # the composition frame drag uses; it never writes a Project value.
@@ -6797,6 +6812,28 @@ class ReferencePreviewPanel(QWidget):
         # pixels the automatic ceiling must cover change with it.
         self._publish_monitor_display_pixels()
         self.monitor_zoom_changed.emit(zoom)
+
+    def apply_monitor_zoom_step(self, factor: float) -> None:
+        """Apply one relative zoom step from the canvas wheel."""
+
+        self.set_monitor_zoom_value(
+            self._preview_label.monitor_zoom() * float(factor)
+        )
+
+    def set_monitor_zoom_value(self, zoom: float) -> None:
+        """Project one monitor zoom through the Inspector's own field."""
+
+        spin = self._compositing_panel._zoom_spin
+        clamped = max(spin.minimum(), min(spin.maximum(), float(zoom)))
+        if abs(spin.value() - clamped) < 1e-9:
+            return
+        spin.setValue(clamped)
+        self._on_monitor_zoom_changed(clamped)
+
+    def reset_monitor_zoom(self) -> None:
+        """Ctrl+0: back to one-to-one, the documented default."""
+
+        self.set_monitor_zoom_value(1.0)
 
     @property
     def preview_text(self) -> str:
@@ -7576,6 +7613,20 @@ class ReferencePreviewPanel(QWidget):
         self._seek_drag_active = False
         self._emit_seek(self._playhead_slider.value())
         self.scrub_released.emit()
+
+    def seek_to_start(self) -> None:
+        """Request the first Program frame; presentation only."""
+
+        self.seek_requested.emit(Time.zero())
+
+    def seek_to_end(self) -> None:
+        """Request the last Program frame, clamped to real content."""
+
+        if self._edit_rate is None:
+            return
+        one_frame = Time.frames(1, self._edit_rate)
+        target = max(Time.zero(), self._duration - one_frame)
+        self.seek_requested.emit(target)
 
     def _on_slider_value_changed(self, frame_count: int) -> None:
         if not self._seek_drag_active and self._edit_rate is not None:

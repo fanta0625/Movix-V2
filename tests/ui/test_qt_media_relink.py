@@ -183,7 +183,6 @@ def test_media_panel_relink_entry_and_fresh_confirmation_rejects_changed_candida
         assert dialog.minimumSize().toTuple() == (560, 340)
         assert dialog.size().toTuple() == (720, 420)
         for label in (
-            dialog._heading,
             dialog._old_location,
             dialog._candidate_location,
             dialog._compatibility,

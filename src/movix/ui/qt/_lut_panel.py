@@ -170,6 +170,7 @@ class ClipLutPanel(QWidget):
         library_actions.setSpacing(4)
         self._apply_button = QPushButton(self.tr("Apply LUT"), self)
         self._apply_button.setObjectName("movix-lut-apply")
+        self._apply_button.setProperty("movixAction", "primary")
         self._apply_button.clicked.connect(self._apply_selected)
         library_actions.addWidget(self._apply_button)
         self._import_button = QPushButton(self.tr("Import LUT…"), self)

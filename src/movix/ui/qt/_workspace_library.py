@@ -143,23 +143,6 @@ class _WorkspaceLibrary(QWidget):
     drag_released = Signal(object)
     drag_cancelled = Signal()
 
-    def _section_hint(self) -> str:
-        """Return the browse/add wording of the current section."""
-
-        if self._section == "effects":
-            return self.tr(
-                "Drag an effect onto a video clip, or use Add for the selection."
-            )
-        if self._section == "text":
-            return self.tr(
-                "Drag text onto the timeline, or use Add on a graphics track."
-            )
-        if self._section == "transitions":
-            return self.tr("Drag a transition onto the cut between video clips.")
-        return self.tr(
-            "Choose a card, then edit and apply its settings on the right."
-        )
-
     def __init__(self, media: QWidget, parent: QWidget) -> None:
         super().__init__(parent)
         self.setObjectName("movix-feature-library")
@@ -212,7 +195,7 @@ class _WorkspaceLibrary(QWidget):
                 "audio": _WorkspaceIcon.MEDIA_AUDIO,
                 "text": _WorkspaceIcon.TEXT,
                 "captions": _WorkspaceIcon.CAPTIONS,
-                "transitions": _WorkspaceIcon.REPLACE,
+                "transitions": _WorkspaceIcon.TRANSITION,
                 "effects": _WorkspaceIcon.EFFECTS,
                 "color": _WorkspaceIcon.COLOR,
             }.get(section, _WorkspaceIcon.INFO)
@@ -291,6 +274,7 @@ class _WorkspaceLibrary(QWidget):
         self.hint = QLabel(self.tools)
         self.hint.setObjectName("movix-library-hint")
         self.hint.setWordWrap(True)
+        self.hint.hide()
         tools_layout.addWidget(self.hint)
         self.stack.addWidget(self.tools)
         root.addWidget(self.stack, 1)
@@ -397,7 +381,7 @@ class _WorkspaceLibrary(QWidget):
         self.set_drop_allowed(None)
 
     def _refresh_hint(self) -> None:
-        """Show the one hint that matches the current browse/drag state."""
+        """Show the one transient line that matches the live gesture state."""
 
         if self._drop_feedback == "allowed":
             self.hint.setText(self._release_hint())
@@ -408,7 +392,8 @@ class _WorkspaceLibrary(QWidget):
         elif self.grid.count() == 0:
             self.hint.setText(self.tr("No matching tools"))
         else:
-            self.hint.setText(self._section_hint())
+            self.hint.setText("")
+        self.hint.setVisible(bool(self.hint.text()))
 
     def _release_hint(self) -> str:
         if self._section == "transitions":

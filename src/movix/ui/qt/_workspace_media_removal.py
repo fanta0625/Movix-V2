@@ -7,13 +7,10 @@ from uuid import uuid4
 try:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
-        QDialog,
-        QFormLayout,
-        QHBoxLayout,
+        QDialogButtonBox,
         QLabel,
         QPushButton,
         QSizePolicy,
-        QVBoxLayout,
     )
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -30,9 +27,10 @@ from movix.app import (
 from movix.core import Asset
 
 from ._time_text import format_milliseconds_time
+from ._ui_foundation import _UiDialog
 
 
-class MediaAssetRemovalDialog(QDialog):
+class MediaAssetRemovalDialog(_UiDialog):
     """Show the reference impact and confirm one Asset removal.
 
     The dialog performs no Project mutation and owns no reference truth: it
@@ -48,7 +46,14 @@ class MediaAssetRemovalDialog(QDialog):
         asset: Asset,
         parent=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title=self.tr("Remove from Project"),
+            object_name="movix-media-removal-review",
+            width=520,
+            minimum_size=(520, 300),
+            scroll=False,
+        )
         if not isinstance(check, MediaAssetRemovalCheck):
             raise TypeError("check must be a MediaAssetRemovalCheck")
         if not isinstance(asset, Asset):
@@ -61,9 +66,6 @@ class MediaAssetRemovalDialog(QDialog):
         self._confirmation: MediaRemoveAssetConfirmation | None = None
         self._locate_requested = False
 
-        self.setObjectName("movix-media-removal-review")
-        self.setModal(True)
-        self.setWindowTitle(self.tr("Remove from Project"))
         self.setMinimumSize(520, 300)
         self.resize(680, 380)
         self._build_ui()
@@ -83,57 +85,42 @@ class MediaAssetRemovalDialog(QDialog):
         return tuple(reference.clip_id for reference in self._check.references)
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        heading = QLabel(
-            self.tr("Remove this Asset from the Project?"),
-            self,
-        )
-        self._configure_wrapped_label(heading)
-        layout.addWidget(heading)
-
-        form = QFormLayout()
-        name = QLabel(self._check.asset_name, self)
+        form = self.add_form()
+        name = QLabel(self._check.asset_name, self.surface)
         self._configure_wrapped_label(name)
         form.addRow(self.tr("Asset"), name)
-        path = QLabel(self._asset_path(), self)
+        path = QLabel(self._asset_path(), self.surface)
         self._configure_wrapped_label(path)
         path.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         form.addRow(self.tr("File location"), path)
         form.addRow(self.tr("References"), self._build_reference_label())
-        layout.addLayout(form)
+        file_on_disk = QLabel(self.tr("Unchanged"), self.surface)
+        file_on_disk.setObjectName("movix-media-removal-notice")
+        self._configure_wrapped_label(file_on_disk)
+        form.addRow(self.tr("File on disk"), file_on_disk)
+        self.add_stretch()
 
-        notice = QLabel(
-            self.tr(
-                "Only the Project registration is removed. The media file on "
-                "disk is not deleted, moved, or modified."
-            ),
-            self,
+        box = self.finish(
+            self.tr("Remove from Project"),
+            secondary_text=self.tr("Cancel"),
+            primary_object_name="movix-media-removal-confirm",
+            secondary_object_name="movix-media-removal-cancel",
+            auto_accept=False,
         )
-        notice.setObjectName("movix-media-removal-notice")
-        self._configure_wrapped_label(notice)
-        layout.addWidget(notice)
-        layout.addStretch(1)
-
-        buttons = QHBoxLayout()
-        self._locate = QPushButton(self.tr("Show in Timeline"), self)
+        self._locate = QPushButton(self.tr("Show in Timeline"), self.surface)
         self._locate.setObjectName("movix-media-removal-locate")
         self._locate.setEnabled(self._can_locate())
         self._locate.clicked.connect(self._locate_references)
-        buttons.addWidget(self._locate)
-        buttons.addStretch(1)
-        self._cancel = QPushButton(self.tr("Cancel"), self)
-        self._cancel.setObjectName("movix-media-removal-cancel")
-        self._cancel.clicked.connect(self.reject)
-        buttons.addWidget(self._cancel)
-        self._confirm = QPushButton(self.tr("Remove from Project"), self)
-        self._confirm.setObjectName("movix-media-removal-confirm")
+        box.addButton(self._locate, QDialogButtonBox.ButtonRole.ActionRole)
+        self._cancel = self.secondary_button
+        self._confirm = self.primary_button
+        assert self._confirm is not None and self._cancel is not None
         self._confirm.setDefault(True)
         self._confirm.setEnabled(self._check.accepted)
         self._confirm.clicked.connect(self._confirm_removal)
-        buttons.addWidget(self._confirm)
-        layout.addLayout(buttons)
+        box.rejected.connect(self.reject)
 
     @staticmethod
     def _configure_wrapped_label(label: QLabel) -> None:

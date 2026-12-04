@@ -22,6 +22,7 @@ try:
         QT_TRANSLATE_NOOP,
         QTimer,
         Qt,
+        QUrl,
         Signal,
     )
     from PySide6.QtGui import (
@@ -29,6 +30,7 @@ try:
         QActionGroup,
         QCloseEvent,
         QCursor,
+        QDesktopServices,
         QKeySequence,
     )
     from PySide6.QtWidgets import (
@@ -273,6 +275,7 @@ from movix.core import (
     ClipEffectKind,
     AudioStream,
     CoreError,
+    ElementKind,
     FrameRate,
     ClipColorAdjustments,
     ClipCreativeLut,
@@ -424,6 +427,28 @@ from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
+from ._workspace_shortcuts import (
+    BLADE_TOOL,
+    FOCUS_ASSISTANT,
+    FOCUS_INSPECTOR,
+    FOCUS_MEDIA,
+    FOCUS_TIMELINE,
+    GO_END,
+    GO_START,
+    MARK_IN,
+    MARK_OUT,
+    MUTE_CLIP,
+    NEXT_FRAME,
+    PREVIOUS_FRAME,
+    RECORD_IN,
+    RECORD_OUT,
+    RESET_MONITOR_ZOOM,
+    SELECT_TOOL,
+    TOGGLE,
+    WORKSPACE_SHORTCUTS,
+    _WorkspaceKeyRouter,
+    scope_note_for,
+)
 from ._audio_mix_panel import _AudioMixPanel
 from .audio_analysis import QtAudioAnalysisPort
 from ._cover_frame_panel import CoverFramePanel
@@ -440,11 +465,13 @@ from ._transition_inspection_panel import (
 from movix.app._transition_inspection import _inspect_transition
 from ._workspace_program_settings import _ProgramSettingsPanel
 from ._workspace_new_project import _NewProjectDialog
+from ._recent_thumbnails import _RecentThumbnailSource
 from ._recent_projects import (
     _RecentProjectEntryState,
     _entry_state,
     _recent_projects_for_current_application,
 )
+from ._workspace_history import _HistoryDialog
 from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
     CommandReasonCode,
@@ -1726,6 +1753,7 @@ class WorkspaceWindow(QMainWindow):
             self._actions,
             self,
             shortcut_reference=self._shortcut_reference_action,
+            history_action=self._history_action,
             task_layout_actions=self._task_layout_actions,
             restore_layout_action=self._restore_layout_action,
         )
@@ -1757,6 +1785,30 @@ class WorkspaceWindow(QMainWindow):
         self._interaction_observer = _WorkspaceCommandInteraction(
             self, publish_interaction
         )
+        # The keyboard channel of the Program transport. One table owns both
+        # the handled keys and the F1 rows.
+        self._workspace_keys = _WorkspaceKeyRouter(
+            self,
+            {
+                TOGGLE: self._toggle_playback_current,
+                PREVIOUS_FRAME: self._step_previous_frame_current,
+                NEXT_FRAME: self._step_next_frame_current,
+                GO_START: self._seek_sequence_start_current,
+                GO_END: self._seek_sequence_end_current,
+                MUTE_CLIP: self._trigger_clip_mute_action_current,
+                MARK_IN: lambda: self._mark_source_range_current(True),
+                MARK_OUT: lambda: self._mark_source_range_current(False),
+                RECORD_IN: lambda: self._mark_record_range_current(True),
+                RECORD_OUT: lambda: self._mark_record_range_current(False),
+                BLADE_TOOL: lambda: self._set_timeline_tool_current(True),
+                SELECT_TOOL: lambda: self._set_timeline_tool_current(False),
+                FOCUS_MEDIA: lambda: self._focus_panel_current("media"),
+                FOCUS_TIMELINE: lambda: self._focus_panel_current("timeline"),
+                FOCUS_INSPECTOR: lambda: self._focus_panel_current("inspector"),
+                FOCUS_ASSISTANT: lambda: self._focus_panel_current("assistant"),
+                RESET_MONITOR_ZOOM: self._reset_monitor_zoom_current,
+            },
+        )
         self._effect_executor = _WorkspaceCommandEffectExecutor(
             self,
             self._command_router,
@@ -1767,7 +1819,14 @@ class WorkspaceWindow(QMainWindow):
             viewport_callback=self._execute_timeline_viewport_effect,
         )
         self._recent_projects = _recent_projects_for_current_application()
+        self._recent_thumbnails = _RecentThumbnailSource(self._cover_frame_store)
         self._recent_projection_key: tuple[tuple[str, str, str], ...] | None = None
+        self._welcome_page.recent_remove_requested.connect(
+            self._remove_recent_project_paths
+        )
+        self._welcome_page.recent_reveal_requested.connect(
+            self._reveal_recent_project_path
+        )
         self._welcome_page.recovery_recover_requested.connect(
             self._recover_candidate
         )
@@ -1776,9 +1835,6 @@ class WorkspaceWindow(QMainWindow):
         )
         self._welcome_page.recent_open_requested.connect(
             self._open_recent_project_path
-        )
-        self._welcome_page.recent_remove_requested.connect(
-            self._remove_recent_project_path
         )
         self._sync_from_workspace()
         self.start_project_recovery()
@@ -3504,16 +3560,8 @@ class WorkspaceWindow(QMainWindow):
                 5_000,
             )
             return None
-        heading = (
-            self.tr("Create a media bin at the top level.")
-            if parent_bin is None
-            else self.tr("Create a media bin inside \"{parent}\".").format(
-                parent=parent_bin.name
-            )
-        )
         dialog = MediaBinNameDialog(
             title=self.tr("New Media Bin"),
-            heading=heading,
             parent=self,
         )
         try:
@@ -3583,7 +3631,6 @@ class WorkspaceWindow(QMainWindow):
             return None
         dialog = MediaBinNameDialog(
             title=self.tr("Rename Media Bin"),
-            heading=self.tr("Rename \"{name}\"").format(name=current.name),
             initial_name=current.name,
             parent=self,
         )
@@ -4206,6 +4253,7 @@ class WorkspaceWindow(QMainWindow):
                 CommandId.EDIT_DUPLICATE,
             }:
                 action.setAutoRepeat(False)
+            action.setObjectName(f"movix-action-{key}")
             action.setProperty("movixCommandId", command_id.value)
             action.triggered.connect(lambda _checked=False, fn=callback: fn())
             self._actions[key] = action
@@ -4230,6 +4278,19 @@ class WorkspaceWindow(QMainWindow):
             self._show_shortcut_reference
         )
         self.addAction(self._shortcut_reference_action)
+        # The History surface is read-only presentation of the observed
+        # history, so it owns no CommandId and no command projection.
+        self._history_action = QAction(self.tr("History…"), self)
+        self._history_action.setObjectName("movix-history-action")
+        self._history_action.setShortcut(QKeySequence("Ctrl+Shift+H"))
+        self._history_action.setToolTip(
+            self.tr("Show every committed step of this tab")
+        )
+        self._history_action.setStatusTip(
+            self.tr("Show every committed step of this tab")
+        )
+        self._history_action.triggered.connect(self._show_history)
+        self.addAction(self._history_action)
         self._build_task_layout_actions()
 
     def _build_task_layout_actions(self) -> None:
@@ -4355,7 +4416,76 @@ class WorkspaceWindow(QMainWindow):
                     scope=self.tr("Timeline focus"),
                 )
             )
+        workspace_labels = {
+            TOGGLE: self.tr("Play/Pause"),
+            PREVIOUS_FRAME: self.tr("Previous Frame"),
+            NEXT_FRAME: self.tr("Next Frame"),
+            GO_START: self.tr("Go to Sequence Start"),
+            GO_END: self.tr("Go to Sequence End"),
+            MARK_IN: self.tr("Mark Source In"),
+            MARK_OUT: self.tr("Mark Source Out"),
+            RECORD_IN: self.tr("Set Record In"),
+            RECORD_OUT: self.tr("Set Record Out"),
+            MUTE_CLIP: self.tr("Mute/Unmute Audio Clip"),
+            BLADE_TOOL: self.tr("Blade Tool"),
+            SELECT_TOOL: self.tr("Selection Tool"),
+            FOCUS_MEDIA: self.tr("Focus Media Panel"),
+            FOCUS_TIMELINE: self.tr("Focus Timeline"),
+            FOCUS_INSPECTOR: self.tr("Focus Inspector"),
+            FOCUS_ASSISTANT: self.tr("Focus Assistant"),
+            RESET_MONITOR_ZOOM: self.tr("Reset Monitor Zoom"),
+        }
+        rows.append(
+            _ShortcutRow(
+                group="edit",
+                name=_action_display_text(self._history_action),
+                keys=tuple(
+                    sequence.toString()
+                    for sequence in self._history_action.shortcuts()
+                    if not sequence.isEmpty()
+                ),
+                scope=self.tr("Anywhere"),
+            )
+        )
+        scope_texts = {
+            "any": self.tr("Anywhere"),
+            "any_without_text": self.tr("Anywhere except a text field"),
+            "timeline": self.tr("Timeline or Program monitor focus"),
+        }
+        for token, group, keys, _source in WORKSPACE_SHORTCUTS:
+            rows.append(
+                _ShortcutRow(
+                    group=group,
+                    name=workspace_labels[token],
+                    keys=keys,
+                    scope=scope_texts[scope_note_for(token)],
+                )
+            )
         return tuple(rows)
+
+    def _show_history(self) -> None:
+        """Open the read-only History surface for the current tab."""
+
+        runtime = self._current_runtime()
+        if runtime is None:
+            self.statusBar().showMessage(
+                self.tr("Open a project to see its history."),
+                5_000,
+            )
+            return
+        tab = self._current_tab()
+        if tab is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        )
+        history = session.observe().editing.history
+        dialog = _HistoryDialog(history, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _show_shortcut_reference(self) -> None:
         """Open the keyboard reference and return focus to the caller."""
@@ -6042,9 +6172,14 @@ class WorkspaceWindow(QMainWindow):
                 intent,
             )
         )
-        timeline.clip_detach_menu_requested.connect(
+        timeline.clip_context_menu_requested.connect(
             lambda clip_id, anchor, owned=runtime: (
-                self._open_clip_detach_menu(owned, clip_id, anchor)
+                self._open_clip_context_menu(owned, clip_id, anchor)
+            )
+        )
+        timeline.clip_activation_requested.connect(
+            lambda clip_id, owned=runtime: (
+                self._reveal_clip_properties(owned, clip_id)
             )
         )
         timeline.set_magnetic_snap(
@@ -11133,6 +11268,122 @@ class WorkspaceWindow(QMainWindow):
         )
         return answer == "replace"
 
+    def _toggle_playback_current(self) -> None:
+        """Space: the same Program toggle the transport button dispatches."""
+
+        runtime = self._current_runtime()
+        if runtime is None:
+            return
+        self._dispatch_preview_command(runtime, CommandId.PLAYBACK_TOGGLE)
+
+    def _tracked_preview_runtime(self) -> object | None:
+        runtime = self._current_runtime()
+        return None if runtime is None else runtime.preview_runtime
+
+    def _focus_panel_current(self, panel: str) -> None:
+        """Shift+1..4: move keyboard focus to a panel the user sees.
+
+        The assistant entry also presents the panel when it is hidden, so the
+        key always lands somewhere instead of silently doing nothing.
+        """
+
+        runtime = self._current_runtime()
+        if runtime is None:
+            return
+        layout = runtime.workspace_layout
+        if panel == "media":
+            target = layout.media_body
+        elif panel == "timeline":
+            target = runtime.timeline
+        elif panel == "inspector":
+            target = runtime.program_settings_panel
+        elif panel == "assistant":
+            assistant = layout.assistant
+            if layout.assistant_presented() == "hidden":
+                assistant.present_window()
+                assistant.floating_window.raise_()
+            # The composer is where a keyboard user wants to land. A panel that
+            # was just presented can only take focus once its window is shown,
+            # so the request is queued behind the current event.
+            draft = assistant.panel.draft
+            QTimer.singleShot(
+                0,
+                lambda field=draft: field.setFocus(
+                    Qt.FocusReason.ShortcutFocusReason
+                ),
+            )
+            return
+        else:  # pragma: no cover - closed token set above
+            return
+        # A floating assistant window can own the active focus; moving to a
+        # main-window panel must bring the main window forward first.
+        self.activateWindow()
+        target.setFocus(Qt.FocusReason.ShortcutFocusReason)
+
+    def _mark_source_range_current(self, mark_in: bool) -> None:
+        """I / O: the Source Monitor's own In and Out marks."""
+
+        runtime = self._current_runtime()
+        if runtime is None or runtime.source_runtime is None:
+            return
+        if mark_in:
+            runtime.source_runtime.mark_current_source_in()
+        else:
+            runtime.source_runtime.mark_current_source_out()
+
+    def _mark_record_range_current(self, mark_in: bool) -> None:
+        """Shift+I / Shift+O: the Program record In and Out marks."""
+
+        runtime = self._current_runtime()
+        if runtime is None:
+            return
+        panel = runtime.preview_panel
+        if mark_in:
+            panel.record_in_requested.emit()
+        else:
+            panel.record_out_requested.emit()
+
+    def _reset_monitor_zoom_current(self) -> None:
+        """Ctrl+0: one-to-one monitor zoom, through the Inspector's field."""
+
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.preview_panel.reset_monitor_zoom()
+
+    def _trigger_clip_mute_action_current(self) -> None:
+        """M: go through the window action so its gate and text still apply."""
+
+        action = self._actions.get("mute_audio")
+        if action is not None and action.isEnabled():
+            action.trigger()
+
+    def _set_timeline_tool_current(self, blade: bool) -> None:
+        """C / V: the same mode switch the Timeline tool buttons own."""
+
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.timeline.set_blade_enabled(bool(blade))
+
+    def _step_previous_frame_current(self) -> None:
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.preview_panel.step_prev_requested.emit()
+
+    def _step_next_frame_current(self) -> None:
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.preview_panel.step_next_requested.emit()
+
+    def _seek_sequence_start_current(self) -> None:
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.preview_panel.seek_to_start()
+
+    def _seek_sequence_end_current(self) -> None:
+        runtime = self._current_runtime()
+        if runtime is not None:
+            runtime.preview_panel.seek_to_end()
+
     def _dispatch_preview_command(
         self,
         runtime: _TabRuntime,
@@ -15145,18 +15396,33 @@ class WorkspaceWindow(QMainWindow):
             )
         return result
 
-    def _open_clip_detach_menu(
+    def _reveal_clip_properties(
+        self, runtime: _TabRuntime, clip_id: str
+    ) -> None:
+        """Double-clicking a Clip opens its properties, like a source opens."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime is not self._current_runtime():
+            return
+        # The press that preceded the double-click already selected the Clip.
+        if clip_id not in runtime.timeline._selected_clip_ids:
+            return
+        self._focus_panel_current("inspector")
+
+    def _open_clip_context_menu(
         self,
         runtime: _TabRuntime,
         clip_id: str,
         anchor: object,
     ) -> None:
-        """Show the real per-Element Detach menu for one composite Clip.
+        """Show every applicable Clip entry on the clicked card.
 
-        The menu lists every Element in stable order plus ``Detach All``; a
-        single-element Clip has no Detach entry at all (``TE-REQ-146``).
-        Selecting an item dispatches the same ``EDIT_DETACH`` command the static
-        Product > Edit action uses, so there is one commit owner.
+        The selection-based entries reuse the window's own ``QAction`` objects,
+        so their text, enabled state and trigger path stay the single command
+        route the toolbar and Product menu use. Detach keeps its real
+        per-Element list (``TE-REQ-146``) in its own submenu, and every item
+        there dispatches the same ``EDIT_DETACH`` command.
         """
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
@@ -15184,26 +15450,37 @@ class WorkspaceWindow(QMainWindow):
         except (AttributeError, CoreError):
             return
         elements = tuple(getattr(clip, "elements", ()))
-        if len(elements) < 2:
-            return
         target = self._target_for_tab(tab)
         menu = QMenu(getattr(runtime, "page", self))
-        menu.setObjectName("timelineClipDetachMenu")
-        actions: dict[object, tuple[str, ...] | None] = {}
-        for element in elements:
-            action = menu.addAction(_detach_element_label(self, element))
-            action.setObjectName(f"timelineDetachElement-{element.id}")
-            actions[action] = (element.id,)
+        menu.setObjectName("timelineClipContextMenu")
+        for key in ("split", "copy", "paste", "duplicate"):
+            menu.addAction(self._actions[key])
+        if len(elements) >= 2:
+            menu.addSeparator()
+            actions: dict[object, tuple[str, ...] | None] = {}
+            for element in elements:
+                action = menu.addAction(
+                    _detach_element_label(self, element)
+                )
+                action.setObjectName(f"timelineDetachElement-{element.id}")
+                actions[action] = (element.id,)
+            detach_all = menu.addAction(self.tr("Detach All Elements"))
+            detach_all.setObjectName("timelineDetachAll")
+            actions[detach_all] = None
+
+            def _triggered(action: object) -> None:
+                element_ids = actions.get(action)
+                self._dispatch_detach_command(target, clip_id, element_ids)
+
+            menu.triggered.connect(_triggered)
+        has_audio = any(
+            getattr(element, "kind", None) is ElementKind.AUDIO
+            for element in elements
+        )
         menu.addSeparator()
-        detach_all = menu.addAction(self.tr("Detach All Elements"))
-        detach_all.setObjectName("timelineDetachAll")
-        actions[detach_all] = None
-
-        def _triggered(action: object) -> None:
-            element_ids = actions.get(action)
-            self._dispatch_detach_command(target, clip_id, element_ids)
-
-        menu.triggered.connect(_triggered)
+        if has_audio:
+            menu.addAction(self._actions["mute_audio"])
+        menu.addAction(self._actions["delete"])
         self._clip_detach_menu = menu
         menu.popup(anchor)
 
@@ -15934,30 +16211,42 @@ class WorkspaceWindow(QMainWindow):
         self._project_recovery_status(state)
 
     def _refresh_recent_projection(self) -> None:
-        """Project the application-private list; it owns no Project truth."""
+        """Project the application-private list; it owns no Project truth.
 
-        rows: list[tuple[str, str, str]] = []
+        A tile shows the Sequence's own published cover frame when it has one;
+        the picture is a read-only lookup with its own cache and never opens a
+        session, a decode or a Project edit.
+        """
+
+        rows: list[tuple[object, ...]] = []
         for entry in self._recent_projects.entries():
             state = _entry_state(entry)
             parent = str(entry.local_path.parent)
+            missing = state is not _RecentProjectEntryState.AVAILABLE
             if state == _RecentProjectEntryState.AVAILABLE:
-                label = f"{entry.name} · {parent}"
+                detail = parent
                 tooltip = entry.path
             elif state == _RecentProjectEntryState.MISSING:
-                label = self.tr("%1 (missing) · %2").replace(
-                    "%1", entry.name
-                ).replace("%2", parent)
+                detail = self.tr("%1 (missing)").replace("%1", parent)
                 tooltip = self.tr("%1 was moved, renamed or deleted.").replace(
                     "%1", entry.path
                 )
             else:
-                label = self.tr("%1 (unreadable) · %2").replace(
-                    "%1", entry.name
-                ).replace("%2", parent)
+                detail = self.tr("%1 (unreadable)").replace("%1", parent)
                 tooltip = self.tr("%1 cannot be inspected.").replace(
                     "%1", entry.path
                 )
-            rows.append((entry.path, label, tooltip))
+            picture = None
+            if not missing:
+                try:
+                    picture = self._recent_thumbnails.thumbnail(
+                        entry.local_path, width=320
+                    )
+                except Exception:  # noqa: BLE001 - a tile may simply lack one
+                    picture = None
+            rows.append(
+                (entry.path, entry.name, detail, tooltip, missing, picture)
+            )
         key = tuple(rows)
         if key == self._recent_projection_key:
             return
@@ -15967,6 +16256,7 @@ class WorkspaceWindow(QMainWindow):
             if rows
             else ""
         )
+
         self._welcome_page.project_recent(tuple(rows), summary=summary)
 
     def _remember_recent_project(self, path: Path) -> None:
@@ -15976,13 +16266,32 @@ class WorkspaceWindow(QMainWindow):
             pass
         self._refresh_recent_projection()
 
-    def _remove_recent_project_path(self, path: str) -> None:
+    def _remove_recent_project_paths(self, paths: object) -> None:
+        """Remove the selected remembered paths in one projection refresh."""
+
+        if isinstance(paths, str):
+            paths = (paths,)
+        if not isinstance(paths, (tuple, list)):
+            raise TypeError("paths must be a path or a sequence of paths")
         self._welcome_page.clear_feedback()
-        try:
-            self._recent_projects.remove(Path(path))
-        except Exception:
-            pass
+        for path in paths:
+            try:
+                self._recent_projects.remove(Path(str(path)))
+            except Exception:
+                pass
         self._refresh_recent_projection()
+
+    def _reveal_recent_project_path(self, path: str) -> None:
+        """Show the remembered project file in the platform file browser."""
+
+        target = Path(str(path))
+        directory = target if target.is_dir() else target.parent
+        try:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
+        except Exception:
+            self._welcome_page.show_feedback(
+                self.tr("That folder could not be opened.")
+            )
 
     def _open_recent_project_path(self, path: str) -> None:
         """Open one remembered path through the single Open lifecycle.

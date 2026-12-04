@@ -275,8 +275,11 @@ def test_new_and_open_record_recent_projects_without_touching_the_project(
 
     section = window._welcome_page.recent_section
     assert not section.isHidden()
-    labels = [section.list.item(row).text() for row in range(section.list.count())]
-    assert labels[0].startswith("second-project · ")
+    names = [
+        card.name._full_text for card in section._cards.values()
+    ]
+    assert "second-project" in names
+    assert len(section._cards) == 2
     assert section.summary.text().startswith("Recent projects (2)")
 
     # The list is application preference state, never Project truth.
@@ -299,10 +302,11 @@ def test_welcome_recent_list_opens_through_the_single_open_lifecycle(
     _close_to_welcome(window)
 
     section = window._welcome_page.recent_section
-    assert section.list.count() == 1
-    section.list.setFocus(Qt.FocusReason.OtherFocusReason)
-    QTest.keyClick(section.list, Qt.Key.Key_Down)
-    QTest.keyClick(section.list, Qt.Key.Key_Return)
+    assert len(section._cards) == 1
+    card = next(iter(section._cards.values()))
+    # A tile opens on a real double-click, the same gesture a Media card uses.
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(card, Qt.MouseButton.LeftButton)
     assert _wait_until(lambda: window.workspace.observe().tabs != ())
     state = window.workspace.observe()
     assert len(state.tabs) == 1
@@ -327,21 +331,24 @@ def test_welcome_recent_missing_project_is_explained_and_removable(
     target.unlink()
 
     section = window._welcome_page.recent_section
-    assert section.list.count() == 1
-    assert "(missing)" not in section.list.item(0).text()
-    section.list.setFocus(Qt.FocusReason.OtherFocusReason)
-    QTest.keyClick(section.list, Qt.Key.Key_Down)
-    QTest.keyClick(section.list, Qt.Key.Key_Return)
+    assert len(section._cards) == 1
+    card = next(iter(section._cards.values()))
+    assert "(missing)" not in card.detail._full_text
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(card, Qt.MouseButton.LeftButton)
     assert _wait_until(
         lambda: str(target) in window._welcome_page.feedback.text()
     )
     assert window.workspace.observe().tabs == ()
-    assert "(missing)" in section.list.item(0).text()
+    card = next(iter(section._cards.values()))
+    assert "(missing)" in card.detail._full_text
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+    _app().processEvents()
     assert section.remove_button.isEnabled()
 
     QTest.mouseClick(section.remove_button, Qt.MouseButton.LeftButton)
     _app().processEvents()
-    assert section.list.count() == 0
+    assert len(section._cards) == 0
     assert section.isHidden()
     assert bound_recent_projects.entries() == ()
     assert window.workspace.observe().tabs == ()

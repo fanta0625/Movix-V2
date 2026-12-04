@@ -25,7 +25,15 @@ from PySide6.QtWidgets import (
 
 # Group identity comes from the CommandId family prefix, so the reference never
 # invents its own command taxonomy.
-_GROUP_ORDER = ("document", "edit", "view", "export", "application", "timeline")
+_GROUP_ORDER = (
+    "document",
+    "edit",
+    "playback",
+    "view",
+    "export",
+    "application",
+    "timeline",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +70,7 @@ class _ShortcutReferenceDialog(QDialog):
         self._group_titles = {
             "document": self.tr("File"),
             "edit": self.tr("Edit"),
+            "playback": self.tr("Playback"),
             "view": self.tr("View"),
             "export": self.tr("Export"),
             "application": self.tr("Application"),

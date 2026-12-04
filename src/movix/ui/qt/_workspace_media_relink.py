@@ -8,14 +8,11 @@ from uuid import uuid4
 try:
     from PySide6.QtCore import QObject, Qt, Signal
     from PySide6.QtWidgets import (
-        QDialog,
+        QDialogButtonBox,
         QFileDialog,
-        QFormLayout,
-        QHBoxLayout,
         QLabel,
         QPushButton,
         QSizePolicy,
-        QVBoxLayout,
     )
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -50,12 +47,14 @@ from movix.media import (
     MediaUriKind,
 )
 
+from ._ui_foundation import _UiDialog
+
 
 class _RelinkSignals(QObject):
     delivery = Signal(object)
 
 
-class MediaRelinkReviewDialog(QDialog):
+class MediaRelinkReviewDialog(_UiDialog):
     """Choose, inspect, and explicitly confirm one strict Relink candidate."""
 
     def __init__(
@@ -68,7 +67,14 @@ class MediaRelinkReviewDialog(QDialog):
         observation_owner: MediaObservationOwner,
         parent=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title=self.tr("Relink Media"),
+            object_name="movix-media-relink-review",
+            width=560,
+            minimum_size=(560, 340),
+            scroll=False,
+        )
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
         if not isinstance(asset, Asset):
@@ -103,10 +109,6 @@ class MediaRelinkReviewDialog(QDialog):
         self._confirm_after_check = False
         self._replace_requested = False
 
-        self.setObjectName("movix-media-relink-review")
-        self.setModal(True)
-        self.setWindowTitle(self.tr("Relink Media"))
-        self.setMinimumSize(560, 340)
         self.resize(720, 420)
         self._build_ui()
 
@@ -119,70 +121,58 @@ class MediaRelinkReviewDialog(QDialog):
         return self._replace_requested
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        self._heading = QLabel(
-            self.tr(
-                "Choose a local file to verify against the selected Asset. "
-                "The Project is unchanged until confirmation."
-            ),
-            self,
-        )
-        self._configure_wrapped_label(self._heading)
-        layout.addWidget(self._heading)
-
-        form = QFormLayout()
+        form = self.add_form()
         self._old_location = QLabel(
             self._asset.semantic_media_target.normalized_absolute_path,
-            self,
+            self.surface,
         )
         self._configure_wrapped_label(self._old_location)
         self._old_location.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         form.addRow(self.tr("Original location"), self._old_location)
-        self._candidate_location = QLabel(self.tr("No candidate selected"), self)
+        self._candidate_location = QLabel(
+            self.tr("No candidate selected"), self.surface
+        )
         self._configure_wrapped_label(self._candidate_location)
         self._candidate_location.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         form.addRow(self.tr("New location"), self._candidate_location)
-        self._compatibility = QLabel(
-            self.tr("Select a candidate to begin the strict check."),
-            self,
-        )
+        self._compatibility = QLabel("", self.surface)
         self._configure_wrapped_label(self._compatibility)
         form.addRow(self.tr("Compatibility"), self._compatibility)
-        self._references = QLabel(self.tr("No candidate evidence yet."), self)
+        self._references = QLabel("", self.surface)
         self._configure_wrapped_label(self._references)
         form.addRow(self.tr("Affected references"), self._references)
-        layout.addLayout(form)
-        layout.addStretch(1)
+        self.add_stretch()
 
-        buttons = QHBoxLayout()
-        self._choose = QPushButton(self.tr("Choose Candidate…"), self)
+        box = self.finish(
+            self.tr("Confirm Relink"),
+            secondary_text=self.tr("Cancel"),
+            primary_object_name="movix-media-relink-confirm",
+            secondary_object_name="movix-media-relink-cancel",
+            auto_accept=False,
+        )
+        self._choose = QPushButton(self.tr("Choose Candidate…"), self.surface)
         self._choose.setObjectName("movix-media-relink-choose")
         self._choose.clicked.connect(self._choose_candidate)
-        buttons.addWidget(self._choose)
-        self._replace = QPushButton(self.tr("Replace Media…"), self)
+        box.addButton(self._choose, QDialogButtonBox.ButtonRole.ActionRole)
+        self._replace = QPushButton(self.tr("Replace Media…"), self.surface)
         self._replace.setObjectName("movix-media-relink-replace")
         self._replace.setToolTip(
             self.tr("Open the explicit content replacement review")
         )
         self._replace.setVisible(False)
         self._replace.clicked.connect(self._request_replace)
-        buttons.addWidget(self._replace)
-        buttons.addStretch(1)
-        self._cancel = QPushButton(self.tr("Cancel"), self)
-        self._cancel.setObjectName("movix-media-relink-cancel")
-        self._cancel.clicked.connect(self.reject)
-        buttons.addWidget(self._cancel)
-        self._confirm = QPushButton(self.tr("Confirm Relink"), self)
-        self._confirm.setObjectName("movix-media-relink-confirm")
+        box.addButton(self._replace, QDialogButtonBox.ButtonRole.ActionRole)
+        self._cancel = self.secondary_button
+        self._confirm = self.primary_button
+        assert self._confirm is not None and self._cancel is not None
         self._confirm.setDefault(True)
         self._confirm.setEnabled(False)
         self._confirm.clicked.connect(self._confirm_candidate)
-        buttons.addWidget(self._confirm)
-        layout.addLayout(buttons)
+        box.rejected.connect(self.reject)
 
     @staticmethod
     def _configure_wrapped_label(label: QLabel) -> None:

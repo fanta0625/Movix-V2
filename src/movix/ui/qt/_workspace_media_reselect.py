@@ -8,17 +8,14 @@ try:
     from PySide6.QtCore import QObject, Qt, Signal
     from PySide6.QtWidgets import (
         QCheckBox,
-        QDialog,
-        QFormLayout,
-        QHBoxLayout,
+        QComboBox,
+        QDialogButtonBox,
+        QHeaderView,
         QLabel,
         QPushButton,
         QSizePolicy,
         QTableWidget,
         QTableWidgetItem,
-        QVBoxLayout,
-        QComboBox,
-        QHeaderView,
     )
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -43,6 +40,8 @@ from movix.core import (
     StreamKind,
 )
 from movix.core._project import Project
+
+from ._ui_foundation import _UiDialog
 from movix.media import (
     AssetObservedMedia,
     MediaLocationObservation,
@@ -60,7 +59,7 @@ class _ReselectSignals(QObject):
     delivery = Signal(object)
 
 
-class MediaStreamReselectReviewDialog(QDialog):
+class MediaStreamReselectReviewDialog(_UiDialog):
     """Show fresh evidence and require explicit mapping plus confirmation."""
 
     def __init__(
@@ -73,7 +72,14 @@ class MediaStreamReselectReviewDialog(QDialog):
         observation_owner: MediaObservationOwner,
         parent=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title=self.tr("Reselect Streams"),
+            object_name="movix-media-stream-reselect-review",
+            width=760,
+            minimum_size=(760, 500),
+            scroll=False,
+        )
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
         if not isinstance(asset, Asset):
@@ -112,10 +118,6 @@ class MediaStreamReselectReviewDialog(QDialog):
         self._shown_signatures: tuple[PhysicalStreamSignature, ...] = ()
         self._candidates_populated = False
 
-        self.setObjectName("movix-media-stream-reselect-review")
-        self.setModal(True)
-        self.setWindowTitle(self.tr("Reselect Streams"))
-        self.setMinimumSize(760, 500)
         self.resize(960, 660)
         self._build_ui()
         self._begin_check(confirm_after_check=False)
@@ -125,21 +127,10 @@ class MediaStreamReselectReviewDialog(QDialog):
         return self._confirmation
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        heading = QLabel(
-            self.tr(
-                "Choose the physical Stream for every Core Stream. "
-                "The Project is unchanged until the second confirmation."
-            ),
-            self,
-        )
-        self._configure_wrapped_label(heading)
-        layout.addWidget(heading)
-
-        form = QFormLayout()
+        form = self.add_form()
         current_location = QLabel(
             self._asset.semantic_media_target.normalized_absolute_path,
-            self,
+            self.surface,
         )
         self._configure_wrapped_label(current_location)
         current_location.setTextInteractionFlags(
@@ -147,20 +138,19 @@ class MediaStreamReselectReviewDialog(QDialog):
         )
         form.addRow(self.tr("Asset location"), current_location)
         self._evidence_status = QLabel(
-            self.tr("Checking current media for complete evidence…"),
-            self,
+            "",
+            self.surface,
         )
         self._configure_wrapped_label(self._evidence_status)
         form.addRow(self.tr("Evidence"), self._evidence_status)
         self._candidate_summary = QLabel(
-            self.tr("No physical Stream evidence yet."),
-            self,
+            "",
+            self.surface,
         )
         self._configure_wrapped_label(self._candidate_summary)
         form.addRow(self.tr("Physical candidates"), self._candidate_summary)
-        layout.addLayout(form)
 
-        self._table = QTableWidget(len(self._asset.streams), 4, self)
+        self._table = QTableWidget(len(self._asset.streams), 4, self.surface)
         self._table.setObjectName("movix-media-stream-reselect-table")
         self._table.setHorizontalHeaderLabels(
             (
@@ -190,11 +180,6 @@ class MediaStreamReselectReviewDialog(QDialog):
             self._table.setItem(row, 1, current)
             combo = QComboBox(self._table)
             combo.setObjectName(f"movix-media-stream-choice-{stream.id}")
-            combo.setToolTip(
-                self.tr(
-                    "Current bindings are shown only when fresh evidence matches."
-                )
-            )
             combo.setAccessibleName(
                 self.tr("Physical Stream for {stream}").format(stream=stream.id)
             )
@@ -215,42 +200,34 @@ class MediaStreamReselectReviewDialog(QDialog):
             confirmed.stateChanged.connect(self._selection_changed)
             self._confirmed_boxes[stream.id] = confirmed
             self._table.setCellWidget(row, 3, confirmed)
-        layout.addWidget(self._table, 1)
+        self.add(self._table, stretch=1)
 
-        self._compatibility = QLabel(
-            self.tr(
-                "Choose one physical Stream for each Core Stream and confirm "
-                "the intended set."
-            ),
-            self,
-        )
+        self._compatibility = QLabel("", self.surface)
         self._configure_wrapped_label(self._compatibility)
-        layout.addWidget(self._compatibility)
-        self._impact = QLabel(self.tr("No Project change was made."), self)
+        self.add(self._compatibility)
+        self._impact = QLabel("", self.surface)
         self._configure_wrapped_label(self._impact)
-        layout.addWidget(self._impact)
+        self.add(self._impact)
 
-        buttons = QHBoxLayout()
-        self._review = QPushButton(self.tr("Review Selection"), self)
+        box = self.finish(
+            self.tr("Confirm Stream Reselect"),
+            secondary_text=self.tr("Cancel"),
+            primary_object_name="movix-media-stream-reselect-confirm",
+            secondary_object_name="movix-media-stream-reselect-cancel",
+            auto_accept=False,
+        )
+        self._review = QPushButton(self.tr("Review Selection"), self.surface)
         self._review.setObjectName("movix-media-stream-reselect-review")
         self._review.setEnabled(False)
         self._review.clicked.connect(self._review_selection)
-        buttons.addWidget(self._review)
-        buttons.addStretch(1)
-        cancel = QPushButton(self.tr("Cancel"), self)
-        cancel.setObjectName("movix-media-stream-reselect-cancel")
-        cancel.clicked.connect(self.reject)
-        buttons.addWidget(cancel)
-        self._confirm = QPushButton(
-            self.tr("Confirm Stream Reselect"),
-            self,
-        )
-        self._confirm.setObjectName("movix-media-stream-reselect-confirm")
+        box.addButton(self._review, QDialogButtonBox.ButtonRole.ActionRole)
+        self._confirm = self.primary_button
+        self._cancel = self.secondary_button
+        assert self._confirm is not None
         self._confirm.setDefault(True)
         self._confirm.setEnabled(False)
         self._confirm.clicked.connect(self._confirm_selection)
-        buttons.addWidget(self._confirm)
-        layout.addLayout(buttons)
+        box.rejected.connect(self.reject)
 
     @staticmethod
     def _configure_wrapped_label(label: QLabel) -> None:
@@ -270,16 +247,9 @@ class MediaStreamReselectReviewDialog(QDialog):
         self._delivery = None
         self._review.setEnabled(False)
         self._confirm.setEnabled(False)
-        self._evidence_status.setText(
-            self.tr("Checking current media for complete evidence…")
-        )
-        self._compatibility.setText(
-            self.tr(
-                "Choose one physical Stream for each Core Stream and confirm "
-                "the intended set."
-            )
-        )
-        self._impact.setText(self.tr("No Project change was made."))
+        self._evidence_status.setText("")
+        self._compatibility.setText("")
+        self._impact.setText("")
         request = MediaObservationRequest(
             asset_id=self._asset.id,
             target=self._asset.semantic_media_target,

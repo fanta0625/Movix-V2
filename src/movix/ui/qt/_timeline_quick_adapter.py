@@ -855,7 +855,10 @@ class _TimelineQuickAdapter(QWidget):
     blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
-    clip_detach_menu_requested = Signal(str, object)
+    clip_context_menu_requested = Signal(str, object)
+    # One card double-click on the clip body: the Workspace reveals that
+    # Clip's properties. The transition overlay keeps its own duration editor.
+    clip_activation_requested = Signal(str)
     selected_clip_id_changed = Signal(object)
     selection_changed = Signal(object)
     selection_gesture_changed = Signal(bool)
@@ -1429,12 +1432,37 @@ class _TimelineQuickAdapter(QWidget):
             max(Fraction(0, 1), resolved_x),
         )
 
-    def _request_clip_detach_menu(self, window_pos: QPointF) -> bool:
-        """Resolve a right-click on a Clip card into a Detach menu request.
+    def _request_clip_activation(self, window_pos: QPointF) -> bool:
+        """Resolve a double-click on a Clip card into one open request.
+
+        Double-clicking the body of a Clip means "open this for editing", the
+        same gesture the Media Panel uses to open a source. A transition seam
+        keeps its own duration editor and is resolved before this runs.
+        """
+
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        if envelope is None or projection is None:
+            return False
+        if self._qml_owns_pointer_at(window_pos):
+            return False
+        hit = self._hit_test_at(window_pos, envelope)
+        if hit is None:
+            return False
+        try:
+            clip_id = projection._resolve_clip_id(hit.visual_key)
+        except (KeyError, TypeError):
+            return False
+        self.clip_activation_requested.emit(clip_id)
+        return True
+
+    def _request_clip_context_menu(self, window_pos: QPointF) -> bool:
+        """Resolve a right-click on a Clip card into a context menu request.
 
         The adapter owns the pointer hit surface; the app/Window owns the
         Element list and the command router, so this only resolves the real
-        Clip identity and its global anchor.
+        Clip identity and its global anchor. A right-click also selects the
+        Clip it landed on, which is the gesture users read as "act on this".
         """
 
         envelope = self._input_envelope()
@@ -1451,10 +1479,12 @@ class _TimelineQuickAdapter(QWidget):
         except (KeyError, TypeError):
             return False
         self._focus_input()
+        if clip_id not in self._selected_clip_ids:
+            self._publish_selection((clip_id,), primary_clip_id=clip_id)
         anchor = self.mapToGlobal(
             QPoint(int(window_pos.x()), int(window_pos.y()))
         )
-        self.clip_detach_menu_requested.emit(clip_id, anchor)
+        self.clip_context_menu_requested.emit(clip_id, anchor)
         return True
 
     def _on_track_header_action_requested(
@@ -8626,7 +8656,7 @@ class _TimelineQuickAdapter(QWidget):
                 return super().eventFilter(watched, event)
             if event_type is QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.RightButton:
-                    if self._request_clip_detach_menu(position):
+                    if self._request_clip_context_menu(position):
                         event.accept()
                         return True
                     return super().eventFilter(watched, event)
@@ -8647,6 +8677,11 @@ class _TimelineQuickAdapter(QWidget):
         elif event_type is getattr(QEvent.Type, "MouseButtonDblClick", None):
             position = self._event_window_position(watched, event)
             if position is not None and self._request_overlay_duration(
+                position
+            ):
+                event.accept()
+                return True
+            if position is not None and self._request_clip_activation(
                 position
             ):
                 event.accept()

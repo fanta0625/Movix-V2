@@ -218,8 +218,7 @@ def test_longform_review_scan_closer_look_and_single_write(
         assert "Long-form scan" in summary
         assert "hard limits" in summary
         assert (
-            "This request uploads low-resolution pictures"
-            in driver.assistant_edit_task_text()
+            "scans in bounded batches" in driver.assistant_edit_task_text()
         )
         driver.click_assistant_edit_task("start")
         driver.wait_for(

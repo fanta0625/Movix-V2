@@ -201,7 +201,7 @@ def test_media_bin_dialogs_show_runtime_chinese_copy(qt_application: object) -> 
 
     owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
     try:
-        dialog = MediaBinNameDialog(title="New bin", heading="Name it")
+        dialog = MediaBinNameDialog(title="New bin")
         try:
             assert dialog._name_edit.accessibleName() == "素材箱名称"
             assert dialog._cancel.text() == "取消"
@@ -313,10 +313,8 @@ def test_program_settings_panel_shows_runtime_chinese_copy(
             assert labels == [
                 "宽度（像素）",
                 "高度（像素）",
-                "像素宽高比分子",
-                "像素宽高比分母",
-                "帧率分子",
-                "帧率分母",
+                "像素宽高比",
+                "帧率",
             ]
             panel.fields.width.setText("abc")
             with pytest.raises(ValueError) as caught:

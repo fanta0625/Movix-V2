@@ -152,7 +152,6 @@ class _GraphicsPanel(QGroupBox):
         super().__init__(parent)
         self._playhead_provider = playhead
         self.setObjectName("movix-graphics-panel")
-        self.setTitle(self.tr("Titles & Graphics"))
         self._project: Project | None = None
         self._revision: int = -1
         self._rows: tuple[_ObjectRow, ...] = ()
@@ -175,7 +174,9 @@ class _GraphicsPanel(QGroupBox):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
 
-        actions = QVBoxLayout()
+        actions = QGridLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(4)
         self._add_track = QPushButton(self.tr("Add graphics track"), self)
         self._add_track.setObjectName("movix-graphics-add-track")
         self._add_title = QPushButton(self.tr("Add title"), self)
@@ -186,13 +187,15 @@ class _GraphicsPanel(QGroupBox):
         self._add_lower_third.setObjectName("movix-graphics-add-lower-third")
         self._add_graphic = QPushButton(self.tr("Add graphic"), self)
         self._add_graphic.setObjectName("movix-graphics-add-graphic")
-        for button in (
-            self._add_track,
-            self._add_title,
-            self._add_lower_third,
-            self._add_graphic,
+        for index, button in enumerate(
+            (
+                self._add_track,
+                self._add_title,
+                self._add_lower_third,
+                self._add_graphic,
+            )
         ):
-            actions.addWidget(button)
+            actions.addWidget(button, index // 2, index % 2)
         layout.addLayout(actions)
 
         self._objects = QListWidget(self)
@@ -230,7 +233,7 @@ class _GraphicsPanel(QGroupBox):
         editor_layout.setContentsMargins(6, 6, 6, 6)
         editor_layout.setSpacing(6)
 
-        self._kind_label = QLabel(self.tr("No graphics object selected"), self)
+        self._kind_label = QLabel(self.tr("No object selected"), self)
         self._kind_label.setObjectName("movix-graphics-kind")
         editor_layout.addWidget(self._kind_label)
 
@@ -406,6 +409,7 @@ class _GraphicsPanel(QGroupBox):
         self._pending.setWordWrap(True)
         buttons.addWidget(self._pending)
         self._apply = QPushButton(self.tr("Apply"), self)
+        self._apply.setProperty("movixAction", "primary")
         self._apply.setObjectName("movix-graphics-apply")
         self._apply.setToolTip(self.tr(
             "Apply writes the text, style and background of the selected "

@@ -1303,7 +1303,157 @@ Replace this exact file?
         <source>Verifying transition media and exact handle frames…</source>
         <translation>正在验证转场媒体与精确余量取帧…</translation>
     </message>
-</context>
+    <message>
+      <source>Play/Pause</source>
+      <translation>播放/暂停</translation>
+    </message>
+    <message>
+      <source>Previous Frame</source>
+      <translation>上一帧</translation>
+    </message>
+    <message>
+      <source>Next Frame</source>
+      <translation>下一帧</translation>
+    </message>
+    <message>
+      <source>Go to Sequence Start</source>
+      <translation>跳到序列开头</translation>
+    </message>
+    <message>
+      <source>Go to Sequence End</source>
+      <translation>跳到序列结尾</translation>
+    </message>
+    <message>
+      <source>Blade Tool</source>
+      <translation>刀片工具</translation>
+    </message>
+    <message>
+      <source>Selection Tool</source>
+      <translation>选择工具</translation>
+    </message>
+    <message>
+      <source>Timeline or Program monitor focus</source>
+      <translation>时间线或节目监视器获得焦点时</translation>
+    </message>
+    <message>
+      <source>Detach</source>
+      <translation>分离</translation>
+    </message>
+      <message>
+      <source>Mute/Unmute Audio Clip</source>
+      <translation>静音/取消静音音频片段</translation>
+    </message>
+      <message>
+      <source>Focus Media Panel</source>
+      <translation>聚焦素材面板</translation>
+    </message>
+    <message>
+      <source>Focus Timeline</source>
+      <translation>聚焦时间线</translation>
+    </message>
+    <message>
+      <source>Focus Inspector</source>
+      <translation>聚焦属性面板</translation>
+    </message>
+    <message>
+      <source>Focus Assistant</source>
+      <translation>聚焦助手</translation>
+    </message>
+    <message>
+      <source>Reset Monitor Zoom</source>
+      <translation>重置监视器缩放</translation>
+    </message>
+      <message>
+      <source>Mark Source In</source>
+      <translation>标记素材入点</translation>
+    </message>
+    <message>
+      <source>Mark Source Out</source>
+      <translation>标记素材出点</translation>
+    </message>
+    <message>
+      <source>Set Record In</source>
+      <translation>设置记录入点</translation>
+    </message>
+    <message>
+      <source>Set Record Out</source>
+      <translation>设置记录出点</translation>
+    </message>
+    <message>
+      <source>Anywhere</source>
+      <translation>任意位置</translation>
+    </message>
+    <message>
+      <source>Anywhere except a text field</source>
+      <translation>除文本输入框外任意位置</translation>
+    </message>
+      <message>
+      <source>History…</source>
+      <translation>历史记录…</translation>
+    </message>
+    <message>
+      <source>Show every committed step of this tab</source>
+      <translation>查看此标签已提交的每一步</translation>
+    </message>
+    <message>
+      <source>Open a project to see its history.</source>
+      <translation>请先打开工程再查看历史记录。</translation>
+    </message>
+      <message>
+      <source>That folder could not be opened.</source>
+      <translation>无法打开该文件夹。</translation>
+    </message>
+      <message>
+      <source>%1 (missing)</source>
+      <translation>%1（缺失）</translation>
+    </message>
+    <message>
+      <source>%1 (unreadable)</source>
+      <translation>%1（无法读取）</translation>
+    </message>
+  </context>
+ <context>
+    <name>_HistoryEntryTree</name>
+    <message>
+      <source>Project history entries</source>
+      <translation>工程历史记录</translation>
+    </message>
+    <message>
+      <source>#</source>
+      <translation>#</translation>
+    </message>
+    <message>
+      <source>Entry</source>
+      <translation>步骤</translation>
+    </message>
+    <message>
+      <source>State</source>
+      <translation>状态</translation>
+    </message>
+ </context>
+ <context>
+    <name>_HistoryDialog</name>
+    <message>
+      <source>History</source>
+      <translation>历史记录</translation>
+    </message>
+    <message>
+      <source>Close</source>
+      <translation>关闭</translation>
+    </message>
+    <message>
+      <source>{applied} applied · {redoable} redoable</source>
+      <translation>已应用 {applied} 步 · 可重做 {redoable} 步</translation>
+    </message>
+    <message>
+      <source>Applied</source>
+      <translation>已应用</translation>
+    </message>
+    <message>
+      <source>Redoable</source>
+      <translation>可重做</translation>
+    </message>
+ </context>
 <context>
     <name>MediaImportReviewDialog</name>
     <message>
@@ -1801,6 +1951,13 @@ Replace this exact file?
       <translation>返回属性</translation>
     </message>
   </context>
+ <context>
+    <name>_AssistantMessageRow</name>
+    <message>
+      <source>What this request read</source>
+      <translation>这条请求读了什么</translation>
+    </message>
+ </context>
 <context>
     <name>timeline_leaf</name>
     <message>
@@ -2538,7 +2695,11 @@ Replace this exact file?
         <source>Retry the verification or relink the media</source>
         <translation>请重试校验或重新链接素材</translation>
     </message>
-</context>
+    <message>
+      <source>Relink Media…</source>
+      <translation>重新链接媒体…</translation>
+    </message>
+  </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
     <message><source>Reselect Streams</source><translation>重新选择流</translation></message>
@@ -2715,7 +2876,15 @@ Replace this exact file?
     <message><source>Not referenced by any Clip, Track, link, or Sequence.</source><translation>未被任何 Clip、轨道、链接或序列引用。</translation></message>
     <message><source>Removal was refused: {count} Clip(s) still reference this Asset. Remove those Clips from the Timeline first.</source><translation>已拒绝移除：仍有 {count} 个 Clip 引用该素材。请先从时间线删除这些 Clip。</translation></message>
     <message><source>{track} (clip {clip}) at {time}</source><translation>{track}（Clip {clip}）位于 {time}</translation></message>
- </context>
+     <message>
+      <source>File on disk</source>
+      <translation>磁盘文件</translation>
+    </message>
+    <message>
+      <source>Unchanged</source>
+      <translation>不变</translation>
+    </message>
+  </context>
  <context>
     <name>SourceMonitorPanel</name>
     <message><source>Source Monitor</source><translation>源监视器</translation></message>
@@ -3290,7 +3459,19 @@ Replace this exact file?
         <source>The report could not be saved: %1</source>
         <translation>报告无法保存：%1</translation>
     </message>
-</context>
+    <message>
+      <source>Current session queue ({count})</source>
+      <translation>当前会话队列（{count}）</translation>
+    </message>
+    <message>
+      <source>Recent deliveries ({count})</source>
+      <translation>最近交付（{count}）</translation>
+    </message>
+      <message>
+      <source>Target</source>
+      <translation>目标</translation>
+    </message>
+  </context>
   <context>
     <name>_AudioMixPanel</name>
     <message><source>Apply audio mix</source><translation>应用音频混音</translation></message>
@@ -3967,7 +4148,11 @@ Declared duration limit: %3 frames</source>
         <source>Split preview: left “{left}” / right “{right}”</source>
         <translation>切分预览：左“{left}”／右“{right}”</translation>
     </message>
-</context>
+    <message>
+      <source>Cues</source>
+      <translation>字幕条目</translation>
+    </message>
+  </context>
 <context>
     <name>_CaptionStylePanel</name>
     <message>
@@ -4078,7 +4263,11 @@ Declared duration limit: %3 frames</source>
         <source>Choose a replacement font family</source>
         <translation>请选择替换字体族</translation>
     </message>
-</context>
+    <message>
+      <source>Track style</source>
+      <translation>轨道样式</translation>
+    </message>
+  </context>
 <context>
     <name>_CaptionPanel</name>
     <message>
@@ -4874,7 +5063,11 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>A text animation needs a positive duration.</source>
         <translation>文字动画需要正数时长。</translation>
     </message>
-</context>
+    <message>
+      <source>No object selected</source>
+      <translation>未选择对象</translation>
+    </message>
+  </context>
 <context>
     <name>_WorkspaceLibrary</name>
     <message>
@@ -5256,7 +5449,31 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
     <message><source>Voice</source><translation>旁白</translation></message>
     <message><source>Voiceover</source><translation>旁白</translation></message>
-</context>
+    <message>
+      <source>No object selected</source>
+      <translation>未选择对象</translation>
+    </message>
+    <message>
+      <source>{count} Clips selected</source>
+      <translation>已选择 {count} 个 Clip</translation>
+    </message>
+    <message>
+      <source>Audio Clip selected</source>
+      <translation>已选择音频 Clip</translation>
+    </message>
+    <message>
+      <source>Needs one selected Clip</source>
+      <translation>需要选中一个 Clip</translation>
+    </message>
+    <message>
+      <source>Needs one selected video Clip</source>
+      <translation>需要选中一个视频 Clip</translation>
+    </message>
+      <message>
+      <source>Needs one video Clip</source>
+      <translation>需要一个视频 Clip</translation>
+    </message>
+  </context>
     <context>
         <name>_RecoveryDialog</name>
     <message>
@@ -5681,7 +5898,11 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Close</source>
         <translation>关闭</translation>
     </message>
-</context>
+    <message>
+      <source>Playback</source>
+      <translation>播放</translation>
+    </message>
+  </context>
   <context>
     <name>_KeyframeDot</name>
     <message>
@@ -6230,7 +6451,19 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message><source>"{parent}" (child bins keep their assets; this bin's own assets are listed there instead)</source><translation>“{parent}”（子素材箱保留各自素材；该箱自身的素材改在此列出）</translation></message>
     <message><source>Delete Empty Bin</source><translation>删除空素材箱</translation></message>
     <message><source>Move Contents Up and Delete</source><translation>上移内容并删除</translation></message>
-</context>
+    <message>
+      <source>Media files</source>
+      <translation>媒体文件</translation>
+    </message>
+    <message>
+      <source>Timeline clips</source>
+      <translation>时间线片段</translation>
+    </message>
+    <message>
+      <source>Unchanged</source>
+      <translation>不变</translation>
+    </message>
+  </context>
 <context>
     <name>MediaAssetInfoDialog</name>
     <message><source>Asset Info</source><translation>素材信息</translation></message>
@@ -6301,7 +6534,27 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <name>_WelcomeRecentSection</name>
     <message><source>Recent projects</source><translation>最近工程</translation></message>
     <message><source>Remove from list</source><translation>从列表移除</translation></message>
-</context>
+    <message>
+      <source>Select all</source>
+      <translation>全选</translation>
+    </message>
+    <message>
+      <source>Remove</source>
+      <translation>移除</translation>
+    </message>
+    <message>
+      <source>Remove selected (%1)</source>
+      <translation>移除所选（%1）</translation>
+    </message>
+    <message>
+      <source>Open</source>
+      <translation>打开</translation>
+    </message>
+    <message>
+      <source>Show in folder</source>
+      <translation>在文件夹中显示</translation>
+    </message>
+  </context>
 <context>
     <name>_NewProjectDialog</name>
     <message><source>Start with the project essentials</source><translation>先设置工程基础信息</translation></message>
@@ -6829,6 +7082,14 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>%1: this number is too large to use here.</source>
         <translation>%1：该数字过大，无法在此使用。</translation>
+    </message>
+      <message>
+      <source>Pixel aspect</source>
+      <translation>像素宽高比</translation>
+    </message>
+      <message>
+      <source>Edit rate</source>
+      <translation>帧率</translation>
     </message>
   </context>
 <context>
@@ -8253,7 +8514,99 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>The transcript step failed. Correcting it or choosing the other transcript source here returns to the review; nothing has been sent and the Project is unchanged.</source>
         <translation>转写步骤失败。在此修正它或改选另一种转写来源会回到审阅；尚未发送任何内容，工程也没有改变。</translation>
     </message>
-</context>
+    <message>
+      <source>Direct</source>
+      <translation>直接</translation>
+    </message>
+    <message>
+      <source>Describe the cut to build…</source>
+      <translation>描述要生成的成片…</translation>
+    </message>
+    <message>
+      <source>One edit command…</source>
+      <translation>输入一条剪辑指令…</translation>
+    </message>
+    <message>
+      <source>Ask about the cut…</source>
+      <translation>询问这条片子…</translation>
+    </message>
+      <message>
+      <source>Ready to plan this cut.</source>
+      <translation>可以开始规划这条片子了。</translation>
+    </message>
+    <message>
+      <source>Ready to run one edit.</source>
+      <translation>可以执行一条剪辑指令了。</translation>
+    </message>
+    <message>
+      <source>Edit builds the cut and writes it once</source>
+      <translation>Edit 生成成片并一次写入</translation>
+    </message>
+    <message>
+      <source>One message runs one validated edit</source>
+      <translation>一条消息执行一条已校验的剪辑</translation>
+    </message>
+    <message>
+      <source>Chat never changes the Project</source>
+      <translation>聊天不会改动工程</translation>
+    </message>
+      <message>
+      <source>Candidate rough cut ({state})</source>
+      <translation>粗剪候选（{state}）</translation>
+    </message>
+    <message>
+      <source>Candidate timeline edit ({state})</source>
+      <translation>时间线编辑候选（{state}）</translation>
+    </message>
+    <message>
+      <source>not applied</source>
+      <translation>未应用</translation>
+    </message>
+    <message>
+      <source>previewing</source>
+      <translation>预览中</translation>
+    </message>
+    <message>
+      <source>blocked</source>
+      <translation>已阻断</translation>
+    </message>
+    <message>
+      <source>An edit task is running</source>
+      <translation>有编辑任务正在运行</translation>
+    </message>
+    <message>
+      <source>Frame analysis needs the native media build</source>
+      <translation>画面分析需要原生媒体模块</translation>
+    </message>
+      <message>
+      <source>applied</source>
+      <translation>已应用</translation>
+    </message>
+      <message>
+      <source>What this request read</source>
+      <translation>这条请求读了什么</translation>
+    </message>
+    <message>
+      <source>Read: message only</source>
+      <translation>读取：仅消息</translation>
+    </message>
+    <message>
+      <source>Read: {count} assets</source>
+      <translation>读取：{count} 个素材</translation>
+    </message>
+    <message>
+      <source>Model: {model}</source>
+      <translation>模型：{model}</translation>
+    </message>
+    <message>
+      <source>Sent to: {host}</source>
+      <translation>发送至：{host}</translation>
+    </message>
+    <message>
+      <source>No media file or thumbnail is uploaded</source>
+      <translation>不上传媒体文件或缩略图</translation>
+    </message>
+  </context>
 <context>
     <name>_WorkspaceAssistantWindow</name>
     <message>
@@ -8394,7 +8747,11 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Frame analysis sends low-resolution stills to this model. Choose one your provider documents as accepting images; leaving it empty disables frame analysis.</source>
         <translation>画面分析会把低分辨率静帧发送给该模型。请选择服务商官方文档说明支持图像输入的模型；留空即关闭画面分析。</translation>
     </message>
-</context>
+    <message>
+      <source>Leave empty to disable frame analysis.</source>
+      <translation>留空即关闭画面分析。</translation>
+    </message>
+  </context>
 <context>
     <name>_AssistantAiSession</name>
     <message>
@@ -9212,5 +9569,33 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <source>Download the pinned model once, verify every file and keep it on this device. After that, transcription runs offline.</source>
         <translation>一次性下载固定的模型，逐文件校验后保存在本机；此后转写可以离线运行。</translation>
     </message>
-</context>
+    <message>
+      <source>Analyze</source>
+      <translation>分析</translation>
+    </message>
+    <message>
+      <source>Generate</source>
+      <translation>生成</translation>
+    </message>
+    <message>
+      <source>Apply</source>
+      <translation>写入</translation>
+    </message>
+    <message>
+      <source>Nothing sent yet. Confirming scans in bounded batches, generates the cut and writes the Clips; Stop ends it but the provider may still bill.</source>
+      <translation>尚未发送。确认后会分块扫描、生成成片并写入片段；停止会结束任务，但服务商仍可能计费。</translation>
+    </message>
+    <message>
+      <source>Nothing sent yet. Confirming generates the cut, writes the Clips and uploads the listed stills.</source>
+      <translation>尚未发送。确认后会生成成片、写入片段，并上传上面列出的静帧。</translation>
+    </message>
+    <message>
+      <source>Nothing sent yet. Confirming generates the cut from metadata only and writes the Clips.</source>
+      <translation>尚未发送。确认后仅按元数据生成成片并写入片段。</translation>
+    </message>
+    <message>
+      <source>Failure writes nothing; success is one Undo away.</source>
+      <translation>失败不写入任何内容；成功后一次撤销即可回退。</translation>
+    </message>
+  </context>
 </TS>

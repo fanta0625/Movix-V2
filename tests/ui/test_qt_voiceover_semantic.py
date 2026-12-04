@@ -599,7 +599,7 @@ def test_zh_cn_catalogue_covers_the_recording_panel(
         panel = driver.find_child(
             QGroupBox, "movix-voiceover-panel", semantic="voiceover panel"
         )
-        assert panel.title() == "旁白录制"
+        assert panel.title() == ""
         assert driver.find_child(
             QPushButton, "movix-voiceover-start", semantic="start"
         ).text() == "开始录音"

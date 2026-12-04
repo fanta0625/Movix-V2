@@ -745,23 +745,47 @@ def test_narrow_panel_keeps_every_asset_action_inside_the_toolbar() -> None:
             button = panel.findChild(QToolButton, name)
             assert button.toolButtonStyle() is Qt.ToolButtonStyle.ToolButtonIconOnly
         # The bin tree owns a navigation column, so the Asset toolbar — not the
-        # whole panel — decides when text labels fit again.
+        # whole panel — decides when text labels fit again. A label that would
+        # only fit by ellipsis keeps the button in icon-only mode.
         panel.resize(520, 420)
         _app().processEvents()
         for name in action_names:
             button = panel.findChild(QToolButton, name)
             assert (
                 button.toolButtonStyle()
-                is Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+                is Qt.ToolButtonStyle.ToolButtonIconOnly
             )
-        panel.resize(900, 420)
+        # Labels come back only where they really fit: the requirement is
+        # measured from the buttons themselves, so the test derives a width that
+        # can hold them instead of trusting a magic number.
+        minimum = panel._actions_text_minimum_width
+        assert minimum > 0
+        panel.resize(minimum + 220, 420)
         _app().processEvents()
+        assert panel._toolbar.width() >= minimum
         for name in action_names:
             button = panel.findChild(QToolButton, name)
             assert (
                 button.toolButtonStyle()
                 is Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-            )
+            ), name
+        # The bin bar stays one icon per entry at every width.
+        for name in (
+            "movix-media-panel-bin-create",
+            "movix-media-panel-bin-rename",
+            "movix-media-panel-bin-delete",
+            "movix-media-panel-move-to-bin",
+            "movix-media-panel-edit-metadata",
+            "movix-media-panel-proxy-mode",
+            "movix-media-panel-list-mode",
+        ):
+            button = panel.findChild(QToolButton, name)
+            assert button is not None
+            assert (
+                button.toolButtonStyle()
+                is Qt.ToolButtonStyle.ToolButtonIconOnly
+            ), name
+            assert not button.icon().isNull(), name
     finally:
         panel.hide()
         panel.deleteLater()

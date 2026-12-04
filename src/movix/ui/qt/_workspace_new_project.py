@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from movix.core import FrameRate, ProgramCanvas, ProgramSettings
 
+from ._ui_foundation import _UiSection
 from ._workspace_program_settings import (
     _ProgramSettingsFields,
     _ProgramSettingsParseError,
@@ -94,24 +94,9 @@ class _NewProjectDialog(QDialog):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
-        heading = QLabel(self.tr("Start with the project essentials"), content)
-        heading.setObjectName("new-project-heading")
-        layout.addWidget(heading)
-        intro = QLabel(
-            self.tr(
-                "Choose where the project will be saved, then set the canvas "
-                "and edit rate. You can refine exact values when needed."
-            ),
-            content,
-        )
-        intro.setObjectName("new-project-intro")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
-        identity = QGroupBox(self.tr("Project"), content)
+        identity = _UiSection(content, card=True, margins=(12, 10, 12, 10))
         identity.setObjectName("new-project-identity")
-        details = QFormLayout(identity)
-        details.setContentsMargins(14, 14, 14, 14)
+        details = QFormLayout()
         details.setContentsMargins(0, 0, 0, 0)
         details.setHorizontalSpacing(8)
         details.setVerticalSpacing(6)
@@ -135,20 +120,14 @@ class _NewProjectDialog(QDialog):
         location_row.addWidget(self.location, 1)
         location_row.addWidget(self.location_browse, 0)
         details.addRow(self.tr("Location"), location_row)
+        identity.add_layout(details)
         layout.addWidget(identity)
 
-        self.aspect_group = QGroupBox(self.tr("Canvas"), content)
-        self.aspect_group.setObjectName("new-project-aspect")
-        aspect_layout = QVBoxLayout(self.aspect_group)
-        aspect_layout.setContentsMargins(14, 14, 14, 14)
-        aspect_layout.setSpacing(6)
-        canvas_hint = QLabel(
-            self.tr("Canvas is the output frame. It does not change the source media."),
-            self.aspect_group,
+        self.aspect_group = _UiSection(
+            content, card=True, margins=(12, 8, 12, 8), spacing=2
         )
-        canvas_hint.setObjectName("new-project-section-hint")
-        canvas_hint.setWordWrap(True)
-        aspect_layout.addWidget(canvas_hint)
+        self.aspect_group.setObjectName("new-project-aspect")
+        aspect_layout = self.aspect_group
         self.landscape = QRadioButton(
             self.tr("Landscape (1920 × 1080)"), self.aspect_group
         )
@@ -160,21 +139,12 @@ class _NewProjectDialog(QDialog):
         self.portrait.setObjectName("new-project-portrait")
         self.custom.setObjectName("new-project-custom")
         for button in (self.landscape, self.portrait, self.custom):
-            aspect_layout.addWidget(button)
+            aspect_layout.add(button)
         layout.addWidget(self.aspect_group)
 
-        timing = QGroupBox(self.tr("Timing"), content)
+        timing = _UiSection(content, card=True, margins=(12, 8, 12, 8), spacing=4)
         timing.setObjectName("new-project-timing")
-        timing_layout = QVBoxLayout(timing)
-        timing_layout.setContentsMargins(14, 14, 14, 14)
-        timing_layout.setSpacing(8)
-        timing_hint = QLabel(
-            self.tr("Edit rate is the exact frame grid used by the Timeline."),
-            timing,
-        )
-        timing_hint.setObjectName("new-project-section-hint")
-        timing_hint.setWordWrap(True)
-        timing_layout.addWidget(timing_hint)
+        timing_layout = timing
         rate_row = QFormLayout()
         rate_row.setContentsMargins(0, 0, 0, 0)
         rate_row.setHorizontalSpacing(8)
@@ -193,20 +163,19 @@ class _NewProjectDialog(QDialog):
             )
         self.frame_rate.addItem(self.tr("Custom exact rate…"), None)
         rate_row.addRow(self.tr("Edit rate"), self.frame_rate)
-        timing_layout.addLayout(rate_row)
+        timing_layout.add_layout(rate_row)
         layout.addWidget(timing)
 
         self.advanced_toggle = QCheckBox(self.tr("Advanced exact settings"), content)
         self.advanced_toggle.setObjectName("new-project-advanced-toggle")
         layout.addWidget(self.advanced_toggle)
 
-        self.advanced_group = QGroupBox(self.tr("Advanced exact settings"), content)
+        self.advanced_group = _UiSection(
+            content, card=True, margins=(8, 6, 8, 6), spacing=4
+        )
         self.advanced_group.setObjectName("new-project-advanced-group")
-        advanced_layout = QVBoxLayout(self.advanced_group)
-        advanced_layout.setContentsMargins(8, 6, 8, 6)
-        advanced_layout.setSpacing(4)
         self.fields = _ProgramSettingsFields(self.advanced_group)
-        advanced_layout.addWidget(self.fields)
+        self.advanced_group.add(self.fields)
         layout.addWidget(self.advanced_group)
 
         self.summary = QLabel("", content)
@@ -513,16 +482,10 @@ class _NewProjectDialog(QDialog):
         self.feedback.setText("" if error is None else error)
         self.summary.setText("" if settings is None else _summary_text(settings))
         if self._name_error() is None and self._location_error() is None:
-            self.target_preview.setText(
-                self.tr("Project file: {path}").format(path=self.project_path())
-            )
+            self.target_preview.setText(str(self.project_path()))
         else:
             self.target_preview.clear()
-        self.create_button.setToolTip(
-            self.tr("Create the project with these settings.")
-            if self._create_enabled
-            else (error or "")
-        )
+        self.create_button.setToolTip(error or "")
 
 
 def _positive_int(raw: str) -> int | None:

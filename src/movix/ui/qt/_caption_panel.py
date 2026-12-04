@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -165,7 +167,7 @@ class _CaptionCuePanel(QGroupBox):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setTitle(self.tr("Captions"))
+        self.setTitle(self.tr("Cues"))
         self.setObjectName("captionCuePanel")
         self._edit_rate = FrameRate(25, 1)
         self._cues: dict[str, CaptionCue] = {}
@@ -204,11 +206,14 @@ class _CaptionCuePanel(QGroupBox):
         form.addRow(self.tr("End frame"), self.end)
         form.addRow(self.tr("Text"), self.text)
         layout.addLayout(form)
-        buttons = QVBoxLayout()
+        buttons = QGridLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(4)
         self.add = QPushButton(self.tr("Add cue"), self)
         self.add.setObjectName("captionCueAdd")
         self.apply = QPushButton(self.tr("Apply cue"), self)
         self.apply.setObjectName("captionCueApply")
+        self.apply.setProperty("movixAction", "primary")
         self.delete = QPushButton(self.tr("Delete cue"), self)
         self.delete.setObjectName("captionCueDelete")
         self.duplicate = QPushButton(self.tr("Duplicate cue"), self)
@@ -217,15 +222,17 @@ class _CaptionCuePanel(QGroupBox):
         self.split.setObjectName("captionCueSplit")
         self.merge = QPushButton(self.tr("Merge cues"), self)
         self.merge.setObjectName("captionCueMerge")
-        for button in (
-            self.add,
-            self.apply,
-            self.delete,
-            self.duplicate,
-            self.split,
-            self.merge,
+        for index, button in enumerate(
+            (
+                self.add,
+                self.apply,
+                self.delete,
+                self.duplicate,
+                self.split,
+                self.merge,
+            )
         ):
-            buttons.addWidget(button)
+            buttons.addWidget(button, index, 0)
         layout.addLayout(buttons)
         self.feedback = QLabel(self)
         self.feedback.setObjectName("captionCueFeedback")
@@ -505,7 +512,7 @@ class _CaptionStylePanel(QGroupBox):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setTitle(self.tr("Caption track style"))
+        self.setTitle(self.tr("Track style"))
         self.setObjectName("captionStylePanel")
         self._track_id: str | None = None
         self._identity: tuple[str, CaptionStyle, bool] | None = None
@@ -617,6 +624,7 @@ class _CaptionStylePanel(QGroupBox):
         layout.addLayout(background_row)
         layout.addWidget(self.background_color)
         self.apply = QPushButton(self.tr("Apply track style"), self)
+        self.apply.setProperty("movixAction", "primary")
         self.apply.setObjectName("captionStyleApply")
         layout.addWidget(self.apply)
         self.feedback = QLabel(self)
@@ -831,7 +839,6 @@ class _CaptionPanel(QGroupBox):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setTitle(self.tr("Captions"))
         self.setObjectName("captionPanel")
         self._project: Project | None = None
         self._version: object = None
@@ -854,7 +861,9 @@ class _CaptionPanel(QGroupBox):
         track_form.addRow(self.tr("Language (BCP-47)"), self.language)
         track_form.addRow(self.tr("Track name"), self.name)
         layout.addLayout(track_form)
-        track_buttons = QVBoxLayout()
+        track_buttons = QGridLayout()
+        track_buttons.setContentsMargins(0, 0, 0, 0)
+        track_buttons.setSpacing(4)
         self.add_track = QPushButton(self.tr("Add caption track"), self)
         self.add_track.setObjectName("captionTrackAdd")
         self.rename_track = QPushButton(self.tr("Rename track"), self)
@@ -863,9 +872,11 @@ class _CaptionPanel(QGroupBox):
         self.delete_track.setObjectName("captionTrackDelete")
         self.apply_language = QPushButton(self.tr("Apply language"), self)
         self.apply_language.setObjectName("captionLanguageApply")
-        for button in (self.add_track, self.rename_track, self.delete_track,
-                       self.apply_language):
-            track_buttons.addWidget(button)
+        for index, button in enumerate(
+            (self.add_track, self.rename_track, self.delete_track,
+             self.apply_language)
+        ):
+            track_buttons.addWidget(button, index, 0)
         layout.addLayout(track_buttons)
         main_row = QVBoxLayout()
         self.set_main = QPushButton(self.tr("Set as main captions"), self)

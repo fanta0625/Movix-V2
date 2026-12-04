@@ -12,8 +12,8 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QHideEvent
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from movix.app import ProjectSession
@@ -106,7 +106,6 @@ class _TransitionInspectionPanel(QGroupBox):
             self._accept_handle_delivery, Qt.ConnectionType.QueuedConnection,
         )
         self.setObjectName("transitionInspectionPanel")
-        self.setTitle(self.tr("Transition handles"))
         self._project: Project | None = None
         self._signature: tuple[object, ...] | None = None
         self._loaded_signature: tuple[object, ...] | None = None
@@ -115,14 +114,6 @@ class _TransitionInspectionPanel(QGroupBox):
         self._loading = False
         self._refresh_token: tuple[object, ...] | None = None
         layout = QVBoxLayout(self)
-        note = QLabel(self.tr(
-            "Cross Dissolve between adjacent clips, or one-sided Fade from/to "
-            "a pure color. Adding verifies current media and exact handle "
-            "frames before one history transaction."
-        ), self)
-        note.setObjectName("transitionInspectionNotice")
-        note.setWordWrap(True)
-        layout.addWidget(note)
         self.target = QLabel(self)
         self.target.setTextFormat(Qt.TextFormat.PlainText)
         self.target.setWordWrap(True)
@@ -154,6 +145,9 @@ class _TransitionInspectionPanel(QGroupBox):
         self.duration.setRange(1, 2_147_483_647)
         self.duration.setValue(25)
         self.duration.setKeyboardTracking(False)
+        # The coarse slider owns the row's width; the exact frame box stays the
+        # narrowest box that still shows a real frame count.
+        self.duration.setMaximumWidth(88)
         # The slider is the coarse entry for the same exact frame value the spin
         # box commits: it is bounded by the duration the accepted handles can
         # really cover, so dragging can never propose an impossible seam. The
@@ -166,12 +160,15 @@ class _TransitionInspectionPanel(QGroupBox):
         self.duration_slider.setPageStep(1)
         self.duration_seconds = QLabel(self)
         self.duration_seconds.setObjectName("transitionInspectionDurationSeconds")
-        self.duration_seconds.setMinimumWidth(96)
+        self.duration_seconds.setMinimumWidth(72)
         duration_row = QWidget(self)
         duration_layout = QHBoxLayout(duration_row)
         duration_layout.setContentsMargins(0, 0, 0, 0)
         duration_layout.setSpacing(6)
+        # One value, one row: the coarse slider, the exact frame box and the
+        # seconds readout all show the same duration.
         duration_layout.addWidget(self.duration_slider, 1)
+        duration_layout.addWidget(self.duration)
         duration_layout.addWidget(self.duration_seconds)
         self._legal_maximum_frames: int | None = None
         color_row = QWidget(self)
@@ -189,7 +186,6 @@ class _TransitionInspectionPanel(QGroupBox):
         color_layout.addWidget(self.swatch)
         form.addRow(self.tr("Type"), self.kind)
         form.addRow(self.tr("Alignment"), self.alignment)
-        form.addRow(self.tr("Duration (frames)"), self.duration)
         form.addRow(self.tr("Length"), duration_row)
         form.addRow(self.tr("Fade color"), color_row)
         layout.addLayout(form)
@@ -201,23 +197,34 @@ class _TransitionInspectionPanel(QGroupBox):
         self.status.setObjectName("transitionInspectionStatus")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        buttons = QHBoxLayout()
+        buttons = QGridLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(4)
+        self._button_grid = buttons
+        self._button_columns = 0
         self.apply_button = QPushButton(self.tr("Add transition"), self)
+        self.apply_button.setProperty("movixAction", "primary")
         self.apply_button.setObjectName("transitionInspectionApply")
         self.delete_button = QPushButton(self.tr("Delete transition"), self)
         self.delete_button.setObjectName("transitionInspectionDelete")
-        buttons.addWidget(self.apply_button)
-        buttons.addWidget(self.delete_button)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
+        # Media verification is an action on the same target, so it shares the
+        # action area instead of adding two full-width rows; the grid stacks
+        # them when the dock is narrow.
         self.check_media = QPushButton(self.tr("Check actual media"), self)
         self.check_media.setObjectName("transitionInspectionCheckMedia")
-        layout.addWidget(self.check_media)
         self.cancel_check = QPushButton(self.tr("Cancel check"), self)
         self.cancel_check.setObjectName("transitionInspectionCancelCheck")
-        layout.addWidget(self.cancel_check)
+        self._action_buttons = (
+            self.apply_button,
+            self.delete_button,
+            self.check_media,
+            self.cancel_check,
+        )
+        # The dock can be as narrow as 360 logical pixels and still has to
+        # show every entry, so the actions keep one full-width column: a shared
+        # row would clip the labels at the narrowest width.
+        self._layout_action_buttons(1)
+        layout.addLayout(buttons)
         self.media_status = QLabel(self)
         self.media_status.setObjectName("transitionInspectionMediaStatus")
         self.media_status.setWordWrap(True)
@@ -357,6 +364,21 @@ class _TransitionInspectionPanel(QGroupBox):
         if existing is not None:
             return existing.duration_frames, existing.alignment
         return DROP_DEFAULT_DURATION_FRAMES, TransitionAlignment.CENTER
+
+    def _layout_action_buttons(self, columns: int) -> None:
+        """Lay the action entries out in ``columns`` even columns."""
+
+        if columns == self._button_columns:
+            return
+        self._button_columns = columns
+        while self._button_grid.count():
+            self._button_grid.takeAt(0)
+        for column in range(4):
+            self._button_grid.setColumnStretch(column, int(column < columns))
+        for index, button in enumerate(self._action_buttons):
+            self._button_grid.addWidget(
+                button, index // columns, index % columns
+            )
 
     def _target_changed(self) -> None:
         self._loaded_signature = None

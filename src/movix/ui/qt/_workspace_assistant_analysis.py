@@ -74,6 +74,7 @@ class _AssistantAnalysisView(QWidget):
         buttons.setSpacing(6)
         self.confirm_button = QPushButton(self.tr("Confirm and analyze"), self)
         self.confirm_button.setObjectName("movix-assistant-analysis-confirm")
+        self.confirm_button.setProperty("movixAction", "primary")
         self.confirm_button.clicked.connect(self.confirm_requested.emit)
         self.cancel_button = QPushButton(self.tr("Cancel"), self)
         self.cancel_button.setObjectName("movix-assistant-analysis-cancel")

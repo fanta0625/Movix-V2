@@ -568,7 +568,7 @@ def test_media_asset_removal_dialog_reference_projection_and_confirm_state(
                 QLabel, "movix-media-removal-notice"
             )
             assert notice is not None
-            assert "not deleted" in notice.text()
+            assert notice.text() == free_dialog.tr("Unchanged")
         finally:
             free_dialog.deleteLater()
 

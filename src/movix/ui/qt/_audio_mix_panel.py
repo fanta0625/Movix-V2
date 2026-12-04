@@ -106,7 +106,6 @@ class _AudioMixPanel(QGroupBox):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setTitle(self.tr("Audio mix"))
         self.setObjectName("audioMixPanel")
         self._project = None
         self._version = None
@@ -249,6 +248,7 @@ class _AudioMixPanel(QGroupBox):
         layout.addWidget(self._build_processing_section())
         layout.addWidget(self._build_loudness_section())
         self.apply = QPushButton(self.tr("Apply audio mix"), self)
+        self.apply.setProperty("movixAction", "primary")
         self.apply.setObjectName("audioMixApply")
         layout.addWidget(self.apply)
         self.feedback = QLabel(self)
@@ -381,7 +381,7 @@ class _AudioMixPanel(QGroupBox):
     def _build_processing_section(self) -> QGroupBox:
         """Build the equalizer, compressor and Program limiter sections."""
 
-        section = QGroupBox(self.tr("Audio processing"), self)
+        section = QGroupBox(self)
         section.setObjectName("audioProcessingSection")
         outer = QVBoxLayout(section)
 
@@ -651,7 +651,7 @@ class _AudioMixPanel(QGroupBox):
                 ):
                     box.setEnabled(False)
                 self.effects_feedback.setText(
-                    self.tr("Select an Audio Element to edit its effects.")
+                    self.tr("No Audio Element selected")
                 )
                 return
             effects = element.mix.effects

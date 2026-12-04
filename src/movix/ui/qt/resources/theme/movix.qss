@@ -11,44 +11,22 @@ QDialog#movix-new-project-dialog {
     background: {{window}};
 }
 
-QLabel#new-project-heading {
-    color: {{text_primary}};
-    font-size: 22px;
-    font-weight: 600;
-}
-
-QLabel#new-project-intro,
-QLabel#new-project-section-hint {
-    color: {{text_secondary}};
-    line-height: 1.35;
-}
-
 QGroupBox#new-project-identity,
 QGroupBox#new-project-aspect,
 QGroupBox#new-project-timing {
     background: {{panel}};
-    border: 1px solid {{border}};
+    border: 1px solid {{divider}};
     border-radius: 8px;
-    margin-top: 12px;
-    padding-top: 10px;
-}
-
-QGroupBox#new-project-identity::title,
-QGroupBox#new-project-aspect::title,
-QGroupBox#new-project-timing::title {
-    color: {{text_primary}};
-    font-weight: 600;
-    padding: 0 6px;
-    subcontrol-origin: margin;
-    subcontrol-position: top left;
+    margin-top: 0;
+    padding: 6px;
 }
 
 QLabel#new-project-summary {
     background: {{surface}};
-    border: 1px solid {{border}};
+    border: 1px solid {{divider}};
     border-radius: 6px;
     color: {{text_primary}};
-    padding: 10px 12px;
+    padding: 8px 12px;
 }
 
 QLabel#new-project-target-preview {
@@ -194,6 +172,11 @@ QComboBox#movix-media-panel-sort-field,
 QComboBox#movix-media-panel-sort-direction {
     min-height: 24px;
     padding: 1px 6px;
+}
+
+QWidget#movix-media-panel-bin-bar {
+    background: transparent;
+    border: none;
 }
 
 QWidget#movix-media-panel-list,
@@ -493,13 +476,84 @@ QToolButton#movix-assistant-collapse:focus {
     color: {{text_primary}};
 }
 
+QWidget#movix-assistant-mode {
+    background: transparent;
+    border: none;
+}
+
+QToolButton[assistantMode="true"] {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: {{text_secondary}};
+    padding: 0 5px;
+}
+
+QToolButton[assistantMode="true"]:hover {
+    color: {{text_primary}};
+    background: {{hover_overlay}};
+}
+
+QToolButton[assistantMode="true"]:checked {
+    background: {{selection}};
+    border-color: {{accent}};
+    color: {{text_primary}};
+    font-weight: 700;
+}
+
+QLabel#movix-assistant-task-step-analyze,
+QLabel#movix-assistant-task-step-generate,
+QLabel#movix-assistant-task-step-apply {
+    color: {{text_disabled}};
+    font-size: 11px;
+    font-weight: 700;
+    background: transparent;
+    border: none;
+}
+
+QLabel[movixStep="active"] {
+    color: {{accent_violet}};
+}
+
+QLabel[movixStep="done"] {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-assistant-task-step-arrow {
+    color: {{text_disabled}};
+    font-size: 11px;
+    background: transparent;
+    border: none;
+}
+
+QToolButton#movix-assistant-message-footprint-toggle {
+    background: transparent;
+    border: none;
+    color: {{text_disabled}};
+    font-size: 11px;
+    padding: 0;
+    text-align: left;
+}
+
+QToolButton#movix-assistant-message-footprint-toggle:hover {
+    color: {{text_secondary}};
+}
+
+QLabel#movix-assistant-message-footprint {
+    color: {{text_disabled}};
+    font-size: 11px;
+    background: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+    padding: 4px 6px;
+}
+
 QLabel#movix-assistant-welcome {
     color: {{text_primary}};
     font-size: 18px;
     font-weight: 500;
 }
 
-QLabel#movix-assistant-intro,
 QLabel#movix-assistant-status {
     color: {{text_secondary}};
 }
@@ -1368,6 +1422,64 @@ QLabel#movix-welcome-title {
     font-weight: 700;
 }
 
+QFrame#movix-welcome-recent-card {
+    background: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: 8px;
+}
+
+QFrame#movix-welcome-recent-card:hover {
+    border-color: {{border}};
+}
+
+QFrame#movix-welcome-recent-card[recentSelected="true"] {
+    background: {{selection}};
+    border-color: {{accent}};
+}
+
+QFrame#movix-welcome-recent-card[recentMissing="true"] {
+    border-style: dashed;
+}
+
+QLabel#movix-welcome-recent-picture {
+    background: {{thumbnail_placeholder}};
+    border: none;
+}
+
+QLabel#movix-welcome-recent-name {
+    color: {{text_primary}};
+    font-size: 12px;
+    font-weight: 600;
+    background: transparent;
+    border: none;
+}
+
+QLabel#movix-welcome-recent-detail {
+    color: {{text_secondary}};
+    font-size: 11px;
+    background: transparent;
+    border: none;
+}
+
+QPushButton#movix-welcome-recent-select-all,
+QPushButton#movix-welcome-recent-remove {
+    background: {{surface}};
+    border: 1px solid {{border}};
+    border-radius: 4px;
+    color: {{text_primary}};
+    padding: 4px 12px;
+}
+
+QPushButton#movix-welcome-recent-select-all:hover,
+QPushButton#movix-welcome-recent-remove:hover {
+    border-color: {{text_secondary}};
+}
+
+QPushButton#movix-welcome-recent-remove:disabled {
+    color: {{text_disabled}};
+    border-color: {{divider}};
+}
+
 QLabel#movix-welcome-feedback {
     color: {{text_secondary}};
 }
@@ -1551,6 +1663,11 @@ QComboBox QAbstractItemView::item:disabled:selected {
 QRadioButton {
     color: {{text_primary}};
     spacing: 6px;
+    background: transparent;
+}
+
+QCheckBox {
+    background: transparent;
 }
 
 QRadioButton:disabled {
@@ -1772,6 +1889,171 @@ QToolButton#movix-message-dialog-close:hover {
     background: {{elevated_surface}};
 }
 
+/* Shared structural foundation: one frame, one section, one field, one row. */
+QWidget[movixSurface="panel"],
+QWidget[movixSurface="dock"],
+QWidget[movixSurface="inspector"],
+QWidget[movixSurface="dialog"] {
+    background: {{panel}};
+    border: none;
+}
+
+QWidget[movixSurface="page"] {
+    background: {{window}};
+    border: none;
+}
+
+QWidget#movix-ui-header {
+    background: transparent;
+    border: none;
+}
+
+QLabel#movix-ui-header-title {
+    color: {{text_primary}};
+    font-size: 12px;
+    font-weight: 700;
+    background: transparent;
+    border: none;
+}
+
+QWidget#movix-ui-section {
+    background: transparent;
+    border: none;
+}
+
+QToolButton#movix-export-queue-title,
+QToolButton#movix-export-recent-title {
+    background: transparent;
+    border: none;
+    color: {{text_secondary}};
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 0;
+    text-align: left;
+}
+
+QToolButton#movix-export-queue-title:hover,
+QToolButton#movix-export-recent-title:hover {
+    color: {{text_primary}};
+}
+
+QFrame#movix-export-rule {
+    background: {{divider}};
+    border: none;
+    margin: 4px 0;
+}
+
+QWidget#movix-ratio-row {
+    background: transparent;
+    border: none;
+}
+
+QLabel#movix-ratio-slash {
+    background: transparent;
+    border: none;
+    color: {{text_secondary}};
+    padding: 0 2px;
+}
+
+QWidget[movixCard="true"] {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    border-radius: 8px;
+}
+
+QLabel#movix-ui-section-title {
+    color: {{text_secondary}};
+    font-size: 11px;
+    font-weight: 700;
+    background: transparent;
+    border: none;
+}
+
+QLabel#movix-ui-field-label {
+    color: {{text_secondary}};
+    font-size: 12px;
+    background: transparent;
+    border: none;
+}
+
+QWidget#movix-ui-empty-state {
+    background: transparent;
+    border: none;
+}
+
+QLabel#movix-ui-empty-title {
+    color: {{text_disabled}};
+    font-size: 12px;
+    background: transparent;
+    border: none;
+}
+
+QFrame#movix-ui-divider {
+    background: {{divider}};
+    border: none;
+}
+
+QWidget#movix-ui-action-row,
+QWidget#movix-ui-dialog-footer {
+    background: transparent;
+    border: none;
+}
+
+QDialogButtonBox#movix-ui-dialog-buttons {
+    background: transparent;
+    border: none;
+}
+
+QScrollArea#movix-ui-scroll-body,
+QScrollArea#movix-ui-scroll-body > QWidget,
+QWidget#movix-ui-scroll-content {
+    background: {{panel}};
+    border: none;
+}
+
+QPushButton[movixAction="primary"] {
+    background: {{accent}};
+    color: {{text_on_accent}};
+    border: 1px solid {{accent}};
+    border-radius: 4px;
+    font-weight: 700;
+    padding: 0 10px;
+}
+
+QPushButton[movixAction="primary"]:hover,
+QPushButton[movixAction="primary"]:focus {
+    background: {{accent_hover}};
+    border-color: {{accent_hover}};
+}
+
+QPushButton[movixAction="primary"]:pressed {
+    background: {{brand_blue_pressed}};
+}
+
+QPushButton[movixAction="primary"]:disabled {
+    background: {{elevated_surface}};
+    color: {{text_disabled}};
+    border-color: {{border}};
+}
+
+QPushButton[movixAction="secondary"] {
+    background: transparent;
+    color: {{text_secondary}};
+    border: 1px solid {{border}};
+    border-radius: 4px;
+    padding: 0 10px;
+}
+
+QPushButton[movixAction="secondary"]:hover,
+QPushButton[movixAction="secondary"]:focus {
+    color: {{text_primary}};
+    border-color: {{text_secondary}};
+}
+
+QPushButton[movixAction="secondary"]:pressed {
+    background: {{pressed_overlay}};
+}
+
 QLabel#movix-recovery-heading,
 QLabel#movix-diagnostics-heading {
     color: {{text_primary}};
@@ -1840,13 +2122,28 @@ QWidget#movix-context-inspector QGroupBox {
     padding-top: 6px;
 }
 
+QLabel#movix-inspector-empty {
+    color: {{text_disabled}};
+    font-size: 12px;
+    padding: 24px 8px;
+    background: transparent;
+    border: none;
+}
+
+QWidget#movix-inspector-page-content > QGroupBox {
+    background: transparent;
+    border: none;
+    margin-top: 0;
+    padding-top: 0;
+}
+
 QWidget#movix-context-inspector QGroupBox::title {
-    color: {{text_primary}};
-    font-size: 13px;
-    font-weight: 600;
+    color: {{text_secondary}};
+    font-size: 11px;
+    font-weight: 700;
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    padding: 0;
+    padding: 2px 0 0 0;
 }
 
 QWidget#movix-context-inspector QAbstractSpinBox {
@@ -1900,14 +2197,6 @@ QPushButton#program-settings-apply {
 QWidget#movix-export-panel {
     background: {{panel}};
     border: none;
-}
-
-QLabel#movix-export-content-heading {
-    background: {{panel}};
-    color: {{text_secondary}};
-    font-size: 12px;
-    font-weight: 700;
-    padding: 0 0 2px;
 }
 
 QWidget#movix-export-panel QLabel {

@@ -976,10 +976,11 @@ def test_zh_cn_media_asset_removal_strings_use_runtime_catalogue(
             "MediaAssetRemovalDialog", "References"
         ) == "引用情况"
         assert QCoreApplication.translate(
-            "MediaAssetRemovalDialog",
-            "Only the Project registration is removed. The media file on disk "
-            "is not deleted, moved, or modified.",
-        ) == "只移除项目中的素材登记；磁盘上的媒体文件不会被删除、移动或修改。"
+            "MediaAssetRemovalDialog", "File on disk"
+        ) == "磁盘文件"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "Unchanged"
+        ) == "不变"
         assert QCoreApplication.translate(
             "MediaAssetRemovalDialog", "Show in Timeline"
         ) == "在时间线中显示"
@@ -1614,9 +1615,6 @@ def test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue(
 
     owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
     try:
-        assert QCoreApplication.translate(
-            "_WelcomePage", "Create a new project or open an existing one"
-        ) == "创建新工程或打开已有工程"
         assert (
             QCoreApplication.translate("_WelcomePage", "New Project") == "新建工程"
         )
@@ -1662,7 +1660,6 @@ def test_zh_cn_new_project_and_welcome_recent_strings_use_runtime_catalogue(
         dialog = product_shell._NewProjectDialog()
         assert dialog.windowTitle() == "新建工程"
         assert dialog.create_button.text() == "创建"
-        assert dialog.aspect_group.title() == "画布"
         assert dialog.feedback.text() == "请输入工程名称。"
         dialog.name.setText(".movix")
         assert dialog.feedback.text() == "工程名称不能只有 .movix 扩展名。"

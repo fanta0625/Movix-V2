@@ -75,25 +75,24 @@ class _ProgramSettingsFields(QWidget):
         self.height = _field(
             "program-settings-height", form, _translate("Height (px)")
         )
-        self.par_numerator = _field(
-            "program-settings-par-numerator",
-            form,
-            _translate("PAR numerator"),
+        # A ratio is one value, so it is one row: the denominator sits beside
+        # its numerator instead of on a separate line that has to be read
+        # together with it.
+        self.par_numerator = _inline_editor("program-settings-par-numerator")
+        self.par_denominator = _inline_editor(
+            "program-settings-par-denominator"
         )
-        self.par_denominator = _field(
-            "program-settings-par-denominator",
-            form,
-            _translate("PAR denominator"),
+        form.addRow(
+            _translate("Pixel aspect"),
+            _ratio_row(self.par_numerator, self.par_denominator, self),
         )
-        self.rate_numerator = _field(
-            "program-settings-rate-numerator",
-            form,
-            _translate("Rate numerator"),
+        self.rate_numerator = _inline_editor("program-settings-rate-numerator")
+        self.rate_denominator = _inline_editor(
+            "program-settings-rate-denominator"
         )
-        self.rate_denominator = _field(
-            "program-settings-rate-denominator",
-            form,
-            _translate("Rate denominator"),
+        form.addRow(
+            _translate("Edit rate"),
+            _ratio_row(self.rate_numerator, self.rate_denominator, self),
         )
         self._set_tab_order()
 
@@ -229,6 +228,7 @@ class _ProgramSettingsPanel(QGroupBox):
             _translate("Apply"), self._scroll_content
         )
         self.apply_button.setObjectName("program-settings-apply")
+        self.apply_button.setProperty("movixAction", "primary")
         self.reset_button = QPushButton(
             _translate("Reset"), self._scroll_content
         )
@@ -319,6 +319,35 @@ class _ProgramSettingsPanel(QGroupBox):
 
     def _draft_changed(self, _text: str) -> None:
         self.feedback.clear()
+
+
+def _inline_editor(object_name: str) -> QLineEdit:
+    """One exact-value editor that is placed by its caller."""
+
+    editor = QLineEdit()
+    editor.setObjectName(object_name)
+    editor.setMinimumWidth(_ProgramSettingsFields._FIELD_MINIMUM_WIDTH)
+    editor.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly)
+    return editor
+
+
+def _ratio_row(
+    numerator: QLineEdit, denominator: QLineEdit, parent: QWidget
+) -> QWidget:
+    """Place one exact ratio on a single line."""
+
+    row = QWidget(parent)
+    row.setObjectName("movix-ratio-row")
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    layout.addWidget(numerator, 1)
+    slash = QLabel("/", row)
+    slash.setObjectName("movix-ratio-slash")
+    slash.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    layout.addWidget(slash)
+    layout.addWidget(denominator, 1)
+    return row
 
 
 def _field(object_name: str, form: QFormLayout, label: str) -> QLineEdit:

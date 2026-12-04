@@ -415,10 +415,10 @@ def test_single_element_clip_is_not_detachable(
         before = session.observe()
 
         assert _detach_action(window).isEnabled() is False
-        # The card right-click menu has no Detach entry at all.
+        # A single-element Clip has no Detach entry at all; the card still
+        # opens the general Clip context menu.
         timeline.request_clip_detach_menu("clip-1")
-        with pytest.raises(AssertionError):
-            timeline.clip_detach_menu()
+        assert timeline.clip_detach_action_names() == ()
 
         after = session.observe()
         assert after.editing.history.entry_count == 0

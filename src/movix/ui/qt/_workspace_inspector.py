@@ -132,9 +132,11 @@ class _WorkspaceInspector(QWidget):
                 if key in ("video", "keyframes", "effects", "color"):
                     editor = editors[key][0]
                     empty = QLabel(
-                        self.tr("Select one video Clip in the Timeline."),
+                        self.tr("Needs one video Clip"),
                         content,
                     )
+                    empty.setObjectName("movix-inspector-empty")
+                    empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     empty.setWordWrap(True)
                     content_layout.addWidget(empty)
                     self._empty_labels[editor] = empty
@@ -240,25 +242,18 @@ class _WorkspaceInspector(QWidget):
 
     def _unavailable_hint(self) -> str:
         if self._context == _MULTI:
-            return self.tr("Select a single Clip to edit object properties.")
-        return self.tr("This property family needs one selected video Clip.")
+            return self.tr("Needs one selected Clip")
+        return self.tr("Needs one selected video Clip")
 
     def _context_text(self) -> str:
         if self._context == _EMPTY:
-            return self.tr(
-                "No object selected: program, transition, caption, title and "
-                "scope settings remain available."
-            )
+            return self.tr("No object selected")
         if self._context == _MULTI:
-            return self.tr(
-                "{count} Clips selected: object properties need a single "
-                "selection."
-            ).format(count=self._selection_count)
-        if self._context == _AUDIO:
-            return self.tr(
-                "Audio Clip selected: video, keyframe, effect and color "
-                "properties need a video Clip."
+            return self.tr("{count} Clips selected").format(
+                count=self._selection_count
             )
+        if self._context == _AUDIO:
+            return self.tr("Audio Clip selected")
         return ""
 
     def show_page(self, key: str) -> bool:

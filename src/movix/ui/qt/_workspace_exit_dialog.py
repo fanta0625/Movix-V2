@@ -96,16 +96,8 @@ class _WorkspaceExitDialog(QDialog):
         )
 
         layout = QVBoxLayout(self)
-        heading = QLabel(
-            self.tr(
-                "Review all open projects. Save or discard each dirty "
-                "project, or return to editing."
-            ),
-            self,
-        )
-        heading.setWordWrap(True)
-        heading.setAccessibleName(self.tr("Exit impact summary"))
-        layout.addWidget(heading)
+        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setSpacing(10)
 
         self._error_label = QLabel(self)
         self._error_label.setWordWrap(True)

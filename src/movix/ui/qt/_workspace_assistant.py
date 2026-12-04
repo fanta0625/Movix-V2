@@ -441,6 +441,10 @@ class _WorkspaceAssistantPanel(QWidget):
         self._ai_shutdown = False
         self._provider_status: AiProviderStatus | None = None
         self._message_rows: list[_AssistantMessageRow] = []
+        #: One request footprint per request id, in arrival order. Session-only
+        #: presentation memory of what this panel told the provider.
+        self._request_footprints: dict[str, tuple[str, ...]] = {}
+        self._request_footprint_order: list[str] = []
         self._last_event: AiStreamEvent | None = None
         self._feedback_text = ""
         # The composition root binds the two read-only sources this tab owns:
@@ -623,36 +627,58 @@ class _WorkspaceAssistantPanel(QWidget):
         self.mode_button.clicked.connect(self._request_mode_change)
         self.collapse_button = QToolButton(self.header)
         self.collapse_button.setObjectName("movix-assistant-collapse")
-        self.collapse_button.setText("✕")
+        # The same linear stroke as the rest of the header: a text glyph drew a
+        # heavier mark than the settings entry next to it.
+        self.collapse_button.setIcon(
+            workspace_icon(_WorkspaceIcon.WINDOW_CLOSE, self.palette())
+        )
+        self.collapse_button.setIconSize(QSize(16, 16))
+        self.collapse_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+        )
         self.collapse_button.setAutoRaise(True)
         self.collapse_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.collapse_button.setFixedSize(26, 26)
         self.collapse_button.clicked.connect(
             self.collapse_requested.emit
         )
-        # The mode is the one routing control of this panel: Chat keeps every
-        # Send read-only, Edit turns one Send into one reviewed editing task.
-        # It lives in the header so it never shortens the reading area at the
-        # documented 360x420 minimum; it is session-only state of this tab and
-        # never starts anything by itself.
-        self.mode_select = QComboBox(self.header)
+        # The mode is the one routing control of this panel. All three choices
+        # stay on screen as one segmented row, so the reader can see what the
+        # panel can do without opening a closed combo; the composer below then
+        # shows the consequence of the current choice.
+        self.mode_select = QWidget(self.header)
         self.mode_select.setObjectName("movix-assistant-mode")
         self.mode_select.setAccessibleName(self.tr("Assistant mode"))
-        self.mode_select.setToolTip(
-            self.tr(
-                "Chat only talks about the cut. Edit starts one reviewed task "
-                "that generates the cut and writes it into the Timeline."
+        self.mode_select.setProperty("assistantSegment", True)
+        mode_layout = QHBoxLayout(self.mode_select)
+        mode_layout.setContentsMargins(0, 0, 0, 0)
+        mode_layout.setSpacing(2)
+        self._mode_value = AiAssistantMode.CHAT.value
+        self._mode_buttons: dict[str, QToolButton] = {}
+        for value, label in (
+            (AiAssistantMode.CHAT.value, self.tr("Chat")),
+            (AiAssistantMode.EDIT.value, self.tr("Edit")),
+            (AiAssistantMode.COMMAND.value, self.tr("Direct")),
+        ):
+            button = QToolButton(self.mode_select)
+            button.setObjectName(f"movix-assistant-mode-{value}")
+            button.setProperty("assistantMode", True)
+            button.setText(label)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button.setFixedHeight(22)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
             )
-        )
-        self.mode_select.addItem(self.tr("Chat"), AiAssistantMode.CHAT.value)
-        self.mode_select.addItem(self.tr("Edit"), AiAssistantMode.EDIT.value)
-        self.mode_select.addItem(
-            self.tr("Direct edit"), AiAssistantMode.COMMAND.value
-        )
-        self.mode_select.setFixedWidth(96)
-        self.mode_select.currentIndexChanged.connect(self._on_mode_changed)
+            button.clicked.connect(
+                lambda _checked=False, target=value: self._select_mode(target)
+            )
+            mode_layout.addWidget(button, 1)
+            self._mode_buttons[value] = button
+        self._mode_buttons[AiAssistantMode.CHAT.value].setChecked(True)
         header_layout.addWidget(self.title, 1)
-        header_layout.addWidget(self.mode_select)
         header_layout.addWidget(self.settings_button)
         header_layout.addWidget(self.mode_button)
         header_layout.addWidget(self.collapse_button)
@@ -674,15 +700,6 @@ class _WorkspaceAssistantPanel(QWidget):
         self.welcome = QLabel(self.tr("Plan your next cut"), content)
         self.welcome.setObjectName("movix-assistant-welcome")
         self.welcome.setWordWrap(True)
-        self.intro = QLabel(
-            self.tr(
-                "Start with an idea. Review and preview every candidate "
-                "before applying."
-            ),
-            content,
-        )
-        self.intro.setObjectName("movix-assistant-intro")
-        self.intro.setWordWrap(True)
         # The transcript lives inside the one scrolling body, below the intro
         # and above the writing ideas, so a long conversation scrolls with the
         # panel instead of adding a second scroll owner.
@@ -700,7 +717,6 @@ class _WorkspaceAssistantPanel(QWidget):
             "movix-assistant-suggestions-title"
         )
         content_layout.addWidget(self.welcome)
-        content_layout.addWidget(self.intro)
         content_layout.addWidget(self.transcript)
         content_layout.addWidget(self._build_analysis_view(content))
         content_layout.addWidget(self._build_edit_task_view(content))
@@ -751,7 +767,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self.footer = QWidget(self)
         self.footer.setObjectName("movix-assistant-footer")
         footer_layout = QVBoxLayout(self.footer)
-        footer_layout.setContentsMargins(12, 8, 12, 8)
+        footer_layout.setContentsMargins(12, 4, 12, 4)
         footer_layout.setSpacing(2)
         self.draft = QPlainTextEdit(self.footer)
         self.draft.setObjectName("movix-assistant-draft")
@@ -759,7 +775,7 @@ class _WorkspaceAssistantPanel(QWidget):
             self.tr("Describe the edit you want…")
         )
         self.draft.setAccessibleName(self.tr("Assistant draft"))
-        self.draft.setFixedHeight(64)
+        self.draft.setFixedHeight(52)
         self.draft.setTabChangesFocus(True)
         # The Asset read scope is the one authorization control of this panel.
         # Choosing a scope and pressing Send authorizes that one request; no
@@ -971,13 +987,14 @@ class _WorkspaceAssistantPanel(QWidget):
             button.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
             )
-            button.setFixedHeight(28)
+            button.setFixedHeight(24)
         self._layout_task_actions()
-        footer_layout.addWidget(self.task_bar)
+        footer_layout.addWidget(self.mode_select)
         footer_layout.addWidget(self.asset_scope_row)
         footer_layout.addWidget(self.draft)
-        footer_layout.addWidget(self.context_brief)
         footer_layout.addLayout(self.action_layout)
+        footer_layout.addWidget(self.task_bar)
+        footer_layout.addWidget(self.context_brief)
         footer_layout.addWidget(self.status)
 
         # The settings page reuses this panel; there is no second settings
@@ -2150,11 +2167,20 @@ class _WorkspaceAssistantPanel(QWidget):
 
     def _mode(self) -> AiAssistantMode:
         try:
-            return AiAssistantMode(self.mode_select.currentData())
-        except (TypeError, ValueError):  # pragma: no cover - closed combo above
+            return AiAssistantMode(self._mode_value)
+        except (TypeError, ValueError):  # pragma: no cover - closed enum above
             return AiAssistantMode.CHAT
 
-    def _on_mode_changed(self, _index: int) -> None:
+    def _select_mode(self, value: str) -> None:
+        """Take one explicit mode choice from the visible segmented row."""
+
+        button = self._mode_buttons.get(value)
+        if button is not None:
+            button.setChecked(True)
+        self._mode_value = value
+        self._on_mode_changed()
+
+    def _on_mode_changed(self) -> None:
         """Switch the routing of Send; a running task keeps its surface."""
 
         if self._task_updating or self._ai_shutdown:
@@ -2163,9 +2189,10 @@ class _WorkspaceAssistantPanel(QWidget):
         if owner.in_flight:
             self._task_updating = True
             try:
-                self.mode_select.setCurrentIndex(
-                    self.mode_select.findData(AiAssistantMode.EDIT.value)
-                )
+                self._mode_value = AiAssistantMode.EDIT.value
+                self._mode_buttons[
+                    AiAssistantMode.EDIT.value
+                ].setChecked(True)
             finally:
                 self._task_updating = False
             return
@@ -2180,7 +2207,10 @@ class _WorkspaceAssistantPanel(QWidget):
         mode = self._mode()
         edit = mode is AiAssistantMode.EDIT
         command = mode is AiAssistantMode.COMMAND
-        self.task_bar.setVisible(not edit)
+        # Every explicit entry stays on screen in every mode: a hidden control
+        # is a hidden capability. Entries this state cannot use stay visible
+        # and disabled with their own reason.
+        self.task_bar.setVisible(True)
         self.send_button.setText(
             self.tr("Start edit")
             if edit
@@ -2202,21 +2232,18 @@ class _WorkspaceAssistantPanel(QWidget):
         if status is not None and status.ready:
             self.send_button.setToolTip(action)
         self.draft.setPlaceholderText(
-            self.tr(
-                "Describe the edit you want, for example a 60 second "
-                "highlight reel with the original audio."
-            )
+            self.tr("Describe the cut to build…")
             if edit
-            else self.tr(
-                "Describe one edit, for example: delete the first 3 seconds "
-                "of the selected clip."
-            )
+            else self.tr("One edit command…")
             if command
-            else self.tr("Describe the edit you want…")
+            else self.tr("Ask about the cut…")
         )
         self.mode_select.setEnabled(
             not self.ai_session.edit_task.in_flight
         )
+        # The pre-send brief names what this mode does, so it is re-rendered
+        # whenever the mode changes.
+        self.refresh_asset_context()
 
     def _review_correctable(self, task: AiEditTask) -> bool:
         """Whether a failed local evidence step may still be corrected here.
@@ -4885,6 +4912,7 @@ class _WorkspaceAssistantPanel(QWidget):
         self.candidate_apply_button.setObjectName(
             "movix-assistant-candidate-apply"
         )
+        self.candidate_apply_button.setProperty("movixAction", "primary")
         self.candidate_apply_button.clicked.connect(self._apply_candidate)
         self.candidate_reject_button = QPushButton(self.tr("Reject"), view)
         self.candidate_reject_button.setObjectName(
@@ -4917,8 +4945,14 @@ class _WorkspaceAssistantPanel(QWidget):
             self.candidate_retry_button,
         ):
             widget.setMinimumHeight(26)
-            buttons.addWidget(widget)
+        # Reviewing the cut is the main pair; the utilities that replace it
+        # stay on the right, so the row reads left to right.
+        buttons.addWidget(self.candidate_preview_button)
+        buttons.addWidget(self.candidate_apply_button)
         buttons.addStretch(1)
+        buttons.addWidget(self.candidate_reject_button)
+        buttons.addWidget(self.candidate_regenerate_button)
+        buttons.addWidget(self.candidate_retry_button)
         layout.addWidget(self.candidate_title)
         layout.addWidget(self.candidate_summary)
         layout.addWidget(self.candidate_state)
@@ -5571,11 +5605,42 @@ class _WorkspaceAssistantPanel(QWidget):
         self._render_candidate()
         self._sync_conversation()
 
+    def _candidate_headline(
+        self, *, incremental: bool, status: AiCandidateStatus
+    ) -> str:
+        """Name the candidate's real state, including preview and blocked."""
+
+        if status.applied:
+            state = self.tr("applied")
+        elif status.blocked is not None:
+            state = self.tr("blocked")
+        elif self._candidate_previewing:
+            state = self.tr("previewing")
+        else:
+            state = self.tr("not applied")
+        return (
+            self.tr("Candidate timeline edit ({state})").format(state=state)
+            if incremental
+            else self.tr("Candidate rough cut ({state})").format(state=state)
+        )
+
     def set_candidate_preview_state(self, active: bool) -> None:
         self._candidate_previewing = active
         self.candidate_preview_button.setText(
             self.tr("Exit preview") if active else self.tr("Preview")
         )
+        # The headline names the state, so previewing stays readable without
+        # looking at the button label. Only the headline is rewritten here: a
+        # preview toggle is presentation, never a re-render of the candidate.
+        status = self.ai_session.candidate_status
+        plan = status.plan
+        if plan is not None and not isinstance(plan, AiChatEditPlan):
+            self.candidate_title.setText(
+                self._candidate_headline(
+                    incremental=isinstance(plan, AiIncrementalPlan),
+                    status=status,
+                )
+            )
 
     def _render_candidate(self) -> None:
         status = self.ai_session.candidate_status
@@ -5654,17 +5719,7 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         incremental = isinstance(plan, AiIncrementalPlan)
         self.candidate_title.setText(
-            (
-                self.tr("Candidate timeline edit (applied)")
-                if status.applied
-                else self.tr("Candidate timeline edit (not applied)")
-            )
-            if incremental
-            else (
-                self.tr("Candidate rough cut (applied)")
-                if status.applied
-                else self.tr("Candidate rough cut (not applied)")
-            )
+            self._candidate_headline(incremental=incremental, status=status)
         )
         self.candidate_summary.setText(
             self._incremental_summary_text(plan)
@@ -6086,6 +6141,24 @@ class _WorkspaceAssistantPanel(QWidget):
             return
         self._render_asset_context(scope, snapshot, None, current)
 
+    def _capability_blocker_text(self) -> str:
+        """Name why a visible entry cannot run right now, or return "".
+
+        A disabled button without a stated reason is a dead end, so the one
+        blocking fact that is not already in the status line is spelled out
+        here. The line only exists while something is actually blocked, so it
+        never costs height in a healthy state.
+        """
+
+        if self.ai_session.edit_task.in_flight:
+            return self.tr("An edit task is running")
+        status = self._provider_status
+        if status is None or not status.ready:
+            return ""
+        if not self.ai_session.sampling_available:
+            return self.tr("Frame analysis needs the native media build")
+        return ""
+
     def _on_asset_scope_changed(self, _index: int) -> None:
         self.refresh_asset_context()
         # A scope change replaces any scope-refusal line in the status with the
@@ -6124,22 +6197,23 @@ class _WorkspaceAssistantPanel(QWidget):
             if scope is AiAssetContextScope.NONE
             else self.tr("{count} assets").format(count=count)
         )
-        timeline = getattr(project, "timeline", None)
-        clip_count = len(getattr(timeline, "clips", ()))
-        self.context_brief.setText(
+        brief_lines = [
             self.tr("Send: {scope} · {provider}").format(
                 scope=scope_text,
                 provider=destination or self.tr("your provider"),
-            )
-            + "\n"
-            + (
-                self.tr("Suggest edits shares {count} timeline clips").format(
-                    count=clip_count
-                )
-                if clip_count
-                else self.tr("Rough cut starts an empty timeline")
-            )
-        )
+            ),
+            (
+                self.tr("Edit builds the cut and writes it once")
+                if self._mode() is AiAssistantMode.EDIT
+                else self.tr("One message runs one validated edit")
+                if self._mode() is AiAssistantMode.COMMAND
+                else self.tr("Chat never changes the Project")
+            ),
+        ]
+        blocker = self._capability_blocker_text()
+        if blocker:
+            brief_lines.append(blocker)
+        self.context_brief.setText(chr(10).join(brief_lines))
         self.context_toggle.setToolTip(
             self.tr("Review data sent to {provider}").format(
                 provider=destination or self.tr("your provider")
@@ -6596,11 +6670,16 @@ class _WorkspaceAssistantPanel(QWidget):
             # Re-render from the very Project the snapshot was built from, so
             # the visible summary cannot describe a different authorization.
             self.refresh_asset_context(project)
+        footprint = self._request_footprint_lines(asset_context)
         try:
             self.ai_session.send(text, asset_context=asset_context)
         except AiConversationError as error:
             self.status.setText(conversation_error_text(error))
             return
+        messages = self.ai_session.messages
+        request_id = messages[-1].request_id if messages else None
+        if request_id is not None:
+            self._remember_footprint(request_id, footprint)
         self.draft.clear()
         self._last_event = None
         # A new Send consumes any pending retry state: its explanation must not
@@ -6991,7 +7070,6 @@ class _WorkspaceAssistantPanel(QWidget):
             )
         self.transcript.setVisible(bool(messages))
         self.welcome.setVisible(not messages)
-        self.intro.setVisible(not messages)
         self.suggestions_title.setVisible(not messages)
         for button in self.suggestion_buttons:
             button.setVisible(not messages)
@@ -7043,9 +7121,54 @@ class _WorkspaceAssistantPanel(QWidget):
                 widget.deleteLater()
         self._message_rows = []
         for message in messages:
-            row = _AssistantMessageRow(message, self.transcript)
+            row = _AssistantMessageRow(
+                message,
+                self.transcript,
+                footprint=self._footprints_for(message),
+            )
             layout.addWidget(row)
             self._message_rows.append(row)
+
+    def _footprints_for(
+        self, message: AiConversationMessage
+    ) -> tuple[str, ...]:
+        if not message.is_assistant or message.request_id is None:
+            return ()
+        return self._request_footprints.get(message.request_id, ())
+
+    def _remember_footprint(
+        self, request_id: str, lines: tuple[str, ...]
+    ) -> None:
+        self._request_footprints[request_id] = lines
+        self._request_footprint_order.append(request_id)
+        while len(self._request_footprint_order) > 24:
+            stale = self._request_footprint_order.pop(0)
+            self._request_footprints.pop(stale, None)
+
+    def _request_footprint_lines(
+        self,
+        asset_context: AiAssetContextSnapshot | None,
+    ) -> tuple[str, ...]:
+        """The facts one request read, frozen when it was sent."""
+
+        status = self._provider_status
+        config = None if status is None else status.config
+        scope = AiAssetContextScope(self.asset_context_scope())
+        count = 0 if asset_context is None else asset_context.asset_count
+        read = (
+            self.tr("Read: message only")
+            if scope is AiAssetContextScope.NONE or count == 0
+            else self.tr("Read: {count} assets").format(count=count)
+        )
+        lines = [read]
+        if config is not None and config.model:
+            lines.append(self.tr("Model: {model}").format(model=config.model))
+        if config is not None and config.endpoint:
+            host = config.endpoint.partition("://")[2].partition("/")[0]
+            if host:
+                lines.append(self.tr("Sent to: {host}").format(host=host))
+        lines.append(self.tr("No media file or thumbnail is uploaded"))
+        return tuple(lines)
 
     def _legacy_entries_available(self) -> bool:
         """Whether the pre-mode explicit entries may start a bare request.
@@ -7111,7 +7234,11 @@ class _WorkspaceAssistantPanel(QWidget):
                     self.status.setText(disclosure)
                     return
             self.status.setText(
-                self.tr("Ready to talk about this cut.")
+                self.tr("Ready to plan this cut.")
+                if self._mode() is AiAssistantMode.EDIT
+                else self.tr("Ready to run one edit.")
+                if self._mode() is AiAssistantMode.COMMAND
+                else self.tr("Ready to talk about this cut.")
             )
             return
         problem = (

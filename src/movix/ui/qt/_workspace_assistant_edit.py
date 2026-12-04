@@ -152,6 +152,33 @@ class _AssistantEditTaskView(QWidget):
         self.summary.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
+        # The running task's three real steps, so progress is a place in a
+        # sequence instead of a sentence that replaces the last one.
+        self.stepper = QWidget(self)
+        self.stepper.setObjectName("movix-assistant-task-stepper")
+        step_row = QHBoxLayout(self.stepper)
+        step_row.setContentsMargins(0, 0, 0, 0)
+        step_row.setSpacing(4)
+        self._step_labels: dict[str, QLabel] = {}
+        for index, (key, text) in enumerate(
+            (
+                ("analyze", self.tr("Analyze")),
+                ("generate", self.tr("Generate")),
+                ("apply", self.tr("Apply")),
+            )
+        ):
+            if index:
+                arrow = QLabel("›", self.stepper)
+                arrow.setObjectName("movix-assistant-task-step-arrow")
+                step_row.addWidget(arrow)
+            label = QLabel(text, self.stepper)
+            label.setObjectName(f"movix-assistant-task-step-{key}")
+            label.setProperty("movixStep", "pending")
+            step_row.addWidget(label)
+            self._step_labels[key] = label
+        step_row.addStretch(1)
+        self.stepper.setVisible(False)
+
         # The two reviewable requirements that change the result. They are
         # editable only while the review is open; afterwards the frozen values
         # are displayed and a new task is the only way to change them.
@@ -338,6 +365,7 @@ class _AssistantEditTaskView(QWidget):
         self.evidence_allow_button = QPushButton(
             self.tr("Allow this data and continue"), self.evidence_box
         )
+        self.evidence_allow_button.setProperty("movixAction", "primary")
         self.evidence_allow_button.setObjectName(
             "movix-assistant-task-evidence-allow"
         )
@@ -414,6 +442,7 @@ class _AssistantEditTaskView(QWidget):
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(6)
         self.start_button = QPushButton(self.tr("Generate and apply"), self)
+        self.start_button.setProperty("movixAction", "primary")
         self.start_button.setObjectName("movix-assistant-task-start")
         self.start_button.setToolTip(
             self.tr(
@@ -448,6 +477,7 @@ class _AssistantEditTaskView(QWidget):
         buttons.addStretch(1)
         layout.addWidget(self.title)
         layout.addWidget(self.summary)
+        layout.addWidget(self.stepper)
         layout.addWidget(self.controls)
         layout.addWidget(self.state)
         layout.addWidget(self.evidence_box)
@@ -558,6 +588,7 @@ class _AssistantEditTaskView(QWidget):
         """Show exactly what starting the task would send."""
 
         self.setVisible(True)
+        self.stepper.setVisible(False)
         self._show_transcript_rows(
             available=transcript_available,
             local=self.transcript_source() == "local_asr",
@@ -613,37 +644,22 @@ class _AssistantEditTaskView(QWidget):
                     note,
                     edit_task_phase_text(AiEditTaskPhase.REVIEW),
                     self.tr(
-                        "Nothing has been sent yet and the Project is "
-                        "unchanged. This request uploads low-resolution "
-                        "pictures in bounded batches. One confirmation "
-                        "authorizes the scan, the closer look, generating "
-                        "the cut and writing the resulting Clips into this "
-                        "Project. You can stop it; this does not guarantee "
-                        "that a provider stops or stops billing."
+                        "Nothing sent yet. Confirming scans in bounded "
+                        "batches, generates the cut and writes the Clips; "
+                        "Stop ends it but the provider may still bill."
                     )
                     if longform_selected
                     else self.tr(
-                        "Nothing has been sent yet and the Project is "
-                        "unchanged. One confirmation authorizes generating "
-                        "the cut, writing the resulting Clips into this "
-                        "Project and - if frames stay enabled - uploading "
-                        "the listed stills."
+                        "Nothing sent yet. Confirming generates the cut, "
+                        "writes the Clips and uploads the listed stills."
                     )
                     if analysis_available
                     else self.tr(
-                        "Nothing has been sent yet and the Project is "
-                        "unchanged. One confirmation authorizes generating "
-                        "the cut from metadata only (no picture is uploaded) "
-                        "and writing the resulting Clips into this Project."
+                        "Nothing sent yet. Confirming generates the cut from "
+                        "metadata only and writes the Clips."
                     ),
                     self.tr(
-                        "If any step fails, nothing is written: the Project, "
-                        "its history and its revision stay exactly as they "
-                        "are."
-                    ),
-                    self.tr(
-                        "When it succeeds, the Clips appear on the Timeline "
-                        "and one Undo removes the whole batch."
+                        "Failure writes nothing; success is one Undo away."
                     ),
                 )
                 if part
@@ -692,6 +708,7 @@ class _AssistantEditTaskView(QWidget):
                 part for part in (disclosure, note) if part
             )
         )
+        self.stepper.setVisible(False)
         self.evidence_allow_button.setVisible(True)
         self.evidence_allow_button.setEnabled(can_act)
         self.evidence_refuse_button.setVisible(True)
@@ -736,6 +753,7 @@ class _AssistantEditTaskView(QWidget):
         self._set_controls_enabled(False)
         self._show_transcript_rows(available=False, local=False)
         self.evidence_box.setVisible(False)
+        self.stepper.setVisible(False)
         self.revision_box.setVisible(True)
         self.revision_button.setEnabled(can_revise)
         self.state.setText(
@@ -761,6 +779,32 @@ class _AssistantEditTaskView(QWidget):
         self.regenerate_button.setVisible(False)
         self.suggest_button.setVisible(False)
 
+    def set_stage(self, phase: AiEditTaskPhase) -> None:
+        """Mark the running task's real step; hide the row otherwise."""
+
+        active = {
+            AiEditTaskPhase.TRANSCRIBING: "analyze",
+            AiEditTaskPhase.ANALYZING: "analyze",
+            AiEditTaskPhase.EVIDENCE: "analyze",
+            AiEditTaskPhase.GENERATING: "generate",
+            AiEditTaskPhase.APPLYING: "apply",
+            AiEditTaskPhase.APPLIED: "apply",
+        }.get(phase)
+        self.stepper.setVisible(active is not None)
+        if active is None:
+            return
+        order = ("analyze", "generate", "apply")
+        reached = order.index(active)
+        for index, key in enumerate(order):
+            state = "done" if index < reached else (
+                "active" if index == reached else "pending"
+            )
+            label = self._step_labels[key]
+            if label.property("movixStep") != state:
+                label.setProperty("movixStep", state)
+                label.style().unpolish(label)
+                label.style().polish(label)
+
     def show_progress(
         self,
         phase: AiEditTaskPhase,
@@ -783,6 +827,7 @@ class _AssistantEditTaskView(QWidget):
         )
         self.evidence_box.setVisible(False)
         self.revision_box.setVisible(False)
+        self.set_stage(phase)
         self.start_button.setVisible(False)
         # The one withdrawal stays reachable while a step runs: a user must be
         # able to stop before the Clips are written.
@@ -811,6 +856,7 @@ class _AssistantEditTaskView(QWidget):
         transcript_model_enabled: bool = False,
     ) -> None:
         self.setVisible(True)
+        self.stepper.setVisible(False)
         self.title.setText(self.tr("Edit task not completed"))
         self.summary.setText(summary)
         self.controls.setVisible(True)
@@ -896,6 +942,7 @@ class _AssistantEditTaskView(QWidget):
         """A settled phase: applied, cancelled, stale or a changed target."""
 
         self.setVisible(True)
+        self.stepper.setVisible(False)
         self.title.setText(
             self.tr("Edit task (applied)")
             if phase is AiEditTaskPhase.APPLIED
@@ -973,6 +1020,7 @@ class _AssistantEditTaskView(QWidget):
         self.title.setText(self.tr("Edit task (not started)"))
         self.summary.setText("")
         self.controls.setVisible(False)
+        self.stepper.setVisible(False)
         self.state.setText(state)
         self.evidence_box.setVisible(False)
         self.revision_box.setVisible(False)

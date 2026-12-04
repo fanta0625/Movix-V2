@@ -68,6 +68,11 @@ class ProjectHistoryObservation:
     can_redo: bool
     next_undo: ProjectHistoryItemMetadata | None
     next_redo: ProjectHistoryItemMetadata | None
+    #: Every committed entry in commit order, so a reader can show the whole
+    #: history and where the cursor sits instead of only the next name. It is
+    #: the same immutable metadata the next_* fields already carry and owns no
+    #: Project content.
+    entries: tuple[ProjectHistoryItemMetadata, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -112,5 +117,14 @@ class ProjectHistoryObservation:
             raise ValueError("can_undo must match cursor")
         if self.can_redo != (cursor < entry_count):
             raise ValueError("can_redo must match cursor and entry_count")
+        if not isinstance(self.entries, tuple) or any(
+            not isinstance(entry, ProjectHistoryItemMetadata)
+            for entry in self.entries
+        ):
+            raise TypeError(
+                "entries must be a tuple of ProjectHistoryItemMetadata"
+            )
+        if self.entries and len(self.entries) != entry_count:
+            raise ValueError("entries must match entry_count")
         object.__setattr__(self, "cursor", cursor)
         object.__setattr__(self, "entry_count", entry_count)

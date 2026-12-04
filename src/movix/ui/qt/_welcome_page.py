@@ -17,6 +17,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QAction,
     QBrush,
+    QContextMenuEvent,
+    QPixmap,
     QColor,
     QGradient,
     QLinearGradient,
@@ -24,15 +26,21 @@ from PySide6.QtGui import (
     QRegion,
 )
 from PySide6.QtWidgets import (
+    QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
+
+
+from ._media_panel_grid import _ElidedTextLabel
 
 
 class _WelcomeActionVisual(QWidget):
@@ -309,77 +317,310 @@ class _WelcomeRecoverySection(QWidget):
             self.recover_requested.emit(value)
 
 
+class _RecentProjectCard(QFrame):
+    """One recent project as a picture tile with its name underneath."""
+
+    activated = Signal(str)
+    selection_requested = Signal(str, object)
+    context_requested = Signal(str, object)
+
+    _ASPECT = 16 / 9
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-welcome-recent-card")
+        self.setProperty("recentSelected", False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._path = ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 8)
+        layout.setSpacing(0)
+        self.picture = QLabel(self)
+        self.picture.setObjectName("movix-welcome-recent-picture")
+        self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.picture.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self.name = _ElidedTextLabel(self)
+        self.name.setObjectName("movix-welcome-recent-name")
+        self.detail = _ElidedTextLabel(self)
+        self.detail.setObjectName("movix-welcome-recent-detail")
+        for label in (self.name, self.detail):
+            label.setContentsMargins(8, 0, 8, 0)
+            # One line each: a stretching label would eat the picture area.
+            label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
+            label.setFixedHeight(label.fontMetrics().height() + 4)
+        layout.addWidget(self.picture)
+        layout.addWidget(self.name)
+        layout.addWidget(self.detail)
+
+    @property
+    def path(self) -> str:
+        return self._path
+
+    def set_row(
+        self,
+        *,
+        path: str,
+        name: str,
+        detail: str,
+        tooltip: str,
+        missing: bool,
+        picture: QPixmap | None,
+        width: int,
+    ) -> None:
+        self._path = path
+        self.name.setFullText(name)
+        self.detail.setFullText(detail)
+        self.setToolTip(tooltip)
+        self.setAccessibleName(f"{name} · {detail}")
+        self.setProperty("recentMissing", bool(missing))
+        if picture is not None and not picture.isNull():
+            scaled = picture.scaledToWidth(
+                width, Qt.TransformationMode.SmoothTransformation
+            )
+            self.picture.setPixmap(scaled)
+            self.picture.setFixedHeight(scaled.height())
+        else:
+            self.picture.setPixmap(QPixmap())
+            self.picture.setFixedHeight(round(width / self._ASPECT))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def set_selected(self, selected: bool) -> None:
+        if self.property("recentSelected") == selected:
+            return
+        self.setProperty("recentSelected", bool(selected))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, event: object) -> None:
+        if self._path:
+            self.selection_requested.emit(self._path, event.modifiers())
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event: object) -> None:
+        if self._path:
+            self.activated.emit(self._path)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self._path:
+            self.context_requested.emit(self._path, event.globalPos())
+            event.accept()
+            return
+        super().contextMenuEvent(event)
+
+
 class _WelcomeRecentSection(QWidget):
-    """Recent projects, kept separate from the recovery candidates."""
+    """Recent projects as a waterfall of picture tiles, never a text list."""
 
     open_requested = Signal(str)
-    remove_requested = Signal(str)
+    remove_requested = Signal(object)
+    reveal_requested = Signal(str)
+
+    _CARD_MINIMUM_WIDTH = 200
+    _CARD_MAXIMUM_WIDTH = 320
+    _GAP = 12
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("movix-welcome-recent-section")
+        self._rows: tuple[tuple[object, ...], ...] = ()
+        self._selected: list[str] = []
+        self._anchor: str | None = None
+        self._cards: dict[str, _RecentProjectCard] = {}
+        # Laying out changes the board's own height, which can re-enter the
+        # resize handler; the flag keeps one layout pass at a time.
+        self._laying_out = False
         heading = QLabel(self.tr("Recent projects"), self)
         heading.setObjectName("movix-welcome-recent-heading")
         self.summary = QLabel("", self)
         self.summary.setObjectName("movix-welcome-recent-summary")
         self.summary.setWordWrap(True)
-        self.list = QListWidget(self)
-        self.list.setObjectName("movix-welcome-recent-list")
-        self.list.setAccessibleName(self.tr("Recent projects"))
-        self.list.setMaximumHeight(168)
-        self.list.itemActivated.connect(self._activate_item)
-        self.list.itemDoubleClicked.connect(self._activate_item)
-        self.list.currentItemChanged.connect(self._sync_remove_state)
-        self.remove_button = QPushButton(self.tr("Remove from list"), self)
+        self.board = QWidget(self)
+        self.board.setObjectName("movix-welcome-recent-board")
+        self.board.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.board.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._grid = QVBoxLayout(self.board)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(0)
+        self.select_all_button = QPushButton(self.tr("Select all"), self)
+        self.select_all_button.setObjectName("movix-welcome-recent-select-all")
+        self.select_all_button.setAutoDefault(False)
+        self.select_all_button.clicked.connect(self.select_all)
+        self.remove_button = QPushButton(self.tr("Remove"), self)
         self.remove_button.setObjectName("movix-welcome-recent-remove")
         self.remove_button.setAutoDefault(False)
         self.remove_button.setEnabled(False)
-        self.remove_button.clicked.connect(self._remove_current)
+        self.remove_button.clicked.connect(self._remove_selected)
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(8)
+        actions.addWidget(self.select_all_button)
+        actions.addWidget(self.remove_button)
+        actions.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         layout.addWidget(heading)
         layout.addWidget(self.summary)
-        layout.addWidget(self.list)
-        layout.addWidget(self.remove_button)
+        layout.addWidget(self.board)
+        layout.addLayout(actions)
         self.setVisible(False)
 
-    def project(self, rows: Sequence[tuple[str, str, str]], *, summary: str) -> None:
-        """Project ``(path, label, tooltip)`` rows without owning them."""
+    # -- projection ------------------------------------------------------
+    def project(self, rows: Sequence[object], *, summary: str) -> None:
+        """Project ``(path, name, detail, tooltip, missing, picture)`` rows."""
 
-        current = self.list.currentItem()
-        selected = (
-            None
-            if current is None
-            else current.data(Qt.ItemDataRole.UserRole)
-        )
-        self.list.clear()
-        for path, label, tooltip in rows:
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setToolTip(tooltip)
-            self.list.addItem(item)
-            if selected is not None and path == selected:
-                self.list.setCurrentItem(item)
+        self._rows = tuple(rows)
+        known = {str(row[0]) for row in self._rows}
+        self._selected = [value for value in self._selected if value in known]
+        if self._anchor not in known:
+            self._anchor = None
+        for card in self._cards.values():
+            card.setParent(None)
+            card.deleteLater()
+        self._cards.clear()
+        for row in self._rows:
+            card = _RecentProjectCard(self.board)
+            card.activated.connect(self.open_requested.emit)
+            card.selection_requested.connect(self._on_selection_requested)
+            card.context_requested.connect(self._on_context_requested)
+            card.show()
+            self._cards[str(row[0])] = card
         self.summary.setText(summary)
-        self.setVisible(bool(rows))
-        self._sync_remove_state()
+        self.setVisible(bool(self._rows))
+        self._relayout()
 
-    def _sync_remove_state(self, *_args: object) -> None:
-        self.remove_button.setEnabled(self.list.currentItem() is not None)
-
-    def _activate_item(self, item: QListWidgetItem) -> None:
-        value = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(value, str) and value:
-            self.open_requested.emit(value)
-
-    def _remove_current(self) -> None:
-        item = self.list.currentItem()
-        if item is None:
+    def _relayout(self) -> None:
+        if self._laying_out:
             return
-        value = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(value, str) and value:
-            self.remove_requested.emit(value)
+        self._laying_out = True
+        try:
+            self._layout_tiles()
+        finally:
+            self._laying_out = False
+
+    def _layout_tiles(self) -> None:
+        width = max(1, self.board.width())
+        columns = max(2, min(6, width // (self._CARD_MINIMUM_WIDTH + self._GAP)))
+        card_width = min(
+            self._CARD_MAXIMUM_WIDTH,
+            max(
+                self._CARD_MINIMUM_WIDTH,
+                (width - self._GAP * (columns - 1)) // columns,
+            ),
+        )
+        heights = [0] * columns
+        for row in self._rows:
+            path = str(row[0])
+            card = self._cards.get(path)
+            if card is None:
+                continue
+            card.set_row(
+                path=path,
+                name=str(row[1]),
+                detail=str(row[2]),
+                tooltip=str(row[3]),
+                missing=bool(row[4]),
+                picture=row[5] if isinstance(row[5], QPixmap) else None,
+                width=card_width,
+            )
+            card.set_selected(path in self._selected)
+            card.setFixedWidth(card_width)
+            if card.layout() is not None:
+                card.layout().activate()
+            card.adjustSize()
+            card.setFixedHeight(card.height())
+            column = heights.index(min(heights))
+            card.move(column * (card_width + self._GAP), heights[column])
+            heights[column] += card.height() + self._GAP
+        self.board.setFixedHeight(max(0, max(heights) - self._GAP))
+        self._apply_selection()
+
+    def resizeEvent(self, event: object) -> None:
+        super().resizeEvent(event)
+        if self._rows:
+            self._relayout()
+
+    # -- selection -------------------------------------------------------
+    def selected_paths(self) -> tuple[str, ...]:
+        order = {str(row[0]): index for index, row in enumerate(self._rows)}
+        return tuple(
+            sorted(self._selected, key=lambda value: order.get(value, 0))
+        )
+
+    def select_all(self) -> None:
+        self._selected = [str(row[0]) for row in self._rows]
+        self._apply_selection()
+
+    def _apply_selection(self) -> None:
+        for path, card in self._cards.items():
+            card.set_selected(path in self._selected)
+        count = len(self._selected)
+        self.remove_button.setEnabled(count > 0)
+        self.remove_button.setText(
+            self.tr("Remove selected (%1)").replace("%1", str(count))
+            if count
+            else self.tr("Remove")
+        )
+        self.remove_button.adjustSize()
+
+    def _on_selection_requested(self, path: str, modifiers: object) -> None:
+        pressed = int(getattr(modifiers, "value", modifiers) or 0)
+        control = bool(
+            pressed & int(Qt.KeyboardModifier.ControlModifier.value)
+        )
+        shift = bool(pressed & int(Qt.KeyboardModifier.ShiftModifier.value))
+        order = [str(row[0]) for row in self._rows]
+        if shift and self._anchor is not None and self._anchor in order:
+            low, high = sorted((order.index(self._anchor), order.index(path)))
+            self._selected = order[low : high + 1]
+            self._apply_selection()
+            return
+        if control:
+            if path in self._selected:
+                self._selected.remove(path)
+            else:
+                self._selected.append(path)
+            self._anchor = path
+            self._apply_selection()
+            return
+        self._selected = [path]
+        self._anchor = path
+        self._apply_selection()
+
+    def _on_context_requested(self, path: str, global_position: object) -> None:
+        if path not in self._selected:
+            self._selected = [path]
+            self._anchor = path
+            self._apply_selection()
+        menu = QMenu(self)
+        menu.setObjectName("movix-welcome-recent-menu")
+        open_action = menu.addAction(self.tr("Open"))
+        open_action.triggered.connect(
+            lambda _checked=False, value=path: self.open_requested.emit(value)
+        )
+        reveal_action = menu.addAction(self.tr("Show in folder"))
+        reveal_action.triggered.connect(
+            lambda _checked=False, value=path: self.reveal_requested.emit(value)
+        )
+        menu.addSeparator()
+        remove_action = menu.addAction(self.tr("Remove from list"))
+        remove_action.triggered.connect(self._remove_selected)
+        menu.popup(global_position)
+
+    def _remove_selected(self) -> None:
+        if not self._selected:
+            return
+        self.remove_requested.emit(tuple(self._selected))
 
 
 class _WelcomePage(QWidget):
@@ -388,7 +629,8 @@ class _WelcomePage(QWidget):
     recovery_recover_requested = Signal(str)
     recovery_manage_requested = Signal()
     recent_open_requested = Signal(str)
-    recent_remove_requested = Signal(str)
+    recent_remove_requested = Signal(object)
+    recent_reveal_requested = Signal(str)
 
     def __init__(self, new_action: QAction, open_action: QAction, parent=None) -> None:
         super().__init__(parent)
@@ -400,10 +642,6 @@ class _WelcomePage(QWidget):
 
         title = QLabel("Movix", self)
         title.setObjectName("movix-welcome-title")
-        description = QLabel(
-            self.tr("Create a new project or open an existing one"), self
-        )
-        description.setWordWrap(True)
 
         self._new_visual = _WelcomeActionVisual(
             self.tr("New Project"), "movix-welcome-new", self
@@ -426,6 +664,9 @@ class _WelcomePage(QWidget):
         self.recent_section.remove_requested.connect(
             self.recent_remove_requested.emit
         )
+        self.recent_section.reveal_requested.connect(
+            self.recent_reveal_requested.emit
+        )
 
         self.recovery_section = _WelcomeRecoverySection(self)
         self.recovery_section.recover_requested.connect(
@@ -447,7 +688,6 @@ class _WelcomePage(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addWidget(title)
-        layout.addWidget(description)
         layout.addLayout(buttons)
         layout.addWidget(self.recent_section)
         layout.addWidget(self.recovery_section)
@@ -455,8 +695,11 @@ class _WelcomePage(QWidget):
         layout.addStretch(1)
 
         self.setTabOrder(self.new_button, self.open_button)
-        self.setTabOrder(self.open_button, self.recent_section.list)
-        self.setTabOrder(self.recent_section.list, self.recent_section.remove_button)
+        self.setTabOrder(self.open_button, self.recent_section.select_all_button)
+        self.setTabOrder(
+            self.recent_section.select_all_button,
+            self.recent_section.remove_button,
+        )
         self.setTabOrder(
             self.recent_section.remove_button,
             self.recovery_section.list,
@@ -480,11 +723,11 @@ class _WelcomePage(QWidget):
 
     def project_recent(
         self,
-        rows: Sequence[tuple[str, str, str]],
+        rows: Sequence[object],
         *,
         summary: str,
     ) -> None:
-        """Publish the recent-list projection owned by UI preferences."""
+        """Publish the recent-tile projection owned by UI preferences."""
         self.recent_section.project(rows, summary=summary)
 
     def _sync_action_state(self) -> None:

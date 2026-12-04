@@ -469,6 +469,7 @@ class _MediaAssetCard(QWidget):
     selection_requested = Signal(str, object)
     activation_requested = Signal(str)
     favorite_toggled = Signal(str)
+    context_menu_requested = Signal(str, object)
     press_started = Signal(str)
     drag_started = Signal(str)
     drag_moved = Signal(object)
@@ -821,6 +822,12 @@ class _MediaAssetCard(QWidget):
             return
         super().mouseDoubleClickEvent(event)
 
+    def contextMenuEvent(self, event: object) -> None:
+        """Ask the panel for the card menu; it owns the applicable entries."""
+
+        self.context_menu_requested.emit(self.asset_id, event.globalPos())
+        event.accept()
+
 
 class _MediaGridView(QAbstractScrollArea):
     """Scrolling uniform grid of reusable Asset cards.
@@ -834,6 +841,7 @@ class _MediaGridView(QAbstractScrollArea):
     selection_intended = Signal(str)
     selection_set_changed = Signal(object)
     asset_activated = Signal(str)
+    card_context_menu_requested = Signal(str, object)
     favorite_toggled = Signal(str)
     remove_requested = Signal(str)
     card_pressed = Signal(str)
@@ -903,6 +911,9 @@ class _MediaGridView(QAbstractScrollArea):
                 card = _MediaAssetCard(content, self.viewport())
                 card.selection_requested.connect(self._on_selection_requested)
                 card.activation_requested.connect(self.asset_activated.emit)
+                card.context_menu_requested.connect(
+                    self.card_context_menu_requested.emit
+                )
                 card.favorite_toggled.connect(self.favorite_toggled.emit)
                 card.press_started.connect(self.card_pressed.emit)
                 card.drag_started.connect(self._on_card_drag_started)

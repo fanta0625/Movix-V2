@@ -846,10 +846,7 @@ def test_assistant_panel_uses_neutral_tokens_without_gradient() -> None:
     suggestion_hover = block(
         'QToolButton[assistantSuggestion="true"]:hover'
     )
-    muted = block(
-        "QLabel#movix-assistant-intro,\n"
-        "QLabel#movix-assistant-status"
-    )
+    muted = block("QLabel#movix-assistant-status")
     draft = block("QPlainTextEdit#movix-assistant-draft")
     draft_focus = block("QPlainTextEdit#movix-assistant-draft:focus")
     send_disabled = block("QPushButton#movix-assistant-send:disabled")

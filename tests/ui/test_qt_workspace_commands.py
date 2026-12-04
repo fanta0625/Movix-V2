@@ -437,12 +437,30 @@ def _assert_program_settings_fields_layout(fields) -> None:
     rows = []
     for editor in fields.editors:
         label = form.labelForField(editor)
-        assert label is not None
-        assert label.fontMetrics().boundingRect(label.text()).height() <= label.height()
-        assert label.fontMetrics().boundingRect(label.text()).width() <= label.width()
-        assert editor.fontMetrics().boundingRect(editor.text()).height() <= editor.height()
-        assert editor.fontMetrics().boundingRect(editor.text()).width() <= editor.width()
-        rows.append(label.geometry().united(editor.geometry()))
+        if label is not None:
+            assert (
+                label.fontMetrics().boundingRect(label.text()).height()
+                <= label.height()
+            )
+            assert (
+                label.fontMetrics().boundingRect(label.text()).width()
+                <= label.width()
+            )
+        assert (
+            editor.fontMetrics().boundingRect(editor.text()).height()
+            <= editor.height()
+        )
+        assert (
+            editor.fontMetrics().boundingRect(editor.text()).width()
+            <= editor.width()
+        )
+        # A ratio editor shares its row with its sibling, so only a labelled
+        # editor carries a label rectangle into the overlap check.
+        rows.append(
+            editor.geometry()
+            if label is None
+            else label.geometry().united(editor.geometry())
+        )
     assert all(not previous.intersects(current) for previous, current in zip(rows, rows[1:]))
 
 
@@ -522,10 +540,17 @@ def _assert_tab_sequence(widgets, *, backward: bool = False) -> None:
 def _field_rows(fields):
     form = fields.layout()
     assert form is not None
-    return [
-        form.labelForField(editor).geometry().united(editor.geometry())
-        for editor in fields.editors
-    ]
+    rows = []
+    for editor in fields.editors:
+        label = form.labelForField(editor)
+        # A ratio editor shares its row with its sibling, so it has no label
+        # of its own; the geometry check then covers the editor alone.
+        rows.append(
+            editor.geometry()
+            if label is None
+            else label.geometry().united(editor.geometry())
+        )
+    return rows
 
 
 def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -40,6 +40,8 @@ from movix.core import (
     normalize_asset_tags,
 )
 
+from ._ui_foundation import _UiDialog, _UiField
+
 
 def _wrapped(label: QLabel) -> QLabel:
     label.setWordWrap(True)
@@ -53,49 +55,50 @@ def _wrapped(label: QLabel) -> QLabel:
     return label
 
 
-class MediaBinNameDialog(QDialog):
+class MediaBinNameDialog(_UiDialog):
     """Create or rename one media bin inside the current scope."""
 
     def __init__(
         self,
         *,
         title: str,
-        heading: str,
         initial_name: str = "",
         parent=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title=title,
+            object_name="movix-media-bin-name-dialog",
+            width=420,
+            scroll=False,
+        )
         self._name: str | None = None
-        self.setObjectName("movix-media-bin-name-dialog")
-        self.setModal(True)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(420)
-        layout = QVBoxLayout(self)
-        layout.addWidget(_wrapped(QLabel(heading, self)))
-        form = QFormLayout()
-        self._name_edit = QLineEdit(initial_name, self)
+        self._name_edit = QLineEdit(initial_name, self.surface)
         self._name_edit.setObjectName("movix-media-bin-name")
         self._name_edit.setAccessibleName(self.tr("Bin name"))
         self._name_edit.setMaxLength(MEDIA_BIN_NAME_MAX_LENGTH)
         self._name_edit.selectAll()
-        form.addRow(self.tr("Name"), self._name_edit)
-        layout.addLayout(form)
-        self._error = QLabel("", self)
+        self.add(_UiField(self._name_edit, label=self.tr("Name")))
+        self._error = QLabel("", self.surface)
         self._error.setObjectName("movix-media-bin-name-error")
+        _wrapped(self._error)
         self._error.setVisible(False)
-        layout.addWidget(_wrapped(self._error))
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self._cancel = QPushButton(self.tr("Cancel"), self)
-        self._cancel.setObjectName("movix-media-bin-name-cancel")
-        self._cancel.clicked.connect(self.reject)
-        buttons.addWidget(self._cancel)
-        self._accept_button = QPushButton(self.tr("Save"), self)
-        self._accept_button.setObjectName("movix-media-bin-name-accept")
+        self.add(self._error)
+        self.add_stretch()
+
+        box = self.finish(
+            self.tr("Save"),
+            secondary_text=self.tr("Cancel"),
+            primary_object_name="movix-media-bin-name-accept",
+            secondary_object_name="movix-media-bin-name-cancel",
+            auto_accept=False,
+        )
+        self._accept_button = self.primary_button
+        self._cancel = self.secondary_button
+        assert self._accept_button is not None and self._cancel is not None
         self._accept_button.setDefault(True)
         self._accept_button.clicked.connect(self._accept_name)
-        buttons.addWidget(self._accept_button)
-        layout.addLayout(buttons)
+        box.rejected.connect(self.reject)
 
     @property
     def name(self) -> str | None:
@@ -116,7 +119,7 @@ class MediaBinNameDialog(QDialog):
         self.accept()
 
 
-class MediaBinDeletionDialog(QDialog):
+class MediaBinDeletionDialog(_UiDialog):
     """Show where a deleted bin's contents go before confirming."""
 
     def __init__(
@@ -125,58 +128,55 @@ class MediaBinDeletionDialog(QDialog):
         check: MediaBinDeletionCheck,
         parent=None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            title=self.tr("Delete Media Bin"),
+            object_name="movix-media-bin-deletion",
+            width=520,
+            scroll=False,
+        )
         if not isinstance(check, MediaBinDeletionCheck):
             raise TypeError("check must be a MediaBinDeletionCheck")
         self._check = check
         self._confirmation: MediaDeleteBinCommandPayload | None = None
-        self.setObjectName("movix-media-bin-deletion")
-        self.setModal(True)
-        self.setWindowTitle(self.tr("Delete Media Bin"))
-        self.setMinimumWidth(520)
-        layout = QVBoxLayout(self)
-        layout.addWidget(
-            _wrapped(QLabel(self.tr("Delete this media bin?"), self))
+        form = self.add_form()
+        form.addRow(
+            self.tr("Bin"), _wrapped(QLabel(self._bin_name(), self.surface))
         )
-        form = QFormLayout()
-        form.addRow(self.tr("Bin"), _wrapped(QLabel(self._bin_name(), self)))
         form.addRow(
             self.tr("Contents"),
-            _wrapped(QLabel(self._contents_text(), self)),
+            _wrapped(QLabel(self._contents_text(), self.surface)),
         )
         form.addRow(
             self.tr("Destination"),
-            _wrapped(QLabel(self._destination_text(), self)),
+            _wrapped(QLabel(self._destination_text(), self.surface)),
         )
-        layout.addLayout(form)
-        notice = QLabel(
-            self.tr(
-                "No media file is deleted, moved, or modified, and no Timeline "
-                "Clip is removed. Only the bin and where its contents are "
-                "listed change."
-            ),
-            self,
+        form.addRow(
+            self.tr("Media files"),
+            _wrapped(QLabel(self.tr("Unchanged"), self.surface)),
         )
-        notice.setObjectName("movix-media-bin-deletion-notice")
-        layout.addWidget(_wrapped(notice))
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self._cancel = QPushButton(self.tr("Cancel"), self)
-        self._cancel.setObjectName("movix-media-bin-deletion-cancel")
-        self._cancel.clicked.connect(self.reject)
-        buttons.addWidget(self._cancel)
-        self._confirm = QPushButton(
+        form.addRow(
+            self.tr("Timeline clips"),
+            _wrapped(QLabel(self.tr("Unchanged"), self.surface)),
+        )
+        self.add_stretch()
+
+        box = self.finish(
             self._confirm_label(),
-            self,
+            secondary_text=self.tr("Cancel"),
+            primary_object_name="movix-media-bin-deletion-confirm",
+            secondary_object_name="movix-media-bin-deletion-cancel",
+            auto_accept=False,
         )
-        self._confirm.setObjectName("movix-media-bin-deletion-confirm")
+        self._confirm = self.primary_button
+        self._cancel = self.secondary_button
+        assert self._confirm is not None and self._cancel is not None
         self._confirm.setDefault(True)
         self._confirm.setEnabled(
             self._check.accepted and self._check.impact is not None
         )
         self._confirm.clicked.connect(self._confirm_deletion)
-        buttons.addWidget(self._confirm)
-        layout.addLayout(buttons)
+        box.rejected.connect(self.reject)
 
     @property
     def confirmation(self) -> MediaDeleteBinCommandPayload | None:

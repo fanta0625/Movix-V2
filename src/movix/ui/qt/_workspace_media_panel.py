@@ -124,6 +124,7 @@ from ._media_panel_grid import (
     _MediaGridView,
 )
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
+from ._ui_foundation import _UiEmptyState
 
 
 _TOOLBAR_TEXT_MIN_WIDTH = 300
@@ -342,6 +343,16 @@ class _MediaPanelSignals(QObject):
     proxy_status = Signal(object)
 
 
+def _row_text_minimum(buttons: tuple[QToolButton, ...], spacing: int) -> int:
+    """Width one icon+label row needs to show every label uncut."""
+
+    if not buttons:
+        return 0
+    return sum(
+        button.sizeHint().width() for button in buttons
+    ) + spacing * (len(buttons) - 1)
+
+
 class _WorkspaceMediaPanel(QWidget):
     """Widget-only view of immutable Media projection rows and emitted intents."""
 
@@ -389,6 +400,9 @@ class _WorkspaceMediaPanel(QWidget):
         # earlier and must not depend on it.
         self._browser_layout: QBoxLayout | None = None
         self._bin_tree_stacked: bool | None = None
+        # Measured once from the real buttons, so a longer translated label
+        # moves the icon-only threshold with it.
+        self._actions_text_minimum_width = 0
 
         self._toolbar = QWidget(self)
         self._toolbar.setObjectName("movix-media-panel-toolbar")
@@ -702,6 +716,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._feedback.setWordWrap(False)
         self._feedback.setVisible(False)
         toolbar_layout.addWidget(self._feedback)
+        self._actions_text_minimum_width = self._measure_actions_text_width()
         self._apply_toolbar_density()
 
         self._empty_page = QWidget(self)
@@ -728,30 +743,11 @@ class _WorkspaceMediaPanel(QWidget):
         empty_layout.addWidget(empty_action, 0, Qt.AlignmentFlag.AlignLeft)
         empty_layout.addStretch(1)
 
-        self._no_results_page = QWidget(self)
+        self._no_results_page = _UiEmptyState(
+            self, title=self.tr("No matching assets.")
+        )
         self._no_results_page.setObjectName("movix-media-panel-no-results")
-        no_results_title = QLabel(
-            self.tr("No matching assets."),
-            self._no_results_page,
-        )
-        no_results_title.setObjectName("movix-media-panel-no-results-title")
-        no_results_title.setWordWrap(True)
-        self._no_results_title = no_results_title
-        no_results_hint = QLabel(
-            self.tr(
-                "Change the search, filters or Favorites toggle to see more "
-                "assets, or import new media."
-            ),
-            self._no_results_page,
-        )
-        no_results_hint.setObjectName("movix-media-panel-no-results-hint")
-        no_results_hint.setWordWrap(True)
-        no_results_layout = QVBoxLayout(self._no_results_page)
-        no_results_layout.setContentsMargins(12, 16, 12, 16)
-        no_results_layout.setSpacing(8)
-        no_results_layout.addWidget(no_results_title)
-        no_results_layout.addWidget(no_results_hint)
-        no_results_layout.addStretch(1)
+        self._no_results_title = self._no_results_page.title
 
         self._asset_view = _MediaGridView(self)
         self._asset_view.selection_intended.connect(self._selection_changed)
@@ -759,6 +755,9 @@ class _WorkspaceMediaPanel(QWidget):
             self._selection_set_changed
         )
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
+        self._asset_view.card_context_menu_requested.connect(
+            self._open_card_context_menu
+        )
         self._asset_view.favorite_toggled.connect(self.favorite_toggled.emit)
         self._asset_view.remove_requested.connect(self.remove_requested.emit)
         self._list_page = QWidget(self)
@@ -833,6 +832,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._list_mode_button = self._bin_tool_button(
             bar, "movix-media-panel-list-mode", self.tr("List view"),
             self.tr("Switch between cards and compact rows"),
+            _WorkspaceIcon.VIEW_LIST,
         )
         self._list_mode_button.setCheckable(True)
         self._list_mode_button.toggled.connect(
@@ -844,6 +844,7 @@ class _WorkspaceMediaPanel(QWidget):
             "movix-media-panel-bin-create",
             self.tr("New Bin…"),
             self.tr("Create a media bin inside the current scope"),
+            _WorkspaceIcon.BIN_ADD,
         )
         self._bin_create_button.clicked.connect(self._emit_bin_create)
         self._bin_rename_button = self._bin_tool_button(
@@ -851,6 +852,7 @@ class _WorkspaceMediaPanel(QWidget):
             "movix-media-panel-bin-rename",
             self.tr("Rename Bin…"),
             self.tr("Rename the media bin you are browsing"),
+            _WorkspaceIcon.RENAME,
         )
         self._bin_rename_button.clicked.connect(self._emit_bin_rename)
         self._bin_delete_button = self._bin_tool_button(
@@ -861,6 +863,7 @@ class _WorkspaceMediaPanel(QWidget):
                 "Delete the media bin you are browsing; its contents move up "
                 "one level"
             ),
+            _WorkspaceIcon.REMOVE,
         )
         self._bin_delete_button.clicked.connect(self._emit_bin_delete)
         self._move_button = self._bin_tool_button(
@@ -868,6 +871,7 @@ class _WorkspaceMediaPanel(QWidget):
             "movix-media-panel-move-to-bin",
             self.tr("Move to Bin"),
             self.tr("Move the selected assets into a media bin"),
+            _WorkspaceIcon.BIN_MOVE,
         )
         self._move_menu = QMenu(self._move_button)
         self._move_button.setMenu(self._move_menu)
@@ -881,6 +885,7 @@ class _WorkspaceMediaPanel(QWidget):
             self.tr(
                 "Edit the display name, notes and tags of the selected asset"
             ),
+            _WorkspaceIcon.INFO,
         )
         self._edit_metadata_button.clicked.connect(
             self._emit_asset_metadata
@@ -896,6 +901,7 @@ class _WorkspaceMediaPanel(QWidget):
                 "Choose whether Preview and Timeline may decode a proxy for "
                 "the selected media; Export always reads the original media"
             ),
+            _WorkspaceIcon.PROXY,
         )
         self._proxy_mode_menu = QMenu(self._proxy_mode_button)
         self._proxy_mode_actions = {}
@@ -988,7 +994,14 @@ class _WorkspaceMediaPanel(QWidget):
         object_name: str,
         text: str,
         hint: str,
+        icon: _WorkspaceIcon | None = None,
     ) -> QToolButton:
+        """One bin-bar entry: an icon with its label, never bare text.
+
+        The same button drops to icon-only on a narrow bar, so the row always
+        shows a mark instead of an ellipsis.
+        """
+
         button = QToolButton(parent)
         button.setObjectName(object_name)
         button.setText(text)
@@ -996,7 +1009,13 @@ class _WorkspaceMediaPanel(QWidget):
         button.setStatusTip(hint)
         button.setAccessibleName(text)
         button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        if icon is not None:
+            button.setIcon(workspace_icon(icon, self.palette()))
+            button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
+        # The bin bar is a secondary utility row: it keeps one compact icon per
+        # entry in every panel width, with the label in the tooltip and the
+        # accessible name. A row of elided words is not a readable row.
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         button.setMinimumWidth(_TOOLBAR_ACTION_MINIMUM_WIDTH)
         return button
 
@@ -1420,20 +1439,69 @@ class _WorkspaceMediaPanel(QWidget):
         return super().eventFilter(watched, event)
 
     def _apply_toolbar_density(self) -> None:
-        """Keep every Asset action reachable when the panel is narrow."""
+        """Keep every Asset action reachable when the panel is narrow.
+
+        A label that only fits by ellipsis is worse than no label: the row drops
+        to icon-only (with tooltips) as soon as the real labels would not fit
+        together. The requirement is measured once from the buttons themselves,
+        so a translation that makes a label longer moves the threshold with it.
+        """
 
         self._layout_bin_tree()
         self._layout_filter_controls()
         width = self._toolbar.width() or self.width()
+        if self._actions_text_minimum_width <= 0:
+            return
+        # The two rows share one decision: at 356 logical pixels the bin bar
+        # alone would need every label elided, so both drop to icon-only.
         style = (
             Qt.ToolButtonStyle.ToolButtonIconOnly
-            if width < _TOOLBAR_TEXT_MIN_WIDTH
+            if width < self._actions_text_minimum_width
             else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
-        if self._asset_action_buttons[0].toolButtonStyle() == style:
-            return
-        for button in self._asset_action_buttons:
-            button.setToolButtonStyle(style)
+        for buttons, required in self._density_rows():
+            style = (
+                Qt.ToolButtonStyle.ToolButtonIconOnly
+                if width < required
+                else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+            if buttons[0].toolButtonStyle() == style:
+                continue
+            for button in buttons:
+                button.setToolButtonStyle(style)
+
+    def _density_rows(self) -> tuple[tuple[tuple[QToolButton, ...], int], ...]:
+        """Each icon+label row with the width its labels really need."""
+
+        return (
+            (self._asset_action_buttons, self._actions_text_minimum_width),
+        )
+
+    def _bin_bar_buttons(self) -> tuple[QToolButton, ...]:
+        return (
+            self._list_mode_button,
+            self._bin_create_button,
+            self._bin_rename_button,
+            self._bin_delete_button,
+            self._move_button,
+            self._edit_metadata_button,
+            self._proxy_mode_button,
+        )
+
+    def _density_buttons(self) -> tuple[QToolButton, ...]:
+        """Every toolbar entry that pairs an icon with a label."""
+
+        return self._asset_action_buttons + self._bin_bar_buttons()
+
+    def _measure_actions_text_width(self) -> int:
+        """Width the action row needs to show every label uncut."""
+
+        return _row_text_minimum(
+            self._asset_action_buttons, self._action_row_spacing()
+        )
+
+    def _action_row_spacing(self) -> int:
+        return 4
 
     def _layout_bin_tree(self) -> None:
         """Keep the bin tree usable without shrinking the Asset view.
@@ -1549,6 +1617,35 @@ class _WorkspaceMediaPanel(QWidget):
         # tab return or a re-projected selection must not leave it disabled.
         self._audition_button.setEnabled(True)
         self._audition_position.setEnabled(True)
+
+    def _open_card_context_menu(
+        self, asset_id: str, global_position: object
+    ) -> None:
+        """Offer this card's applicable entries where the user right-clicked.
+
+        The entries are the panel's own toolbar buttons, so their label, icon,
+        enabled state and effect stay one projection. Selecting the card first
+        is the gesture users read as "act on this".
+        """
+
+        self._selection_changed(asset_id)
+        entries = (
+            (self._add_button, self.tr("Add to Timeline")),
+            (self._relink_button, self.tr("Relink Media…")),
+            (self._replace_button, self.tr("Replace Media…")),
+            (self._reselect_button, self.tr("Reselect Streams…")),
+            (self._recheck_button, self.tr("Recheck selected media")),
+            (self._remove_button, self.tr("Remove from Project…")),
+        )
+        menu = QMenu(self)
+        menu.setObjectName("movix-media-card-context-menu")
+        for button, label in entries:
+            action = menu.addAction(button.icon(), label)
+            action.setObjectName(f"{button.objectName()}-menu-entry")
+            action.setEnabled(button.isEnabled())
+            action.triggered.connect(button.click)
+        self._card_context_menu = menu
+        menu.popup(global_position)
 
     def _emit_recheck(self) -> None:
         projection = self._selected_projection()

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from ._windows_dwm_corner import (
     _DWMWCP_DONOTROUND,
     _DWMWCP_ROUND,
@@ -58,6 +59,7 @@ class _WindowTitleBar(QFrame):
         restore_callback: Callable[[], object],
         fullscreen_restore_callback: Callable[[bool], None],
         shortcut_reference: QAction | None = None,
+        history_action: QAction | None = None,
         task_layout_actions: Mapping[str, QAction] | None = None,
         restore_layout_action: QAction | None = None,
     ) -> None:
@@ -155,19 +157,19 @@ class _WindowTitleBar(QFrame):
         )
 
         self._minimize_button = self._make_button(
-            QStyle.StandardPixmap.SP_TitleBarMinButton,
+            _WorkspaceIcon.WINDOW_MINIMIZE,
             self.tr("Minimize window"),
             self.tr("Minimize window"),
             "movix-window-minimize-button",
         )
         self._maximize_button = self._make_button(
-            QStyle.StandardPixmap.SP_TitleBarMaxButton,
+            _WorkspaceIcon.WINDOW_MAXIMIZE,
             self.tr("Maximize window"),
             self.tr("Maximize window"),
             "movix-window-maximize-button",
         )
         self._close_button = self._make_button(
-            QStyle.StandardPixmap.SP_TitleBarCloseButton,
+            _WorkspaceIcon.WINDOW_CLOSE,
             self.tr("Close window"),
             self.tr("Close window"),
             "movix-window-close-button",
@@ -210,6 +212,9 @@ class _WindowTitleBar(QFrame):
         ):
             self._file_menu.addAction(actions[key])
         self._edit_menu = self._product_menu.addMenu(self.tr("&Edit"))
+        if history_action is not None:
+            self._edit_menu.addAction(history_action)
+            self._edit_menu.addSeparator()
         for key in (
             "undo",
             "redo",
@@ -254,21 +259,21 @@ class _WindowTitleBar(QFrame):
             self.tr("Minimize window")
         )
         self._minimize_action.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMinButton)
+            workspace_icon(_WorkspaceIcon.WINDOW_MINIMIZE, self.palette())
         )
         self._minimize_action.triggered.connect(self._window.showMinimized)
         self._maximize_action = self._system_window_menu.addAction(
             self.tr("Maximize window")
         )
         self._maximize_action.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
+            workspace_icon(_WorkspaceIcon.WINDOW_MAXIMIZE, self.palette())
         )
         self._maximize_action.triggered.connect(toggle_maximized_callback)
         self._restore_action = self._system_window_menu.addAction(
             self.tr("Restore window")
         )
         self._restore_action.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
+            workspace_icon(_WorkspaceIcon.WINDOW_RESTORE, self.palette())
         )
         self._restore_action.triggered.connect(restore_callback)
         self._system_window_menu.addSeparator()
@@ -276,7 +281,7 @@ class _WindowTitleBar(QFrame):
             self.tr("Close window")
         )
         self._close_action.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton)
+            workspace_icon(_WorkspaceIcon.WINDOW_CLOSE, self.palette())
         )
         self._close_action.triggered.connect(self._on_close_clicked)
 
@@ -382,7 +387,7 @@ class _WindowTitleBar(QFrame):
 
     def _make_button(
         self,
-        standard_icon: QStyle.StandardPixmap,
+        icon_kind: _WorkspaceIcon,
         accessible_name: str,
         tool_tip: str,
         object_name: str,
@@ -390,7 +395,7 @@ class _WindowTitleBar(QFrame):
         button = QToolButton(self)
         button.setObjectName(object_name)
         button.setFixedSize(self._BUTTON_SIZE, self._BUTTON_SIZE)
-        button.setIcon(self.style().standardIcon(standard_icon))
+        button.setIcon(workspace_icon(icon_kind, self.palette()))
         icon_size = button.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
         button.setIconSize(QSize(icon_size, icon_size))
         button.setAccessibleName(accessible_name)
@@ -526,7 +531,7 @@ class _WindowTitleBar(QFrame):
         self._close_action.setEnabled(not fullscreen and not modal)
         if maximized:
             self._maximize_button.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
+                workspace_icon(_WorkspaceIcon.WINDOW_RESTORE, self.palette())
             )
             restore_label = self.tr("Restore window")
             self._maximize_button.setAccessibleName(restore_label)
@@ -534,11 +539,11 @@ class _WindowTitleBar(QFrame):
             self._maximize_button.setStatusTip(restore_label)
             self._maximize_action.setText(restore_label)
             self._maximize_action.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
+                workspace_icon(_WorkspaceIcon.WINDOW_RESTORE, self.palette())
             )
         else:
             self._maximize_button.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
+                workspace_icon(_WorkspaceIcon.WINDOW_MAXIMIZE, self.palette())
             )
             maximize_label = self.tr("Maximize window")
             self._maximize_button.setAccessibleName(maximize_label)
@@ -546,7 +551,7 @@ class _WindowTitleBar(QFrame):
             self._maximize_button.setStatusTip(maximize_label)
             self._maximize_action.setText(maximize_label)
             self._maximize_action.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
+                workspace_icon(_WorkspaceIcon.WINDOW_MAXIMIZE, self.palette())
             )
         self.setProperty(
             "movixWindowState",
@@ -638,6 +643,7 @@ class _WindowChrome(QWidget):
         parent: QWidget | None = None,
         *,
         shortcut_reference: QAction | None = None,
+        history_action: QAction | None = None,
         task_layout_actions: Mapping[str, QAction] | None = None,
         restore_layout_action: QAction | None = None,
     ) -> None:
@@ -657,6 +663,7 @@ class _WindowChrome(QWidget):
             restore_callback=self._request_restore,
             fullscreen_restore_callback=self._restore_from_fullscreen,
             shortcut_reference=shortcut_reference,
+            history_action=history_action,
             task_layout_actions=task_layout_actions,
             restore_layout_action=restore_layout_action,
         )

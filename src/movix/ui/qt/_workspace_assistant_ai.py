@@ -763,11 +763,7 @@ class _AssistantSettingsView(QWidget):
         )
         self.vision_model.setAccessibleName(self.tr("Image model"))
         self.vision_model_hint = QLabel(
-            self.tr(
-                "Frame analysis sends low-resolution stills to this model. "
-                "Choose one your provider documents as accepting images; "
-                "leaving it empty disables frame analysis."
-            ),
+            self.tr("Leave empty to disable frame analysis."),
             self,
         )
         self.vision_model_hint.setObjectName(
@@ -815,6 +811,7 @@ class _AssistantSettingsView(QWidget):
 
         self.save_button = QPushButton(self.tr("Save"), self)
         self.save_button.setObjectName("movix-assistant-ai-save")
+        self.save_button.setProperty("movixAction", "primary")
         self.save_button.clicked.connect(self.save_requested.emit)
         self.delete_button = QPushButton(self.tr("Delete key"), self)
         self.delete_button.setObjectName("movix-assistant-ai-delete-key")
@@ -835,12 +832,6 @@ class _AssistantSettingsView(QWidget):
             layout.addWidget(widget)
         layout.addWidget(self.model_label)
         layout.addWidget(self.model)
-        self.model_hint = QLabel(
-            self.tr("Save to use this model by default in future requests."),
-            self,
-        )
-        self.model_hint.setWordWrap(True)
-        layout.addWidget(self.model_hint)
         layout.addWidget(self.vision_model_label)
         layout.addWidget(self.vision_model)
         layout.addWidget(self.vision_model_hint)
@@ -1019,12 +1010,19 @@ class _AssistantSettingsView(QWidget):
 
 
 class _AssistantMessageRow(QFrame):
-    """One projected conversation turn."""
+    """One projected conversation turn.
+
+    An assistant turn can also show what the request behind it actually read.
+    The footnote is collapsed by default, so it never competes with the answer,
+    and it exists only when the panel recorded that request's footprint.
+    """
 
     def __init__(
         self,
         message: AiConversationMessage,
         parent: QWidget | None = None,
+        *,
+        footprint: tuple[str, ...] = (),
     ) -> None:
         super().__init__(parent)
         self.setObjectName("movix-assistant-message-row")
@@ -1047,7 +1045,43 @@ class _AssistantMessageRow(QFrame):
         self.state.setWordWrap(True)
         layout.addWidget(self.bubble)
         layout.addWidget(self.state)
+        self.footprint_toggle: QToolButton | None = None
+        self.footprint_label: QLabel | None = None
+        if footprint and message.is_assistant:
+            self.footprint_toggle = QToolButton(self)
+            self.footprint_toggle.setObjectName(
+                "movix-assistant-message-footprint-toggle"
+            )
+            self.footprint_toggle.setText(self.tr("What this request read"))
+            self.footprint_toggle.setAccessibleName(
+                self.tr("What this request read")
+            )
+            self.footprint_toggle.setCheckable(True)
+            self.footprint_toggle.setArrowType(Qt.ArrowType.RightArrow)
+            self.footprint_toggle.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+            self.footprint_label = QLabel(chr(10).join(footprint), self)
+            self.footprint_label.setObjectName(
+                "movix-assistant-message-footprint"
+            )
+            self.footprint_label.setWordWrap(True)
+            self.footprint_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            self.footprint_label.setVisible(False)
+            self.footprint_toggle.toggled.connect(self._show_footprint)
+            layout.addWidget(self.footprint_toggle)
+            layout.addWidget(self.footprint_label)
         self.update_message(message, state_text="")
+
+    def _show_footprint(self, expanded: bool) -> None:
+        if self.footprint_label is None or self.footprint_toggle is None:
+            return
+        self.footprint_label.setVisible(expanded)
+        self.footprint_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
 
     def update_message(
         self,

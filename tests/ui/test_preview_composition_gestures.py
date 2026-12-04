@@ -323,9 +323,7 @@ def test_static_effects_controls_translate_and_render_within_panels(
             inspector.resize(280 if width == 480 else 480, 420)
             inspector.show()
             qt_application.processEvents()
-            assert inspector.title() == (
-                "转场素材余量" if locale == "zh_CN" else "Transition handles"
-            )
+            assert inspector.title() == ""
             assert inspector.alignment.currentText() == (
                 "切点居中" if locale == "zh_CN" else "Center at cut"
             )

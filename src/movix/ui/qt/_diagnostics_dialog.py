@@ -100,12 +100,8 @@ class _DiagnosticsDialog(QDialog):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 22, 24, 20)
+        root.setContentsMargins(24, 18, 24, 18)
         root.setSpacing(14)
-
-        heading = QLabel(self.tr("Diagnostics"), self)
-        heading.setObjectName("movix-diagnostics-heading")
-        root.addWidget(heading)
 
         self._status_label = QLabel(self)
         self._status_label.setObjectName("movix-diagnostics-status")

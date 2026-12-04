@@ -19,6 +19,7 @@ try:
         QComboBox,
         QFrame,
         QGridLayout,
+        QHBoxLayout,
         QLabel,
         QLineEdit,
         QListWidget,
@@ -29,6 +30,7 @@ try:
         QScrollArea,
         QSizePolicy,
         QSpinBox,
+        QToolButton,
         QWidget,
     )
 except ModuleNotFoundError as error:
@@ -178,6 +180,53 @@ def _target_kind_text(kind: DeliveryTargetKind) -> str:
     )
 
 
+class _ResponsiveRow(QWidget):
+    """One row of controls that stacks when the dock is narrow."""
+
+    def __init__(
+        self, widgets: tuple[QWidget, ...], parent: QWidget
+    ) -> None:
+        super().__init__(parent)
+        self._widgets = widgets
+        self._columns = 0
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(6)
+        self._grid.setVerticalSpacing(6)
+        self.set_columns(len(widgets))
+
+    def set_columns(self, columns: int) -> None:
+        columns = max(1, min(columns, len(self._widgets)))
+        if columns == self._columns:
+            return
+        self._columns = columns
+        while self._grid.count():
+            self._grid.takeAt(0)
+        for column in range(len(self._widgets)):
+            self._grid.setColumnStretch(column, int(column < columns))
+        for index, widget in enumerate(self._widgets):
+            self._grid.addWidget(widget, index // columns, index % columns)
+
+
+class _ExportRowLabel:
+    """The dialog's one label column, so every row lines up."""
+
+    def __init__(self, parent: QWidget) -> None:
+        self.purpose = _row_label(parent, _translate("Purpose"))
+        self.preset = _row_label(parent, _translate("Preset"))
+        self.range = _row_label(parent, _translate("Range"))
+        self.captions = _row_label(parent, _translate("Captions"))
+        self.target = _row_label(parent, _translate("Target"))
+
+
+def _row_label(parent: QWidget, text: str) -> QLabel:
+    label = QLabel(text, parent)
+    label.setObjectName("movix-export-row-label")
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    label.setMinimumWidth(64)
+    return label
+
+
 class ExportPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -260,6 +309,7 @@ class ExportPanel(QWidget):
         self._quick_export = QPushButton(_translate("Quick Export"), self)
         self._quick_export.setObjectName("movix-export-quick")
         self._start = QPushButton(_translate("Start export"), self)
+        self._start.setProperty("movixAction", "primary")
         self._start.setObjectName("movix-export-start")
         self._cancel = QPushButton(_translate("Cancel"), self)
         self._cancel.setObjectName("movix-export-cancel")
@@ -293,6 +343,14 @@ class ExportPanel(QWidget):
         self._progress.setRange(0, 1000)
         self._progress.setValue(0)
         self._progress.setFormat("0.0%")
+        # Queue and history are collapsed until they carry something to act on.
+        # A count in the title keeps a collapsed section honest.
+        self._queue_expanded = False
+        self._queue_touched = False
+        self._recent_expanded = False
+        self._recent_expanded_touched = False
+        self._queue_count = 0
+        self._recent_count = 0
         self._task_status = QLabel(_translate("No delivery task"), self)
         self._task_status.setObjectName("movix-export-task-status")
         self._task_status.setWordWrap(True)
@@ -325,8 +383,14 @@ class ExportPanel(QWidget):
         self._blockers = QLabel("", self)
         self._blockers.setObjectName("movix-export-blockers")
         self._blockers.setWordWrap(True)
-        self._queue_title = QLabel(_translate("Current session queue"), self)
+        self._queue_title = QToolButton(self)
         self._queue_title.setObjectName("movix-export-queue-title")
+        self._queue_title.setCheckable(True)
+        self._queue_title.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._queue_title.setArrowType(Qt.ArrowType.RightArrow)
+        self._queue_title.toggled.connect(self._queue_section_toggled)
         self._queue = QListWidget(self)
         self._queue.setObjectName("movix-export-queue")
         self._queue.setSelectionMode(
@@ -349,8 +413,14 @@ class ExportPanel(QWidget):
         self._queue_redeliver.setEnabled(False)
         self._pause = QCheckBox(_translate("Pause queue"), self)
         self._pause.setObjectName("movix-export-pause")
-        self._recent_title = QLabel(_translate("Recent deliveries"), self)
+        self._recent_title = QToolButton(self)
         self._recent_title.setObjectName("movix-export-recent-title")
+        self._recent_title.setCheckable(True)
+        self._recent_title.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._recent_title.setArrowType(Qt.ArrowType.RightArrow)
+        self._recent_title.toggled.connect(self._recent_section_toggled)
         self._recent = QListWidget(self)
         self._recent.setObjectName("movix-export-recent")
         self._recent.setMaximumHeight(120)
@@ -365,8 +435,6 @@ class ExportPanel(QWidget):
         self._summary_title.hide()
         self._summary.hide()
 
-        self._heading = QLabel(_translate("Delivery"), self)
-        self._heading.setObjectName("movix-export-content-heading")
         layout = QGridLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setHorizontalSpacing(8)
@@ -386,86 +454,112 @@ class ExportPanel(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(8)
+        grid.setColumnStretch(0, 0)
+        for column in (1, 2, 3):
+            grid.setColumnStretch(column, 1)
         row = 0
-        grid.addWidget(self._heading, row, 0)
-        grid.addWidget(self._purpose_combo, row, 1, 1, 2)
+        label_column = _ExportRowLabel(self)
+        grid.addWidget(label_column.purpose, row, 0)
+        grid.addWidget(self._purpose_combo, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._preset, row, 0, 1, 2)
-        grid.addWidget(self._preset_restore, row, 2)
+        grid.addWidget(label_column.preset, row, 0)
+        grid.addWidget(self._preset, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._preset_name, row, 0, 1, 2)
-        grid.addWidget(self._preset_save, row, 2)
+        grid.addWidget(self._preset_summary, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._preset_delete, row, 0)
-        grid.addWidget(self._preset_summary, row, 1, 1, 2)
+        grid.addWidget(self._preset_name, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._range_full, row, 0)
-        grid.addWidget(self._range_explicit, row, 1)
-        grid.addWidget(self._range_in, row, 2)
+        self._preset_actions = _ResponsiveRow(
+            (self._preset_restore, self._preset_save, self._preset_delete),
+            self,
+        )
+        grid.addWidget(self._preset_actions, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._range_out, row, 0)
-        grid.addWidget(self._range_summary, row, 1, 1, 2)
+        grid.addWidget(label_column.range, row, 0)
+        range_row = QHBoxLayout()
+        range_row.setContentsMargins(0, 0, 0, 0)
+        range_row.setSpacing(8)
+        range_row.addWidget(self._range_full)
+        range_row.addWidget(self._range_explicit)
+        range_row.addStretch(1)
+        grid.addLayout(range_row, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._captions, row, 0, 1, 3)
+        in_out_row = QHBoxLayout()
+        in_out_row.setContentsMargins(0, 0, 0, 0)
+        in_out_row.setSpacing(8)
+        in_out_row.addWidget(self._range_in)
+        in_out_row.addWidget(self._range_out)
+        in_out_row.addStretch(1)
+        grid.addLayout(in_out_row, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._target, row, 0, 1, 2)
-        grid.addWidget(self._browse, row, 2)
+        grid.addWidget(self._range_summary, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._targets, row, 0, 1, 3)
+        grid.addWidget(label_column.captions, row, 0)
+        grid.addWidget(self._captions, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._check, row, 0)
-        grid.addWidget(self._enqueue, row, 1)
-        grid.addWidget(self._quick_export, row, 2)
+        grid.addWidget(label_column.target, row, 0)
+        self._target_row = _ResponsiveRow((self._target, self._browse), self)
+        grid.addWidget(self._target_row, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._start, row, 0)
-        grid.addWidget(self._cancel, row, 1)
-        grid.addWidget(self._retry, row, 2)
+        grid.addWidget(self._targets, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._progress, row, 0, 1, 3)
+        row = self._add_rule_row(grid, row, columns=4)
+        self._action_groups = (
+            (self._check, self._enqueue, self._quick_export),
+            (self._start, self._cancel, self._retry),
+            (self._open_output, self._save_report, self._reexport),
+        )
+        self._action_grid = QGridLayout()
+        self._action_grid.setContentsMargins(0, 0, 0, 0)
+        self._action_grid.setHorizontalSpacing(6)
+        self._action_grid.setVerticalSpacing(6)
+        self._action_columns = 0
+        self._layout_action_groups(3)
+        grid.addLayout(self._action_grid, row, 1, 1, 3)
+        self._action_row = row
         row += 1
-        grid.addWidget(self._task_status, row, 0, 1, 3)
+        grid.addWidget(self._progress, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._status, row, 0, 1, 3)
+        grid.addWidget(self._task_status, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._open_output, row, 0)
-        grid.addWidget(self._save_report, row, 1)
-        grid.addWidget(self._reexport, row, 2)
+        grid.addWidget(self._status, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._redeliver, row, 0, 1, 3)
+        grid.addWidget(self._redeliver, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._error, row, 0, 1, 3)
+        grid.addWidget(self._error, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._recovery, row, 0, 1, 3)
+        grid.addWidget(self._recovery, row, 1, 1, 3)
         row += 1
         grid.addWidget(self._job_canvas_title, row, 0)
-        grid.addWidget(self._job_canvas, row, 1, 1, 2)
+        grid.addWidget(self._job_canvas, row, 1, 1, 3)
         row += 1
         grid.addWidget(self._receipt_title, row, 0)
-        grid.addWidget(self._receipt, row, 1, 1, 2)
+        grid.addWidget(self._receipt, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._publication, row, 0, 1, 3)
+        grid.addWidget(self._publication, row, 1, 1, 3)
         row += 1
         grid.addWidget(self._summary_title, row, 0)
-        grid.addWidget(self._summary, row, 1, 1, 2)
+        grid.addWidget(self._summary, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._blockers, row, 0, 1, 3)
+        grid.addWidget(self._blockers, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._queue_title, row, 0, 1, 2)
-        grid.addWidget(self._pause, row, 2)
+        row = self._add_rule_row(grid, row, columns=4)
+        grid.addWidget(self._queue_title, row, 1, 1, 2)
+        grid.addWidget(self._pause, row, 3)
         row += 1
-        grid.addWidget(self._queue, row, 0, 1, 3)
+        grid.addWidget(self._queue, row, 1, 1, 3)
         row += 1
-        grid.addWidget(self._queue_up, row, 0)
-        grid.addWidget(self._queue_down, row, 1)
-        grid.addWidget(self._queue_remove, row, 2)
+        grid.addWidget(self._queue_up, row, 1)
+        grid.addWidget(self._queue_down, row, 2)
+        grid.addWidget(self._queue_remove, row, 3)
         row += 1
-        grid.addWidget(self._queue_retry, row, 0)
-        grid.addWidget(self._queue_redeliver, row, 1, 1, 2)
+        grid.addWidget(self._queue_retry, row, 1)
+        grid.addWidget(self._queue_redeliver, row, 2, 1, 2)
         row += 1
-        grid.addWidget(self._recent_title, row, 0, 1, 2)
-        grid.addWidget(self._clear_recent, row, 2)
+        grid.addWidget(self._recent_title, row, 1, 1, 2)
+        grid.addWidget(self._clear_recent, row, 3)
         row += 1
-        grid.addWidget(self._recent, row, 0, 1, 3)
+        grid.addWidget(self._recent, row, 1, 1, 3)
         self._cover_row = row + 1
         grid.setRowStretch(self._cover_row + 1, 1)
         for label in (
@@ -492,10 +586,51 @@ class ExportPanel(QWidget):
         self._open_output.setEnabled(False)
         self._reload_presets()
         self._connect_draft_signals()
+        self._refresh_section_visibility()
 
     # ------------------------------------------------------------------
     # Draft surface
     # ------------------------------------------------------------------
+    def _layout_action_groups(self, columns: int) -> None:
+        """Keep the delivery actions readable at the narrowest dock width."""
+
+        if columns == self._action_columns:
+            return
+        self._action_columns = columns
+        while self._action_grid.count():
+            self._action_grid.takeAt(0)
+        for column in range(3):
+            self._action_grid.setColumnStretch(column, int(column < columns))
+        row = 0
+        for group in self._action_groups:
+            for index, button in enumerate(group):
+                self._action_grid.addWidget(
+                    button, row + index // columns, index % columns
+                )
+            row += (len(group) + columns - 1) // columns
+
+    def resizeEvent(self, event: object) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_action_grid"):
+            width = self.width()
+            columns = 3 if width >= 620 else 2 if width >= 500 else 1
+            self._layout_action_groups(columns)
+            self._preset_actions.set_columns(columns)
+            self._target_row.set_columns(1 if columns == 1 else 2)
+
+    def _add_rule_row(
+        self, grid: QGridLayout, row: int, *, columns: int = 3
+    ) -> int:
+        """Separate the setup, task and queue groups with one thin rule."""
+
+        rule = QFrame(self)
+        rule.setObjectName("movix-export-rule")
+        rule.setFrameShape(QFrame.Shape.HLine)
+        rule.setFrameShadow(QFrame.Shadow.Plain)
+        rule.setFixedHeight(1)
+        grid.addWidget(rule, row, 0, 1, columns)
+        return row + 1
+
     def _connect_draft_signals(self) -> None:
         self._purpose_combo.currentIndexChanged.connect(self._purpose_changed)
         self._preset.currentIndexChanged.connect(self._preset_changed)
@@ -1086,7 +1221,71 @@ class ExportPanel(QWidget):
         for summary in recent[:DELIVERY_SUMMARY_LIMIT]:
             self._recent.addItem(QListWidgetItem(self._summary_item_text(summary)))
         del blocker
+        self._queue_count = len(tasks)
+        self._recent_count = min(len(recent), DELIVERY_SUMMARY_LIMIT)
+        if self._queue_count and not self._queue_touched:
+            self._queue_expanded = True
+        if self._recent_count and not self._recent_expanded_touched:
+            self._recent_expanded = True
+        self._refresh_section_visibility()
         self._refresh_queue_actions()
+
+    def _queue_section_toggled(self, expanded: bool) -> None:
+        self._queue_expanded = bool(expanded)
+        self._queue_touched = True
+        self._refresh_section_visibility()
+
+    def _recent_section_toggled(self, expanded: bool) -> None:
+        self._recent_expanded = bool(expanded)
+        self._recent_expanded_touched = True
+        self._refresh_section_visibility()
+
+    def _refresh_section_visibility(self) -> None:
+        """Project the two collapsible sections; a count is always visible."""
+
+        self._queue_title.setText(
+            _translate("Current session queue ({count})").format(
+                count=self._queue_count
+            )
+            if self._queue_count
+            else _translate("Current session queue")
+        )
+        self._recent_title.setText(
+            _translate("Recent deliveries ({count})").format(
+                count=self._recent_count
+            )
+            if self._recent_count
+            else _translate("Recent deliveries")
+        )
+        if self._queue_title.isChecked() != self._queue_expanded:
+            blocker = QSignalBlocker(self._queue_title)
+            self._queue_title.setChecked(self._queue_expanded)
+            del blocker
+        if self._recent_title.isChecked() != self._recent_expanded:
+            blocker = QSignalBlocker(self._recent_title)
+            self._recent_title.setChecked(self._recent_expanded)
+            del blocker
+        self._queue_title.setArrowType(
+            Qt.ArrowType.DownArrow
+            if self._queue_expanded
+            else Qt.ArrowType.RightArrow
+        )
+        self._recent_title.setArrowType(
+            Qt.ArrowType.DownArrow
+            if self._recent_expanded
+            else Qt.ArrowType.RightArrow
+        )
+        self._queue.setVisible(self._queue_expanded)
+        for widget in (
+            self._queue_up,
+            self._queue_down,
+            self._queue_remove,
+            self._queue_retry,
+            self._queue_redeliver,
+        ):
+            widget.setVisible(self._queue_expanded)
+        self._recent.setVisible(self._recent_expanded)
+        self._clear_recent.setVisible(self._recent_expanded)
 
     def _task_item_text(self, task: DeliveryTask) -> str:
         from pathlib import Path
